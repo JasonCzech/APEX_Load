@@ -27,6 +27,7 @@ const (
 	limitationMetricSemanticsKeywordOnly      = "metric_semantics_keyword_only"
 	limitationMetricSemanticsOverrideConflict = "metric_semantics_override_conflict"
 	limitationMetricSemanticsBoundUnit        = "metric_semantics_bound_unit"
+	limitationMetricSemanticsPolarityUnused   = "metric_semantics_polarity_unused"
 	limitationMetricSemanticsUnmatched        = "metric_semantics_decision_unmatched"
 )
 
@@ -46,7 +47,8 @@ type rcaMetricKindDefinition struct {
 	// Kind is an evidence kind (metricsemantics.Kinds), or none.
 	Kind string `json:"kind"`
 	// Polarity is higher_is_worse or lower_is_worse; omitted, the kind's own. A count
-	// of replicas is read as it moves, whatever this says: both ways are causes.
+	// of replicas is read as it moves, for both ways are causes: it takes none but the
+	// kind's own, and another in a decision saved before that was so is not applied.
 	Polarity string `json:"polarity,omitempty"`
 	// Bound is the value the metric cannot pass, in Unit or, without one, in
 	// the metric's own unit.
@@ -84,12 +86,21 @@ func validateRCAMetricKindDefinition(raw json.RawMessage) error {
 		return errors.New("a metric of kind none has no polarity or bound")
 	case kind.Name != metricsemantics.KindNone && m.Polarity != "" && m.Polarity != signatures.HigherIsWorse && m.Polarity != signatures.LowerIsWorse:
 		return errors.New("polarity must be higher_is_worse or lower_is_worse")
+	case m.polarityUnused():
+		return errors.New("a count of replicas has no polarity: fewer and more of them are each read as a cause of their own")
 	case m.Bound != nil && (math.IsNaN(*m.Bound) || math.IsInf(*m.Bound, 0) || *m.Bound < 0):
 		return errors.New("bound must be a number of at least 0")
 	case m.Unit != "" && !plainText(m.Unit, maxRCAMetricKindUnitBytes):
 		return fmt.Errorf("unit must be at most %d bytes", maxRCAMetricKindUnitBytes)
 	}
 	return nil
+}
+
+// polarityUnused reports whether the decision gives a count of replicas a way it
+// worsens, which is not applied.
+func (m rcaMetricKindDefinition) polarityUnused() bool {
+	kind, _ := metricsemantics.KindNamed(m.Kind)
+	return (kind.Name == signatures.KindReplicasReady || kind.Name == signatures.KindReplicasDesired) && m.Polarity != "" && m.Polarity != kind.Polarity
 }
 
 // rcaMetricKindSubject is the metric a stored decision is about, so that a
@@ -111,7 +122,7 @@ func loadRCAMetricKinds(store any, project string) ([]rcaMetricKind, string, err
 
 func (m rcaMetricKind) semantics(unit string) signatures.Semantics {
 	kind, _ := metricsemantics.KindNamed(m.Kind)
-	if kind.Name == signatures.KindReplicasReady || kind.Name == signatures.KindReplicasDesired {
+	if m.polarityUnused() {
 		m.Polarity = ""
 	}
 	out := signatures.Semantics{Kind: kind.Name, Polarity: cmp.Or(m.Polarity, kind.Polarity), Unit: cmp.Or(unit, m.Unit), Source: signatures.SourceOverride}
@@ -282,6 +293,7 @@ func (m *rcaMetricSemantics) providerDeclares(point analysis.MetricPoint) (seman
 			over = byStatistic(point.Provider.Statistic, point.Dimensions)
 			over.single, over.place = !merged, onePlace
 		}
+		over.ofContainers = over.ofContainers || ofEachContainer(name)
 		if entry, ok := metricsemantics.Lookup(metricsemantics.DynatraceSelector, name); ok {
 			semantics, role = typedSemantics(boundThrough(entry, 1, !own || point.Provider.Statistic == "sum"), point.Unit)
 			return semantics, role, "", over
@@ -333,7 +345,15 @@ func byExpression(base prometheus.BaseMetric, dimensions map[string]string) comb
 	return combined{summed: base.Summed, averaged: base.Averaged, lowest: base.Lowest, highest: base.Highest,
 		names:        func(label string) bool { return dimensions[label] != "" || base.Selects(label) },
 		averagedBy:   base.AveragedBy,
-		ofContainers: strings.HasPrefix(base.Name, "container_") || strings.HasPrefix(base.Name, "kube_pod_container_")}
+		ofContainers: ofEachContainer(base.Name)}
+}
+
+// containerMetrics begin the names of what is measured for each container, in
+// Prometheus, Dynatrace and OpenTelemetry.
+var containerMetrics = []string{"container_", "kube_pod_container_", "builtin:containers.", "builtin:kubernetes.container.", "container.", "k8s.container."}
+
+func ofEachContainer(metric string) bool {
+	return slices.ContainsFunc(containerMetrics, func(prefix string) bool { return strings.HasPrefix(metric, prefix) })
 }
 
 // of is what a metric measures, with what its value stands for: several added
@@ -549,7 +569,7 @@ func importedDeclares(metric, unit string, dimensions map[string]string) (semant
 				continue
 			}
 			if cloud || namespace == metricsemantics.DynatraceSelector {
-				over = importedCombines(dimensions)
+				over = importedCombines(metric, dimensions)
 			}
 			semantics, role = typedSemantics(boundThrough(entry, 1, over.summed), unit)
 			if cloud && unit == "" {
@@ -562,7 +582,7 @@ func importedDeclares(metric, unit string, dimensions map[string]string) (semant
 	}
 	// A metric that is not listed is a cloud's when it is labelled as one's is.
 	if dimensions["period_seconds"] != "" && dimensions["statistic"] != "" {
-		over = importedCombines(dimensions)
+		over = importedCombines(metric, dimensions)
 	}
 	return signatures.Semantics{}, "", over, false
 }
@@ -571,8 +591,9 @@ func importedDeclares(metric, unit string, dimensions map[string]string) (semant
 // Dynatrace's metric combines several instances, unless a label names the one it
 // is of. A Dynatrace entity may be a group of hosts, or a host with several disks, so
 // it is read as a monitored series' is.
-func importedCombines(dimensions map[string]string) combined {
+func importedCombines(metric string, dimensions map[string]string) combined {
 	over := byStatistic(dimensions["statistic"], dimensions)
+	over.ofContainers = ofEachContainer(metric)
 	over.names = func(label string) bool { return strings.HasPrefix(label, "dt.entity.") && dimensions[label] != "" }
 	for label, value := range dimensions {
 		over.single = over.single || value != "" && slices.Contains(collectoragent.CloudInstanceDimensions, label)
@@ -601,6 +622,16 @@ func (m *rcaMetricSemantics) limitations() []rca.Limitation {
 	if len(m.otherUnits) > 0 {
 		out = append(out, rca.Limitation{Code: limitationMetricSemanticsBoundUnit, Detail: fmt.Sprintf("the limit that an rca_metric_kind decision gives %d metrics was not used, for it is in another unit than the metric: %s; give it in the metric's unit",
 			len(m.otherUnits), listSourceMetrics(m.otherUnits, func(units string) string { return units }))})
+	}
+	ways := map[sourceMetric]bool{}
+	for key := range m.met {
+		if m.overrides[key].polarityUnused() {
+			ways[key] = true
+		}
+	}
+	if len(ways) > 0 {
+		out = append(out, rca.Limitation{Code: limitationMetricSemanticsPolarityUnused, Detail: fmt.Sprintf("the way of getting worse that an rca_metric_kind decision gives %d counts of replicas was not applied, for fewer and more of them are each read as a cause of their own: %s",
+			len(ways), listSourceMetrics(ways, func(bool) string { return "" }))})
 	}
 	unmatched := map[sourceMetric]string{}
 	for key := range m.overrides {

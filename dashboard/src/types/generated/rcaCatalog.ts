@@ -294,6 +294,7 @@ export const RCA_CODE_TITLES: Readonly<Record<string, string>> = {
   "metric_semantics_decision_unmatched": "Metric decisions that matched nothing in this run",
   "metric_semantics_keyword_only": "Metrics read from their names alone",
   "metric_semantics_override_conflict": "Conflicting decisions on what a metric measures",
+  "metric_semantics_polarity_unused": "Decided directions of replica counts, not applied",
   "mix_changed": "Transaction mix changed",
   "monitor_kind_unsupported": "Monitor data of a kind that is not read",
   "monitor_semantics_unknown": "Metrics whose meaning is not known",

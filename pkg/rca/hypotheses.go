@@ -517,6 +517,8 @@ func levelGroupAt(levels []LoadLevel, groups [][]int, at time.Time) []LoadLevel 
 // before that, and with none of its movements dropped in the look-back. A baseline is
 // learned at each new load; time without values is not learning, and may have held
 // anything. learning says it was measured throughout, and its baseline came too late.
+// However long the symptom, as much is asked of the time around its onset: what went
+// unseen there is not made up for by what was seen long after.
 func (j JudgedSeries) quietThrough(s Series, symptom Anomaly, windowStart time.Time, levels []LoadLevel) (through, learning bool) {
 	if j.CutWithin(s.ID, symptom.Onset.Add(-FlatLookback), symptom.End) || s.MissingShare > 0 || s.SilenceUnproven {
 		return false, false
@@ -524,16 +526,22 @@ func (j JudgedSeries) quietThrough(s Series, symptom Anomaly, windowStart time.T
 	judged := func(from, to time.Time) bool {
 		return j.JudgedThrough(symptom.Scope, s.ID, from, to, levels, FlatMinJudged)
 	}
+	// As long after the onset as the window is before it. One missed poll is not a gap.
+	soon := earliest(symptom.End, symptom.Onset.Add(symptom.Onset.Sub(windowStart)))
+	around := func(from time.Time) bool {
+		steady, seen := j.steadyJudged(symptom.Scope, s.ID, from, soon, levels)
+		return seen > 0 && steady-seen <= max(steady/10, min(s.BucketAt(symptom.Onset), steady/2))
+	}
 	lead := symptom.Onset.Add(-FlatMinLead)
 	switch {
-	case judged(windowStart, symptom.End):
+	case judged(windowStart, symptom.End) && around(windowStart):
 		return true, false
 	case symptom.Scope != ScopeTime || !s.measuredThrough(windowStart, symptom.Onset, levels):
 		return false, false
-	case judged(lead, symptom.Onset) && judged(lead, symptom.End):
+	case judged(lead, symptom.Onset) && judged(lead, symptom.End) && around(lead):
 		return true, false
 	}
-	return false, s.measuredThrough(windowStart, symptom.End, levels)
+	return false, s.measuredThrough(windowStart, soon, levels) && s.measuredThrough(windowStart, symptom.End, levels)
 }
 
 // measuredThrough reports whether a series had values through the part of a span
@@ -1127,6 +1135,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			case evidence == signatures.KindReplicasReady && o.Direction == signatures.Decrease:
 				if o.Replicas = replicaGap(wantedReplicas[replicaPlace(s, graph)], a, symptom, s); o.Replicas == nil {
 					fits[a.ID] = fits[a.ID].capped(ConfidenceMedium, "how many replicas were wanted was not measured beside "+s.ID+", so fewer may have been wanted")
+				} else if o.Replicas.Untold {
+					fits[a.ID] = fits[a.ID].capped(ConfidenceMedium, "what was measured does not show how many replicas were wanted as those of "+s.ID+" went, so fewer may have been wanted")
 				}
 			case evidence == signatures.KindDBQueryTime:
 				o.Beside = beside(s, signatures.KindDBWait, series, moved, graph)

@@ -60,7 +60,7 @@ func workloadFlowDigest(script *dsl.Script) string {
 }
 
 // noneRecorded says a run had none of something, as opposed to not saying.
-const noneRecorded = "none"
+const noneRecorded = rca.ChangeNone
 
 // rcaRunChanges is what differs in how a run and its baseline were set up. It
 // names runtime settings, never their values.

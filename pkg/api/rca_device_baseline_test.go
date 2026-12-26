@@ -124,6 +124,38 @@ func TestRCADeviceAppChanges(t *testing.T) {
 	}
 }
 
+// What tells the builds of one night from the next is in the change's evidence, so a cause
+// accepted of one is not accepted of the other, also where only a device cloud's
+// reference says that they are two. A build uploaded again is the same one.
+func TestRCAAppBuildsOfTwoNightsAreTwoChanges(t *testing.T) {
+	const unsaid = deviceprovider.AppSourceUnknown
+	app := func(ref, version, build string) RunArchiveDeviceApp {
+		return RunArchiveDeviceApp{Groups: []string{"phones"}, Ref: ref, AppID: "com.example.shop", Version: version, Build: build, Source: unsaid, Sessions: 1}
+	}
+	for name, tc := range map[string]struct {
+		before, first, second []RunArchiveDeviceApp
+		same                  bool
+	}{
+		"only a reference":                {[]RunArchiveDeviceApp{app("bs://a", "", "")}, []RunArchiveDeviceApp{app("bs://b", "", "")}, []RunArchiveDeviceApp{app("bs://c", "", "")}, false},
+		"one version":                     {[]RunArchiveDeviceApp{app("bs://a", "4.2", "")}, []RunArchiveDeviceApp{app("bs://b", "4.2", "")}, []RunArchiveDeviceApp{app("bs://c", "4.2", "")}, false},
+		"nothing of the baseline's":       {nil, []RunArchiveDeviceApp{app("bs://b", "", "")}, []RunArchiveDeviceApp{app("bs://c", "", "")}, false},
+		"the same upload":                 {[]RunArchiveDeviceApp{app("bs://a", "", "")}, []RunArchiveDeviceApp{app("bs://b", "", "")}, []RunArchiveDeviceApp{app("bs://b", "", "")}, true},
+		"one new version, uploaded again": {[]RunArchiveDeviceApp{app("bs://a", "4.2", "")}, []RunArchiveDeviceApp{app("bs://b", "4.3", "")}, []RunArchiveDeviceApp{app("bs://c", "4.3", "")}, true},
+		"one build uploaded each night":   {[]RunArchiveDeviceApp{app("bs://a", "4.2", "7")}, []RunArchiveDeviceApp{app("bs://b", "4.2", "8")}, []RunArchiveDeviceApp{app("bs://c", "4.2", "8")}, true},
+	} {
+		id := func(after []RunArchiveDeviceApp) string {
+			changes := rca.OrderRunChanges(rcaRunChanges(appBuildManifest("app", after...), appBuildManifest("app", tc.before...)))
+			if len(changes) != 1 || len(changes[0].Evidence) != 1 {
+				t.Fatalf("%s: %+v", name, changes)
+			}
+			return changes[0].Evidence[0].ID
+		}
+		if same := id(tc.first) == id(tc.second); same != tc.same {
+			t.Errorf("%s: the same change %v", name, same)
+		}
+	}
+}
+
 // The key of a device group's workload is what it was before app builds were
 // recorded, so runs from before then stay comparable: any change of these bytes is
 // a new version of the key.

@@ -49,6 +49,16 @@ func TestRCAMetricSemanticsOfQueries(t *testing.T) {
 			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.HigherIsWorse, Source: keyword}, role: metricsemantics.RoleDetail},
 		"a container's memory without its cache, as a share": {query: prometheus.Query{ID: "memory_percent", Unit: "%", Expression: `100 * (container_memory_usage_bytes - container_memory_cache) / container_spec_memory_limit_bytes`}, dimensions: map[string]string{"instance": "a", "pod": "b"},
 			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.HigherIsWorse, Source: keyword}},
+		"a host's page cache and what is mapped, as a share": {query: prometheus.Query{ID: "memory_percent", Unit: "%", Expression: `100 * node_memory_Active_bytes / node_memory_MemTotal_bytes`}, dimensions: map[string]string{"instance": "a", "pod": "b"},
+			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.HigherIsWorse, Source: keyword}, role: metricsemantics.RoleDetail},
+		"a container's page cache, as a share": {query: prometheus.Query{ID: "memory_percent", Unit: "%", Expression: `100 * container_memory_cache / container_spec_memory_limit_bytes`}, dimensions: map[string]string{"instance": "a", "pod": "b"},
+			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.HigherIsWorse, Source: keyword}, role: metricsemantics.RoleDetail},
+		"two parts of the page cache, as a share": {query: prometheus.Query{ID: "memory_percent", Unit: "%", Expression: `100 * (node_memory_Cached_bytes + node_memory_Buffers_bytes) / node_memory_MemTotal_bytes`}, dimensions: map[string]string{"instance": "a", "pod": "b"},
+			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.HigherIsWorse, Source: keyword}, role: metricsemantics.RoleDetail},
+		"memory used lately, its page cache taken out": {query: prometheus.Query{ID: "memory_percent", Unit: "%", Expression: `100 * (node_memory_Active_bytes - node_memory_Active_file_bytes) / node_memory_MemTotal_bytes`}, dimensions: map[string]string{"instance": "a", "pod": "b"},
+			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.HigherIsWorse, Source: keyword}},
+		"the page cache beside memory that is not listed": {query: prometheus.Query{ID: "memory_percent", Unit: "%", Expression: `100 * (node_memory_AnonPages_bytes + node_memory_Mapped_bytes) / node_memory_MemTotal_bytes`}, dimensions: map[string]string{"instance": "a", "pod": "b"},
+			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.HigherIsWorse, Source: keyword}},
 		"a container's working set, as a share": {query: prometheus.Query{ID: "memory_percent", Unit: "%", Expression: `100 * container_memory_working_set_bytes / container_spec_memory_limit_bytes`}, dimensions: map[string]string{"instance": "a", "pod": "b"},
 			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.HigherIsWorse, Source: keyword}},
 		"shipped for one host": {query: prometheus.Query{ID: "host_memory_percent", Unit: "%", Expression: `100 * (1 - sum by (instance) (node_memory_MemAvailable_bytes) / sum by (instance) (node_memory_MemTotal_bytes))`}, dimensions: map[string]string{"instance": "a:9100"},
@@ -210,6 +220,22 @@ func TestRCAMetricSemanticsOfSelectors(t *testing.T) {
 			t.Errorf("%s: %+v", selector, s)
 		}
 	}
+	// A host's or a pod's containers each have their own limit, so their average is of several.
+	for _, kind := range []string{"memory", "cpu"} {
+		for by, blended := range map[string]bool{"dt.entity.host": true, "dt.entity.cloud_application_instance": true, "dt.entity.container_group_instance": false} {
+			for statistic, several := range map[string]bool{"avg": blended, "max": false} {
+				selector := "builtin:containers." + kind + ".usagePercent"
+				dimensions := map[string]string{by: "ENTITY-1"}
+				point := analysis.MetricPoint{Source: "dt", MetricName: "m", Unit: "percent", Dimensions: dimensions, Provider: &analysis.ProviderMeasurement{Name: monitorprovider.ProviderDynatrace, CatalogPath: selector + `:splitBy("` + by + `"):` + statistic, Statistic: statistic}}
+				if s, _ := m.provider(point); s.Blended != several || s.Source != signatures.SourceTyped {
+					t.Errorf("containers' %s, %s by %s: %+v", kind, statistic, by, s)
+				}
+				if s, _ := m.imported("prod", selector, "percent", map[string]string{by: "ENTITY-1", "statistic": statistic}); s.Blended != several || s.Source != signatures.SourceTyped {
+					t.Errorf("imported containers' %s, %s by %s: %+v", kind, statistic, by, s)
+				}
+			}
+		}
+	}
 	if s, _ := read("elasticsearch.node.cpu_percent", "", "percent"); s.Kind != signatures.KindCPU || s.Bound.Value != 100 || s.Source != signatures.SourceTyped {
 		t.Errorf("Elasticsearch: %+v", s)
 	}
@@ -356,8 +382,11 @@ func TestRCAMetricKindDecisionsComeFirst(t *testing.T) {
 	}
 	// More replicas and fewer are causes of their own, so no way of them is the worse.
 	for _, kind := range []string{signatures.KindReplicasReady, signatures.KindReplicasDesired} {
-		if got, _, _ := promSemantics(shipped, nil, decision("a", rcaMetricKindDefinition{Kind: kind, Polarity: signatures.LowerIsWorse})); got.Kind != kind || got.Polarity != signatures.HigherIsWorse {
-			t.Errorf("%s: %+v", kind, got)
+		for polarity, said := range map[string]string{signatures.LowerIsWorse: limitationMetricSemanticsPolarityUnused, signatures.HigherIsWorse: "", "": ""} {
+			got, _, m := promSemantics(shipped, nil, decision("a", rcaMetricKindDefinition{Kind: kind, Polarity: polarity}))
+			if got.Kind != kind || got.Polarity != signatures.HigherIsWorse || limitationCodes(m.limitations()) != said {
+				t.Errorf("%s, %q: %+v %v", kind, polarity, got, m.limitations())
+			}
 		}
 	}
 	if got, role, _ := promSemantics(shipped, nil, decision("a", rcaMetricKindDefinition{Kind: metricsemantics.KindNone})); got.Kind != "" || got.Source != signatures.SourceOverride || role != rca.RoleContext {
@@ -442,6 +471,7 @@ func TestRCAMetricKindDefinitionsAreValidatedAndGated(t *testing.T) {
 		"bad polarity":     {"source_id": "prom", "metric": "m", "kind": "cpu", "polarity": "neutral"},
 		"negative bound":   {"source_id": "prom", "metric": "m", "kind": "cpu", "bound": -1},
 		"none with bound":  {"source_id": "prom", "metric": "m", "kind": "none", "bound": 1},
+		"fewer replicas":   {"source_id": "prom", "metric": "m", "kind": signatures.KindReplicasReady, "polarity": signatures.LowerIsWorse},
 		"unknown field":    {"source_id": "prom", "metric": "m", "kind": "cpu", "extra": true},
 		"a mapping's body": {"dependency": "x", "provider": monitorprovider.ProviderDynatrace, "entity_id": "E", "decision": rca.MappingApproved},
 	} {

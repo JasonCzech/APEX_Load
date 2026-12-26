@@ -3,6 +3,7 @@ package rca
 import (
 	"math/rand"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -125,25 +126,41 @@ func TestASlowClimbIsOneEpisode(t *testing.T) {
 		}
 	}
 	level := func(z float64) func(int) float64 { return func(int) float64 { return z } }
+	// rests is a pulse of six buckets at 10, then 36 that are half back, then what follows.
+	rests := func(then func(int) float64) func(int) float64 {
+		return func(i int) float64 {
+			switch {
+			case i < 6:
+				return 10
+			case i < 42:
+				return 2.4
+			}
+			return then(i - 42)
+		}
+	}
 	for name, tc := range map[string]struct {
 		value func(i int) float64
 		noise float64
 		apart bool
 	}{
-		"0.1 a bucket":              {climb(.1), .2, false},
-		"0.2 a bucket":              {climb(.2), .2, false},
-		"0.35 a bucket":             {climb(.35), .2, false},
-		"0.5 a bucket":              {climb(.5), .2, false},
-		"2 a bucket":                {climb(2), .2, false},
-		"0.1 a bucket, noisy":       {climb(.1), 1, false},
-		"0.2 a bucket, noisy":       {climb(.2), 1, false},
-		"0.5 a bucket, noisy":       {climb(.5), 1, false},
-		"a climb, then held":        {func(i int) float64 { return min(.3*float64(i), 15) }, 1, false},
-		"a climb in stairs":         {func(i int) float64 { return 2.5 * float64(1+i/12) }, 1, false},
-		"a pulse, then another":     {after(30, level(30)), .2, true},
-		"a pulse, then a higher":    {after(10, level(60)), .2, true},
-		"a pulse, then a climb":     {after(20, climb(.5)), .2, true},
-		"a pulse, then long and up": {after(60, level(12)), .2, true},
+		"0.1 a bucket":                                 {climb(.1), .2, false},
+		"0.2 a bucket":                                 {climb(.2), .2, false},
+		"0.35 a bucket":                                {climb(.35), .2, false},
+		"0.5 a bucket":                                 {climb(.5), .2, false},
+		"2 a bucket":                                   {climb(2), .2, false},
+		"0.1 a bucket, noisy":                          {climb(.1), 1, false},
+		"0.2 a bucket, noisy":                          {climb(.2), 1, false},
+		"0.5 a bucket, noisy":                          {climb(.5), 1, false},
+		"a climb, then held":                           {func(i int) float64 { return min(.3*float64(i), 15) }, 1, false},
+		"a climb in stairs":                            {func(i int) float64 { return 2.5 * float64(1+i/12) }, 1, false},
+		"a pulse, then another":                        {after(30, level(30)), .2, true},
+		"a pulse, then a higher":                       {after(10, level(60)), .2, true},
+		"a pulse, then a climb":                        {after(20, climb(.5)), .2, true},
+		"a pulse, then long and up":                    {after(60, level(12)), .2, true},
+		"half back, then a surge":                      {rests(level(60)), .1, true},
+		"half back, a bucket on the way, then a surge": {rests(func(i int) float64 { return min(20+40*float64(i), 60) }), .1, true},
+		"half back, then as before":                    {rests(level(10)), .1, false},
+		"half back, then a climb":                      {rests(func(i int) float64 { return 2.4 + .5*float64(i) }), .1, false},
 	} {
 		split, seen := 0, 0
 		for seed := int64(1); seed <= runs; seed++ {
@@ -160,6 +177,11 @@ func TestASlowClimbIsOneEpisode(t *testing.T) {
 			seen += len(anomalies)
 			if slices.ContainsFunc(anomalies, func(a Anomaly) bool { return len(a.episodes) > 0 }) {
 				split++
+			}
+			if i := slices.IndexFunc(anomalies, func(a Anomaly) bool { return len(a.episodes) > 0 }); i >= 0 && strings.HasSuffix(name, "then a surge") {
+				if last := anomalies[i].episodes[len(anomalies[i].episodes)-1]; !last.from.Equal(detectStart.Add((from + 42) * detectBucket)) {
+					t.Errorf("%s: the surge began at %s", name, last.from)
+				}
 			}
 		}
 		if seen < runs {

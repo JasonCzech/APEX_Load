@@ -115,11 +115,11 @@ func deviceAppChanges(current, baseline *RunArchiveManifest) ([]rca.RunChange, [
 				continue
 			}
 			unknown = append(unknown, group)
-			changes = append(changes, rca.RunChange{Kind: rca.ChangeAppBuild, Scope: group, Before: openedAppText(old), After: openedAppText(now)})
+			changes = append(changes, rca.RunChange{Kind: rca.ChangeAppBuild, Scope: group, Before: openedAppText(old), After: openedAppText(now), Versions: untoldAppBuilds(old, now)})
 			continue
 		}
 		for _, pair := range joinAppsByID(old, now) {
-			c := rca.RunChange{Kind: rca.ChangeAppBuild, Scope: group, Subject: pair.id}
+			c := rca.RunChange{Kind: rca.ChangeAppBuild, Scope: group, Subject: pair.id, Versions: untoldAppBuilds(pair.before, pair.after)}
 			relation := compareAppBuilds(pair.before, pair.after)
 			switch {
 			case len(pair.before) == 0:
@@ -133,9 +133,11 @@ func deviceAppChanges(current, baseline *RunArchiveManifest) ([]rca.RunChange, [
 				continue
 			case relation == appBuildUnknown:
 				unknown = append(unknown, group)
-				c.Before, c.After = rca.ChangeUnrecorded, rca.ChangeUnrecorded
+				c.Before, c.After, c.Versions = rca.ChangeUnrecorded, rca.ChangeUnrecorded, appBuildVersions(pair.before, pair.after)
 			default:
-				c.Before, c.After = appBuildTexts(pair.before, pair.after)
+				if c.Before, c.After = appBuildTexts(pair.before, pair.after); c.After == "" {
+					c.Versions = appBuildVersions(pair.before, pair.after)
+				}
 			}
 			c.Uncertain = c.Before != rca.ChangeUnrecorded && (incomplete || slices.ContainsFunc(slices.Concat(pair.before, pair.after), func(app RunArchiveDeviceApp) bool { return !app.reportedByDevice() }))
 			changes = append(changes, c)
@@ -284,6 +286,30 @@ func appBuildTexts(before, after []RunArchiveDeviceApp) (string, string) {
 		return "", ""
 	}
 	return a, b
+}
+
+// untoldAppBuilds is appBuildVersions where a run opened an app and no version, build or
+// file says which one it was, and empty otherwise: a build uploaded again gets another
+// reference, and is the same build all the same.
+func untoldAppBuilds(before, after []RunArchiveDeviceApp) string {
+	if len(after) == 0 || !slices.ContainsFunc(after, func(app RunArchiveDeviceApp) bool { return app.Version == "" && app.Build == "" && app.SHA256 == "" }) {
+		return ""
+	}
+	return appBuildVersions(before, after)
+}
+
+// appBuildVersions tells two sets of builds from the next two by all that was recorded
+// of each, a device cloud's reference included.
+func appBuildVersions(before, after []RunArchiveDeviceApp) string {
+	builds := func(apps []RunArchiveDeviceApp) []string {
+		out := []string{}
+		for _, app := range apps {
+			out = append(out, comparisonDigest([]string{app.AppID, app.Version, app.Build, app.SHA256, app.Ref}))
+		}
+		slices.Sort(out)
+		return slices.Compact(out)
+	}
+	return changeVersions(builds(before), builds(after))
 }
 
 func joinNonEmpty(parts ...string) string {

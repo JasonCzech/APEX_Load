@@ -202,7 +202,10 @@ func TestReplicasLost(t *testing.T) {
 		t.Errorf("the symptom outlasted it: %+v %+v", r, check)
 	}
 	if r, _ := judge(&ReplicaGap{}); r.Verdict != Contradicted || !r.Refuted || !strings.Contains(strings.Join(r.Reasons, " "), "nearly all of those wanted") {
-		t.Errorf("scaled in: %+v", r)
+		t.Errorf("none short: %+v", r)
+	}
+	if r, _ := judge(&ReplicaGap{Short: true, WantedLater: true}); r.Verdict != Contradicted || !r.Refuted || !strings.Contains(strings.Join(r.Reasons, " "), "only wanted later") {
+		t.Errorf("scaled in, and more wanted later: %+v", r)
 	}
 	if r, check := judge(nil); r.Verdict != Supported || check.Status != FalsificationNotChecked || !strings.Contains(check.Reason, "how many replicas were wanted") {
 		t.Errorf("wanted replicas not measured: %+v %+v", r, check)

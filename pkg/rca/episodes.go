@@ -14,19 +14,17 @@ import (
 // back when ConfirmBuckets in a row were within SpikeReturn of how far it had stayed
 // by then, and within what a baseline takes in, and away again once as many were not.
 // Before it had stayed beyond that it was not away: a slow climb is still near where
-// it began, and has not come back there.
+// it began, and has not come back there. Of a small episode the second of those is
+// little, so where a far larger one follows at once, what lay between is held against
+// that one instead (leapt).
 func (d *detector) episodesOf(sign float64, from, end int) []timeSpan {
 	p := d.o.params
-	out := []timeSpan{{from: d.points[from].At}}
+	out, begun := []timeSpan{{from: d.points[from].At}}, from
 	// stayed is the farthest the episode under way was for ConfirmBuckets in a row.
 	inside, outside, open, stayed, back := 0, 0, true, 0.0, p.K
 	for i := from; i < end; i++ {
 		if open && i-from+1 >= p.ConfirmBuckets {
-			least := math.Inf(1)
-			for _, z := range d.zs[i+1-p.ConfirmBuckets : i+1] {
-				least = min(least, sign*z)
-			}
-			stayed = max(stayed, least)
+			stayed = max(stayed, d.held(sign, i+1))
 			back = max(p.K, min(baselineAdmitZ, p.SpikeReturn*stayed))
 		}
 		if sign*d.zs[i] > back {
@@ -38,13 +36,54 @@ func (d *detector) episodesOf(sign float64, from, end int) []timeSpan {
 		case open && inside >= p.ConfirmBuckets && stayed > baselineAdmitZ:
 			open, out[len(out)-1].to = false, d.points[i-inside+1].At
 		case !open && outside == p.ConfirmBuckets:
-			open, stayed, out = true, 0, append(out, timeSpan{from: d.points[i-outside+1].At})
+			begun = i - outside + 1
+			open, stayed, out = true, 0, append(out, timeSpan{from: d.points[begun].At})
+		case open && stayed > baselineAdmitZ:
+			if rest, again := d.leapt(sign, begun, i); again > 0 {
+				out[len(out)-1].to = d.points[rest].At
+				begun, stayed, out = again, 0, append(out, timeSpan{from: d.points[again].At})
+			}
 		}
 	}
 	if len(out) < 2 {
 		return nil
 	}
 	return out
+}
+
+// held is the farthest a side was from the baseline throughout the ConfirmBuckets
+// before end.
+func (d *detector) held(sign float64, end int) float64 {
+	least := math.Inf(1)
+	for _, z := range d.zs[end-d.o.params.ConfirmBuckets : end] {
+		least = min(least, sign*z)
+	}
+	return least
+}
+
+// leapt finds a far larger episode that began with the last ConfirmBuckets up to i,
+// inside one that was away from begun on: for as many buckets before, and one on the
+// way up at most, the side had been within SpikeReturn of it and within what a baseline
+// takes in. rest is where that time began and again the larger episode, 0 for none.
+func (d *detector) leapt(sign float64, begun, i int) (rest, again int) {
+	p := d.o.params
+	quiet := min(baselineAdmitZ, p.SpikeReturn*d.held(sign, i+1))
+	within := func(j int) bool { return j > begun && sign*d.zs[j] <= quiet }
+	again = i + 1 - p.ConfirmBuckets
+	if !within(again - 1) {
+		again--
+	}
+	for rest = again; within(rest - 1); rest-- {
+	}
+	if again-rest < p.ConfirmBuckets {
+		return 0, 0
+	}
+	for j := begun + p.ConfirmBuckets; j <= rest; j++ {
+		if d.held(sign, j) > baselineAdmitZ {
+			return rest, again
+		}
+	}
+	return 0, 0
 }
 
 // asOf is a cause's change as a symptom should be compared with it. Of one that came

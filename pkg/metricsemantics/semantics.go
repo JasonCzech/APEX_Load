@@ -169,18 +169,28 @@ func Metric(namespace, name string, part Part) (Entry, bool) {
 }
 
 // CountsPageCache reports whether an expression that reads these Prometheus metrics
-// takes the page cache for memory in use: all it reads of memory counts it in, and
-// nothing it reads could take it out again.
+// takes the page cache for memory in use: all it reads of memory is the cache, or counts
+// it in with nothing beside that could take it out again.
 func CountsPageCache(reads []string) bool {
-	counts := false
+	counts, cache, unknown := false, false, false
 	for _, name := range reads {
-		e, _ := Lookup(PrometheusMetric, name)
+		e, known := Lookup(PrometheusMetric, name)
 		switch {
-		case e.Kind == signatures.KindMemory && e.Role != RoleDetail, pageCache[name]:
+		case e.Kind == signatures.KindMemory && e.Role != RoleDetail:
 			return false
 		case e.Kind == signatures.KindMemory:
 			counts = true
+		case pageCache[name]:
+			if whole := cacheWithin[name]; whole != "" && slices.Contains(reads, whole) {
+				return false
+			}
+			cache = true
+		case !known && strings.Contains(name, "memory"):
+			unknown = true
 		}
+	}
+	if cache {
+		return !counts && !unknown
 	}
 	return counts
 }

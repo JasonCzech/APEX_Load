@@ -2240,6 +2240,7 @@ var rcaCodeTitles = map[string]string{
 	rca.LimitationMappingOpportunitiesTruncated:  "More mappings to decide than shown",
 	limitationMessagingDimensionsCut:             "Some queues and topics left out",
 	limitationMetricSemanticsBoundUnit:           "Decided limits in another unit than their metric's",
+	limitationMetricSemanticsPolarityUnused:      "Decided directions of replica counts, not applied",
 	limitationMetricSemanticsUnmatched:           "Metric decisions that matched nothing in this run",
 	limitationMetricSemanticsKeywordOnly:         "Metrics read from their names alone",
 	limitationMetricSemanticsOverrideConflict:    "Conflicting decisions on what a metric measures",

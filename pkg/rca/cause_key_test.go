@@ -163,6 +163,15 @@ func TestCauseKeyOfAChangeSinceTheBaseline(t *testing.T) {
 	generators := RunChange{Kind: ChangeGenerators, Scope: ChangeScopeRun, Before: "2", After: "3"}
 	doubtful, unsaid := RunChange{Kind: ChangeData, Scope: "shop", Subject: "users", Uncertain: true}, RunChange{Kind: ChangeBuild, Scope: ChangeScopeRun, Before: "c", After: ChangeUnrecorded}
 	devices := RunChange{Kind: ChangeWorkload, Scope: "shop", Subject: ChangeSubjectDevices, Before: "2 Pixel 8", After: "3 Pixel 8"}
+	unlisted := RunChange{Kind: ChangeAppBuild, Scope: "Phones", Subject: "com.example.till", Before: "7", After: ChangeNone, Uncertain: true}
+	if same, at := key(app, script, unlisted); same != first || at != locus {
+		t.Errorf("an app the run did not list made it another cause: %s", at)
+	}
+	removed := unlisted
+	removed.Uncertain = false
+	if other, _ := key(app, script, removed); other == first {
+		t.Error("an app that was taken away is no change")
+	}
 	if same, at := key(app, script, generators, devices, doubtful, unsaid); same != first || at != locus {
 		t.Errorf("incidental differences made it another cause: %s", at)
 	}

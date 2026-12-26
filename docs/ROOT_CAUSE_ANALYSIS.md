@@ -1542,9 +1542,11 @@ device's launch and screen times.
   bound?, unit?}`. `source_id` is the monitor source, or an imported dataset's
   source, and `metric` its metric's (for Prometheus, its query's) name. `kind`
   is one of the evidence kinds or `none`; `polarity` is `higher_is_worse` or
-  `lower_is_worse` and defaults to the kind's own. For a count of replicas, ready or
-  wanted, it changes nothing: more and fewer of them are each evidence of a cause of
-  their own. A decision that confirms the
+  `lower_is_worse` and defaults to the kind's own. A count of
+  replicas, ready or wanted, takes no other than its own, for more and fewer of them are
+  each evidence of a cause of their own: another is refused, and one saved before that
+  was so is not applied, which the analysis says (`metric_semantics_polarity_unused`).
+  A decision that confirms the
   kind and polarity a metric is declared with and gives no bound keeps its
   declared limit, and none stops a metric from being another's limit. `bound` is in
   `unit`, or without one in the metric's own. When `unit` is not the unit the metric
@@ -1569,7 +1571,7 @@ device's launch and screen times.
   metrics run low, or grow, in health, so they are detail and never a cause: free
   memory and memory in use with the page cache counted in (what is available, and
   the working set, are the causes), also as a share in a query of your own that does
-  not take the page cache out, and the CPU credits a burstable instance has
+  not take the page cache out or reads nothing but the page cache, and the CPU credits a burstable instance has
   left. The page cache itself is evidence of nothing, and so is a count of
   unavailable replicas: measure those ready and those wanted. CPU
   throttling is a kind of its own (`cpu_throttle`), apart from CPU, a memory or
@@ -1633,7 +1635,9 @@ device's launch and screen times.
   it was judged through at least 90% of the symptom's window (from 5 minutes before the
   onset, or from the end of its own baseline when that is at least 2.5 minutes before the
   onset, as when the symptom began early in the run or soon after a load step, if it
-  was measured from 5 minutes before the onset on all the same) and did not move
+  was measured from 5 minutes before the onset on all the same), was judged as closely
+  up to 5 minutes after the onset by itself, however long the symptom lasted (one missed
+  poll there is allowed), and did not move
   in either direction in the 15 minutes before it; otherwise the reason says
   it moved earlier, moved the other way or was not judged, and whether that is because
   what is usual for it was still being learned. A report's charts use the same rule. Every signature's
@@ -1868,7 +1872,8 @@ device's launch and screen times.
   between them keeps it open. The change is then still compared by its episodes:
   the one under way when the symptom began, or the last before it, gives the
   onset that is compared (three buckets in a row near the baseline end an episode,
-  three away from it begin the next). Where the buckets of the cause are too wide
+  three away from it begin the next, and so do three at once at least five times as far
+  out as what the change had fallen back to). Where the buckets of the cause are too wide
   to show whether it was back between two episodes of the symptom, and it did not
   begin before the first, their order is unknown.
   Events are over at once and keep their own rule.
@@ -2076,10 +2081,13 @@ device's launch and screen times.
   - `replicas_lost`: the ready replicas of a workload fell, and over 10% of those
     wanted were missing as the symptom began. It says that they were missing, not
     why: rule out a rollout of a new version first, then look for replicas that
-    failed or failed their readiness check. Replicas that were no longer wanted when
-    they went were not lost, which is a reason against it, also when they were wanted
-    again before the symptom. Where the wanted ones were not measured on the same workload
-    by the same source it is at most `medium`, for fewer may have been wanted. A
+    failed or failed their readiness check. Where nearly all
+    of those wanted were ready as the symptom began, that is a reason against it, whether
+    the others were scaled in, were few or were ready again by then. So is that nearly
+    all of those wanted as the others went were left, and more were only wanted later.
+    Where the wanted ones were not measured on the same workload by the same source, or
+    what was measured does not show how many were wanted as the others went, it is at
+    most `medium`, for fewer may have been wanted. A
     fall that only began after the symptom contradicts it: a slow service fails its
     checks too. A symptom that lasted over five minutes more once enough were ready
     costs it 0.5. Competes with `node_pressure` and `deployment_change`; wrong if
@@ -2941,7 +2949,7 @@ summary's view lists its own findings the same way, with no hypothesis.
   and accepting one accepts no other, also where nothing confirms the build or the
   baseline did not record its own. The generators (how many, their version, pool and
   size), which devices ran and how many, data that was only loaded again and what the
-  run itself did not record are left out of the key, unless there is nothing else: an
+  run itself did not record (an app too, where not all it opened may be listed) are left out of the key, unless there is nothing else: an
   accepted cause stays accepted when only those differ.
   These keys are made with each analysis, so an analysis from before the engine told
   such changes apart holds another key for the same cause. That is so of causes that

@@ -93,7 +93,7 @@ func TestReplicasLostAreHeldAgainstThoseWanted(t *testing.T) {
 		return s
 	}
 	for name, from := range map[string]int{"with them": lostAt, "a little before them": lostAt - 1} {
-		if h, v := judge(wantedAgain(2, from, onset-2)); h != nil || v.Verdict != signatures.Contradicted || !reasonWith(v.Reasons, "no more were wanted then") {
+		if h, v := judge(wantedAgain(2, from, onset-2)); h != nil || v.Verdict != signatures.Contradicted || !reasonWith(v.Reasons, "more were only wanted later") {
 			t.Errorf("scaled in %s, and out again before the symptom: %+v", name, v)
 		}
 	}
@@ -103,6 +103,72 @@ func TestReplicasLostAreHeldAgainstThoseWanted(t *testing.T) {
 	for name, h := range map[string]*Hypothesis{"not measured": first(judge()), "another workload's": first(judge(wanted("cart", 6)))} {
 		if h == nil || h.Confidence == ConfidenceHigh || !reasonWith(h.ConfidenceReasons, "how many replicas were wanted was not measured") {
 			t.Errorf("%s: %+v", name, h)
+		}
+	}
+}
+
+// What became of lost replicas is told by how many were wanted as they went, not by how
+// many are when latency rises: at bucket 100 here.
+func TestAReplicaLossIsToldFromAScaleInAsItHappens(t *testing.T) {
+	const onset = 100
+	type step struct {
+		at int
+		to float64
+	}
+	count := func(kind string, steps ...step) Series {
+		s := workloadReplicas(kind, "api", steps[0].to, steps[0].to, 0)
+		for _, step := range steps {
+			for i := step.at; i < len(s.Points); i++ {
+				s.Points[i].Value = step.to
+			}
+		}
+		return s
+	}
+	const nearlyAll, later, untold = "nearly all of those wanted were when the symptom began", "more were only wanted later", "does not show how many replicas were wanted"
+	for name, tc := range map[string]struct {
+		wanted, ready []step
+		silent, away  [2]int // buckets in which the wanted count, and the ready one, were not measured
+		reason        string // of a refusal, or of the cap
+		supported     bool
+	}{
+		"lost, and ready again before it":     {wanted: []step{{0, 6}}, ready: []step{{0, 6}, {76, 2}, {88, 6}}, reason: nearlyAll},
+		"a tenth lost for good":               {wanted: []step{{0, 20}}, ready: []step{{0, 20}, {90, 18}}, reason: nearlyAll},
+		"scaled in":                           {wanted: []step{{0, 6}, {90, 2}}, ready: []step{{0, 6}, {91, 2}}, reason: nearlyAll},
+		"scaled in by steps":                  {wanted: []step{{0, 6}, {80, 4}, {90, 2}}, ready: []step{{0, 6}, {81, 4}, {91, 2}}, reason: nearlyAll},
+		"scaled in by steps, and more wanted": {wanted: []step{{0, 6}, {80, 4}, {90, 2}, {97, 6}}, ready: []step{{0, 6}, {81, 4}, {91, 2}}, reason: later},
+		"a tenth lost, and more wanted":       {wanted: []step{{0, 20}, {97, 30}}, ready: []step{{0, 20}, {85, 18}}, reason: later},
+		"lost":                                {wanted: []step{{0, 6}}, ready: []step{{0, 6}, {90, 2}}, supported: true},
+		"lost one by one":                     {wanted: []step{{0, 20}}, ready: []step{{0, 20}, {85, 19}, {88, 18}, {91, 17}, {94, 12}}, supported: true},
+		"lost, and then fewer wanted a while": {wanted: []step{{0, 6}, {88, 2}, {95, 6}}, ready: []step{{0, 6}, {80, 2}}, supported: true},
+		"scaled in, out and then lost":        {wanted: []step{{0, 6}, {80, 2}, {83, 6}}, ready: []step{{0, 6}, {80, 2}, {84, 6}, {86, 2}}, supported: true},
+		"wanted not measured as they went":    {wanted: []step{{0, 6}}, ready: []step{{0, 6}, {85, 2}}, silent: [2]int{75, 95}, supported: true, reason: untold},
+		"neither measured as they went":       {wanted: []step{{0, 6}}, ready: []step{{0, 6}, {85, 2}}, silent: [2]int{80, 90}, away: [2]int{80, 90}, supported: true, reason: untold},
+		"ready not measured, fewer wanted":    {wanted: []step{{0, 6}, {82, 2}, {86, 6}}, ready: []step{{0, 6}, {85, 2}}, away: [2]int{80, 90}, supported: true, reason: untold},
+	} {
+		anomalies, series, graph := hypothesisFixture(7*time.Minute, 10*time.Second, true)
+		wanted, ready := count(signatures.KindReplicasDesired, tc.wanted...), count(signatures.KindReplicasReady, tc.ready...)
+		for i := tc.silent[0]; i < tc.silent[1]; i++ {
+			wanted.Points[i].Valid = false
+		}
+		for i := tc.away[0]; i < tc.away[1]; i++ {
+			ready.Points[i].Valid = false
+		}
+		series = append(series[:1], wanted, ready)
+		anomalies = anomalies[:1]
+		anomalies[0].Onset, anomalies[0].End = detectStart.Add(onset*detectBucket), detectStart.Add(200*detectBucket)
+		found, _, _ := detect(t, DetectionInput{Levels: oneLevel(200), Series: series[1:]})
+		hypotheses, verdicts, _, _ := hypothesize(append(anomalies, found...), series, allJudged(series), graph, oneLevel(200), DefaultParams, nil, nil, nil, runStates{})
+		i := slices.IndexFunc(verdicts[0].Signatures, func(v SignatureVerdict) bool { return v.Signature == "replicas_lost" })
+		h, v := hypothesisFor(hypotheses, "replicas_lost"), verdicts[0].Signatures[i]
+		switch {
+		case !tc.supported:
+			if h != nil || v.Verdict != signatures.Contradicted || !reasonWith(v.Reasons, tc.reason) {
+				t.Errorf("%s: %+v", name, v)
+			}
+		case h == nil || v.Verdict != signatures.Supported:
+			t.Errorf("%s: %+v", name, v)
+		case reasonWith(h.ConfidenceReasons, untold) != (tc.reason == untold) || tc.reason == untold && h.Confidence == ConfidenceHigh:
+			t.Errorf("%s: %s %v", name, h.Confidence, h.ConfidenceReasons)
 		}
 	}
 }

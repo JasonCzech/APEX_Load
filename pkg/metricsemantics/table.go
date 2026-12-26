@@ -94,6 +94,15 @@ var pageCache = func() map[string]bool {
 	return out
 }()
 
+// cacheWithin are those that are the page cache of another, which less them is memory
+// that programs hold.
+var cacheWithin = map[string]string{
+	"node_memory_Active_file_bytes":   "node_memory_Active_bytes",
+	"node_memory_Inactive_file_bytes": "node_memory_Inactive_bytes",
+	"node_memory_SReclaimable_bytes":  "node_memory_Slab_bytes",
+	"node_memory_KReclaimable_bytes":  "node_memory_Slab_bytes",
+}
+
 // memoryStates are the parts of an OpenTelemetry host memory metric that are
 // not memory in use, under the attribute's name now and before: what is left,
 // and what the kernel gives back when asked. Memory that is free falls as the page
