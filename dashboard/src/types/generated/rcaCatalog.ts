@@ -267,6 +267,7 @@ export const RCA_CODE_TITLES: Readonly<Record<string, string>> = {
   "enrichment_partial": "Providers only partly answered",
   "enrichment_provider_unavailable": "A provider could not be asked",
   "error_class_series_cut": "Some kinds of failure left out",
+  "fdr_correlated": "Chance is understated for series that wander",
   "fdr_not_applied": "Changes not tested against chance",
   "generator_identity_unrecorded": "Load generators not named in their samples",
   "generator_limit_failures": "Failures the load generator caused itself",

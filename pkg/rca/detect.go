@@ -1106,10 +1106,14 @@ func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
 		scale = p.UnitFloor
 	}
 	out := reference{median: median, scale: scale, noise: s.Noise, spread: spread, buckets: len(points)}
-	if s.Kind == SeriesLatency && !s.sampled() {
+	if (s.Kind == SeriesLatency || s.Kind == SeriesProvider) && !s.sampled() {
 		if n := len(sorted); n > 0 {
-			upper := sorted[int(p.UpperSpread*float64(n-1))] - median
-			out.scale, out.spread = math.Max(out.scale, upper), math.Max(out.spread, upper)
+			at := int(p.UpperSpread * float64(n-1))
+			tail := sorted[at] - median
+			if s.Kind == SeriesProvider {
+				tail = math.Max(tail, median-sorted[n-1-at])
+			}
+			out.scale, out.spread = math.Max(out.scale, tail), math.Max(out.spread, tail)
 		}
 		counts := sorted[:0]
 		for _, p := range points {

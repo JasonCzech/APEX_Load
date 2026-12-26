@@ -1884,6 +1884,7 @@ func rcaLimitationText(l rca.Limitation) string {
 // not say well. Any other code reads as its words.
 var rcaCodeTitles = map[string]string{
 	rca.LimitationFDRNotApplied:                  "Changes not tested against chance",
+	rca.LimitationFDRCorrelated:                  "Chance is understated for series that wander",
 	rca.LimitationTargetUnmatched:                "SLA target unmatched",
 	rca.LimitationDeviceSLAUnjoined:              "Device SLA not joined to its devices",
 	rca.LimitationDeviceHubRTTUnavailable:        "Device hub round trip not measured",

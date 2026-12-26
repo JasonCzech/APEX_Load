@@ -25,9 +25,11 @@ var nullAxes = nullTable{
 const nullSimulations = 20000
 
 // nullSeries is unchanging noise, each bucket like the one before by
-// correlation, with no floor under its scale.
+// correlation, with no floor under its scale. It is of a kind whose scale is its
+// spread alone: of a latency or a provider's series, which may stray as far as its
+// longer side without it counting, the chance given is then no smaller than it is.
 func nullSeries(rng *rand.Rand, n int, correlation float64, bucket time.Duration) Series {
-	s := Series{ID: "monitor/null", Kind: SeriesProvider, Observation: ObservationInterval, Bucket: bucket, Points: make([]SeriesPoint, n)}
+	s := Series{ID: "monitor/null", Kind: SeriesClient, Observation: ObservationInterval, Bucket: bucket, Points: make([]SeriesPoint, n)}
 	v := rng.NormFloat64()
 	for i := range s.Points {
 		s.Points[i] = SeriesPoint{At: detectStart.Add(time.Duration(i) * bucket), Value: v, Valid: true}

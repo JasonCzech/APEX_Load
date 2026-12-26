@@ -174,7 +174,7 @@ Rerun with `go test ./pkg/rca -run '^$' -bench BenchmarkRCA -benchtime 5x`.
 
 ## Root-cause onset detection
 
-Onset detection (`pkg/rca/detect.go`, parameters `detect.v8` in
+Onset detection (`pkg/rca/detect.go`, parameters `detect.v9` in
 `detect_params.go`, recorded in each assessment's `detection` block) finds
 where a series changed and whether it recovered. It reads only frozen
 evidence.
@@ -489,7 +489,10 @@ evidence.
   Detection weighs what a bucket adds to a latency's CUSUM by the square root
   of its results over the baseline's usual number, at most 1, and scales it by
   at least the distance between the baseline's median and its 90th percentile
-  (`upper_spread`), as a p95 of few results strays further up than down.
+  (`upper_spread`), as a p95 of few results strays further up than down. A
+  provider's series is scaled by at least the longer of that distance and the one
+  to its 10th percentile (`detect.v9`), as pauses and waits stray further up and
+  hit ratios further down.
   A p95 anomaly carries `shape`: the relative change of p50, p95 and p99
   between all results of its baseline windows and all of its own, the number
   of results, and a `kind`. `whole` is a p50 and p95 past detection's floor
@@ -884,7 +887,9 @@ evidence.
   heap budget was reached first, also where the evidence was read) and `rejected`, at which `level`. The panel, the
   Engineer exports and `apexctl rca show` say it as "Changes tested against
   chance". With parameters the table was not made
-  for nothing is rejected (`fdr_not_applied`). After a change of the detector
+  for nothing is rejected (`fdr_not_applied`). Where a change kept is of a series
+  whose neighbouring buckets are as alike as 0.6, `fdr_correlated` says that chance
+  explains such changes more often than the level. After a change of the detector
   or its parameters `TestNullTable` fails; make the table again with
   `APEXLOAD_RCA_NULL_TABLE=write go test ./pkg/rca -run TestNullTable -timeout 60m`
   (some minutes).
@@ -918,26 +923,28 @@ healthy series-hour over 1,000 hours, and steps of 3σ lasting 30 buckets after
 60 that were not found, of 1,000. Each series is alone in its analysis; among
 many, chance takes more of the changes away.
 
-| Noise, series | False, v6 | False, v7 | False and kept, v7 | Missed, v6 | Missed, v7 |
+| Noise, series | False, v6 | False, v9 | False and kept, v9 | Missed, v6 | Missed, v9 |
 |---|---|---|---|---|---|
 | Gaussian, latency | 0.066 | 0.013 | 0.003 | 0% | 0% |
-| Gaussian, provider | 0.23 | 0.053 | 0.022 | 0% | 0.1% |
+| Gaussian, provider | 0.23 | 0.002 | 0 | 0% | 0% |
 | Long-tailed (lognormal), latency | 0.19 | 0.076 | 0.017 | 0% | 0.6% |
-| Long-tailed (lognormal), provider | 1.18 | 0.55 | 0.29 | 0% | 3.1% |
+| Long-tailed (lognormal), provider | 1.18 | 0.025 | 0 | 0% | 0.5% |
+| Long-tailed downward, provider | | 0.027 | 0 | | 0.1% |
 
-An onset is within one bucket of the step in 91% to 94% of those. Long-tailed
-noise on a provider's series is still taken for a change too often: nothing
-says of such a series that it strays further up than down. A single changed
-series among 100 is kept in 99% of trials at 3σ for 30 buckets after 60, and
-at 2σ for 60, but in 70% to 85% at 3σ for 20 after 20, and in 42% to 79% for
-10 after 60: a short change of moderate size may be listed as chance.
+At most 0.05 kept and 3% missed is what was asked for. An onset is within one
+bucket of the step in 92% to 96% of those. Before `detect.v9` a provider's
+long-tailed series had 0.55 false onsets an hour, 0.29 of them kept. A single changed
+provider series among 100 is kept in all trials at 3σ for 30 buckets after 60, and
+in 92% at 2σ for 60, but in 61% at 3σ for 20 after 20, and in 24% for
+10 after 60 (series of other kinds: 99%, 99%, 84% and 79%): a short change of
+moderate size may be listed as chance.
 A spread four times the baseline's for 30 buckets after 60 is
 found in 95% of trials. One result in a hundred taking four times as long is found in 14 of 20
 runs of 180 buckets of 100 within the run, whose first 1,000 results are few
 to compare with, and in all 20 against a baseline run.
 The chance is honest for noise whose neighbouring buckets are unrelated, and
 up to five times too small at a correlation of 0.6; above that, more changes of
-slowly wandering series are kept than the level promises.
+slowly wandering series are kept than the level promises, which `fdr_correlated` says.
 The fault corpus (WP3.9) calibrates these values; until then they are the
 plan's starting values.
 

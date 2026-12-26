@@ -17,6 +17,15 @@ import (
 // show by chance.
 const LimitationFDRNotApplied = "fdr_not_applied"
 
+// LimitationFDRCorrelated: some of the changes kept are of series that wander, of
+// which chance explains more than the level says.
+const LimitationFDRCorrelated = "fdr_correlated"
+
+// chanceCorrelated is how alike neighbouring buckets are from where on the chance
+// given to an unchanging series is several times too small
+// (TestChanceOfUnchangingSeriesIsHonest).
+const chanceCorrelated = 0.6
+
 // minChance is the least chance the null table is trusted to tell apart.
 const minChance = 1e-9
 
@@ -127,7 +136,7 @@ func (o *detectOutput) controlDiscoveries(series, skipped []Series, targets []Ta
 	}
 	type key struct{ series, scope string }
 	family := make(map[string]string, len(series))
-	tested := map[string]bool{}
+	tested, wanders := map[string]bool{}, map[key]bool{}
 	out := []DetectionTests{{Family: RoleSymptom, Level: o.params.FDRLevel}, {Family: RoleCause, Level: o.params.FDRLevel}}
 	familyOf := func(s Series) int {
 		if s.eventRule() != "" {
@@ -153,6 +162,7 @@ func (o *detectOutput) controlDiscoveries(series, skipped []Series, targets []Ta
 		k := key{t.series, t.scope}
 		chances[k] = lesser(chances[k], math.Max(t.chance(null), minChance))
 		levels[k]++
+		wanders[k] = wanders[k] || t.correlation() >= chanceCorrelated
 		tested[t.series] = true
 	}
 	kept := map[key]bool{}
@@ -189,15 +199,21 @@ func (o *detectOutput) controlDiscoveries(series, skipped []Series, targets []Ta
 			}
 		}
 	}
-	breaches := breachingWays(targets)
+	breaches, unsure := breachingWays(targets), map[string]bool{}
 	for i := range o.anomalies {
 		a := &o.anomalies[i]
 		of := family[a.Series]
+		if k := (key{a.Series, a.Scope}); kept[k] && wanders[k] {
+			unsure[a.Series] = true
+		}
 		if of == "" || kept[key{a.Series, a.Scope}] || of == RoleSymptom && breaches(*a) {
 			continue
 		}
 		a.FDRRejected = true
 		out[slices.IndexFunc(out, func(t DetectionTests) bool { return t.Family == of })].Rejected++
+	}
+	if len(unsure) > 0 {
+		return out, &Limitation{Code: LimitationFDRCorrelated, Detail: fmt.Sprintf("%d of the series whose changes were kept wander slowly, each bucket much like the one before: chance explains such changes more often than the %.0f%% held for all", len(unsure), 100*o.params.FDRLevel)}
 	}
 	return out, nil
 }

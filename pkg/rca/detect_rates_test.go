@@ -15,9 +15,10 @@ type detectRates struct {
 	missed, misplaced float64
 }
 
-// healthyShapes are noise with no change in it: plain, and long-tailed as the
-// p95 of few requests is. The limits are of a latency and of a provider's
-// series, whose scale does not allow for a longer upper side.
+// healthyShapes are noise with no change in it: plain, long-tailed as the p95 of
+// few requests and a garbage collector's pauses are, and long-tailed downward as
+// a hit ratio is, which no latency is. Kept onsets of at most 0.05 an hour and 3%
+// of steps missed are what false-discovery control was specified to reach.
 var healthyShapes = []struct {
 	name  string
 	sigma float64
@@ -29,9 +30,11 @@ var healthyShapes = []struct {
 	missed float64
 }{
 	{"gaussian", 10, func(rng *rand.Rand) float64 { return 200 + 10*rng.NormFloat64() },
-		map[string]float64{SeriesLatency: .03, SeriesProvider: .08}, map[string]float64{SeriesLatency: .01, SeriesProvider: .05}, .03},
+		map[string]float64{SeriesLatency: .03, SeriesProvider: .03}, map[string]float64{SeriesLatency: .01, SeriesProvider: .01}, .03},
 	{"lognormal", 20, func(rng *rand.Rand) float64 { return 200 * math.Exp(0.1*rng.NormFloat64()) },
-		map[string]float64{SeriesLatency: .11, SeriesProvider: .7}, map[string]float64{SeriesLatency: .03, SeriesProvider: .4}, .05},
+		map[string]float64{SeriesLatency: .11, SeriesProvider: .11}, map[string]float64{SeriesLatency: .03, SeriesProvider: .03}, .03},
+	{"lognormal downward", 20, func(rng *rand.Rand) float64 { return 400 - 200*math.Exp(0.1*rng.NormFloat64()) },
+		map[string]float64{SeriesProvider: .11}, map[string]float64{SeriesProvider: .03}, .03},
 }
 
 func measureRates(kind string, value func(*rand.Rand) float64, sigma float64) detectRates {
@@ -83,6 +86,9 @@ func measureRates(kind string, value func(*rand.Rand) float64, sigma float64) de
 func TestDetectorErrorRates(t *testing.T) {
 	for _, shape := range healthyShapes {
 		for _, kind := range []string{SeriesLatency, SeriesProvider} {
+			if _, held := shape.kept[kind]; !held {
+				continue
+			}
 			got := measureRates(kind, shape.value, shape.sigma)
 			t.Logf("%s %s: %+v", shape.name, kind, got)
 			if got.falsePerHour > shape.raw[kind] || got.keptPerHour > shape.kept[kind] || got.missed > shape.missed || got.misplaced > .12 {

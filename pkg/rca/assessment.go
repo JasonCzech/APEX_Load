@@ -109,7 +109,7 @@ func (p Params) ScoringFingerprint() string {
 		[]any{LagMinPairs, LagMinCorrelation, LagMinSigmas, LagPeakWidth, LagMinSideShare, LagStretches, MaxLevelShifts, LagMaxShifts, LagMinCoverage, CoRecoveryBuckets, MaxTemporalCauses, MaxTemporalPairs},
 		[]any{AttributionTailShare, AttributionMinTail, AttributionMinErrors, MaxAttributions, MaxAttributionComponents, MaxAttributedTransactions, MaxAttributedCalls},
 		[]any{MaxChainHops, SecondaryFactor, ClusterOverlap, MaxChainEvidence, MaxChainComparisons, MaxUnexplainedSymptoms},
-		[]any{minChance, spreadFreedom, tailSuspect, maxCurveWeight, p.nullTableDigest()},
+		[]any{chanceCorrelated, minChance, spreadFreedom, tailSuspect, maxCurveWeight, p.nullTableDigest()},
 		[]any{ImpactCriticalSharePct, ImpactMaterialPct, ImpactMaterialPoints, MaxImpactNames},
 		DefaultBrowserBaselineParams,
 		metricsemantics.Fingerprint(),
