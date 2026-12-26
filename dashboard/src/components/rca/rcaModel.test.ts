@@ -26,6 +26,7 @@ import {
   rcaHypothesisWindow,
   rcaLoadSteps,
   rcaClaimText,
+  rcaServerText,
   rcaPhaseMarkers,
   rcaSeriesInWords,
   rcaSeriesLabel,
@@ -309,5 +310,11 @@ describe('faults', () => {
     expect(rcaHypothesisRelations(effect, a)).toEqual(['Follows from #1 Resource pressure', 'Includes 1 other finding of this cause on mostly the same evidence'])
     expect(rcaHypothesisRelations({ ...effect, secondary_to: undefined, variants: undefined, possible_upstream: [cause.id] }, a)).toEqual(['May follow from #1 Resource pressure, which the evidence does not settle'])
     expect(rcaRelationText('leads_to')).toBe('came first and can lead to')
+  })
+  it('writes every moment the server puts in a text in the page\'s zone', () => {
+    const at = (iso: string) => `<${iso}>`
+    expect(rcaServerText('Accepted until 2026-11-01 09:00 UTC by Ann', at)).toBe('Accepted until <2026-11-01T09:00:00Z> by Ann')
+    expect(rcaServerText('from 2026-10-05 12:03:20 UTC', at)).toBe('from <2026-10-05T12:03:20Z>')
+    expect(rcaServerText('at Oct 5, 2026, 12:03:20 PM UTC.', at)).toBe('at <2026-10-05T12:03:20.000Z>.')
   })
 })

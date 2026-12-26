@@ -149,7 +149,12 @@ export function rcaClaimText(claim: Pick<RcaNarrativeClaim, 'text' | 'values'>, 
 // rcaServerText writes the moments the server put in a text, which are in UTC,
 // in the page's zone.
 export function rcaServerText(text: string, formatTime: (iso: string) => string): string {
-  return text.replace(/\b(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) UTC\b/g, (_match, day: string, clock: string) => formatTime(`${day}T${clock}Z`))
+  return text
+    .replace(/\b(\d{4}-\d\d-\d\d) (\d\d:\d\d)(:\d\d)? UTC\b/g, (_match, day: string, clock: string, seconds?: string) => formatTime(`${day}T${clock}${seconds || ':00'}Z`))
+    .replace(/\b[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d\d:\d\d [AP]M UTC\b/g, moment => {
+      const at = Date.parse(moment)
+      return Number.isFinite(at) ? formatTime(new Date(at).toISOString()) : moment
+    })
 }
 
 // rcaRankingSentence says how the supported hypotheses are ordered (engine
@@ -283,6 +288,19 @@ export function rcaAnomalyWindow(a: RcaAnomaly): RcaWindow {
   const end = Date.parse(a.end)
   return { start: onset - uncertainty, end: Math.max(Number.isFinite(end) ? end : onset, onset + uncertainty) }
 }
+
+// rcaChangedThroughout reports whether a change against the baseline run was there
+// when its load level was first judged, so that nothing happened at its onset (Go
+// rcaChangedThroughout).
+export function rcaChangedThroughout(assessment: Pick<RcaAssessment, 'detection'>, a: RcaAnomaly): boolean {
+  if (a.scope !== 'load') return false
+  const onset = Date.parse(a.onset)
+  const settle = ((assessment.detection?.params?.level_settle_ns || 0) + 2 * (a.onset_uncertainty_ns || 0)) / 1e6
+  return (assessment.detection?.levels || []).some(level => onset >= Date.parse(level.start) && onset < Date.parse(level.end) && onset - Date.parse(level.start) <= settle)
+}
+
+// RCA_THROUGHOUT_TEXT says so in place of when a change began.
+export const RCA_THROUGHOUT_TEXT = 'already differed from the baseline run when first judged, at'
 
 // An anomaly's role on a timeline: a hypothesis's symptom or cause, or one
 // of the run's changes that no selected hypothesis cites.

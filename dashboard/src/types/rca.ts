@@ -1090,6 +1090,9 @@ export interface ReportRootCauseHypothesis {
   onset?: string
   onset_uncertainty_ms?: number
   window_end?: string
+  // Nothing began at onset: it already differed from the baseline run when its
+  // load level was first judged.
+  changed_throughout?: boolean
 }
 
 // ArchivePhaseEvent is one archived load-phase transition
@@ -1217,6 +1220,11 @@ export interface RcaChartSeries {
   values: Array<number | null>
   onset?: string
   onset_uncertainty_ms?: number
+  // As a hypothesis's changed_throughout.
+  changed_throughout?: boolean
+  // Each value is the highest or lowest of its step, where a median would hide
+  // the change.
+  extreme?: 'highest' | 'lowest'
 }
 
 export interface RcaHypothesisChart {

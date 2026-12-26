@@ -14,7 +14,10 @@ import {
   formatRcaClock,
   formatRcaTime,
   rcaAnomalyWindow,
+  rcaChangedThroughout,
+  RCA_THROUGHOUT_TEXT,
   rcaErrorPatternAnchor,
+  rcaEvidenceLabel,
   rcaErrorPatterns,
   rcaRevealElement,
   rcaGraphNodeLabel,
@@ -36,6 +39,8 @@ interface Props {
   testId: string
   assessment: RcaAssessment
   hypothesis: RcaHypothesis
+  // changeTexts are the assessment's changes since the baseline in the server's words.
+  changeTexts?: string[]
   window: RcaWindow | null
   report: RunArchiveReport | null
   history: MetricsHistoryPoint[]
@@ -50,7 +55,7 @@ const EXEMPLAR_PAGE = 1000
 // RootCauseInvestigation is one hypothesis's drill-down: its timeline, the
 // symptom's transaction population, exemplars with trace links, the cause
 // series and the run's matching error patterns, all for one time window.
-export default function RootCauseInvestigation({ testId, assessment, hypothesis, window, report, history, historyLoading, onWindowChange }: Props) {
+export default function RootCauseInvestigation({ testId, assessment, hypothesis, changeTexts, window, report, history, historyLoading, onWindowChange }: Props) {
   const api = useApi()
   const involved = useMemo(() => rcaHypothesisAnomalies(hypothesis, assessment.anomalies), [assessment.anomalies, hypothesis])
   const span = useMemo(() => rcaHypothesisWindow(hypothesis, assessment.anomalies), [assessment.anomalies, hypothesis])
@@ -69,6 +74,11 @@ export default function RootCauseInvestigation({ testId, assessment, hypothesis,
   }, [assessment, hypothesis, involved])
   const causes = involved.filter(item => item.role === 'cause')
   const held = rcaStateLines(hypothesis, assessment)
+  // A cause that is no change of a series, as a new build, rests on what else it cites.
+  const cited = [...new Set(hypothesis.supporting.map(ref => {
+    const change = (assessment.changes || []).findIndex(c => c.evidence?.some(e => e.id === ref.id))
+    return changeTexts?.[change] || rcaEvidenceLabel(ref)
+  }))]
   const names = populations.map(p => p.name)
   const errors = rcaErrorPatterns(report, names, window)
   const exemplarName = populations[0]?.name || ''
@@ -96,18 +106,21 @@ export default function RootCauseInvestigation({ testId, assessment, hypothesis,
   const analysisId = assessment.analysis_id
   const hypothesisId = hypothesis.id
   const [chart, setChart] = useState<RcaHypothesisChart | null>(null)
+  const [chartState, setChartState] = useState<{ loading?: boolean; error?: string }>({})
+  const [chartRound, setChartRound] = useState(0)
   useEffect(() => {
     setChart(null)
+    setChartState({ loading: Boolean(analysisId && hypothesisId) })
     if (!analysisId || !hypothesisId) return
     const controller = new AbortController()
     // Only the leading hypotheses have a chart; without one the timeline and
     // the evidence below still say what happened.
     Promise.resolve()
       .then(() => api.getRootCauseCharts(testId, analysisId, hypothesisId, { signal: controller.signal }))
-      .then(result => { if (!controller.signal.aborted) setChart(result?.charts?.[0] || null) })
-      .catch(() => { if (!controller.signal.aborted) setChart(null) })
+      .then(result => { if (!controller.signal.aborted) { setChart(result?.charts?.[0] || null); setChartState({}) } })
+      .catch(err => { if (!controller.signal.aborted) setChartState({ error: getErrorMessage(err, 'no reason was given') }) })
     return () => controller.abort()
-  }, [analysisId, api, hypothesisId, testId])
+  }, [analysisId, api, chartRound, hypothesisId, testId])
 
   const [exemplars, setExemplars] = useState<ExemplarPage | null>(null)
   const [exemplarError, setExemplarError] = useState('')
@@ -145,7 +158,10 @@ export default function RootCauseInvestigation({ testId, assessment, hypothesis,
       <RcaTimeline assessment={assessment} history={history} anomalies={involved} phases={timeline.phases} phasesInferred={timeline.inferred} validity={validityConcerns} window={window} loading={historyLoading} />
       {report?.manifest?.phase_events_truncated && <p className="run-report-muted">The run recorded more load-phase events than its archive keeps; later ones are missing.</p>}
 
-      {chart && <RcaEvidenceChart chart={chart} />}
+      {chart ? <RcaEvidenceChart chart={chart} />
+        : chartState.loading ? <p role="status">Loading the chart of the cause against the symptom…</p>
+          : chartState.error ? <p className="run-report-error" role="alert">The chart of the cause against the symptom could not be loaded: {chartState.error} <button type="button" className="btn btn-sm btn-ghost" onClick={() => setChartRound(round => round + 1)}>Retry</button></p>
+            : <p className="run-report-muted">There is no chart of the cause against the symptom: only the leading hypotheses with a measured cause or symptom have one.</p>}
 
       <div className="rca-investigation-grid">
         <section aria-label="Transaction populations">
@@ -167,13 +183,13 @@ export default function RootCauseInvestigation({ testId, assessment, hypothesis,
 
         <section aria-label="Cause evidence">
           <h4>Cause evidence</h4>
-          {causes.length + held.length === 0 ? <p className="run-report-muted">No cause anomaly is cited; the hypothesis rests on the absence of competing evidence.</p> : (
+          {causes.length + held.length + cited.length === 0 ? <p className="run-report-muted">No cause anomaly is cited; the hypothesis rests on the absence of competing evidence.</p> : (
             <ul className="rca-evidence-list">{causes.map(({ anomaly }) => (
               <li key={anomaly.id}>
-                <strong>{rcaSeriesLabel(assessment, anomaly.series)}</strong> {formatRcaEffect(anomaly)} (peak z {formatNumber(Math.abs(anomaly.peak_z), 1)}), onset {formatRcaTime(anomaly.onset)}{anomaly.onset_uncertainty_ns > 0 && <> ± {formatRcaDuration(anomaly.onset_uncertainty_ns)}</>}, {anomaly.scope === 'load' ? `against the baseline at ${anomaly.level || 'its load level'}` : anomaly.scope === 'level' ? `as the load grew, from ${anomaly.level}` : 'over time'}{anomaly.recovered ? ', recovered' : anomaly.superseded ? ', until a larger change took over' : ', not recovered'}.
+                <strong>{rcaSeriesLabel(assessment, anomaly.series)}</strong> {formatRcaEffect(anomaly)} (peak z {formatNumber(Math.abs(anomaly.peak_z), 1)}), {rcaChangedThroughout(assessment, anomaly) ? RCA_THROUGHOUT_TEXT : 'onset'} {formatRcaTime(anomaly.onset)}{anomaly.onset_uncertainty_ns > 0 && <> ± {formatRcaDuration(anomaly.onset_uncertainty_ns)}</>}, {anomaly.scope === 'load' ? `against the baseline at ${anomaly.level || 'its load level'}` : anomaly.scope === 'level' ? `as the load grew, from ${anomaly.level}` : 'over time'}{anomaly.recovered ? ', recovered' : anomaly.superseded ? ', until a larger change took over' : ', not recovered'}.
                 {anomaly.evidence.map((ref, i) => <code key={i} className="rca-locator">{ref.locator}</code>)}
               </li>
-            ))}{held.map(text => <li key={text}>{text}.</li>)}</ul>
+            ))}{held.map(text => <li key={text}>{text}.</li>)}{causes.length + held.length === 0 && cited.map(text => <li key={text}>{text}</li>)}</ul>
           )}
           {hypothesis.nodes.length > 0 && <p>Components: {hypothesis.nodes.map(id => rcaGraphNodeLabel(assessment, id)).join(', ')}</p>}
         </section>

@@ -105,7 +105,7 @@ export function useRootCauseAnalysis(testId: string, analysisId: string | undefi
     try {
       return normalizeRcaResponse(await api.requestRootCauseAnalysis(testId, body))
     } catch (err) {
-      setRequestError(getErrorMessage(err, 'Unable to start a root-cause analysis'))
+      if (shownTestID.current === testId) setRequestError(getErrorMessage(err, 'Unable to start a root-cause analysis'))
       return null
     } finally {
       setRequesting(false)

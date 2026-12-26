@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import type { RootCauseRouteState } from '../../appRouting'
 import type { MetricsHistoryPoint, RunArchiveReport } from '../../types'
 import { useApi } from '../../hooks/useApi'
-import { copyTextToClipboard } from '../../utils/clipboardUtils'
+import { copyFetchedTextToClipboard } from '../../utils/clipboardUtils'
 import type { RcaAnalysisResponse, RcaAssessment, RcaCoverage, RcaCritique, RcaHypothesis, RcaMappingCandidate, RcaMappingOpportunity, RcaNarrative, RcaAnalystVerdict, ReportRootCauseHypothesis, ReportRootCauseSummary } from '../../types/rca'
 import { formatNumber } from '../runReport/runReportModel'
 import LazyLoadBoundary from '../LazyLoadBoundary'
@@ -152,6 +152,8 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
 }) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
+  // The ticket, for copying by hand, when the browser would not take it.
+  const [ticket, setTicket] = useState('')
   // Opening a hypothesis (here, from the run summary or from a link) moves
   // focus to it: its Investigate button is replaced, and the investigation
   // it opens follows it.
@@ -171,8 +173,11 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
     }
   }
   const copyHandoff = async () => {
-    if (await copyTextToClipboard(await handoff())) return 'Copied as a ticket, in Markdown.'
-    throw new Error('The browser did not let the ticket be copied.')
+    setTicket('')
+    const reading = handoff()
+    if (await copyFetchedTextToClipboard(reading)) return 'Copied as a ticket, in Markdown.'
+    setTicket(await reading)
+    throw new Error('The browser did not let the ticket be copied. Select it below and copy it.')
   }
   const title = rcaSignatureLabel(hypothesis.signature)
   const events = hypothesis.supporting.filter(ref => ref.title)
@@ -182,7 +187,7 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
         <h4><span className="rca-rank">#{hypothesis.rank}</span> {title}</h4>
         <span title={told?.reasons?.[0]}><RcaBadge tone={rcaTone(hypothesis.confidence)}>{rcaConfidenceLabel(hypothesis.confidence)}</RcaBadge></span>
         {told?.severity && <span title={told.impact?.[0]}><RcaBadge tone={rcaTone(told.severity)}>{rcaImpactLabel(told.severity)}</RcaBadge></span>}
-        {told?.accepted && <span title={told.accepted.text}><RcaBadge tone="info">Accepted</RcaBadge></span>}
+        {told?.accepted && <span title={rcaServerText(told.accepted.text, formatRcaTime)}><RcaBadge tone="info">Accepted</RcaBadge></span>}
         {selected
           ? <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close investigation</button>
           : <button type="button" className="btn btn-sm btn-secondary" onClick={onInvestigate}>Investigate</button>}
@@ -225,6 +230,7 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
         </>}
         {message && <span className={message.error ? 'run-report-error' : 'run-report-muted'} role={message.error ? 'alert' : 'status'}>{message.text}</span>}
       </div>
+      {ticket && <textarea className="rca-ticket" readOnly rows={8} aria-label={`Ticket for hypothesis ${hypothesis.rank}`} value={ticket} onFocus={event => event.currentTarget.select()} />}
     </li>
   )
 }
@@ -359,7 +365,8 @@ export default function RootCausePanel({ testId, model, report, history, history
   const { response, loading, error } = model
   const verdicts = useRcaVerdicts(testId, response?.presented && response.assessment ? response.analysis_id : undefined)
   // Only a project that presents v2 shows the panel. Until a response says
-  // so, it shows only for a link that names an analysis.
+  // so, it shows only for a link that names an analysis, or to say that the
+  // analysis of a run whose summary has one could not be read.
   if (response && !response.presented) {
     // An analyst learns the capability exists and who turns it on; others
     // see nothing.
@@ -370,7 +377,7 @@ export default function RootCausePanel({ testId, model, report, history, history
       ? <>{response.analysis_enabled === true ? 'Show them' : 'Turn it on'} in <a href={settingsHref}>Settings › Workspaces › Project analysis</a>.</>
       : `A project administrator ${response.analysis_enabled === true ? 'shows them' : 'turns it on'} in Settings › Workspaces › Project analysis.`}</p>
   }
-  if (!response && !(route.analysis || route.hypothesis)) return null
+  if (!response && !(route.analysis || route.hypothesis) && !(error && liveSummary?.presented)) return null
   const assessment = response?.assessment
   const pinned = response?.analysis_id ? { analysis: response.analysis_id, rev: response.revision ? String(response.revision) : undefined } : {}
   const selected = assessment?.hypotheses.find(h => h.id === route.hypothesis)
@@ -396,7 +403,8 @@ export default function RootCausePanel({ testId, model, report, history, history
   const reanalyze = async () => {
     setCancelNotice(null)
     const next = await model.request({ enrich, ...(browserSymptoms ? { browser_symptoms: true } : {}), ...(baselineTestId ? { baseline_test_id: baselineTestId } : {}) })
-    if (!next?.analysis_id) return
+    // A reply that arrives after the page moved to another run is not its analysis.
+    if (!next?.analysis_id || shownTestID.current !== testId) return
     if (next.analysis_id === route.analysis) model.reload()
     else onRouteChange({ analysis: next.analysis_id, rev: next.revision ? String(next.revision) : undefined, hypothesis: undefined, window: undefined })
   }
@@ -498,7 +506,7 @@ export default function RootCausePanel({ testId, model, report, history, history
         {unexplained.length > 0 && <p><strong>Not explained:</strong> {unexplained.join('; ')}</p>}
         {route.hypothesis && !selected && <p className="run-report-muted" role="note">The linked hypothesis is not in this analysis.</p>}
         {selected
-          ? <RootCauseInvestigation key={selected.id} testId={testId} assessment={assessment} hypothesis={selected} window={window} report={report} history={history} historyLoading={historyLoading}
+          ? <RootCauseInvestigation key={selected.id} testId={testId} assessment={assessment} hypothesis={selected} changeTexts={view?.changes_with_build} window={window} report={report} history={history} historyLoading={historyLoading}
               onWindowChange={w => onRouteChange({ ...pinned, hypothesis: selected.id, window: w ? formatRcaWindow(w) : undefined })} />
           : <RcaOverview testId={testId} assessment={assessment} report={report} history={history} historyLoading={historyLoading} window={window}
               onWindowChange={w => onRouteChange({ ...pinned, hypothesis: undefined, window: w ? formatRcaWindow(w) : undefined })} />}
@@ -561,7 +569,7 @@ export default function RootCausePanel({ testId, model, report, history, history
         {observations.length > 0 && <details open>
           <summary>Also observed in the run ({observations.length})</summary>
           <p className="run-report-muted">What the run's report shows beside this analysis. None of it is ranked as a cause.</p>
-          <ul aria-label="Observations">{observations.map((o, i) => <li key={i}>{rcaObservationText(o)}<br />{o.text}</li>)}</ul>
+          <ul aria-label="Observations">{observations.map((o, i) => <li key={i}>{rcaObservationText(o)}<br />{rcaServerText(o.text, formatRcaTime)}</li>)}</ul>
         </details>}
         <RcaCauseTable assessment={assessment} view={view} monitorSourcesHref={monitorSourcesHref} />
         <details data-report-focus="rca-coverage">

@@ -4,7 +4,7 @@ import { useApi } from '../../hooks/useApi'
 import type { ApiCallOptions } from '../../hooks/api/requestOptions'
 import type { RcaCauseStatus, RcaHistory as History, RcaHistoryFinding, RcaHistoryRun, RcaRevisionDiff } from '../../types/rca'
 import RcaBadge from './RcaBadge'
-import { formatRcaTime, type RcaTone } from './rcaModel'
+import { formatRcaTime, rcaServerText, type RcaTone } from './rcaModel'
 
 const STATUS: Record<RcaCauseStatus, { label: string; tone: RcaTone }> = {
   new: { label: 'New', tone: 'warning' },
@@ -36,7 +36,7 @@ function Findings({ label, findings }: { label: string; findings: RcaHistoryFind
   if (findings.length === 0) return null
   return <ul aria-label={label}>{findings.map((f, i) => {
     const status = STATUS[f.status] || STATUS.unknown
-    return <li key={`${f.cause_key}-${i}`}><RcaBadge tone={status.tone}>{status.label}</RcaBadge> <strong>{causeName(f)}</strong>. {f.status_text}{f.accepted ? ` ${f.accepted.text}` : ''}</li>
+    return <li key={`${f.cause_key}-${i}`}><RcaBadge tone={status.tone}>{status.label}</RcaBadge> <strong>{causeName(f)}</strong>. {f.status_text}{f.accepted ? ` ${rcaServerText(f.accepted.text, formatRcaTime)}` : ''}</li>
   })}</ul>
 }
 

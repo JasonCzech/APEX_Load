@@ -121,7 +121,37 @@ describe('root cause block', () => {
     presented.response.view = rcaTestReportView({ changes: ['Build changed'] })
     const snapshot = await snapshotRootCause(context({}, { rootCause: presented }))
     expect(snapshot.tables).toHaveLength(6)
-    expect(snapshot.notes?.[0]).toBe('On the page only: results behind each change; anomalies, left out.')
+    expect(snapshot.notes?.[0]).toBe('On the page only: results behind each change; anomalies; the count of causes considered, left out.')
+  })
+
+  it('keeps every caveat when there are more notes than a block holds, and names what it left out', async () => {
+    const presented = rootCause(true, assessment({
+      validity: { verdict: 'suspect', reasons: ['generator_gc'] } as unknown as RcaAssessment['validity'],
+      baseline_selection: { version: 'baseline_selection.v1', status: 'scenario_unrecorded', inventory_count: 0, inspected: 0 },
+      faults: [{ root: 'h1', members: ['h1', 'h2'], symptoms: [] }],
+    }))
+    Object.assign(presented.response, { archive_changed: true, view: { ...rcaTestReportView(), confidence_model: ['Fitted.'], change_tests: ['Tested.'] } })
+    const { notes = [] } = await snapshotRootCause(context({}, { rootCause: presented }))
+    expect(notes).toHaveLength(8)
+    expect(notes).toContain('This analysis judged an earlier revision of the run\'s archive; evidence archived since is not in it.')
+    expect(notes).toContain('Evidence coverage gaps: Traces (Partial).')
+    expect(notes[0]).toBe('On the page only: how the baseline was chosen; how hypotheses are ranked; the count of causes considered; how confidence was measured; changes tested against chance, left out.')
+  })
+
+  it('says a change was there from the first judged moment, not that it began then', async () => {
+    const a = rcaTestAssessment()
+    const cause = a.anomalies[1]
+    a.anomalies = a.anomalies.map(item => ({ ...item, scope: 'load' as const }))
+    a.detection = { ...a.detection, params: { ...a.detection?.params, level_settle_ns: 30e9 }, levels: [{ start: cause.onset, end: cause.end }] } as unknown as RcaAssessment['detection']
+    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, normalizeRcaAssessment(a)) }))
+    expect(snapshot.tables!.find(t => t.caption === 'Anomalies')!.rows[1][2]).toMatch(/^Already differed from the baseline run when first judged, at /)
+  })
+
+  it('tells contradicting evidence in the words the panel uses, not by where it is stored', async () => {
+    const event = { id: 'e', kind: 'event', locator: 'monitor_events.jsonl#e', title: 'Pod restarted', source: 'k8s' }
+    const value = assessment({ hypotheses: [hypothesis(1, 'gc_pause', { contradicting: [event] as unknown as RcaHypothesis['contradicting'] })] })
+    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, value) }))
+    expect(snapshot.tables![0].rows[0][8]).toBe('Pod restarted (event of k8s)')
   })
 
   it('says what follows from what', async () => {
