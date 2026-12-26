@@ -25,6 +25,8 @@ import "time"
 // where they were back as before it, though they kept leaving the band.
 // detect.v9 scales a provider's series by its longer side, as detect.v6 does a
 // latency by its upper one, and says when a change kept is of a series that wanders.
+// Either side is measured with TailBuckets beyond it, so that a change that began
+// among a short baseline's buckets does not become its scale.
 const DetectParamsVersion = "detect.v9"
 
 // DetectParams are onset detection's starting values.
@@ -46,7 +48,11 @@ type DetectParams struct {
 	// worst and mostly under a tenth, and still finds a rise of 30%. A provider's
 	// series may stray further to either side, as pauses, waits and hit ratios do,
 	// so its scale is at least the longer of the two.
-	UpperSpread       float64 `json:"upper_spread"`
+	UpperSpread float64 `json:"upper_spread"`
+	// TailBuckets is how many baseline buckets lie beyond that quantile at least:
+	// in a baseline of fewer than 12 a lower one is taken, and in one of 5 none.
+	// Two of 5 is also as many as the median deviation withstands.
+	TailBuckets       int     `json:"tail_buckets"`
 	RelativeFloor     float64 `json:"relative_floor"`
 	LatencyFloorMs    float64 `json:"latency_floor_ms"`
 	ErrorRateFloorPct float64 `json:"error_rate_floor_pct"`
@@ -147,7 +153,7 @@ type DetectParams struct {
 // DefaultDetectParams are the plan's starting values.
 var DefaultDetectParams = DetectParams{
 	Version:  DetectParamsVersion,
-	MADScale: 1.4826, UpperSpread: 0.9, RelativeFloor: 0.05, LatencyFloorMs: 5, ErrorRateFloorPct: 0.5, ThroughputFloor: 0.1, UnitFloor: 1, PayloadRelativeFloor: 0.1, PayloadFloorBytes: 1024, BacklogFloor: 10, ScoreFloor: 0.01, SamplingErrors: 2, EventFloor: 0.1,
+	MADScale: 1.4826, UpperSpread: 0.9, TailBuckets: 2, RelativeFloor: 0.05, LatencyFloorMs: 5, ErrorRateFloorPct: 0.5, ThroughputFloor: 0.1, UnitFloor: 1, PayloadRelativeFloor: 0.1, PayloadFloorBytes: 1024, BacklogFloor: 10, ScoreFloor: 0.01, SamplingErrors: 2, EventFloor: 0.1,
 	EventNoiseSigmas: 3, EventNoiseMargin: 1, EventMinCount: 5, EventSurge: 2,
 	K: 0.5, H: 8, SpikeH: 5, QuietH: 5,
 	MinBaselineBuckets: 10, MinBaselineBucketsFloor: 5, MinBaselineSpan: 5 * time.Minute, MaxBaselineBuckets: 120,

@@ -37293,6 +37293,7 @@ export interface operations {
                   "spike_return": number;
                   "spread_ratio": number;
                   "spread_window": number;
+                  "tail_buckets": number;
                   "tail_samples": number;
                   "throughput_floor_per_s": number;
                   "unit_floor": number;
@@ -97621,6 +97622,7 @@ export interface operations {
                   "spike_return": number;
                   "spread_ratio": number;
                   "spread_window": number;
+                  "tail_buckets": number;
                   "tail_samples": number;
                   "throughput_floor_per_s": number;
                   "unit_floor": number;
@@ -98862,6 +98864,7 @@ export interface operations {
                   "spike_return": number;
                   "spread_ratio": number;
                   "spread_window": number;
+                  "tail_buckets": number;
                   "tail_samples": number;
                   "throughput_floor_per_s": number;
                   "unit_floor": number;
@@ -100105,6 +100108,7 @@ export interface operations {
                   "spike_return": number;
                   "spread_ratio": number;
                   "spread_window": number;
+                  "tail_buckets": number;
                   "tail_samples": number;
                   "throughput_floor_per_s": number;
                   "unit_floor": number;

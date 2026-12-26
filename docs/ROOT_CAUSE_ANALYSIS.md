@@ -502,7 +502,12 @@ evidence.
   (`upper_spread`), as a p95 of few results strays further up than down. A
   provider's series is scaled by at least the longer of that distance and the one
   to its 10th percentile (`detect.v9`), as pauses and waits stray further up and
-  hit ratios further down.
+  hit ratios further down. At least two baseline buckets lie beyond either
+  percentile (`tail_buckets`): a baseline of fewer than 12 is read nearer its
+  median, and one of five, as a provider sampled by the minute has, by its median
+  deviation alone. A change may begin among so few buckets, and the 90th
+  percentile of five is the second largest of them, which would then be the
+  change itself.
   A p95 anomaly carries `shape`: the relative change of p50, p95 and p99
   between all results of its baseline windows and all of its own, the number
   of results, and a `kind`. `whole` is a p50 and p95 past detection's floor
@@ -901,7 +906,8 @@ evidence.
 - **Chance.** Among hundreds of series some stray without a change
   (`pkg/rca/fdr.go`). Each series is tested once within the run and once
   against the baseline run: how far its largest run strayed from the baseline,
-  as a t statistic, from where the change began. Its spread is that of the
+  as a t statistic, from where the change began. The longer side of a provider's
+  series counts there as the standard deviation of normal noise that reaches as far. Its spread is that of the
   baseline and the run together, or of the baseline alone with no more freedom
   than its buckets give, whichever is clearer, so a change that climbs, falls or
   jumps about is not taken for noise. Its chance is multiplied by the levels it was looked for in. How often noise
@@ -957,19 +963,37 @@ many, chance takes more of the changes away.
 
 | Noise, series | False, v6 | False, v9 | False and kept, v9 | Missed, v6 | Missed, v9 |
 |---|---|---|---|---|---|
-| Gaussian, latency | 0.066 | 0.013 | 0.003 | 0% | 0% |
-| Gaussian, provider | 0.23 | 0.002 | 0 | 0% | 0% |
-| Long-tailed (lognormal), latency | 0.19 | 0.076 | 0.017 | 0% | 0.6% |
-| Long-tailed (lognormal), provider | 1.18 | 0.025 | 0 | 0% | 0.5% |
-| Long-tailed downward, provider | | 0.027 | 0 | | 0.1% |
+| Gaussian, latency | 0.066 | 0.014 | 0.004 | 0% | 0% |
+| Gaussian, provider | 0.23 | 0.003 | 0.001 | 0% | 0% |
+| Long-tailed (lognormal), latency | 0.19 | 0.088 | 0.018 | 0% | 0.8% |
+| Long-tailed (lognormal), provider | 1.18 | 0.033 | 0.001 | 0% | 0.8% |
+| Long-tailed downward, provider | | 0.039 | 0.005 | | 0.1% |
 
 At most 0.05 kept and 3% missed is what was asked for. An onset is within one
 bucket of the step in 92% to 96% of those. Before `detect.v9` a provider's
 long-tailed series had 0.55 false onsets an hour, 0.29 of them kept. A single changed
 provider series among 100 is kept in all trials at 3σ for 30 buckets after 60, and
-in 92% at 2σ for 60, but in 61% at 3σ for 20 after 20, and in 24% for
-10 after 60 (series of other kinds: 99%, 99%, 84% and 79%): a short change of
+in 93% at 2σ for 60, but in 70% at 3σ for 20 after 20, and in 61% for
+10 after 60 (latencies: 100%, 98%, 72% and 42%; series of other kinds: 100%, 99%,
+86% and 81%): a short change of
 moderate size may be listed as chance.
+
+Of baselines of few buckets (`TestShortBaselineErrorRates`), long-tailed provider
+noise: onsets in an hour of healthy one-minute samples against a baseline run
+that short, and steps not found, of 6σ after the baseline and of 20σ that began
+in its last two buckets.
+
+| Baseline buckets | False | False and kept | Missed | Missed, begun in the baseline |
+|---|---|---|---|---|
+| 5 | 0.58 | 0.030 | 1.5% | 2.3% |
+| 8 | 0.37 | 0.017 | 0.2% | 0% |
+| 10 | 0.25 | 0.013 | 0% | 0% |
+| 12 | 0.16 | 0.010 | 0% | 0% |
+
+A change that began in the last three of five buckets is not found: more than half
+of such a baseline is the change. A step of 3σ after five buckets is found in about
+three of five.
+
 A spread four times the baseline's for 30 buckets after 60 is
 found in 95% of trials. One result in a hundred taking four times as long is found in 14 of 20
 runs of 180 buckets of 100 within the run, whose first 1,000 results are few

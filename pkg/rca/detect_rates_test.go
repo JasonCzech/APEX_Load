@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/rand"
 	"testing"
+	"time"
 )
 
 // detectRates are how often detection is wrong on synthetic 10 s series.
@@ -93,6 +94,102 @@ func TestDetectorErrorRates(t *testing.T) {
 			t.Logf("%s %s: %+v", shape.name, kind, got)
 			if got.falsePerHour > shape.raw[kind] || got.keptPerHour > shape.kept[kind] || got.missed > shape.missed || got.misplaced > .12 {
 				t.Errorf("%s %s: %+v", shape.name, kind, got)
+			}
+		}
+	}
+}
+
+// shortBaselines are baselines of few buckets, as a provider sampled by the minute
+// has: five are the fewest judged, and 10 s buckets are judged from ten. raw and
+// kept are the most onsets in an hour of healthy minutes against a baseline run
+// that short, and missed the largest shares not found of steps of 6 sigma after
+// the baseline, and of 20 sigma that began in its last two buckets.
+var shortBaselines = []struct {
+	buckets             int
+	raw, kept           float64
+	missed, missedDirty float64
+}{
+	{5, .65, .05, .04, .05},
+	{8, .45, .05, .03, .02},
+	{10, .35, .05, .03, .02},
+	{12, .3, .05, .03, .02},
+}
+
+func TestShortBaselineErrorRates(t *testing.T) {
+	const hours, steps = 2000, 1000
+	for _, shape := range healthyShapes {
+		for _, kind := range []string{SeriesLatency, SeriesProvider} {
+			if _, held := shape.kept[kind]; !held {
+				continue
+			}
+			for _, short := range shortBaselines {
+				n := short.buckets
+				values := func(rng *rand.Rand, count int) []float64 {
+					out := make([]float64, count)
+					for i := range out {
+						out[i] = shape.value(rng)
+					}
+					return out
+				}
+				run := func(values, before []float64, bucket time.Duration) (found []Anomaly) {
+					level := func(count int) []LoadLevel {
+						return []LoadLevel{{Start: detectStart, End: detectStart.Add(time.Duration(count) * bucket), VUsers: 50}}
+					}
+					series := func(values []float64) []Series {
+						s := detectSeries("transaction/checkout/p95_ms", values)
+						s.Kind, s.Role, s.Bucket = kind, RoleSymptom, bucket
+						for i := range s.Points {
+							s.Points[i].At = detectStart.Add(time.Duration(i) * bucket)
+						}
+						return []Series{s}
+					}
+					input, scope := DetectionInput{Levels: level(len(values)), Series: series(values)}, ScopeTime
+					if before != nil {
+						scope = ScopeLoad
+						input.Baseline = &DetectionBaseline{TestID: "before", Qualification: BaselineQualified, Levels: level(len(before)), Series: series(before)}
+					}
+					anomalies, _, _ := Detect(input, DefaultDetectParams, nil)
+					for _, a := range anomalies {
+						if a.Scope == scope {
+							found = append(found, a)
+						}
+					}
+					return found
+				}
+				var raw, kept, missed, missedDirty float64
+				for seed := range int64(hours) {
+					rng := rand.New(rand.NewSource(seed + 10000))
+					before := values(rng, n)
+					found := run(values(rng, 60), before, time.Minute)
+					sure, _ := splitChance(found)
+					raw, kept = raw+float64(len(found))/hours, kept+float64(len(sure))/hours
+				}
+				miss := func(seed int64, dirty int, sigmas float64) float64 {
+					v := values(rand.New(rand.NewSource(seed+50000)), n+15)
+					for i := n - dirty; i < len(v); i++ {
+						v[i] += sigmas * shape.sigma
+					}
+					// Within a run the baseline is the first n buckets where they are
+					// this wide; no width asks for more than ten.
+					bucket, before := 5*time.Minute/time.Duration(n), []float64(nil)
+					if n > DefaultDetectParams.MinBaselineBuckets {
+						bucket, before, v = time.Minute, v[:n], v[n:]
+					}
+					for _, a := range run(v, before, bucket) {
+						if !a.FDRRejected && a.Direction == DirectionIncrease {
+							return 0
+						}
+					}
+					return 1. / steps
+				}
+				for seed := range int64(steps) {
+					missed += miss(seed, 0, 6)
+					missedDirty += miss(seed, 2, 20)
+				}
+				t.Logf("%s %s, %d buckets: false %.3f an hour, kept %.3f, missed %.3f, begun in the baseline %.3f", shape.name, kind, n, raw, kept, missed, missedDirty)
+				if raw > short.raw || kept > short.kept || missed > short.missed || missedDirty > short.missedDirty {
+					t.Errorf("%s %s, %d buckets: beyond %+v", shape.name, kind, n, short)
+				}
 			}
 		}
 	}

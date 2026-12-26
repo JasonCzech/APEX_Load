@@ -593042,6 +593042,9 @@ paths:
                               spread_window:
                                 type: integer
                                 format: int64
+                              tail_buckets:
+                                type: integer
+                                format: int64
                               tail_samples:
                                 type: integer
                                 format: int64
@@ -593095,6 +593098,7 @@ paths:
                               - spike_return
                               - spread_ratio
                               - spread_window
+                              - tail_buckets
                               - tail_samples
                               - throughput_floor_per_s
                               - unit_floor
@@ -596865,6 +596869,9 @@ paths:
                               spread_window:
                                 type: integer
                                 format: int64
+                              tail_buckets:
+                                type: integer
+                                format: int64
                               tail_samples:
                                 type: integer
                                 format: int64
@@ -596918,6 +596925,7 @@ paths:
                               - spike_return
                               - spread_ratio
                               - spread_window
+                              - tail_buckets
                               - tail_samples
                               - throughput_floor_per_s
                               - unit_floor
@@ -599642,6 +599650,9 @@ paths:
                               spread_window:
                                 type: integer
                                 format: int64
+                              tail_buckets:
+                                type: integer
+                                format: int64
                               tail_samples:
                                 type: integer
                                 format: int64
@@ -599695,6 +599706,7 @@ paths:
                               - spike_return
                               - spread_ratio
                               - spread_window
+                              - tail_buckets
                               - tail_samples
                               - throughput_floor_per_s
                               - unit_floor
@@ -604824,6 +604836,9 @@ paths:
                               spread_window:
                                 type: integer
                                 format: int64
+                              tail_buckets:
+                                type: integer
+                                format: int64
                               tail_samples:
                                 type: integer
                                 format: int64
@@ -604877,6 +604892,7 @@ paths:
                               - spike_return
                               - spread_ratio
                               - spread_window
+                              - tail_buckets
                               - tail_samples
                               - throughput_floor_per_s
                               - unit_floor

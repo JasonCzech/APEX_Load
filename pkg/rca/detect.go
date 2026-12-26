@@ -1120,12 +1120,16 @@ func (o *detectOutput) reference(points []SeriesPoint, s Series) reference {
 	out := reference{median: median, scale: scale, noise: s.Noise, spread: spread, buckets: len(points)}
 	if (s.Kind == SeriesLatency || s.Kind == SeriesProvider) && !s.sampled() {
 		if n := len(sorted); n > 0 {
-			at := int(p.UpperSpread * float64(n-1))
-			tail := sorted[at] - median
+			// Fewer than TailBuckets beyond it and the quantile is a few buckets'
+			// own values, which a change that began among them sets.
+			at := max(min(int(p.UpperSpread*float64(n-1)), n-1-p.TailBuckets), n/2)
+			tail, deviation := sorted[at]-median, 1.0
 			if s.Kind == SeriesProvider {
 				tail = math.Max(tail, median-sorted[n-1-at])
+				// Chance is told from a spread that is a standard deviation.
+				deviation = math.Sqrt2 * math.Erfinv(2*p.UpperSpread-1)
 			}
-			out.scale, out.spread = math.Max(out.scale, tail), math.Max(out.spread, tail)
+			out.scale, out.spread = math.Max(out.scale, tail), math.Max(out.spread, tail/deviation)
 		}
 		counts := sorted[:0]
 		for _, p := range points {

@@ -513,11 +513,11 @@ func TestRCASyntheticLabelsNameKnownSignatures(t *testing.T) {
 func TestRCASyntheticFaultKeepsItsOnsetAfterNoise(t *testing.T) {
 	enableSyntheticRCA(t)
 	server, store := syntheticRCAServer(t)
-	run := syntheticArchive(t, server, store, rcafixture.ShapeStep, 10, nil)
+	run := syntheticArchive(t, server, store, rcafixture.ShapeStep, 51, nil)
 	a := completedRCAAssessment(t, server, run.id, map[string]any{})
 	symptom := targetSeries(run.Truth.Targets[0])
 	if !slices.ContainsFunc(a.Anomalies, func(x rca.Anomaly) bool {
-		return symptom(x.Series) && x.Scope == rca.ScopeTime && run.Truth.Targets[0].Start.Sub(x.Onset) > 2*time.Minute
+		return symptom(x.Series) && x.Scope == rca.ScopeTime && x.Superseded && run.Truth.Targets[0].Start.Sub(x.Onset) > 2*time.Minute
 	}) {
 		t.Fatalf("noise no longer opens an onset on this seed: choose one where it does\n%s", describeSynthetic(run, a))
 	}
