@@ -40,6 +40,9 @@ const (
 	// it measured may be of several devices: no memory growth is claimed, and
 	// the rest is at most medium.
 	LimitationDeviceLabelShared = "device_label_shared"
+	// LimitationDeviceMetricsIOS: iOS devices give none of the metrics evidence
+	// is read from.
+	LimitationDeviceMetricsIOS = "device_metrics_ios"
 	// LimitationDeviceLabelsFolded: samples no single device is named for.
 	LimitationDeviceLabelsFolded = "device_labels_folded"
 	// LimitationDeviceHubRTTUnavailable: no step recorded a hub's round trip, so

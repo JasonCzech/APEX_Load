@@ -16,7 +16,7 @@ import (
 
 func guideKinds(coverage []RunMonitorCoverage, series []rca.Series, kinds ...string) []rca.CoverageSuggestion {
 	manifest := &RunArchiveManifest{MonitorCoverage: coverage}
-	out, _ := guideRCACoverage([]rca.CoverageGuidance{{Signature: "x", MissingKinds: kinds}}, manifest, series, newRCAMetricSemantics(manifest, nil))
+	out, _ := guideRCACoverage([]rca.CoverageGuidance{{Signature: "x", MissingKinds: kinds}}, manifest, series, newRCAMetricSemantics(manifest, nil), nil)
 	if len(out) == 0 {
 		return nil
 	}

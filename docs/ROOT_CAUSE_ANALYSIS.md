@@ -87,7 +87,10 @@ intervals that were not valid and any limitations.
     share of all that were due over the whole run (long steps skip some, so no
     shorter stretch is judged). Never invalid. It lowers only what rests on those
     samples: the metric series of a device over that share support `medium` at
-    most, and that one did not move is no evidence against a cause.
+    most, and that one did not move is no evidence against a cause. A device that
+    gave none of those metrics is not counted, so an iOS one never makes a run
+    suspect this way. The limitation of the same name lists the devices and the
+    share each is missing.
 - **Generators.** CPU is the higher of process CPU against allocated cores and
   container CPU against its limit. Distributed archives name each resource
   sample's generator (its target) when generator archives merge, so the rules
@@ -597,6 +600,10 @@ evidence.
   from them.
   Device crash series rank with dependencies under the anomaly cap, ahead of
   joint slices; ones the budget leaves out are `detection_evidence_cut`.
+  Nothing on iOS reports an app that hangs, so an iOS device has no
+  `app_not_responding` series. Its crash log is not read either, so a crash shows
+  only when a step fails with the app gone. There, and wherever a device's log
+  could not be read, an `app_crashes` of 0 rules out no crash.
 - **Device metric series.** What a device's observer sampled becomes a
   `device_metric` series, `device/<label>/<metric>`, judged like any other
   measure and never a symptom: `cpu_pct` (the app's share of the whole
@@ -614,6 +621,10 @@ evidence.
   that several VUsers used in turn from several phones of one model.
   Samples of devices without a label, or past the 64 labels an interval
   keeps, are of no single device and are left out (`device_labels_folded`).
+  All five are read on Android only: iOS gives none of them, which
+  `device_metrics_ios` says for the iOS devices of a run, and the guidance on what
+  was not measured says so too. On an iPad or iPhone, launches, screen times, the
+  hub's round trip and the steps themselves are what an analysis has.
 - **Device launches and screen times.** These are symptoms of the device, beside
   the latency of its transactions and actions: `device/<label>/launch_cold_ms`
   and `launch_warm_ms`, never mixed, and `ui_ms`, the time until the screen showed
@@ -631,7 +642,8 @@ evidence.
   further than its command has no `ui_ms`, so its duration cannot be divided
   between the app and the way to the device.
   Against a baseline run, a device is compared with itself when both runs drove
-  it for the same groups, and otherwise with that run's devices of its model,
+  it for the same groups, also after a minor update of its system where the server
+  names the device, and otherwise with that run's devices of its model,
   platform and major system version that ran the same groups, metric by metric.
   Those are never mixed: the one nearest their middle stands for them, moved to
   that middle, and the run's device counts as changed only beyond three standard
@@ -1089,8 +1101,8 @@ decisions frozen into the evidence revision.
 | `measured_by` | A dependency is what a monitor source bound to it measures | explicit |
 | `maps_to` | A dependency is a provider entity, or a workload, service, cluster node or host that points' labels name | explicit (approved) or inferred |
 
-- **Devices.** A step's row names its device only when samples or crash counts
-  came with it, so a VUser's rows are taken to be of the device it last named,
+- **Devices.** A step's row names its device only when its session's record, samples
+  or crash counts came with it, so a VUser's rows are taken to be of the device it last named,
   and those before it named one of the first. A symptom reaches the devices
   that ran its own actions; what another device, known to have run none of
   them, did is no evidence for it. Where a device's rows could not all be
@@ -1361,8 +1373,9 @@ device's launch and screen times.
     first, whatever app ids the sessions reported: the same file is the same build,
     and another file is another. Where a file has none, the same upload at a device
     cloud is the same build, and another version or build is another. An equal
-    version alone does not make two different uploads the same build, as nightly
-    builds keep theirs: that is not known (`app_build_unknown`). The change
+    version alone does not make them the same build, as nightly and TestFlight
+    builds keep theirs: that is not known (`app_build_unknown`). An installed iOS app
+    is known only by what the script declares, so declare its build too. The change
     names both values. It is `uncertain`, so its hypothesis is `low` at most,
     when a version comes only from the script (`declared`, `unknown`) or when a
     run's list of builds may miss one (`device_apps_incomplete`). When the

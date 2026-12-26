@@ -216,6 +216,9 @@ type Series struct {
 	// ValidityRules.DeviceSamplesMissing: such a series shows a rise less
 	// surely, and that nothing rose not at all.
 	MissingShare float64
+	// SilenceUnproven says that what an event series counts may have happened
+	// unseen: one it counted did, and that it counted none proves nothing.
+	SilenceUnproven bool
 }
 
 // LevelWidth is the bucket a series has inside one load level.

@@ -368,7 +368,11 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		deviceLimit = max(0, limit-len(monitors.series))
 	}
 	devices := newRCASeriesReader(deviceLimit, budget.MaxSeriesPoints)
-	addDeviceCrashSeries(devices, manifest, summaries)
+	var kinds *deviceKinds
+	if rows != nil {
+		kinds = rows.devices.kinds
+	}
+	addDeviceCrashSeries(devices, manifest, summaries, kinds)
 	var ran *deviceCollector
 	if rows != nil {
 		ran = rows.devices
@@ -414,7 +418,11 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 // of crashes is its own anomaly. The device summaries (interval and report)
 // hold only these window counts; running totals, for MP7.2's crash SLA, are
 // derived from them (protocol.DeviceCrashRunningTotals).
-func addDeviceCrashSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) {
+//
+// Nothing on iOS reports an app that hangs, so its devices have no
+// not-responding series; and where no crash log was read (kinds), a crash shows
+// only at a failed step, so that none was counted rules none out.
+func addDeviceCrashSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, kinds *deviceKinds) {
 	windows := archiveIntervalWindows(summaries)
 	if reader == nil || len(windows) == 0 {
 		return
@@ -445,7 +453,7 @@ func addDeviceCrashSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest,
 		}
 		created := &rca.Series{ID: id, Kind: rca.SeriesDevice, Measures: signatures.KindAppCrash, Unit: rca.SeriesUnitEvents,
 			// The events counted in each window.
-			Observation: rca.ObservationInterval, Bucket: bucket,
+			Observation: rca.ObservationInterval, Bucket: bucket, SilenceUnproven: kinds.crashesUnseen(label),
 			Evidence: rca.EvidenceRef{Kind: "interval", Locator: file + "#device=" + label}}
 		templates[id] = created
 		return created
@@ -455,6 +463,9 @@ func addDeviceCrashSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest,
 		for _, label := range slices.Sorted(maps.Keys(counts[i])) {
 			count := counts[i][label]
 			reader.add(series(label, protocol.DeviceCounterAppCrashes), rca.SeriesPoint{At: w.start, Value: float64(count.AppCrashes), Valid: true})
+			if iosDevice(label) && count.AppNotResponding == 0 {
+				continue
+			}
 			reader.add(series(label, protocol.DeviceCounterAppNotResponding), rca.SeriesPoint{At: w.start, Value: float64(count.AppNotResponding), Valid: true})
 		}
 	}

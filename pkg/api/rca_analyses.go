@@ -1668,7 +1668,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	attachBoundSources(input.Detection.Series, bindings)
 	return &rcaAnalysisEvidence{input: input, budgeter: budgeter, workload: comparisonWorkloadKey(&baselineComparisonRun{manifest: manifest}, nil, ""), deviceFiles: manifest.DeviceEvidenceFile != "", complete: func(assessment *rca.Assessment) {
 		var limitations []rca.Limitation
-		assessment.CoverageGuidance, limitations = guideRCACoverage(assessment.CoverageGuidance, manifest, input.Detection.Series, semantics)
+		assessment.CoverageGuidance, limitations = guideRCACoverage(assessment.CoverageGuidance, manifest, input.Detection.Series, semantics, rows.devices)
 		assessment.Limitations = append(assessment.Limitations, limitations...)
 		assessment.Limitations = slices.Concat(assessment.Limitations, targetLimitations, phaseLimitations, deviceLimitations, payload.BaselineSelection.Limitations(), baselineLimitations, historyLimitations)
 		assessment.BrowserSelection, assessment.BaselineSelection = payload.BrowserSelection, payload.BaselineSelection

@@ -39,13 +39,18 @@ const (
 )
 
 // DeviceKind is what makes a run's device comparable with a baseline's: its
-// cohort, "" when it is not known, and the groups that drove it, whose scripts
-// say which screens it showed.
-type DeviceKind struct{ Cohort, Groups string }
+// cohort, "" when it is not known, the groups that drove it, whose scripts say
+// which screens it showed, and in Unit the one device it is, at a major version
+// of its system, "" when that is not known.
+type DeviceKind struct{ Cohort, Groups, Unit string }
+
+// alike is what other devices share with it.
+func (k DeviceKind) alike() DeviceKind { return DeviceKind{Cohort: k.Cohort, Groups: k.Groups} }
 
 // MatchDeviceCohorts readies a baseline's series to be compared with those of a
 // run's devices, by metric. A device that both runs drove for the same groups is
-// compared with itself. Any other is compared with the baseline's devices of its
+// compared with itself, also when a minor update of its system changed its label.
+// Any other is compared with the baseline's devices of its
 // kind, and never with a device of its name that did something else. ran and had
 // are the kinds of the runs' devices by label. It returns the baseline's series
 // to compare with, the labels a series was added for, and those of the devices a
@@ -55,7 +60,7 @@ func MatchDeviceCohorts(run []Series, ran map[string]DeviceKind, base []Series, 
 		of     DeviceKind
 		metric string
 	}
-	pools := map[measured][]Series{}
+	pools, units := map[measured][]Series{}, map[measured]Series{}
 	own := map[string]bool{}
 	for _, s := range base {
 		label, m, ok := deviceMetricOf(s.ID)
@@ -70,7 +75,11 @@ func MatchDeviceCohorts(run []Series, ran map[string]DeviceKind, base []Series, 
 			out = append(out, s)
 		}
 		if then.Cohort != "" {
-			pools[measured{then, m.Name}] = append(pools[measured{then, m.Name}], s)
+			of := measured{then.alike(), m.Name}
+			pools[of] = append(pools[of], s)
+		}
+		if then.Unit != "" {
+			units[measured{DeviceKind{Unit: then.Unit, Groups: then.Groups}, m.Name}] = s
 		}
 	}
 	for _, s := range run {
@@ -78,7 +87,12 @@ func MatchDeviceCohorts(run []Series, ran map[string]DeviceKind, base []Series, 
 		if !ok || m.Harness || s.role() != RoleSymptom || own[s.ID] {
 			continue
 		}
-		if pool := pools[measured{ran[label], m.Name}]; len(pool) > 0 {
+		if itself, had := units[measured{DeviceKind{Unit: ran[label].Unit, Groups: ran[label].Groups}, m.Name}]; had {
+			itself.ID = s.ID
+			out = append(out, itself)
+			continue
+		}
+		if pool := pools[measured{ran[label].alike(), m.Name}]; len(pool) > 0 {
 			out, matched = append(out, cohortSeries(s.ID, pool)), append(matched, label)
 			continue
 		}

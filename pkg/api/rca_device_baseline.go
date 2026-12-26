@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 
@@ -27,11 +28,10 @@ const (
 
 // relateAppBuilds compares two records by the first of these that both hold:
 // the file, the app, then the version and build. A device cloud's reference
-// names one upload, so the same one is the same build, and another may be too:
-// a version alone does not say that two uploads are one build, for nightly
+// names one upload, so the same one is the same build, and another may be too.
+// A version alone does not say that two are one build, for nightly and test
 // builds keep theirs.
 func relateAppBuilds(a, b RunArchiveDeviceApp) appBuildRelation {
-	uploads := a.Ref != b.Ref && (deviceprovider.IsProviderAppRef(a.Ref) || deviceprovider.IsProviderAppRef(b.Ref))
 	switch {
 	case a.SHA256 != "" && a.SHA256 == b.SHA256:
 		return appBuildSame
@@ -39,7 +39,7 @@ func relateAppBuilds(a, b RunArchiveDeviceApp) appBuildRelation {
 		return appBuildDiffers
 	case differentAppBuild(a, b):
 		return appBuildDiffers
-	case a.Build != "" && a.Build == b.Build, a.Version != "" && a.Version == b.Version && !uploads,
+	case a.Build != "" && a.Build == b.Build,
 		a.Ref == b.Ref && deviceprovider.IsProviderAppRef(a.Ref):
 		return appBuildSame
 	}
@@ -297,6 +297,10 @@ func namedApps(apps []RunArchiveDeviceApp, name func(RunArchiveDeviceApp) string
 type deviceKinds struct {
 	sessions map[kindSession]*deviceKind
 	tags     map[string]bool
+	// units are the device and major system version each tagged label is of, and
+	// unlogged the labels of which some session read no crash log.
+	units    map[string]string
+	unlogged map[string]bool
 }
 
 // kindSession names a session by its server's own ID, or where a record has none
@@ -315,7 +319,7 @@ type deviceKind struct {
 }
 
 func newDeviceKinds(summaries []IntervalSummaryRecord) *deviceKinds {
-	k := &deviceKinds{sessions: map[kindSession]*deviceKind{}, tags: map[string]bool{}}
+	k := &deviceKinds{sessions: map[kindSession]*deviceKind{}, tags: map[string]bool{}, units: map[string]string{}, unlogged: map[string]bool{}}
 	for _, summary := range summaries {
 		if summary.Device == nil {
 			continue
@@ -327,13 +331,20 @@ func newDeviceKinds(summaries []IntervalSummaryRecord) *deviceKinds {
 	return k
 }
 
-// add reads the session record a row or a summary carried.
-func (k *deviceKinds) add(group string, vuser int, evidence any) {
+// add reads the session record a row or a summary carried, and returns the
+// device's label, "" when it has none.
+func (k *deviceKinds) add(group string, vuser int, evidence any) (named string) {
 	record, ok := deviceprovider.RecordFromEvidence(evidence)
 	if !ok {
-		return
+		return ""
 	}
 	label := protocol.DeviceSummaryLabel(record.DeviceLabel)
+	if strings.TrimSpace(record.DeviceLabel) != "" {
+		named = label
+	}
+	if record.CrashLogSource == "" && record.CrashLogUnavailable != "" {
+		k.unlogged[label] = true
+	}
 	key := kindSession{group, vuser, record.ProviderRef}
 	if record.ProviderRef == "" {
 		key.of = "label:" + label
@@ -341,7 +352,7 @@ func (k *deviceKinds) add(group string, vuser int, evidence any) {
 	kind := k.sessions[key]
 	if kind == nil {
 		if len(k.sessions) >= maxDeviceSessionAttempts {
-			return
+			return named
 		}
 		kind = &deviceKind{}
 		k.sessions[key] = kind
@@ -352,7 +363,17 @@ func (k *deviceKinds) add(group string, vuser int, evidence any) {
 	}
 	if record.DeviceTag != "" {
 		k.tags[label] = true
+		if major, _, _ := strings.Cut(record.PlatformVersion, "."); major != "" {
+			k.units[label] = record.DeviceTag + " " + record.Platform + " " + major
+		}
 	}
+	return named
+}
+
+// crashesUnseen reports whether an app crash on a device may have gone unseen:
+// no log of it was read, as on iOS, so only a failed step could show one.
+func (k *deviceKinds) crashesUnseen(label string) bool {
+	return iosDevice(label) || k != nil && k.unlogged[label]
 }
 
 // tagged reports whether a label holds what tells one device from another of its
@@ -376,7 +397,7 @@ func (k *deviceKinds) byLabel() map[string]rca.DeviceKind {
 	}
 	out := make(map[string]rca.DeviceKind, len(groups))
 	for label, of := range groups {
-		kind := rca.DeviceKind{Groups: strings.Join(slices.Sorted(maps.Keys(of)), "\n")}
+		kind := rca.DeviceKind{Unit: k.units[label], Groups: strings.Join(slices.Sorted(maps.Keys(of)), "\n")}
 		if len(cohorts[label]) == 1 {
 			for cohort := range cohorts[label] {
 				kind.Cohort = cohort
@@ -454,7 +475,7 @@ func matchDeviceBaseline(input *rca.AnalysisInput, ran, had *deviceKinds) []rca.
 	var matched, unmatched []string
 	base.Series, matched, unmatched = rca.MatchDeviceCohorts(input.Detection.Series, ran.byLabel(), base.Series, had.byLabel())
 	if i := slices.IndexFunc(input.Coverage, func(c rca.Coverage) bool { return c.Evidence == "baseline" }); i >= 0 && len(matched) > 0 {
-		input.Coverage[i].Detail += fmt.Sprintf("; the launch or screen times of %d devices that it did not drive, or not for the same groups, were compared with its devices of the same model and major system version, by more than such devices differ among themselves", len(matched))
+		input.Coverage[i].Detail += fmt.Sprintf("; the launch or screen times of %d devices that it did not drive, or not for the same groups, were compared with its devices of the same model and major system version, and count as changed only beyond how far such devices usually lie apart, which is taken as 10%% at least: beside a single such device, a change below about %.0f%% is not seen", len(matched), 100*rca.DeviceApartSDs*rca.DeviceMinSpread*math.Sqrt2)
 	}
 	if len(unmatched) == 0 {
 		return nil

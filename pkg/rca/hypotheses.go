@@ -766,7 +766,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			// A movement dropped anywhere in the look-back leaves "stayed
 			// flat" unproven, as does a window not judged through.
 			state.Unjudged = judged.CutWithin(s.ID, symptom.Onset.Add(-FlatLookback), symptom.End) ||
-				!judged.JudgedThrough(symptom.Scope, s.ID, windowStart, symptom.End, levels, FlatMinJudged) || s.MissingShare > 0
+				!judged.JudgedThrough(symptom.Scope, s.ID, windowStart, symptom.End, levels, FlatMinJudged) || s.MissingShare > 0 || s.SilenceUnproven
 			return state
 		}
 		way := wayThere{kind: kind, apart: byID[symptom.Series].HubTimeApart || DeviceSeries(symptom.Series)}

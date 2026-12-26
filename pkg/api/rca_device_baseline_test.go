@@ -82,7 +82,8 @@ func TestRCADeviceAppChanges(t *testing.T) {
 		"one more build":                  {of(old), of(old, shopApp("4.2.0", "121", device)), "app_build phones com.example.shop 4.2.0 (120)>4.2.0 (120), 4.2.0 (121)", ""},
 		"only declared":                   {of(shopApp("4.2.0", "", declared)), of(shopApp("4.3.0", "", declared)), "app_build phones com.example.shop 4.2.0>4.3.0 ?", ""},
 		"declared in one of them":         {of(old), of(shopApp("4.3.0", "", declared)), "app_build phones com.example.shop 4.2.0 (120)>4.3.0 ?", ""},
-		"less said of it":                 {of(shopApp("4.2.0", "", declared)), of(old), "", ""},
+		"less said of it":                 {of(shopApp("4.2.0", "", declared)), of(old), "app_build phones com.example.shop unrecorded>unrecorded", unknown},
+		"one version, builds unsaid":      {of(shopApp("4.2.0", "", declared)), of(shopApp("4.2.0", "", declared)), "app_build phones com.example.shop unrecorded>unrecorded", unknown},
 		"the list may miss one":           {of(old), partial, "app_build phones com.example.shop 4.2.0 (120)>4.3.0 (131) ?", incomplete},
 		"none recorded":                   {of(), of(old), "app_build phones  unrecorded>4.2.0 (120)", unknown},
 		"no session opened it":            {of(unopened(old)), of(shopApp("4.3.0", "131", device)), "app_build phones  unrecorded>4.3.0 (131)", unknown},
@@ -184,7 +185,7 @@ func TestRCADeviceMixChanges(t *testing.T) {
 			t.Errorf("%q", got)
 		}
 		of := k.byLabel()
-		if want := (rca.DeviceKind{Cohort: "Pixel 8 · Android 14", Groups: "phones"}); len(of) != 2 || of["Android 14 · aaaaaa"] != want {
+		if want := (rca.DeviceKind{Cohort: "Pixel 8 · Android 14", Groups: "phones", Unit: "aaaaaa Android 14"}); len(of) != 2 || of["Android 14 · aaaaaa"] != want {
 			t.Errorf("%+v", of)
 		}
 	}

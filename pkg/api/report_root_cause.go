@@ -1923,6 +1923,8 @@ var rcaCodeTitles = map[string]string{
 	rca.LimitationDeviceLaunchSparse:             "Too few app launches to judge",
 	rca.LimitationDeviceLogOmitted:               "Device log not all shown",
 	rca.LimitationDeviceMetricSparse:             "Too few device samples to judge",
+	rca.LimitationDeviceMetricsIOS:               "Not measured on iOS",
+	rca.RuleDeviceSamplesMissing:                 "Too many device samples missing",
 	rca.LimitationDeviceSessionRowsExcluded:      "Failed device sessions left out",
 	rca.LimitationDroppedResultsUnrecorded:       "Dropped results not recorded",
 	limitationEnrichmentPartial:                  "Providers only partly answered",

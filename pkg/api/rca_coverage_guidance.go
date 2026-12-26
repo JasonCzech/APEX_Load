@@ -109,6 +109,19 @@ var runEvidenceKinds = map[string]runEvidence{
 	signatures.KindDeviceHarness:     {"the time to reach the devices through their hub", runEvidenceDevices},
 }
 
+// runEvidenceOn is how the run measures a kind where it drove iOS devices, and
+// any others: what is sampled of the app is read on Android only.
+func runEvidenceOn(kind string, ios, others bool) string {
+	text := runEvidenceKinds[kind].text
+	if !ios || !slices.ContainsFunc(rca.DeviceMetrics, func(m rca.DeviceMetric) bool { return m.Sampled() && m.Kind == kind }) {
+		return text
+	}
+	if others {
+		return text + " It is not available on iOS."
+	}
+	return "This is not available on iOS: ApexLoad reads it on Android devices only."
+}
+
 // guidanceKindLabel names a kind inside a sentence.
 func guidanceKindLabel(kind string) string {
 	if e := runEvidenceKinds[kind]; e.label != "" {
@@ -353,7 +366,7 @@ type tieredSuggestion struct {
 
 // suggestMeasuring lists what would measure a kind, the least work first and
 // then turn about between packs.
-func suggestMeasuring(kind string, sources []guidanceSource) []rca.CoverageSuggestion {
+func suggestMeasuring(kind string, sources []guidanceSource, ios, others bool) []rca.CoverageSuggestion {
 	var found []tieredSuggestion
 	checked := map[string]bool{}
 	for _, s := range sources {
@@ -466,8 +479,8 @@ func suggestMeasuring(kind string, sources []guidanceSource) []rca.CoverageSugge
 		out = append(out, rca.CoverageSuggestion{Action: rca.SuggestCustomMetric, Kind: kind,
 			Text: fmt.Sprintf("No shipped preset or pack measures %s: add a query of your own to a monitor source, and an rca_metric_kind decision that its metric is of kind %s.", guidanceKindLabel(kind), kind)})
 	}
-	if own := runEvidenceKinds[kind]; own.text != "" {
-		out = append(out, rca.CoverageSuggestion{Action: rca.SuggestRunEvidence, Kind: kind, Text: own.text})
+	if text := runEvidenceOn(kind, ios, others); text != "" {
+		out = append(out, rca.CoverageSuggestion{Action: rca.SuggestRunEvidence, Kind: kind, Text: text})
 	}
 	return out
 }
@@ -475,11 +488,12 @@ func suggestMeasuring(kind string, sources []guidanceSource) []rca.CoverageSugge
 // guideRCACoverage says what would measure what each signature lacked, and
 // keeps the most relevant signatures. It reads only what the run's archive
 // froze, so the same analysis always suggests the same.
-func guideRCACoverage(guidance []rca.CoverageGuidance, manifest *RunArchiveManifest, series []rca.Series, semantics *rcaMetricSemantics) ([]rca.CoverageGuidance, []rca.Limitation) {
+func guideRCACoverage(guidance []rca.CoverageGuidance, manifest *RunArchiveManifest, series []rca.Series, semantics *rcaMetricSemantics, devices *deviceCollector) ([]rca.CoverageGuidance, []rca.Limitation) {
 	if len(guidance) == 0 {
 		return nil, nil
 	}
 	sources := guidanceSources(manifest, series, semantics)
+	ios, others := devices.platforms()
 	// A provider that was asked for its events and answered had none to record.
 	// One whose answer was a refusal is worth checking whatever others said.
 	quiet := func(kind string) bool {
@@ -499,7 +513,7 @@ func guideRCACoverage(guidance []rca.CoverageGuidance, manifest *RunArchiveManif
 		var lists [][]rca.CoverageSuggestion
 		for _, kind := range g.MissingKinds {
 			labels = append(labels, guidanceKindLabel(kind))
-			lists = append(lists, suggestMeasuring(kind, sources))
+			lists = append(lists, suggestMeasuring(kind, sources, ios, others))
 		}
 		g.Text = "Nothing measured " + strings.Join(labels, " or ") + "."
 		g.Suggestions = turnAbout(lists, rca.MaxCoverageSuggestions)
