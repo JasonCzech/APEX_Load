@@ -2000,8 +2000,11 @@ device's launch and screen times.
   (cluster-wide: they leave out the namespace), `pods_evicted`
   (a count, since a share of the pods rises as healthy ones are scaled away),
   `deployment_replicas_desired` with `deployment_replicas_available`, and
-  `deployment_rollout_percent` (the replicas not yet on the newest version; a
-  rollout that ends between two scrapes is not seen).
+  `deployment_rollout_percent` (the part of the pods a Deployment has that are not
+  of its newest version; a rollout that ends between two scrapes is not seen, nor
+  one of the `Recreate` strategy, which removes every old pod first). A source
+  saved with the earlier expression, which divided by the replicas wanted, keeps it
+  until the query is replaced: it misses the rollout of a single replica.
 - **Phase attribution.** A latency symptom (TTFT and TPOT included) on a
   business transaction also reads that
   transaction's time anatomy from the archive report: where its P95 tail's

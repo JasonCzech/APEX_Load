@@ -79,7 +79,7 @@ it('leaves the namespace out of what is measured per cluster node, and shows rol
   expect(built('node_condition_pressure', 'checkout')).toEqual(built('node_condition_pressure'))
   expect(built('node_condition_pressure')!.expression).toBe('100 * max by (node) (kube_node_status_condition{job="kube-state-metrics",condition=~"MemoryPressure|DiskPressure|PIDPressure",status="true"})')
   expect(built('deployment_rollout_percent')).toBeUndefined()
-  expect(built('deployment_rollout_percent', 'checkout')!.expression).toBe('100 * clamp_min(1 - sum by (namespace, deployment) (kube_deployment_status_replicas_updated{job="kube-state-metrics",namespace="checkout"}) / sum by (namespace, deployment) (kube_deployment_spec_replicas{job="kube-state-metrics",namespace="checkout"}), 0)')
+  expect(built('deployment_rollout_percent', 'checkout')!.expression).toBe('100 * clamp_min(1 - sum by (namespace, deployment) (kube_deployment_status_replicas_updated{job="kube-state-metrics",namespace="checkout"}) / sum by (namespace, deployment) (kube_deployment_status_replicas{job="kube-state-metrics",namespace="checkout"}), 0)')
   // A count: a share of the pods would rise as healthy ones are scaled away.
   expect(built('pods_evicted', 'checkout')!.expression).toBe('sum by (namespace) (kube_pod_status_reason{job="kube-state-metrics",namespace="checkout",reason="Evicted"})')
 })
