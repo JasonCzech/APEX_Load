@@ -30,17 +30,21 @@ const (
 // executeRCAEval scores a labelled corpus's assessments:
 //
 //	apexctl rca eval --corpus DIR [--split calibration|held_out|all]
-//	    [--replay --api URL] [--out FILE] [--unfinished] [--require-bars | --gate]
+//	    [--replay [--field] --api URL] [--out FILE] [--unfinished] [--require-bars | --gate]
 //
-// With --replay it first re-analyzes each trial's frozen run archive with
-// the controller's current engine and saves the assessments in the corpus. A
-// run that is gone, or whose evidence is not what the trial pins, fails it.
+// With --replay it first re-analyzes each controlled trial's frozen run archive
+// with the controller's current engine. A run that is gone, or whose evidence is not
+// what the trial pins, fails it. The assessments are saved in the corpus together,
+// once all are in and the ledger takes them: until then it is as it was. With
+// --field the field trials are replayed instead, whose runs may be on another
+// controller, and scored alone: they are no part of an evaluation.
 // Replayed or not, only an assessment of the evidence its trial pins is scored.
 // The default split is calibration; held-out labels are scored only when
 // asked for, and each time is logged in the corpus's ledger.json before the
 // scores are shown: once for each engine version. So a corpus that is short of its
-// minimums is refused, before anything is replayed, unless --unfinished says that
-// the engine's one evaluation is to be spent on it.
+// minimums is refused, before anything is replayed, and so are assessments that are
+// not fit to be judged by, unless --unfinished says that the engine's one
+// evaluation is to be spent on them.
 //
 // --gate judges the committed held-out assessments as --require-bars does, and
 // also fails unless they are of this build's engine and in the ledger. It
@@ -51,6 +55,7 @@ func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
 	corpus := flags.String("corpus", "", "corpus directory holding manifest.json")
 	split := flags.String("split", rca.SplitCalibration, "calibration, held_out or all")
 	replay := flags.Bool("replay", false, "re-analyze each trial's run archive before scoring")
+	field := flags.Bool("field", false, "with --replay: replay and score the field trials alone, not the controlled ones")
 	endpoint := flags.String("api", "http://127.0.0.1:8080", "controller URL for --replay")
 	timeout := flags.Duration("timeout", 10*time.Minute, "how long one trial's replay may take")
 	outFile := flags.String("out", "", "also write the scores to this file")
@@ -64,7 +69,7 @@ func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if *corpus == "" || flags.NArg() != 0 {
-		return errors.New("usage: apexctl rca eval --corpus DIR [--split calibration|held_out|all] [--replay --api URL] [--out FILE] [--unfinished] [--require-bars | --gate]")
+		return errors.New("usage: apexctl rca eval --corpus DIR [--split calibration|held_out|all] [--replay [--field] --api URL] [--out FILE] [--unfinished] [--require-bars | --gate]")
 	}
 	manifest, err := readRCAEvalManifest(*corpus)
 	if err != nil {
@@ -79,37 +84,53 @@ func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
 		}
 		*requireBars, *split = true, rca.SplitHeldOut
 	}
+	if *field && (!*replay || *requireBars) {
+		return errors.New("--field goes with --replay, and field trials meet no bars")
+	}
 	if *requireBars && *split != rca.SplitHeldOut {
 		// The release gate is judged on trials the parameters never saw.
 		return errors.New("--require-bars needs --split held_out")
 	}
+	if *field {
+		manifest.Trials = slices.DeleteFunc(manifest.Trials, func(t rca.EvalTrial) bool { return t.Origin != rca.OriginField })
+		if len(manifest.TrialsIn(*split)) == 0 {
+			return errors.New("the split has no field trials")
+		}
+	}
+	if *gate {
+		if err := checkRCACollected(*corpus, manifest); err != nil {
+			return err
+		}
+	}
 	trials := manifest.TrialsIn(*split)
 	if *requireBars && len(trials) == 0 {
-		return &verdictError{exitCodeTestFailure, "no corpus: the manifest has no held-out trials, so nothing was judged"}
+		return &verdictError{exitCodeTestFailure, rcaNoCorpus + ": the manifest has no held-out trials, so nothing was judged"}
 	}
 	if gaps := manifest.CorpusGaps(); *split != rca.SplitCalibration && !*gate && !*unfinished && len(gaps) > 0 && len(manifest.ControlledHeldOut()) > 0 {
 		return &verdictError{exitCodeTestFailure, "the corpus is not ready, and an engine version is judged by the held-out trials once: " + strings.Join(gaps, "; ") +
 			". Score --split calibration meanwhile, or add --unfinished to spend this engine's evaluation on what there is"}
 	}
+	replayed := rcaReplay{}
 	if *replay {
-		client := NewApiClient(*endpoint)
-		client.Client.Timeout = rcaTrialRequestTimeout
-		for _, t := range trials {
-			if err := replayRCATrial(ctx, client, *corpus, t, *timeout); err != nil {
-				return fmt.Errorf("trial %s: %w", t.ID, err)
-			}
-			// The names are not kept, so nobody but the curator can look for them.
-			if t.Origin == rca.OriginField {
-				fmt.Fprintf(os.Stderr, "warning: trial %s: %s is new and was not searched for customers' names; check it before it is committed\n", t.ID, t.Assessment)
-			}
-		}
-		// It may say now what this engine takes the pinned digests to be.
-		if manifest, err = readRCAEvalManifest(*corpus); err != nil {
+		// Outside the corpus: what a refused replay concluded of held-out trials is not
+		// left there to be read.
+		if replayed.dir, err = os.MkdirTemp("", "apexctl-rca-replay-*"); err != nil {
 			return err
 		}
-		trials = manifest.TrialsIn(*split)
+		defer os.RemoveAll(replayed.dir)
+		client := NewApiClient(*endpoint)
+		client.Client.Timeout = rcaTrialRequestTimeout
+		for i, t := range trials {
+			if (t.Origin == rca.OriginField) != *field {
+				continue
+			}
+			if trials[i], err = replayed.trial(ctx, client, *corpus, t, *timeout); err != nil {
+				return fmt.Errorf("trial %s: %w", t.ID, err)
+			}
+			manifest.Trials[slices.IndexFunc(manifest.Trials, func(known rca.EvalTrial) bool { return known.ID == t.ID })] = trials[i]
+		}
 	}
-	assessments, err := readRCAEvalAssessments(*corpus, trials)
+	assessments, err := readRCAEvalAssessments(*corpus, trials, replayed)
 	if err != nil {
 		return err
 	}
@@ -117,7 +138,10 @@ func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := checkRCALedger(*corpus, manifest, assessments, *split, *gate); err != nil {
+	if err := checkRCALedger(*corpus, manifest, assessments, *split, *gate, *unfinished); err != nil {
+		return err
+	}
+	if err := replayed.save(*corpus); err != nil {
 		return err
 	}
 	body, err := json.MarshalIndent(scores, "", "  ")
@@ -158,9 +182,42 @@ func describeRCABar(bar rca.BarResult) string {
 // rcaBuildEngine is what a controller of this build stores as its engine.
 func rcaBuildEngine() string { return rca.EngineVersion() + "+" + rca.ArchiveAdapterVersion }
 
+// readRCALedger reads a corpus's ledger, which is empty where there is none.
+func readRCALedger(corpus string) (rca.EvalLedger, error) {
+	ledger := rca.EvalLedger{Schema: rca.EvalLedgerSchema}
+	data, err := readBounded(filepath.Join(corpus, "ledger.json"), maxRCAEvalManifestBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return ledger, nil
+	}
+	if err != nil {
+		return ledger, err
+	}
+	if err := errors.Join(decodeStrictly(data, &ledger), ledger.Validate()); err != nil {
+		return ledger, fmt.Errorf("ledger.json: %w", err)
+	}
+	return ledger, nil
+}
+
+// rcaNoCorpus begins the verdict on a corpus that was never judged because it is
+// not whole. The weekly accuracy workflow warns of that and fails of all else.
+const rcaNoCorpus = "no corpus"
+
+// checkRCACollected fails while a corpus is being collected: no engine was ever
+// judged by it, and it is short of its minimums. Once one was, anything it lacks is
+// a failure like any other.
+func checkRCACollected(corpus string, manifest rca.EvalManifest) error {
+	gaps := manifest.CorpusGaps()
+	ledger, err := readRCALedger(corpus)
+	if err != nil || len(gaps) == 0 || len(ledger.Evaluations) > 0 {
+		return err
+	}
+	return &verdictError{exitCodeTestFailure, rcaNoCorpus + ": its trials are still being collected, so nothing was judged: " + strings.Join(gaps, "; ")}
+}
+
 // checkRCALedger logs a scoring that includes held-out trials, or with gate
-// checks that it is logged and of this build's engine.
-func checkRCALedger(corpus string, manifest rca.EvalManifest, assessments map[string]rca.Assessment, split string, gate bool) error {
+// checks that it is logged and of this build's engine. What is not fit to judge an
+// engine by is not logged unless unfinished says so.
+func checkRCALedger(corpus string, manifest rca.EvalManifest, assessments map[string]rca.Assessment, split string, gate, unfinished bool) error {
 	if split == rca.SplitCalibration || len(manifest.ControlledHeldOut()) == 0 {
 		return nil
 	}
@@ -172,17 +229,9 @@ func checkRCALedger(corpus string, manifest rca.EvalManifest, assessments map[st
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(corpus, "ledger.json")
-	ledger := rca.EvalLedger{Schema: rca.EvalLedgerSchema}
-	data, err := readBounded(path, maxRCAEvalManifestBytes)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
+	ledger, err := readRCALedger(corpus)
+	if err != nil {
 		return err
-	default:
-		if err := errors.Join(decodeStrictly(data, &ledger), ledger.Validate()); err != nil {
-			return fmt.Errorf("ledger.json: %w", err)
-		}
 	}
 	added, err := ledger.Record(evaluation)
 	switch {
@@ -194,12 +243,15 @@ func checkRCALedger(corpus string, manifest rca.EvalManifest, assessments map[st
 		return nil
 	case gate:
 		return &verdictError{exitCodeTestFailure, "the held-out assessments are not in ledger.json: score them with --split held_out, and commit it with them"}
+	case !unfinished && !scores.CorpusReady:
+		return &verdictError{exitCodeTestFailure, "the assessments are not fit to judge an engine version by, which is done once: " + strings.Join(scores.Gaps, "; ") +
+			". Nothing was logged. Put that right, or add --unfinished to spend this engine's evaluation on what there is"}
 	}
 	body, err := json.MarshalIndent(ledger, "", "  ")
 	if err != nil {
 		return err
 	}
-	return replaceFile(path, append(body, '\n'))
+	return replaceFile(filepath.Join(corpus, "ledger.json"), append(body, '\n'))
 }
 
 func readRCAEvalManifest(corpus string) (rca.EvalManifest, error) {
@@ -240,12 +292,16 @@ func readBounded(path string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-// readRCAEvalAssessments reads the assessments of trials, each of which has to be
-// of the evidence its trial pins.
-func readRCAEvalAssessments(corpus string, trials []rca.EvalTrial) (map[string]rca.Assessment, error) {
+// readRCAEvalAssessments reads the assessments of trials, those just replayed where
+// there are any, each of which has to be of the evidence its trial pins.
+func readRCAEvalAssessments(corpus string, trials []rca.EvalTrial, replayed rcaReplay) (map[string]rca.Assessment, error) {
 	assessments := make(map[string]rca.Assessment, len(trials))
 	for _, t := range trials {
-		a, err := readRCAEvalAssessment(corpus, t.Assessment)
+		from := corpus
+		if replayed.has(t.ID) {
+			from = replayed.dir
+		}
+		a, err := readRCAEvalAssessment(from, t.Assessment)
 		if err != nil {
 			return nil, fmt.Errorf("trial %s: %w", t.ID, err)
 		}
@@ -281,31 +337,41 @@ func readRCAEvalAssessment(corpus, name string) (rca.Assessment, error) {
 	return a, nil
 }
 
-// replayRCATrial has the controller analyze a trial's run archive with its
-// current engine and saves the assessment where the manifest names it. It fails,
-// leaving the saved assessment as it was, when the run or its archive is gone or
-// is not the evidence the trial pins.
-func replayRCATrial(ctx context.Context, client *ApiClient, corpus string, t rca.EvalTrial, timeout time.Duration) error {
-	path, err := corpusPath(corpus, t.Assessment)
+// rcaReplay holds what a replay concluded until all of it is saved in the corpus.
+type rcaReplay struct {
+	// dir has the assessments, by the paths the corpus has them at.
+	dir    string
+	trials []rca.EvalTrial
+}
+
+func (r rcaReplay) has(id string) bool {
+	return slices.ContainsFunc(r.trials, func(t rca.EvalTrial) bool { return t.ID == id })
+}
+
+// trial has the controller analyze a trial's run archive with its current engine, and
+// returns the trial with what that engine takes its pinned digests to be. It fails
+// when the run or its archive is gone or is not the evidence the trial pins.
+func (r *rcaReplay) trial(ctx context.Context, client *ApiClient, corpus string, t rca.EvalTrial, timeout time.Duration) (rca.EvalTrial, error) {
+	path, err := corpusPath(r.dir, t.Assessment)
 	if err != nil {
-		return err
+		return t, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var archive, baseline string
 	if t.EvidenceDigest != "" {
 		if archive, err = checkRCAEvidence(ctx, client, t.RunID, t.EvidenceDigest); err != nil {
-			return err
+			return t, err
 		}
 	}
 	if t.BaselineEvidenceDigest != "" {
 		if baseline, err = checkRCAEvidence(ctx, client, t.BaselineRunID, t.BaselineEvidenceDigest); err != nil {
-			return fmt.Errorf("baseline: %w", err)
+			return t, fmt.Errorf("baseline: %w", err)
 		}
 	}
 	analysis, err := analyzeRCARun(ctx, client, t.RunID, t.BaselineRunID)
 	if err != nil {
-		return err
+		return t, err
 	}
 	t.ReplayedDigests = nil
 	for pin, now := range map[string]string{t.EvidenceDigest: archive, t.BaselineEvidenceDigest: baseline} {
@@ -319,62 +385,89 @@ func replayRCATrial(ctx context.Context, client *ApiClient, corpus string, t rca
 	// It may have been rewritten in between, or compared with a baseline the
 	// trial does not have.
 	if err := t.CheckAssessment(rca.Assessment{Inputs: analysis.Inputs}); err != nil {
-		return fmt.Errorf("analysis %s read other evidence than the trial pins: %w", analysis.AnalysisID, err)
+		return t, fmt.Errorf("analysis %s read other evidence than the trial pins: %w", analysis.AnalysisID, err)
 	}
 	noteOtherRCAInputs(corpus, t, analysis.Inputs)
 	body := analysis.body
 	if t.Origin == rca.OriginField {
 		if body, err = fieldRCAAssessment(analysis); err != nil {
-			return err
+			return t, err
 		}
 	}
 	if err := replaceFile(path, body); err != nil {
+		return t, err
+	}
+	r.trials = append(r.trials, t)
+	return t, nil
+}
+
+// noteOtherRCAInputs warns when a replay read other things beside the archives than
+// the analysis the trial was recorded with did, or the saved assessment where the
+// trial does not say. The scores count such trials.
+func noteOtherRCAInputs(corpus string, t rca.EvalTrial, now rca.InputDigests) {
+	was := t.ReadBeside
+	if was == nil {
+		saved, err := readRCAEvalAssessment(corpus, t.Assessment)
+		if err != nil {
+			return
+		}
+		beside := rca.ReadBesideOf(saved.Inputs)
+		was = &beside
+	}
+	if differ := was.Differing(rca.ReadBesideOf(now)); len(differ) > 0 {
+		fmt.Fprintf(os.Stderr, "warning: trial %s: the replay did not read what the trial was recorded with: %s differ, so a change of its score need not be the engine's\n", t.ID, strings.Join(differ, ", "))
+	}
+}
+
+// save puts the replayed assessments in the corpus, and in its manifest what the
+// replaying engine takes the pinned digests to be, so that each is known as its
+// trial's. One that is stopped halfway is mended by the same replay again, whose
+// result the ledger has already.
+func (r rcaReplay) save(corpus string) error {
+	if len(r.trials) == 0 {
+		return nil
+	}
+	_, err := changeRCAManifest(corpus, func(manifest rca.EvalManifest) (rca.EvalManifest, bool, error) {
+		changed := false
+		for _, t := range r.trials {
+			at := slices.IndexFunc(manifest.Trials, func(known rca.EvalTrial) bool { return known.ID == t.ID })
+			if at < 0 || manifest.Trials[at].EvidenceDigest != t.EvidenceDigest || manifest.Trials[at].BaselineEvidenceDigest != t.BaselineEvidenceDigest {
+				return manifest, false, errors.New("the manifest changed during the replay")
+			}
+			if !maps.Equal(manifest.Trials[at].ReplayedDigests, t.ReplayedDigests) {
+				manifest.Trials[at].ReplayedDigests, changed = t.ReplayedDigests, true
+			}
+		}
+		if err := manifest.Validate(); err != nil {
+			return manifest, false, err
+		}
+		for _, t := range r.trials {
+			from, err := corpusPath(r.dir, t.Assessment)
+			if err != nil {
+				return manifest, false, err
+			}
+			to, err := corpusPath(corpus, t.Assessment)
+			if err != nil {
+				return manifest, false, err
+			}
+			body, err := os.ReadFile(from)
+			if err == nil {
+				err = replaceFile(to, body)
+			}
+			if err != nil {
+				return manifest, false, err
+			}
+		}
+		return manifest, changed, nil
+	})
+	if err != nil {
 		return err
 	}
-	return noteReplayedDigests(corpus, t)
-}
-
-// noteOtherRCAInputs warns when a replay read other evidence beside the archive than
-// the saved assessment did. A trial does not pin it, so the two can differ without the
-// engine having changed.
-func noteOtherRCAInputs(corpus string, t rca.EvalTrial, now rca.InputDigests) {
-	saved, err := readRCAEvalAssessment(corpus, t.Assessment)
-	if err != nil {
-		return
-	}
-	if differ := differingRCAInputs(saved.Inputs, now); len(differ) > 0 {
-		fmt.Fprintf(os.Stderr, "warning: trial %s: the replay did not read what the saved assessment did: %s differ, so a change of its score need not be the engine's\n", t.ID, strings.Join(differ, ", "))
-	}
-}
-
-// differingRCAInputs names what two analyses read differently that no trial pins.
-func differingRCAInputs(saved, now rca.InputDigests) []string {
-	var differ []string
-	for _, of := range []struct{ name, was, is string }{
-		{"the providers' answers (enrichment)", saved.Enrichment, now.Enrichment},
-		{"the mapping decisions", saved.Mapping, now.Mapping},
-		{"the metric-kind decisions", saved.MetricKinds, now.MetricKinds},
-	} {
-		if of.was != of.is {
-			differ = append(differ, of.name)
+	for _, t := range r.trials {
+		// The names are not kept, so nobody but the curator can look for them.
+		if t.Origin == rca.OriginField {
+			fmt.Fprintf(os.Stderr, "warning: trial %s: %s is new and was not searched for customers' names; check it before it is committed\n", t.ID, t.Assessment)
 		}
 	}
-	return differ
-}
-
-// noteReplayedDigests records in the manifest what the replaying engine takes a
-// trial's pinned digests to be, so that the assessment is known as the trial's.
-func noteReplayedDigests(corpus string, t rca.EvalTrial) error {
-	_, err := changeRCAManifest(corpus, func(manifest rca.EvalManifest) (rca.EvalManifest, bool, error) {
-		at := slices.IndexFunc(manifest.Trials, func(known rca.EvalTrial) bool { return known.ID == t.ID })
-		if at < 0 || manifest.Trials[at].EvidenceDigest != t.EvidenceDigest || manifest.Trials[at].BaselineEvidenceDigest != t.BaselineEvidenceDigest {
-			return manifest, false, errors.New("the manifest changed during the replay")
-		}
-		if maps.Equal(manifest.Trials[at].ReplayedDigests, t.ReplayedDigests) {
-			return manifest, false, nil
-		}
-		manifest.Trials[at].ReplayedDigests = t.ReplayedDigests
-		return manifest, true, manifest.Validate()
-	})
-	return err
+	return nil
 }

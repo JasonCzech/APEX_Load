@@ -154,5 +154,17 @@
     ],
     "min_series": 1,
     "kind": "replicas_ready"
+  },
+  {
+    "name": "deployment_recent_restarts",
+    "expression": "sum by (namespace, deployment) (label_replace(time() - kube_pod_start_time{namespace=\"rca-lab\",pod=~\"(gateway|service|consumer)-.+\"} < bool 180, \"deployment\", \"$1\", \"pod\", \"(.+)-[^-]+-[^-]+\"))",
+    "unit": "pods",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "namespace",
+      "deployment"
+    ],
+    "min_series": 1,
+    "kind": "scaling"
   }
 ]

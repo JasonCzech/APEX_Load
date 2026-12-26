@@ -1183,6 +1183,9 @@ jobs:
           test -n "${postgres_test_port}"
           APEXLOAD_TEST_POSTGRES_URL="postgres://apexload:${POSTGRES_TEST_PASSWORD}@127.0.0.1:${postgres_test_port}/apexload?sslmode=disable" \
             go test -tags postgres_integration -timeout=150m -count=1 ./pkg/storage
+          # The root-cause lab's lock fault, in a schema of its own.
+          APEXLOAD_TEST_POSTGRES_URL="postgres://apexload:${POSTGRES_TEST_PASSWORD}@127.0.0.1:${postgres_test_port}/apexload?sslmode=disable" \
+            go test -tags postgres_integration -timeout=5m -count=1 ./cmd/apexrca-sut
           # pkg/api compiles one test compile group at a time to fit the runner.
           APEXLOAD_TEST_POSTGRES_URL="postgres://apexload:${POSTGRES_TEST_PASSWORD}@127.0.0.1:${postgres_test_port}/apexload?sslmode=disable" \
             scripts/ci/go-test-api.sh --tags postgres_integration -timeout=35m -count=1

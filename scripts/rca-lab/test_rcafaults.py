@@ -1,4 +1,5 @@
 """Unit tests of the faults, their probes and their journal, on a lab that is not there."""
+import json
 import re
 import tempfile
 import unittest
@@ -7,7 +8,7 @@ from unittest import mock
 
 import rcafaults
 from rcafaults import FAULTS
-from rcalab import REPO, Lab, LabError
+from rcalab import HERE, REPO, Lab, LabError
 
 NETEM_SHOWN = """qdisc prio 1: root refcnt 2 bands 4 priomap 1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1
  Sent 9000 bytes 90 pkt (dropped 2, overlimits 0 requeues 0)
@@ -27,10 +28,13 @@ class FakeLab(Lab):
         super().__init__(state)
         self._ownership = {"run_id": "0123456789ab"}
         self.set, self.netem, self.uid, self.cold = {}, False, 1, 0
+        self.bursting = True
         self.broken, self.deaf = set(), False
         self.restarts, self.sick, self.slow = {}, 0, 0
         self.saturated, self.unfelt, self.lossless, self.skew_ms = False, False, False, 0
         self.quota, self.generator_starts, self.idle, self.generator_ticks = 0, 1, False, 0
+        # What the run sends beside the probes, in requests between two looks, and what came of it.
+        self.run, self.refused, self.waited = 200, 0.0, 0.0
         self.counts, self.gc, self.usage = {"gateway": 0.0, "service": 0.0}, 0.0, 0
 
     def generator(self):
@@ -82,12 +86,18 @@ class FakeLab(Lab):
 
     def scrape(self, app):
         self.gc += 5 if self.value("gc_churn_mib") else 0
-        return f'# TYPE x counter\nhttp_requests_total{{code="200",route="catalog"}} {self.counts[app]}\ngo_cpu_classes_gc_total_cpu_seconds_total {self.gc}\n'
+        self.waited += self.run / 10 if self.value("pool_max") else 0
+        if app == "gateway" and self.value("quota_rps"):
+            self.counts["gateway"] += self.run
+            self.counts["service"] += self.run * (2.3 if self.value("fail_percent") else 1)
+            self.refused += max(self.run - 20 * self.value("quota_rps"), 0)
+        return f'# TYPE x counter\nhttp_requests_total{{code="200",route="catalog"}} {self.counts[app]}\ngo_cpu_classes_gc_total_cpu_seconds_total {self.gc}\n' \
+               f'gateway_rate_limit_rejections_total {self.refused}\ndb_pool_wait_seconds_total {self.waited}\n'
 
     def kubectl(self, *args, **_):
         if args[0] == "delete":
             self.uid, self.cold = self.uid + 1, 3
-        return LAG_SHOWN if self.value("consumer_delay_ms") else LAG_SHOWN.replace("9  ", "0  ")
+        return LAG_SHOWN if self.value("consumer_delay_ms") and (self.run or self.bursting) else LAG_SHOWN.replace("9  ", "0  ")
 
     def clock_skew_ms(self):
         return self.skew_ms
@@ -194,10 +204,40 @@ class FaultsTest(unittest.TestCase):
         self.assertEqual((entry["verified"], entry["clock_skew_ms"]), (True, [40, 40]))
 
     def test_the_journal_says_what_a_fault_brings_about(self):
-        for kind, consequence in (("consumer_lag", "retries"), ("lock", "pool_exhaustion"), ("restart", "retries"), ("gc", "resource_pressure")):
+        for kind, consequence, app in (("consumer_lag", "retries", "gateway"), ("lock", "pool_exhaustion", "service"), ("restart", "retries", "gateway"),
+                                       ("gc", "resource_pressure", "service"), ("pool", "retries", "gateway")):
             with self.subTest(kind=kind):
                 self.setUp()
-                self.assertIn(consequence, rcafaults.apply(self.lab, kind, [])["expected_consequences"])
+                self.assertIn({"signature": consequence, "target_entity": f"workload:rca-lab/{app}"}, rcafaults.apply(self.lab, kind, [])["expected_consequences"])
+
+    def test_an_unfelt_fault_is_one_no_client_notices(self):
+        with self.assertRaisesRegex(LabError, "noticed by a client"):
+            rcafaults.apply(self.lab, "payload", [], unfelt=True)
+        fault, = self.lab.journal()
+        self.assertEqual((fault["verified"], fault["unfelt"], self.lab.value("payload_kib")), (False, True, 0))
+        self.assertIn("noticed", fault["error"])
+        self.setUp()
+        self.lab.unfelt = True
+        entry = rcafaults.apply(self.lab, "payload", [], unfelt=True)
+        self.assertEqual((entry["verified"], entry["unfelt"]), (True, True))
+
+    def test_a_run_that_does_not_meet_a_fault_is_no_label(self):
+        # The probes' own bursts showed each of them all the same.
+        for kind, met in (("rate_limit", 1000), ("pool", 200), ("consumer_lag", 200)):
+            for run in (met, 0):
+                with self.subTest(kind=kind, run=run):
+                    self.setUp()
+                    self.lab.run = run
+                    entry = rcafaults.apply(self.lab, kind, [])
+                    self.assertTrue(entry["verified"])
+                    self.lab.bursting = False
+                    self.assertEqual(rcafaults.meets_run(self.lab, entry), run > 0, entry)
+                    saved, = self.lab.journal()
+                    self.assertEqual((saved["verified"], "in_run" in saved["evidence"], "error" in saved), (run > 0, True, not run))
+        # A run under the quota is refused nothing, however many requests it makes.
+        self.setUp()
+        self.lab.run = 20 * 20
+        self.assertFalse(rcafaults.meets_run(self.lab, rcafaults.apply(self.lab, "rate_limit", [])))
 
     def test_half_a_fault_is_taken_out_or_stays_open(self):
         # The service takes its half and the gateway does not answer, then or later.
@@ -432,9 +472,28 @@ class AgreementTest(unittest.TestCase):
         known = set()
         for path in (REPO / "pkg/rca/signatures").glob("*.go"):
             known |= set(re.findall(r'^\tName:\s+"(\w+)"', path.read_text(), re.M))
-        expected = {signature for fault in FAULTS.values() for signature in (*fault.expected, *fault.consequences)}
-        self.assertFalse([kind for kind, fault in FAULTS.items() if set(fault.expected) & set(fault.consequences)])
+        brought = {kind: {signature for signature, _ in fault.consequences} for kind, fault in FAULTS.items()}
+        expected = {signature for kind, fault in FAULTS.items() for signature in (*fault.expected, *brought[kind])}
+        self.assertFalse([kind for kind, fault in FAULTS.items() if set(fault.expected) & brought[kind]])
         self.assertTrue(expected and expected <= known, expected - known)
+
+    def test_a_fault_moves_a_metric_the_way_its_signature_takes(self):
+        # What each fault does to the lab's monitor queries, by their kind. The others show
+        # in what the run itself measures.
+        moves = {"cpu": {"cpu": "Increase", "cpu_throttle": "Increase"}, "gc": {"gc": "Increase", "memory": "Increase"}, "pool": {"pool": "Increase"},
+                 "lock": {"db_wait": "Increase"}, "restart": {"scaling": "Increase", "replicas_ready": "Decrease"}, "consumer_lag": {"consumer_lag": "Increase"},
+                 "rate_limit": {"rate_limit": "Increase"}, "retry_storm": {"retries": "Increase"}, "network_db": {"net_loss": "Increase"}}
+        self.assertEqual(set(FAULTS) - set(moves), {"downstream", "payload", "generator", "healthy"})
+        sources = "\n".join(path.read_text() for path in (REPO / "pkg/rca/signatures").glob("*.go") if not path.name.endswith("_test.go"))
+        kinds = dict(re.findall(r'^\t(Kind\w+)\s*= "(\w+)"', sources, re.M))
+        takes = {name: [(kinds[kind], way) for kind, way in re.findall(r'\{(Kind\w+), ("|\w+)', body)]
+                 for name, body in re.findall(r'^\tName:\s+"(\w+)".*?^\tIndicators:\s+\[\]Indicator\{(.*?)\},\n', sources, re.M | re.S)}
+        queried = {query["kind"] for query in json.loads((HERE / "queries.json").read_text())}
+        for kind, moved in moves.items():
+            self.assertLessEqual(set(moved), queried)
+            for signature in FAULTS[kind].expected:
+                with self.subTest(kind=kind, signature=signature):
+                    self.assertTrue([1 for shown, way in takes[signature] if shown in moved and way in ('"', moved[shown])], takes[signature])
 
     def test_enough_classes_for_the_corpus(self):
         least = int(re.search(r"MinFaultClasses\s+= (\d+)", (REPO / "pkg/rca/eval.go").read_text())[1])

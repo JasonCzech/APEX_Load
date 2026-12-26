@@ -1199,7 +1199,82 @@ func TestContainerBuildIsSelfContainedAndProfiled(t *testing.T) {
 	}
 }
 
-// Every tagged test in the two active packages must run, including new
+// testsBuiltWith finds the tests of this repository that are only compiled with a build
+// tag, by package directory.
+func testsBuiltWith(t *testing.T, tag string) map[string][]string {
+	t.Helper()
+	found := map[string][]string{}
+	constraint := regexp.MustCompile(`(?m)^//go:build (?:.*[^!\w])?` + tag + `\b`)
+	function := regexp.MustCompile(`(?m)^func (Test[A-Z]\w*)\(t \*testing\.T\)`)
+	for _, root := range []string{"cmd", "pkg", "runners"} {
+		err := filepath.WalkDir(filepath.Join("..", root), func(path string, entry os.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || !strings.HasSuffix(path, "_test.go") {
+				if err == nil && entry.IsDir() && entry.Name() == "node_modules" {
+					return filepath.SkipDir
+				}
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || !constraint.Match(data) {
+				return err
+			}
+			dir := "./" + filepath.ToSlash(strings.TrimPrefix(filepath.Dir(path), ".."+string(filepath.Separator)))
+			for _, match := range function.FindAllStringSubmatch(string(data), -1) {
+				found[dir] = append(found[dir], match[1])
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return found
+}
+
+// A test that no lane's filter selects never runs, and nobody is told: go test passes
+// when nothing matches. Every test of the native analytics build has to be selected by the
+// desktop workflow or by an opt-in suite that is built with its tag.
+func TestNativeAnalyticsTestsAreEachSelected(t *testing.T) {
+	type lane struct {
+		packages string
+		run      *regexp.Regexp
+	}
+	var lanes []lane
+	filter := regexp.MustCompile(`--?run '?([^' ]+)'?`)
+	for _, path := range []string{"../.github/workflows/desktop.yml", "run-optin-suites.sh"} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			run := filter.FindStringSubmatch(line)
+			if !strings.Contains(line, "analytics_duckdb") || run == nil {
+				continue
+			}
+			if strings.Contains(line, "go-test-api.sh") {
+				line += " ./pkg/api"
+			}
+			lanes = append(lanes, lane{line, regexp.MustCompile(run[1])})
+		}
+	}
+	tests := testsBuiltWith(t, "analytics_duckdb")
+	if len(lanes) < 5 || len(tests["./pkg/api"]) < 20 {
+		t.Fatalf("%d lanes and %d packages: this test looks in the wrong place", len(lanes), len(tests))
+	}
+	for dir, names := range tests {
+		for _, name := range names {
+			selected := false
+			for _, l := range lanes {
+				selected = selected || l.run.MatchString(name) && (strings.Contains(l.packages, dir) || strings.HasPrefix(dir, "./pkg/analysis/") && strings.Contains(l.packages, "./pkg/analysis/..."))
+			}
+			if !selected {
+				t.Errorf("%s: %s is selected by no lane", dir, name)
+			}
+		}
+	}
+}
+
+// Every tagged test in every package must run, including new
 // regression tests whose names have not been added to an explicit selector.
 func TestPostgresSuitesAreNotSilentlyFiltered(t *testing.T) {
 	for _, path := range []string{"../.github/workflows/ci.yml", "run-optin-suites.sh", "ci-local.sh"} {
@@ -1209,6 +1284,19 @@ func TestPostgresSuitesAreNotSilentlyFiltered(t *testing.T) {
 				t.Fatal(err)
 			}
 			text := string(data)
+			// A package whose tagged tests no command names has tests that never run.
+			for dir := range testsBuiltWith(t, "postgres_integration") {
+				named := false
+				for _, command := range regexp.MustCompile(`go test -tags postgres_integration[^\n]+`).FindAllString(text, -1) {
+					named = named || !strings.Contains(command, "-run") && regexp.MustCompile(regexp.QuoteMeta(dir)+`(\s|$)`).MatchString(command)
+				}
+				if dir == "./pkg/api" && strings.HasSuffix(path, ".yml") {
+					named = true // by scripts/ci/go-test-api.sh, below
+				}
+				if !named {
+					t.Errorf("no PostgreSQL command runs all of %s", dir)
+				}
+			}
 			full := func(command, timeout string) bool {
 				return strings.Contains(command, "-timeout="+timeout) && !strings.Contains(command, "-run") && !strings.Contains(command, "-skip")
 			}

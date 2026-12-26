@@ -199,6 +199,9 @@ type EvalTrial struct {
 	// ReplayedDigests are, by the pin, what the engine of the last replay takes a
 	// pinned digest to be, where that is not what the pinning one did.
 	ReplayedDigests map[string]string `json:"replayed_digests,omitempty"`
+	// ReadBeside is what the analysis the trial was recorded with read beside the
+	// archives. A replay reads today's, so it may differ, and the scores say so.
+	ReadBeside *EvalReadBeside `json:"read_beside,omitempty"`
 	// Faults are the journal's entries the labels were taken from.
 	Faults []EvalFault `json:"faults,omitempty"`
 	Lab    *EvalLab    `json:"lab,omitempty"`
@@ -208,6 +211,34 @@ type EvalTrial struct {
 	Assessment string `json:"assessment"`
 	// Split, when recorded, must be the one the seed fixes.
 	Split string `json:"split,omitempty"`
+}
+
+// EvalReadBeside are the digests of what an analysis reads beside the archives: the
+// providers' answers after the run, and the project's decisions.
+type EvalReadBeside struct {
+	Enrichment  string `json:"enrichment,omitempty"`
+	Mapping     string `json:"mapping,omitempty"`
+	MetricKinds string `json:"metric_kinds,omitempty"`
+}
+
+// ReadBesideOf is what an analysis read beside the archives.
+func ReadBesideOf(in InputDigests) EvalReadBeside {
+	return EvalReadBeside{Enrichment: in.Enrichment, Mapping: in.Mapping, MetricKinds: in.MetricKinds}
+}
+
+// Differing names what two analyses read differently.
+func (r EvalReadBeside) Differing(now EvalReadBeside) []string {
+	var differ []string
+	for _, of := range []struct{ name, was, is string }{
+		{"the providers' answers (enrichment)", r.Enrichment, now.Enrichment},
+		{"the mapping decisions", r.Mapping, now.Mapping},
+		{"the metric-kind decisions", r.MetricKinds, now.MetricKinds},
+	} {
+		if of.was != of.is {
+			differ = append(differ, of.name)
+		}
+	}
+	return differ
 }
 
 // EvalManifest lists a corpus's trials.
@@ -372,8 +403,8 @@ func (t EvalTrial) checkEvidence(schema string) error {
 	if schema == EvalManifestSchemaV1 && (t.EvidenceDigest != "" || t.BaselineEvidenceDigest != "" || len(t.Faults) > 0 || t.Lab != nil) {
 		return fmt.Errorf("evidence digests, faults and lab need %s", EvalManifestSchema)
 	}
-	if schema == EvalManifestSchemaV1 && len(t.ReplayedDigests) > 0 {
-		return fmt.Errorf("replayed_digests need %s", EvalManifestSchema)
+	if schema == EvalManifestSchemaV1 && (len(t.ReplayedDigests) > 0 || t.ReadBeside != nil) {
+		return fmt.Errorf("replayed_digests and read_beside need %s", EvalManifestSchema)
 	}
 	for pin, now := range t.ReplayedDigests {
 		if pin == "" || pin != t.EvidenceDigest && pin != t.BaselineEvidenceDigest {
@@ -636,15 +667,21 @@ type GroupScore struct {
 	EvalMeasures
 }
 
-// MultiFault is how well the faults of trials that expect several signatures at
-// once, not any of them, are told apart. Those with hypotheses cut are left out.
+// MultiFault is how well several faults at once are told apart, and what follows
+// from a fault from the fault. Trials where any root will do, and those with
+// hypotheses cut, are left out.
 type MultiFault struct {
+	// Trials have two roots or more, all to be found. FaultRecall and RootPrecision
+	// are of these: one fault with its consequences has nothing to be told apart.
 	Trials int `json:"trials"`
 	// FaultRecall is the share of their n roots found within the first n+2.
 	FaultRecall *Rate `json:"fault_recall,omitempty"`
 	// RootPrecision is the share of the hypotheses that follow from no other
 	// that are an expected root.
 	RootPrecision *Rate `json:"root_precision,omitempty"`
+	// SecondaryTrials expect two signatures or more, consequences included, and
+	// SecondaryAccuracy is of these.
+	SecondaryTrials int `json:"secondary_trials"`
 	// SecondaryAccuracy is, of the hypotheses said to follow from another or
 	// expected to, the share that are both: an expected consequence that leads
 	// back to an expected root.
@@ -662,6 +699,10 @@ type EvalScores struct {
 	// trials.
 	EvalMeasures
 	MultiFault MultiFault `json:"multi_fault"`
+	// OtherEvidence are the trials whose assessment read other things beside the
+	// archives than the one they were recorded with (EvalReadBeside): a difference of
+	// their scores need not be the engine's.
+	OtherEvidence int `json:"other_evidence"`
 	// PerClass has the healthy controls as a class. A trial with several
 	// providers counts in each of theirs, so those rows do not add up.
 	PerClass    []GroupScore `json:"per_class"`
@@ -812,22 +853,26 @@ func (c *evalTally) add(j judgedTrial) {
 
 // multiFaultTally adds up a MultiFault.
 type multiFaultTally struct {
-	trials, roots, found, listedRoots, rightRoots, secondary, rightSecondary int
+	trials, roots, found, listedRoots, rightRoots, secondaryTrials, secondary, rightSecondary int
 }
 
 func (m *multiFaultTally) add(j judgedTrial) {
 	if len(j.labels) < 2 || j.ExpectedMatch == EvalMatchAny || j.a.HypothesesCut > 0 {
 		return
 	}
-	m.trials++
-	m.roots, m.found = m.roots+len(j.roots), m.found+j.found
+	m.secondaryTrials++
+	several := len(j.roots) >= 2
+	if several {
+		m.trials++
+		m.roots, m.found = m.roots+len(j.roots), m.found+j.found
+	}
 	byID := map[string]Hypothesis{}
 	for _, h := range j.ranked {
 		byID[h.ID] = h
 	}
 	for _, h := range j.ranked {
 		root := recoversAny(j.roots, h)
-		if h.SecondaryTo == "" {
+		if several && h.SecondaryTo == "" {
 			m.listedRoots++
 			if root {
 				m.rightRoots++
@@ -861,7 +906,7 @@ func leadsBack(h Hypothesis, byID map[string]Hypothesis, roots []EvalSignature) 
 }
 
 func (m multiFaultTally) measures() MultiFault {
-	return MultiFault{Trials: m.trials, FaultRecall: optionalRate(m.found, m.roots), RootPrecision: optionalRate(m.rightRoots, m.listedRoots), SecondaryAccuracy: optionalRate(m.rightSecondary, m.secondary)}
+	return MultiFault{Trials: m.trials, FaultRecall: optionalRate(m.found, m.roots), RootPrecision: optionalRate(m.rightRoots, m.listedRoots), SecondaryTrials: m.secondaryTrials, SecondaryAccuracy: optionalRate(m.rightSecondary, m.secondary)}
 }
 
 // ScoreEvaluation scores a split's assessments against their labels.
@@ -893,6 +938,9 @@ func ScoreEvaluation(manifest EvalManifest, assessments map[string]Assessment, s
 		engines[a.Inputs.Engine] = true
 		all.add(j)
 		several.add(j)
+		if t.ReadBeside != nil && *t.ReadBeside != ReadBesideOf(a.Inputs) {
+			scores.OtherEvidence++
+		}
 		tallyOf(classes, t.Class).add(j)
 		for _, name := range t.Providers {
 			tallyOf(providers, name).add(j)
@@ -985,7 +1033,7 @@ func (s EvalScores) unmeasured() []string {
 		{"false_onsets before_fault", s.FalseOnsets.BeforeFault == nil, "no time was judged"},
 		{"missed_onsets of symptoms", s.MissedOnsets.Symptom == nil, "no scorable trial names a target"},
 		{"missed_onsets of causes", s.MissedOnsets.Cause == nil, "no scorable trial names a target"},
-		{"multi_fault fault_recall", s.MultiFault.FaultRecall == nil, "no trial expects several signatures at once"},
+		{"multi_fault fault_recall", s.MultiFault.FaultRecall == nil, "no trial has several roots that all have to be found"},
 		{"multi_fault root_precision", s.MultiFault.RootPrecision == nil, "no such trial got a hypothesis"},
 		{"multi_fault secondary_accuracy", s.MultiFault.SecondaryAccuracy == nil, "no hypothesis followed from another or should have"},
 		{"per_provider", len(s.PerProvider) == 0, "no trial names a provider"},
@@ -993,6 +1041,9 @@ func (s EvalScores) unmeasured() []string {
 		if m.missing {
 			out = append(out, "not measured: "+m.name+" ("+m.lacks+")")
 		}
+	}
+	if s.OtherEvidence > 0 {
+		out = append(out, fmt.Sprintf("%d of %d trials were replayed with other providers' answers or decisions than they were recorded with: a difference of their scores need not be the engine's", s.OtherEvidence, s.Trials))
 	}
 	if s.DetectionUnscorable > 0 {
 		out = append(out, fmt.Sprintf("detection was not scored on %d of %d trials, whose assessments were cut or do not say how long they judged", s.DetectionUnscorable, s.Trials))
@@ -1005,7 +1056,7 @@ func (s EvalScores) unmeasured() []string {
 func (m EvalManifest) CorpusGaps() []string {
 	gaps := []string{}
 	perClass := map[string]int{}
-	controls, unpinned, unplaced, untargeted := 0, 0, 0, 0
+	controls, unpinned, unplaced, unplacedConsequence, untargeted := 0, 0, 0, 0, 0
 	cases := map[string]bool{}
 	for _, t := range m.Trials {
 		if t.origin() != OriginControlled {
@@ -1018,6 +1069,9 @@ func (m EvalManifest) CorpusGaps() []string {
 			perClass[t.Class]++
 			if slices.ContainsFunc(t.expected(EvalRoleRoot), func(s EvalSignature) bool { return s.TargetEntity == "" }) {
 				unplaced++
+			}
+			if slices.ContainsFunc(t.expected(EvalRoleConsequence), func(s EvalSignature) bool { return s.TargetEntity == "" }) {
+				unplacedConsequence++
 			}
 			if len(t.targetsOf(RoleSymptom)) == 0 {
 				untargeted++
@@ -1036,6 +1090,9 @@ func (m EvalManifest) CorpusGaps() []string {
 	}
 	if unplaced > 0 {
 		gaps = append(gaps, fmt.Sprintf("%d fault trials expect a root without a target_entity: a cause put in the wrong place would count as right", unplaced))
+	}
+	if unplacedConsequence > 0 {
+		gaps = append(gaps, fmt.Sprintf("%d fault trials expect a consequence without a target_entity: a confident cause in the wrong place would count as no wrong one", unplacedConsequence))
 	}
 	if untargeted > 0 {
 		gaps = append(gaps, fmt.Sprintf("%d fault trials without a symptom in targets: a change that was missed cannot be told, and nothing can be calibrated", untargeted))

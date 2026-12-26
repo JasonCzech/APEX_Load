@@ -145,9 +145,16 @@ func TestMultiFaultMeasures(t *testing.T) {
 	if *m.FaultRecall != NewRate(1, 3) || *m.RootPrecision != NewRate(0, 1) || *m.SecondaryAccuracy != NewRate(0, 2) {
 		t.Fatalf("%+v %+v %+v", m.FaultRecall, m.RootPrecision, m.SecondaryAccuracy)
 	}
+	// One fault with what it brings about is no several: only what follows is judged.
+	one := trial
+	one.ExpectedSignatures = []EvalSignature{label("database_wait", EvalRoleRoot), label("pool_exhaustion", EvalRoleConsequence)}
+	scores := score(one, found("database_wait", "pool_exhaustion<database_wait"))
+	if m = scores.MultiFault; m.Trials != 0 || m.FaultRecall != nil || m.RootPrecision != nil || m.SecondaryTrials != 1 || *m.SecondaryAccuracy != NewRate(1, 1) {
+		t.Fatalf("%+v", m)
+	}
 	// Any of several right answers is one fault.
 	trial.ExpectedMatch = EvalMatchAny
-	scores := score(trial, a)
+	scores = score(trial, a)
 	if scores.MultiFault != (MultiFault{}) || !slices.ContainsFunc(scores.Gaps, func(gap string) bool { return strings.Contains(gap, "fault_recall") }) {
 		t.Fatalf("%+v %q", scores.MultiFault, scores.Gaps)
 	}
@@ -405,7 +412,7 @@ func TestCutHypothesesAreNotTakenForNone(t *testing.T) {
 		}
 		cut := min(tc.cut, 1)
 		bar := scores.Bars[2]
-		if *scores.UnsupportedHighConfidence != *tc.high || bar.Name != "unsupported_high_confidence" || bar.Met != tc.met || scores.HypothesesCut != cut || scores.MultiFault.Trials != 1-cut {
+		if *scores.UnsupportedHighConfidence != *tc.high || bar.Name != "unsupported_high_confidence" || bar.Met != tc.met || scores.HypothesesCut != cut || scores.MultiFault.SecondaryTrials != 1-cut {
 			t.Errorf("%s: %+v %+v %+v", name, scores.UnsupportedHighConfidence, bar, scores.MultiFault)
 		}
 		if said := slices.ContainsFunc(scores.Gaps, func(gap string) bool { return strings.Contains(gap, "1 of 2 trials lost hypotheses") }); said != (cut == 1) {

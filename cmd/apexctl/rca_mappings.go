@@ -28,6 +28,7 @@ candidates lists the mappings the project's recent root-cause analyses offered
 and nobody has decided, those that would raise confidence most first. approve
 and reject save the decision for one pair: they revise the pair's decision
 when it has one, and --revision refuses if it changed since you read it.
+Approving a pair again with another --entity-name corrects its name.
 Analyze a run again to use a decision (apexctl rca analyze).
 
 Common flags: --api URL --api-key KEY --bearer-token TOKEN`
@@ -145,7 +146,7 @@ func executeRCAMappingsCommand(ctx context.Context, args []string, out io.Writer
 	if verb == "reject" {
 		pair.Decision = rca.MappingRejected
 	}
-	return client.decideRCAMapping(ctx, scope, pair, *revision, out)
+	return client.decideRCAMapping(ctx, scope, pair, *candidate == "" && pair.EntityName != "", *revision, out)
 }
 
 // rcaDecisions reads every page of a project's decisions at a route: those about
@@ -210,8 +211,10 @@ func (c *ApiClient) rcaMappingCandidate(ctx context.Context, scope url.Values, i
 
 // decideRCAMapping saves a decision about a pair as a revision of the pair's
 // decision, or as its first. The approval of two that contradict each other is
-// the one in force, so that is the one revised.
-func (c *ApiClient) decideRCAMapping(ctx context.Context, scope url.Values, pair rcaMapping, expected int64, out io.Writer) error {
+// the one in force, so that is the one revised. named says that somebody gave the
+// entity's name, which is then saved though the decision stays; a candidate's label
+// is no reason to.
+func (c *ApiClient) decideRCAMapping(ctx context.Context, scope url.Values, pair rcaMapping, named bool, expected int64, out io.Writer) error {
 	// The controller lists decisions by the labels dependencies have now; an older
 	// report gives another for the same one.
 	pair.Dependency = rca.CanonicalDependency(pair.Dependency)
@@ -230,21 +233,24 @@ func (c *ApiClient) decideRCAMapping(ctx context.Context, scope url.Values, pair
 			current, stored = &decision, row
 		}
 	}
-	target := firstNonEmptyCLI(pair.EntityName, pair.NodeID, pair.EntityID)
-	request := map[string]any{"name": clipBytes(pair.Dependency+" is "+target, 256), "definition": pair}
+	request := map[string]any{"name": rcaMappingName(pair), "definition": pair}
 	method, path := http.MethodPost, rcaMappingsRoute
 	switch {
 	case current == nil && expected > 0:
 		return errors.New("the pair has no decision to revise; it may have been deleted since you read it")
 	case current != nil && expected > 0 && expected != current.Revision:
 		return fmt.Errorf("the decision is at revision %d, not %d; read it again before changing it", current.Revision, expected)
-	case current != nil && current.Definition.Decision == pair.Decision:
+	case current != nil && current.Definition.Decision == pair.Decision && (!named || pair.EntityName == current.Definition.EntityName):
 		return writeIndentedJSON(out, stored, "mapping response")
 	case current != nil:
 		if pair.EntityName == "" {
 			pair.EntityName = current.Definition.EntityName
 		}
-		request["name"], request["definition"], request["revision"] = current.Name, pair, current.Revision
+		request["definition"], request["revision"] = pair, current.Revision
+		// The decision's own name follows the entity's only where it was made of it.
+		if !named || current.Name != rcaMappingName(current.Definition) {
+			request["name"] = current.Name
+		}
 		method, path = http.MethodPut, rcaMappingsRoute+"/"+url.PathEscape(current.ID)
 	}
 	body, err := json.Marshal(request)
@@ -256,6 +262,11 @@ func (c *ApiClient) decideRCAMapping(ctx context.Context, scope url.Values, pair
 		return err
 	}
 	return writeIndentedJSON(out, data, "mapping response")
+}
+
+// rcaMappingName is what a decision about a pair is called.
+func rcaMappingName(m rcaMapping) string {
+	return clipBytes(m.Dependency+" is "+firstNonEmptyCLI(m.EntityName, m.NodeID, m.EntityID), 256)
 }
 
 // clipBytes cuts text to at most limit bytes, between characters.

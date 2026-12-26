@@ -178,6 +178,7 @@ func inferRouteContracts(serverGoPath string, routes []discoveredRoute) (map[str
 		applyScenarioAuthoringContract(route, &contract, typeDefinitions)
 		applyAuthoringIdempotencyContract(route, &contract)
 		applyAnalysisProjectContract(route, &contract)
+		applyRCADefinitionContract(route, &contract, typeDefinitions)
 		applyScenarioSavePolicyAvailabilityContract(route, &contract)
 		applyDataPoolImportExportContract(route, &contract)
 		applyGenericImportBatchContract(route, &contract)
@@ -1392,6 +1393,9 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 			if callName == "rcaBundleForRequest" {
 				analysis.statuses[http.StatusConflict] = true
 			}
+		case "rcaStore":
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
 		case "writeNoUsableGenerator", "writeStartAdmissionTemporarilyUnavailable", "writePreparationStoreUnavailable", "writeExecutionTermEnded", "writeNotExecutionLeader", "requireExecutionLeader":
 			// Write a retryable refusal (503 with Retry-After: a start refused
 			// for now, or a replica that is not the execution leader) without
@@ -1845,6 +1849,10 @@ func explicitRequestRequiredFields(method, path string, properties map[string]oa
 		"POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check":             {"narrative"},
 		"POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques":                   {"narrative"},
 		"PUT /api/v1/projects/{id}/root-cause/accepted-causes":                                          {"cause_key", "expires_at", "reason"},
+		"POST /api/v1/analysis/rca-mappings":                                                            {"definition"},
+		"PUT /api/v1/analysis/rca-mappings/{id}":                                                        {"definition", "revision"},
+		"POST /api/v1/analysis/rca-metric-kinds":                                                        {"definition"},
+		"PUT /api/v1/analysis/rca-metric-kinds/{id}":                                                    {"definition", "revision"},
 		"POST /api/v1/scripts/debug/concurrency/preflight":                                              {"concurrency", "script"},
 		"POST /api/v1/scripts/{id}/debug/concurrency/preflight":                                         {"concurrency"},
 	}

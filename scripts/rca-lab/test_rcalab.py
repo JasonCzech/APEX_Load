@@ -416,16 +416,25 @@ class QueriesTest(unittest.TestCase):
         queries = json.loads((rcalab.HERE / "queries.json").read_text())
         checked = 0
         for query in queries:
-            for metric, selector in re.findall(r"\b((?:container|go|kube_deployment)_\w+)\{([^}]*)\}", query["expression"]):
-                label = "deployment" if metric.startswith("kube_") else "pod"
+            for metric, selector in re.findall(r"\b((?:container|go|kube_deployment|kube_pod)_\w+)\{([^}]*)\}", query["expression"]):
+                # The exporter reads no StatefulSet, and none restarts in a trial.
+                deployments = metric.startswith("kube_")
+                label = "deployment" if metric.startswith("kube_deployment") else "pod"
                 pattern = re.search(rf'\b{label}=~"([^"]*)"', selector)[1]
-                seen = {name for name, kind in kinds.items() if (label == "pod" or kind == "Deployment")
+                seen = {name for name, kind in kinds.items() if (not deployments or kind == "Deployment")
                         and re.fullmatch(pattern, name + "-7d9f-x2x" if label == "pod" else name)}
-                expected = {name for name, kind in kinds.items() if label == "pod" or kind == "Deployment"} - measuring
+                expected = {name for name, kind in kinds.items() if not deployments or kind == "Deployment"} - measuring
                 with self.subTest(query=query["name"], metric=metric):
                     self.assertEqual(seen, expected)
                 checked += 1
-        self.assertEqual(checked, 7)
+        self.assertEqual(checked, 8)
+
+    def test_a_new_pod_is_seen_as_a_restart_of_its_deployment(self):
+        # The pod a restart makes is new, so no counter of its own rises.
+        query = next(q for q in json.loads((rcalab.HERE / "queries.json").read_text()) if q["kind"] == "scaling")
+        pattern = re.search(r'"deployment", "\$1", "pod", "([^"]+)"', query["expression"])[1]
+        self.assertEqual(re.fullmatch(pattern, "service-7d9f8-x2x4k")[1], "service")
+        self.assertIn("deployment", query["allowed_labels"])
 
     def test_a_count_of_waiting_sessions_is_read_over_a_window(self):
         # Waits for the lock come and go within seconds: of the samples of a fault that

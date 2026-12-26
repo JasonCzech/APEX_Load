@@ -14,11 +14,80 @@ type rcaContractOperation struct {
 	RequestBody struct {
 		Content map[string]struct {
 			Schema struct {
-				Required []string `yaml:"required"`
+				Required   []string `yaml:"required"`
+				Properties map[string]struct {
+					Required []string `yaml:"required"`
+				} `yaml:"properties"`
 			} `yaml:"schema"`
 		} `yaml:"content"`
 	} `yaml:"requestBody"`
 	Responses map[string]any `yaml:"responses"`
+}
+
+// untypedValue finds the first value in a schema that says nothing of what it is.
+func untypedValue(schema any, at string) string {
+	node, _ := schema.(map[string]any)
+	properties, _ := node["properties"].(map[string]any)
+	for name, inner := range properties {
+		if value, _ := inner.(map[string]any); len(value) == 0 {
+			return at + "/" + name
+		}
+		if found := untypedValue(inner, at+"/"+name); found != "" {
+			return found
+		}
+	}
+	if node["items"] != nil {
+		return untypedValue(node["items"], at)
+	}
+	return ""
+}
+
+// What a mapping or a metric kind decides is published with its fields, going in
+// and coming out.
+func TestRCADecisionsNameTheirFields(t *testing.T) {
+	paths := rcaContract(t)
+	for base, required := range map[string][]string{
+		"/api/v1/analysis/rca-mappings":     {"dependency", "decision"},
+		"/api/v1/analysis/rca-metric-kinds": {"source_id", "metric", "kind"},
+	} {
+		if len(paths[base]) != 2 || len(paths[base+"/{id}"]) != 3 {
+			t.Fatalf("%s: %d and %d operations", base, len(paths[base]), len(paths[base+"/{id}"]))
+		}
+		for _, path := range []string{base, base + "/{id}"} {
+			for method, operation := range paths[path] {
+				content, _ := operation.Responses["200"].(map[string]any)
+				content, _ = content["content"].(map[string]any)
+				content, _ = content["application/json"].(map[string]any)
+				answer, _ := content["schema"].(map[string]any)
+				if path == base && method == "get" {
+					if answer["type"] != "array" {
+						t.Errorf("%s %s answers %v, not a list", method, path, answer["type"])
+					}
+				}
+				if at := untypedValue(answer, ""); at != "" || answer == nil {
+					t.Errorf("%s %s: the answer's %s has no type", method, path, at)
+				}
+				if method != "post" && method != "put" {
+					if len(operation.RequestBody.Content) != 0 {
+						t.Errorf("%s %s takes a body", method, path)
+					}
+					continue
+				}
+				if whole := operation.RequestBody.Content["application/json"].Schema.Required; !slices.Contains(whole, "definition") || method == "put" && !slices.Contains(whole, "revision") {
+					t.Errorf("%s %s requires %v", method, path, whole)
+				}
+				got := slices.Clone(operation.RequestBody.Content["application/json"].Schema.Properties["definition"].Required)
+				slices.Sort(got)
+				slices.Sort(required)
+				if !slices.Equal(got, required) {
+					t.Errorf("%s %s requires %v of a definition, want %v", method, path, got, required)
+				}
+			}
+		}
+	}
+	if paths["/api/v1/analysis/rca-mapping-candidates"]["get"].Responses["503"] == nil {
+		t.Error("the mapping candidates have no 503 for a store that cannot keep analyses")
+	}
 }
 
 func rcaContract(t *testing.T) map[string]map[string]rcaContractOperation {
@@ -34,7 +103,7 @@ func rcaContract(t *testing.T) map[string]map[string]rcaContractOperation {
 		t.Fatal(err)
 	}
 	for path := range spec.Paths {
-		if !strings.Contains(path, "root-cause") && !strings.HasSuffix(path, "/provisional-analysis") {
+		if !strings.Contains(path, "root-cause") && !strings.HasSuffix(path, "/provisional-analysis") && !strings.HasPrefix(path, "/api/v1/analysis/rca-") {
 			delete(spec.Paths, path)
 		}
 	}

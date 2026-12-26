@@ -44825,6 +44825,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         default:
           description: Additional handler-defined response.
       x-roles: 'Requires authentication; global roles: Viewer, Editor, ProjectAdmin, SystemAdmin; project roles: Viewer, Editor, ProjectAdmin; service-account scope: read'
@@ -44849,34 +44855,53 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  created_at:
-                    type: string
-                    format: date-time
-                  definition: {}
-                  deleted:
-                    type: boolean
-                  id:
-                    type: string
-                  kind:
-                    type: string
-                  name:
-                    type: string
-                  project_id:
-                    type: string
-                  revision:
-                    type: integer
-                    format: int64
-                required:
-                  - created_at
-                  - definition
-                  - deleted
-                  - id
-                  - kind
-                  - name
-                  - project_id
-                  - revision
+                type: array
+                items:
+                  type: object
+                  properties:
+                    created_at:
+                      type: string
+                      format: date-time
+                    definition:
+                      type: object
+                      properties:
+                        decision:
+                          type: string
+                        dependency:
+                          type: string
+                        entity_id:
+                          type: string
+                        entity_name:
+                          type: string
+                        node_id:
+                          type: string
+                        provider:
+                          type: string
+                      required:
+                        - decision
+                        - dependency
+                    deleted:
+                      type: boolean
+                    id:
+                      type: string
+                    kind:
+                      type: string
+                    name:
+                      type: string
+                    project_id:
+                      type: string
+                    revision:
+                      type: integer
+                      format: int64
+                  required:
+                    - created_at
+                    - definition
+                    - deleted
+                    - id
+                    - kind
+                    - name
+                    - project_id
+                    - revision
         "400":
           description: Bad Request
           content:
@@ -44976,7 +45001,25 @@ paths:
                 created_at:
                   type: string
                   format: date-time
-                definition: {}
+                definition:
+                  type: object
+                  properties:
+                    decision:
+                      type: string
+                    dependency:
+                      type: string
+                    entity_id:
+                      type: string
+                    entity_name:
+                      type: string
+                    node_id:
+                      type: string
+                    provider:
+                      type: string
+                  additionalProperties: false
+                  required:
+                    - decision
+                    - dependency
                 deleted:
                   type: boolean
                 id:
@@ -44990,6 +45033,9 @@ paths:
                 revision:
                   type: integer
                   format: int64
+              additionalProperties: false
+              required:
+                - definition
       responses:
         "200":
           description: OK
@@ -45001,7 +45047,24 @@ paths:
                   created_at:
                     type: string
                     format: date-time
-                  definition: {}
+                  definition:
+                    type: object
+                    properties:
+                      decision:
+                        type: string
+                      dependency:
+                        type: string
+                      entity_id:
+                        type: string
+                      entity_name:
+                        type: string
+                      node_id:
+                        type: string
+                      provider:
+                        type: string
+                    required:
+                      - decision
+                      - dependency
                   deleted:
                     type: boolean
                   id:
@@ -45114,30 +45177,6 @@ paths:
       summary: Analysis Definitions
       description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write'
       operationId: handleAnalysisDefinitions_18
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                created_at:
-                  type: string
-                  format: date-time
-                definition: {}
-                deleted:
-                  type: boolean
-                id:
-                  type: string
-                kind:
-                  type: string
-                name:
-                  type: string
-                project_id:
-                  type: string
-                revision:
-                  type: integer
-                  format: int64
       responses:
         "200":
           description: OK
@@ -45149,7 +45188,24 @@ paths:
                   created_at:
                     type: string
                     format: date-time
-                  definition: {}
+                  definition:
+                    type: object
+                    properties:
+                      decision:
+                        type: string
+                      dependency:
+                        type: string
+                      entity_id:
+                        type: string
+                      entity_name:
+                        type: string
+                      node_id:
+                        type: string
+                      provider:
+                        type: string
+                    required:
+                      - decision
+                      - dependency
                   deleted:
                     type: boolean
                   id:
@@ -45277,7 +45333,24 @@ paths:
                   created_at:
                     type: string
                     format: date-time
-                  definition: {}
+                  definition:
+                    type: object
+                    properties:
+                      decision:
+                        type: string
+                      dependency:
+                        type: string
+                      entity_id:
+                        type: string
+                      entity_name:
+                        type: string
+                      node_id:
+                        type: string
+                      provider:
+                        type: string
+                    required:
+                      - decision
+                      - dependency
                   deleted:
                     type: boolean
                   id:
@@ -45404,7 +45477,25 @@ paths:
                 created_at:
                   type: string
                   format: date-time
-                definition: {}
+                definition:
+                  type: object
+                  properties:
+                    decision:
+                      type: string
+                    dependency:
+                      type: string
+                    entity_id:
+                      type: string
+                    entity_name:
+                      type: string
+                    node_id:
+                      type: string
+                    provider:
+                      type: string
+                  additionalProperties: false
+                  required:
+                    - decision
+                    - dependency
                 deleted:
                   type: boolean
                 id:
@@ -45418,6 +45509,10 @@ paths:
                 revision:
                   type: integer
                   format: int64
+              additionalProperties: false
+              required:
+                - definition
+                - revision
       responses:
         "200":
           description: OK
@@ -45429,7 +45524,24 @@ paths:
                   created_at:
                     type: string
                     format: date-time
-                  definition: {}
+                  definition:
+                    type: object
+                    properties:
+                      decision:
+                        type: string
+                      dependency:
+                        type: string
+                      entity_id:
+                        type: string
+                      entity_name:
+                        type: string
+                      node_id:
+                        type: string
+                      provider:
+                        type: string
+                    required:
+                      - decision
+                      - dependency
                   deleted:
                     type: boolean
                   id:
@@ -45553,34 +45665,56 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  created_at:
-                    type: string
-                    format: date-time
-                  definition: {}
-                  deleted:
-                    type: boolean
-                  id:
-                    type: string
-                  kind:
-                    type: string
-                  name:
-                    type: string
-                  project_id:
-                    type: string
-                  revision:
-                    type: integer
-                    format: int64
-                required:
-                  - created_at
-                  - definition
-                  - deleted
-                  - id
-                  - kind
-                  - name
-                  - project_id
-                  - revision
+                type: array
+                items:
+                  type: object
+                  properties:
+                    created_at:
+                      type: string
+                      format: date-time
+                    definition:
+                      type: object
+                      properties:
+                        bound:
+                          type: number
+                          format: double
+                          nullable: true
+                        kind:
+                          type: string
+                        metric:
+                          type: string
+                        polarity:
+                          type: string
+                        source_id:
+                          type: string
+                        unit:
+                          type: string
+                      required:
+                        - kind
+                        - metric
+                        - source_id
+                    deleted:
+                      type: boolean
+                    id:
+                      type: string
+                    kind:
+                      type: string
+                    name:
+                      type: string
+                    project_id:
+                      type: string
+                    revision:
+                      type: integer
+                      format: int64
+                  required:
+                    - created_at
+                    - definition
+                    - deleted
+                    - id
+                    - kind
+                    - name
+                    - project_id
+                    - revision
         "400":
           description: Bad Request
           content:
@@ -45680,7 +45814,27 @@ paths:
                 created_at:
                   type: string
                   format: date-time
-                definition: {}
+                definition:
+                  type: object
+                  properties:
+                    bound:
+                      type: number
+                      format: double
+                    kind:
+                      type: string
+                    metric:
+                      type: string
+                    polarity:
+                      type: string
+                    source_id:
+                      type: string
+                    unit:
+                      type: string
+                  additionalProperties: false
+                  required:
+                    - kind
+                    - metric
+                    - source_id
                 deleted:
                   type: boolean
                 id:
@@ -45694,6 +45848,9 @@ paths:
                 revision:
                   type: integer
                   format: int64
+              additionalProperties: false
+              required:
+                - definition
       responses:
         "200":
           description: OK
@@ -45705,7 +45862,27 @@ paths:
                   created_at:
                     type: string
                     format: date-time
-                  definition: {}
+                  definition:
+                    type: object
+                    properties:
+                      bound:
+                        type: number
+                        format: double
+                        nullable: true
+                      kind:
+                        type: string
+                      metric:
+                        type: string
+                      polarity:
+                        type: string
+                      source_id:
+                        type: string
+                      unit:
+                        type: string
+                    required:
+                      - kind
+                      - metric
+                      - source_id
                   deleted:
                     type: boolean
                   id:
@@ -45818,30 +45995,6 @@ paths:
       summary: Analysis Definitions
       description: '**Access Control:** Requires authentication; global roles: Editor, ProjectAdmin, SystemAdmin; project roles: Editor, ProjectAdmin; service-account scope: write'
       operationId: handleAnalysisDefinitions_23
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                created_at:
-                  type: string
-                  format: date-time
-                definition: {}
-                deleted:
-                  type: boolean
-                id:
-                  type: string
-                kind:
-                  type: string
-                name:
-                  type: string
-                project_id:
-                  type: string
-                revision:
-                  type: integer
-                  format: int64
       responses:
         "200":
           description: OK
@@ -45853,7 +46006,27 @@ paths:
                   created_at:
                     type: string
                     format: date-time
-                  definition: {}
+                  definition:
+                    type: object
+                    properties:
+                      bound:
+                        type: number
+                        format: double
+                        nullable: true
+                      kind:
+                        type: string
+                      metric:
+                        type: string
+                      polarity:
+                        type: string
+                      source_id:
+                        type: string
+                      unit:
+                        type: string
+                    required:
+                      - kind
+                      - metric
+                      - source_id
                   deleted:
                     type: boolean
                   id:
@@ -45981,7 +46154,27 @@ paths:
                   created_at:
                     type: string
                     format: date-time
-                  definition: {}
+                  definition:
+                    type: object
+                    properties:
+                      bound:
+                        type: number
+                        format: double
+                        nullable: true
+                      kind:
+                        type: string
+                      metric:
+                        type: string
+                      polarity:
+                        type: string
+                      source_id:
+                        type: string
+                      unit:
+                        type: string
+                    required:
+                      - kind
+                      - metric
+                      - source_id
                   deleted:
                     type: boolean
                   id:
@@ -46108,7 +46301,27 @@ paths:
                 created_at:
                   type: string
                   format: date-time
-                definition: {}
+                definition:
+                  type: object
+                  properties:
+                    bound:
+                      type: number
+                      format: double
+                    kind:
+                      type: string
+                    metric:
+                      type: string
+                    polarity:
+                      type: string
+                    source_id:
+                      type: string
+                    unit:
+                      type: string
+                  additionalProperties: false
+                  required:
+                    - kind
+                    - metric
+                    - source_id
                 deleted:
                   type: boolean
                 id:
@@ -46122,6 +46335,10 @@ paths:
                 revision:
                   type: integer
                   format: int64
+              additionalProperties: false
+              required:
+                - definition
+                - revision
       responses:
         "200":
           description: OK
@@ -46133,7 +46350,27 @@ paths:
                   created_at:
                     type: string
                     format: date-time
-                  definition: {}
+                  definition:
+                    type: object
+                    properties:
+                      bound:
+                        type: number
+                        format: double
+                        nullable: true
+                      kind:
+                        type: string
+                      metric:
+                        type: string
+                      polarity:
+                        type: string
+                      source_id:
+                        type: string
+                      unit:
+                        type: string
+                    required:
+                      - kind
+                      - metric
+                      - source_id
                   deleted:
                     type: boolean
                   id:
@@ -591918,6 +592155,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         "413":
           description: Request Entity Too Large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "503":
+          description: Service Unavailable
           content:
             application/json:
               schema:

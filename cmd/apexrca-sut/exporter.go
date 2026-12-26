@@ -229,6 +229,8 @@ func workloadMetrics(ctx context.Context, get func(context.Context, string, any)
 		Items []struct {
 			Metadata meta `json:"metadata"`
 			Status   struct {
+				// StartTime is missing until a node has taken the pod.
+				StartTime         *time.Time `json:"startTime"`
 				ContainerStatuses []struct {
 					Name         string  `json:"name"`
 					RestartCount float64 `json:"restartCount"`
@@ -246,6 +248,9 @@ func workloadMetrics(ctx context.Context, get func(context.Context, string, any)
 			metric{"kube_deployment_status_replicas_available", labels, d.Status.AvailableReplicas})
 	}
 	for _, p := range pods.Items {
+		if p.Status.StartTime != nil {
+			out = append(out, metric{"kube_pod_start_time", map[string]string{"namespace": p.Metadata.Namespace, "pod": p.Metadata.Name}, float64(p.Status.StartTime.Unix())})
+		}
 		for _, c := range p.Status.ContainerStatuses {
 			out = append(out, metric{"kube_pod_container_status_restarts_total", map[string]string{"namespace": p.Metadata.Namespace, "pod": p.Metadata.Name, "container": c.Name}, c.RestartCount})
 		}

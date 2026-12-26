@@ -15666,16 +15666,23 @@ export interface operations {
     responses: {
       "200": {
         content: {
-          "application/json": {
+          "application/json": Array<{
             "created_at": string;
-            "definition": unknown;
+            "definition": {
+              "decision": string;
+              "dependency": string;
+              "entity_id"?: string;
+              "entity_name"?: string;
+              "node_id"?: string;
+              "provider"?: string;
+            };
             "deleted": boolean;
             "id": string;
             "kind": string;
             "name": string;
             "project_id": string;
             "revision": number;
-          };
+          }>;
         };
       };
       "400": {
@@ -15736,7 +15743,14 @@ export interface operations {
       content: {
         "application/json": {
           "created_at"?: string;
-          "definition"?: unknown;
+          "definition": {
+            "decision": string;
+            "dependency": string;
+            "entity_id"?: string;
+            "entity_name"?: string;
+            "node_id"?: string;
+            "provider"?: string;
+          };
           "deleted"?: boolean;
           "id"?: string;
           "kind"?: string;
@@ -15751,7 +15765,14 @@ export interface operations {
         content: {
           "application/json": {
             "created_at": string;
-            "definition": unknown;
+            "definition": {
+              "decision": string;
+              "dependency": string;
+              "entity_id"?: string;
+              "entity_name"?: string;
+              "node_id"?: string;
+              "provider"?: string;
+            };
             "deleted": boolean;
             "id": string;
             "kind": string;
@@ -15818,26 +15839,20 @@ export interface operations {
         "revision"?: string;
       };
     };
-    requestBody: {
-      content: {
-        "application/json": {
-          "created_at"?: string;
-          "definition"?: unknown;
-          "deleted"?: boolean;
-          "id"?: string;
-          "kind"?: string;
-          "name"?: string;
-          "project_id"?: string;
-          "revision"?: number;
-        };
-      };
-    };
+    requestBody?: never;
     responses: {
       "200": {
         content: {
           "application/json": {
             "created_at": string;
-            "definition": unknown;
+            "definition": {
+              "decision": string;
+              "dependency": string;
+              "entity_id"?: string;
+              "entity_name"?: string;
+              "node_id"?: string;
+              "provider"?: string;
+            };
             "deleted": boolean;
             "id": string;
             "kind": string;
@@ -15910,7 +15925,14 @@ export interface operations {
         content: {
           "application/json": {
             "created_at": string;
-            "definition": unknown;
+            "definition": {
+              "decision": string;
+              "dependency": string;
+              "entity_id"?: string;
+              "entity_name"?: string;
+              "node_id"?: string;
+              "provider"?: string;
+            };
             "deleted": boolean;
             "id": string;
             "kind": string;
@@ -16064,13 +16086,20 @@ export interface operations {
       content: {
         "application/json": {
           "created_at"?: string;
-          "definition"?: unknown;
+          "definition": {
+            "decision": string;
+            "dependency": string;
+            "entity_id"?: string;
+            "entity_name"?: string;
+            "node_id"?: string;
+            "provider"?: string;
+          };
           "deleted"?: boolean;
           "id"?: string;
           "kind"?: string;
           "name"?: string;
           "project_id"?: string;
-          "revision"?: number;
+          "revision": number;
         };
       };
     };
@@ -16079,7 +16108,14 @@ export interface operations {
         content: {
           "application/json": {
             "created_at": string;
-            "definition": unknown;
+            "definition": {
+              "decision": string;
+              "dependency": string;
+              "entity_id"?: string;
+              "entity_name"?: string;
+              "node_id"?: string;
+              "provider"?: string;
+            };
             "deleted": boolean;
             "id": string;
             "kind": string;
@@ -16147,16 +16183,23 @@ export interface operations {
     responses: {
       "200": {
         content: {
-          "application/json": {
+          "application/json": Array<{
             "created_at": string;
-            "definition": unknown;
+            "definition": {
+              "bound"?: (number) | null;
+              "kind": string;
+              "metric": string;
+              "polarity"?: string;
+              "source_id": string;
+              "unit"?: string;
+            };
             "deleted": boolean;
             "id": string;
             "kind": string;
             "name": string;
             "project_id": string;
             "revision": number;
-          };
+          }>;
         };
       };
       "400": {
@@ -16217,7 +16260,14 @@ export interface operations {
       content: {
         "application/json": {
           "created_at"?: string;
-          "definition"?: unknown;
+          "definition": {
+            "bound"?: number;
+            "kind": string;
+            "metric": string;
+            "polarity"?: string;
+            "source_id": string;
+            "unit"?: string;
+          };
           "deleted"?: boolean;
           "id"?: string;
           "kind"?: string;
@@ -16232,7 +16282,14 @@ export interface operations {
         content: {
           "application/json": {
             "created_at": string;
-            "definition": unknown;
+            "definition": {
+              "bound"?: (number) | null;
+              "kind": string;
+              "metric": string;
+              "polarity"?: string;
+              "source_id": string;
+              "unit"?: string;
+            };
             "deleted": boolean;
             "id": string;
             "kind": string;
@@ -16299,26 +16356,20 @@ export interface operations {
         "revision"?: string;
       };
     };
-    requestBody: {
-      content: {
-        "application/json": {
-          "created_at"?: string;
-          "definition"?: unknown;
-          "deleted"?: boolean;
-          "id"?: string;
-          "kind"?: string;
-          "name"?: string;
-          "project_id"?: string;
-          "revision"?: number;
-        };
-      };
-    };
+    requestBody?: never;
     responses: {
       "200": {
         content: {
           "application/json": {
             "created_at": string;
-            "definition": unknown;
+            "definition": {
+              "bound"?: (number) | null;
+              "kind": string;
+              "metric": string;
+              "polarity"?: string;
+              "source_id": string;
+              "unit"?: string;
+            };
             "deleted": boolean;
             "id": string;
             "kind": string;
@@ -16391,7 +16442,14 @@ export interface operations {
         content: {
           "application/json": {
             "created_at": string;
-            "definition": unknown;
+            "definition": {
+              "bound"?: (number) | null;
+              "kind": string;
+              "metric": string;
+              "polarity"?: string;
+              "source_id": string;
+              "unit"?: string;
+            };
             "deleted": boolean;
             "id": string;
             "kind": string;
@@ -16462,13 +16520,20 @@ export interface operations {
       content: {
         "application/json": {
           "created_at"?: string;
-          "definition"?: unknown;
+          "definition": {
+            "bound"?: number;
+            "kind": string;
+            "metric": string;
+            "polarity"?: string;
+            "source_id": string;
+            "unit"?: string;
+          };
           "deleted"?: boolean;
           "id"?: string;
           "kind"?: string;
           "name"?: string;
           "project_id"?: string;
-          "revision"?: number;
+          "revision": number;
         };
       };
     };
@@ -16477,7 +16542,14 @@ export interface operations {
         content: {
           "application/json": {
             "created_at": string;
-            "definition": unknown;
+            "definition": {
+              "bound"?: (number) | null;
+              "kind": string;
+              "metric": string;
+              "polarity"?: string;
+              "source_id": string;
+              "unit"?: string;
+            };
             "deleted": boolean;
             "id": string;
             "kind": string;
@@ -49747,6 +49819,11 @@ export interface operations {
         };
       };
       "413": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -182559,6 +182636,11 @@ export interface operations {
         };
       };
       "500": {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      "503": {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };

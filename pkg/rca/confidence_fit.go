@@ -64,7 +64,9 @@ func FitConfidenceModel(version string, manifest EvalManifest, assessments map[s
 	}
 	engine := EngineVersion() + "+" + ArchiveAdapterVersion
 	concluded := map[string][]Hypothesis{}
-	for _, t := range manifest.TrialsIn(SplitAll) {
+	// A field trial's run may be on a controller nobody can replay it with.
+	controlled := slices.DeleteFunc(manifest.TrialsIn(SplitAll), func(t EvalTrial) bool { return t.origin() != OriginControlled })
+	for _, t := range controlled {
 		a := assessments[t.ID]
 		switch {
 		case a.Inputs.Engine != engine:
@@ -77,7 +79,7 @@ func FitConfidenceModel(version string, manifest EvalManifest, assessments map[s
 	digest, err := jsonDigest(struct {
 		Trials     []EvalTrial
 		Hypotheses map[string][]Hypothesis
-	}{manifest.TrialsIn(SplitAll), concluded})
+	}{controlled, concluded})
 	if err != nil {
 		return ConfidenceFit{}, err
 	}

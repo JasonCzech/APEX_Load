@@ -159,7 +159,14 @@ class CollectTest(unittest.TestCase):
         with self.assertRaisesRegex(LabError, "discarded 2 times"):
             self.collection().collect()
         beside["faults"][0]["unfelt"] = True
-        self.setUp()
+        for noticed in (True, False):
+            self.setUp()
+            self.lab.unfelt = not noticed
+            self.plan["trials"] = [beside]
+            if noticed:
+                with self.assertRaisesRegex(LabError, "discarded 2 times"):
+                    self.collection().collect()
+                self.assertIn("noticed", self.collection().discards()[0]["detail"])
         self.lab.unfelt = True
         self.plan["trials"] = [beside]
         self.collection().collect()
@@ -192,7 +199,7 @@ class CollectTest(unittest.TestCase):
 
         def crash(collection, run_id, seconds, during):
             stay(collection, run_id, seconds, during)
-            if during == "with the fault in force" and run_id == "run-1":
+            if during == "with the fault in force" and seconds > collect.QUIET and run_id == "run-1":
                 self.lab.crash("service")
         with mock.patch.object(collect.Collection, "stay", crash):
             self.collection().collect(1)
@@ -211,8 +218,53 @@ class CollectTest(unittest.TestCase):
         self.assertLess(at[2] - at[0], 30)
         self.assertEqual(self.controller.runs["run-1"]["ended"], "COMPLETE")
 
+    def test_a_run_has_to_meet_the_fault_by_itself(self):
+        # A run within the quota: only the probe's burst went over it.
+        self.plan["trials"] = [self.trial("rate-001", "rate_limit")]
+        self.lab.run = 100
+        with self.assertRaisesRegex(LabError, "discarded 2 times"):
+            self.collection().collect()
+        line = self.collection().discards()[0]
+        self.assertEqual((line["reason"], self.recorded()), ("fault_unverified", []))
+        self.assertIn("the run's own load did not meet the fault", line["detail"])
+        self.assertEqual(rcafaults.open_faults(self.lab), [])
+        self.setUp()
+        self.plan["trials"] = [self.trial("rate-001", "rate_limit")]
+        self.lab.run = 1000
+        at, meets = [], rcafaults.meets_run
+        with mock.patch("rcafaults.meets_run", lambda *a: (at.append(self.clock.now), meets(*a))[1]):
+            self.collection().collect()
+        # The probe's burst had passed by then.
+        self.assertGreaterEqual(at[0] - self.controller.runs["run-1"]["from"], 480 + collect.QUIET)
+        self.assertIn("in_run", self.lab.journal()[0]["evidence"])
+
+    def test_a_controller_that_fails_blames_no_fault(self):
+        # In the quiet minute before the fault, which the fault's probe has begun.
+        stay, silent = collect.Collection.stay, []
+
+        def outage(collection, run_id, seconds, during):
+            if seconds == collect.QUIET and not silent:
+                silent.append(1)
+                raise collect.ControllerError("the controller did not answer GET /tests/run-1")
+            stay(collection, run_id, seconds, during)
+        with mock.patch.object(collect.Collection, "stay", outage), self.assertRaisesRegex(collect.ControllerError, "did not answer"):
+            self.collection().collect()
+        self.assertEqual((self.collection().discards(), self.lab.journal()), ([], []))
+        self.collection().collect(1)
+        self.assertEqual([d["reason"] for d in self.collection().discards()], ["interrupted"])
+
+    def test_a_generator_is_named_before_the_first_run(self):
+        self.plan["trials"] = [self.trial("pool-001", "pool"), self.trial("generator-001", "generator")]
+        with mock.patch.object(test_rcafaults.FakeLab, "generator", side_effect=LabError("name the load generator's container in RCALAB_GENERATOR")):
+            with self.assertRaisesRegex(LabError, "RCALAB_GENERATOR"):
+                self.collection()
+            # Once none of its trials is left it is not needed.
+            (self.corpus / "manifest.json").write_text('{"trials": [{"id": "generator-001", "seed": "s/generator-001"}]}')
+            self.collection()
+
     def test_faults_that_refuse_are_cleared_like_any_other(self):
         self.plan["trials"] = [self.trial("a-001", "rate_limit", "pool"), self.trial("b-001", "retry_storm", "downstream")]
+        self.lab.run = 1000
         self.assertEqual(self.collection().collect(), 2)
         self.assertEqual(self.collection().discards(), [])
 
@@ -402,6 +454,7 @@ class AgreementTest(unittest.TestCase):
             entry = rcafaults.clear(lab, rcafaults.apply(lab, "pool", []))
             self.assertLessEqual(self.tags("rcaFaultJournal"), set(json.loads(lab.journal_file.read_text())))
         self.assertLessEqual(self.tags("rcaJournalledOne"), set(entry))
+        self.assertEqual(self.tags("rcaJournalledConsequence"), set(entry["expected_consequences"][0]))
 
     def test_discard_reasons(self):
         listed = set(re.findall(r'"(\w+)"', re.search(r"var rcaDiscardReasons = .*", self.source)[0]))
@@ -411,6 +464,7 @@ class AgreementTest(unittest.TestCase):
     def test_the_example_plan(self):
         plan = json.loads((HERE / "plan.example.json").read_text())
         self.assertLessEqual(set(plan["phases_seconds"]), self.tags("rcaTrialPhases"))
+        self.assertEqual({fault["kind"] for entry in plan["entries"] for fault in entry.get("faults", [])} | {"healthy"}, set(rcafaults.FAULTS))
         for entry in plan["entries"]:
             for fault in entry.get("faults", []):
                 rcafaults.parameters(fault["kind"], collect.Collection.changes(fault))

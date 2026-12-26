@@ -222,7 +222,7 @@ jobs:
           # other lane for them).
           go test -count=1 -v ./pkg/internal/procidentity ./pkg/internal/localfs
           if scripts/ci/pkg-api-test-build-fits.sh; then
-            scripts/ci/go-test-api.sh --tags analytics_duckdb --run 'Test(Analysis|Native|Worker|Parquet|Lagged|BucketSeries|RCAImported)' -timeout 30m
+            scripts/ci/go-test-api.sh --tags analytics_duckdb --run 'Test(Analysis|Native|Worker|Parquet|Lagged|BucketSeries|RCAImported|ImportMapping)' -timeout 30m
           elif (($? != 3)); then
             exit 1
           fi
@@ -702,7 +702,7 @@ jobs:
           # and none on a runner too small to compile it.
           go test -timeout 30m -tags analytics_duckdb ./pkg/analysis/... -run 'Test(Analysis|Native|Worker|Parquet|Lagged|BucketSeries|RCAImported)'
           if scripts/ci/pkg-api-test-build-fits.sh; then
-            scripts/ci/go-test-api.sh --tags analytics_duckdb --run 'Test(Analysis|Native|Worker|Parquet|Lagged|BucketSeries|RCAImported)' -timeout 30m
+            scripts/ci/go-test-api.sh --tags analytics_duckdb --run 'Test(Analysis|Native|Worker|Parquet|Lagged|BucketSeries|RCAImported|ImportMapping)' -timeout 30m
           elif (($? != 3)); then
             exit 1
           fi

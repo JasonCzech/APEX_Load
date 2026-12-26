@@ -118,25 +118,29 @@ func eachNullCell(visit func(cell int, scope string, baseline, length int, corre
 //
 //	APEXLOAD_RCA_NULL_TABLE=write go test ./pkg/rca -run TestNullTable -timeout 60m
 //
-// Calibration tries other alarm thresholds, each of which needs a table of its
-// own: APEXLOAD_RCA_NULL_TABLE_H names one, and its table is written to the file
-// APEXLOAD_RCA_NULL_TABLE_OUT names instead.
+// Calibration tries other alarm thresholds and relative floors, each of which needs
+// a table of its own: APEXLOAD_RCA_NULL_TABLE_H and APEXLOAD_RCA_NULL_TABLE_FLOOR name
+// one, and its table is written to the file APEXLOAD_RCA_NULL_TABLE_OUT names instead.
 //
 // Otherwise it simulates a few short cells again, with their tails, and more
 // roughly a few of up to 300 buckets. Longer ones only a rewrite checks.
 func TestNullTable(t *testing.T) {
 	if os.Getenv("APEXLOAD_RCA_NULL_TABLE") == "write" {
 		table, params, path := nullAxes, DefaultDetectParams, "fdr_null.json"
-		if h := os.Getenv("APEXLOAD_RCA_NULL_TABLE_H"); h != "" {
+		for name, param := range map[string]*float64{"APEXLOAD_RCA_NULL_TABLE_H": &params.H, "APEXLOAD_RCA_NULL_TABLE_FLOOR": &params.RelativeFloor} {
+			value := os.Getenv(name)
+			if value == "" {
+				continue
+			}
 			var err error
-			if params.H, err = strconv.ParseFloat(h, 64); err != nil {
+			if *param, err = strconv.ParseFloat(value, 64); err != nil {
 				t.Fatal(err)
 			}
 			if path = os.Getenv("APEXLOAD_RCA_NULL_TABLE_OUT"); path == "" {
-				t.Fatal("APEXLOAD_RCA_NULL_TABLE_OUT must name the file for another alarm threshold")
+				t.Fatal("APEXLOAD_RCA_NULL_TABLE_OUT must name the file for parameters other than the default's")
 			}
-			table.Params = nullParams(params)
 		}
+		table.Params = nullParams(params)
 		table.Scopes = map[string][]nullRow{ScopeTime: nil, ScopeLoad: nil}
 		var work sync.WaitGroup
 		slots := make(chan struct{}, runtime.GOMAXPROCS(0))

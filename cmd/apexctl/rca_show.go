@@ -34,20 +34,30 @@ type rcaShown struct {
 	Assessment  *rca.Assessment `json:"assessment"`
 	// View is absent from controllers before it.
 	View *struct {
-		Outcome         string             `json:"outcome"`
-		Summary         string             `json:"summary"`
-		Decision        string             `json:"decision"`
-		Validity        string             `json:"validity"`
-		ValidityReasons []string           `json:"validity_reasons"`
-		Acceptance      string             `json:"acceptance"`
-		Hypotheses      []rcaShownCause    `json:"hypotheses"`
-		Unexplained     []string           `json:"unexplained"`
-		ConfidenceModel []string           `json:"confidence_model"`
-		ChangeTests     []string           `json:"change_tests"`
-		Limitations     []string           `json:"limitations"`
-		CausesSummary   string             `json:"causes_summary"`
-		Causes          []rcaShownFate     `json:"causes"`
-		Narrative       *rcaShownNarration `json:"narrative"`
+		Outcome         string          `json:"outcome"`
+		Summary         string          `json:"summary"`
+		Decision        string          `json:"decision"`
+		Validity        string          `json:"validity"`
+		ValidityReasons []string        `json:"validity_reasons"`
+		Acceptance      string          `json:"acceptance"`
+		Hypotheses      []rcaShownCause `json:"hypotheses"`
+		Unexplained     []string        `json:"unexplained"`
+		ConfidenceModel []string        `json:"confidence_model"`
+		ChangeTests     []string        `json:"change_tests"`
+		Limitations     []string        `json:"limitations"`
+		// Notes are about the analysis as a whole: that the archive changed since, say.
+		Notes             []string `json:"notes"`
+		BaselineSelection string   `json:"baseline_selection"`
+		Changes           []string `json:"changes"`
+		ChangesWithBuild  []string `json:"changes_with_build"`
+		Targets           []struct {
+			Target   string   `json:"target"`
+			Status   string   `json:"status"`
+			Findings []string `json:"findings"`
+		} `json:"targets"`
+		CausesSummary string             `json:"causes_summary"`
+		Causes        []rcaShownFate     `json:"causes"`
+		Narrative     *rcaShownNarration `json:"narrative"`
 	} `json:"view"`
 	DeviceExcerpts           []rcaShownDeviceLog   `json:"device_excerpts"`
 	DeviceMedia              []rcaShownDeviceMedia `json:"device_media"`
@@ -281,6 +291,7 @@ func rcaStateText(shown *rcaShown) string {
 func (p *rcaPage) view(shown *rcaShown) {
 	view := shown.View
 	p.line(view.Summary)
+	p.list("Note", view.Notes)
 	if view.Decision != "" {
 		p.line("Decision: " + view.Decision)
 	}
@@ -304,6 +315,26 @@ func (p *rcaPage) view(shown *rcaShown) {
 		}
 		p.list("Why the run's validity is "+view.Validity, reasons)
 	}
+	var targets []string
+	for _, target := range view.Targets {
+		text := target.Target
+		if target.Status != "" {
+			text += " (" + target.Status + ")"
+		}
+		if len(target.Findings) > 0 {
+			text += ": " + strings.Join(target.Findings, "; ")
+		}
+		targets = append(targets, text)
+	}
+	p.list("Limits breached", targets)
+	if view.BaselineSelection != "" {
+		p.list("Baseline", []string{view.BaselineSelection})
+	}
+	changes := view.ChangesWithBuild
+	if len(changes) == 0 {
+		changes = view.Changes
+	}
+	p.list("What differs from the baseline's setup", changes)
 	if len(view.Hypotheses) > 0 {
 		p.heading(3, "Causes")
 		var rows [][]string

@@ -29,6 +29,7 @@ import re
 import time
 from typing import Callable
 
+from rcamanifests import NAMESPACE
 from rcalab import CPU_PERIOD_US, LEAST_QUOTA_US, WARM_MS, Lab, LabError, utc
 
 SETTLE = 3        # seconds between two looks
@@ -39,6 +40,10 @@ WARM_SLACK_MS = 20  # how much slower than before it a restarted service may be,
 CONTROL_SLACK_MS = 100  # how much slower than before it a control may get
 FELT_MS = 20      # how much slower a client is served at least, for there to be a symptom: about what the engine takes for one
 MAX_SKEW_MS = 1000  # between this host's clock, which times the faults, and the node's, which times the metrics
+RUN_WINDOW = 20   # seconds in which a run's own requests have to show a fault that load decides
+RUN_LIMITED_SHARE = 0.1  # of all requests, which the quota refuses
+RUN_WAITED_SHARE = 0.1   # seconds each second that requests wait for a database connection
+LEAST_BEHIND = 3  # messages
 THROTTLED_SHARE = 0.3   # of the generator's periods; the engine calls a run suspect from 0.1
 NETEM = ("tc", "qdisc", "show", "dev", "eth0")
 
@@ -106,17 +111,20 @@ def pod_and_client(lab: Lab, _params: dict) -> dict:
     return {**lab.burst("GET", "/catalog", 10, 2), "pod_uid": lab.pod("service")["metadata"]["uid"]}
 
 
+def behind(lab: Lab) -> int:
+    """How many messages the consumer has yet to deal with, as Kafka says."""
+    text = lab.kubectl("exec", "kafka-0", "--", "/opt/kafka/bin/kafka-consumer-groups.sh", "--bootstrap-server", "localhost:9092",
+                       "--describe", "--group", "fulfilment", timeout=30)
+    rows = [line.split() for line in text.splitlines() if line.strip()]
+    header = next((row for row in rows if "LAG" in row), None)
+    lags = [row[header.index("LAG")] for row in rows if header and row is not header and "fulfilments" in row]
+    if not lags:
+        raise LabError("Kafka does not describe the consumer's group")
+    return sum(int(value) for value in lags if value.isdigit())
+
+
 def lag(lab: Lab, _params: dict) -> dict:
-    def behind() -> int:
-        text = lab.kubectl("exec", "kafka-0", "--", "/opt/kafka/bin/kafka-consumer-groups.sh", "--bootstrap-server", "localhost:9092",
-                           "--describe", "--group", "fulfilment", timeout=30)
-        rows = [line.split() for line in text.splitlines() if line.strip()]
-        header = next((row for row in rows if "LAG" in row), None)
-        lags = [row[header.index("LAG")] for row in rows if header and row is not header and "fulfilments" in row]
-        if not lags:
-            raise LabError("Kafka does not describe the consumer's group")
-        return sum(int(value) for value in lags if value.isdigit())
-    burst, seen = _during(lab, ("POST", "/fulfil", 20, 10), behind)
+    burst, seen = _during(lab, ("POST", "/fulfil", 20, 10), lambda: behind(lab))
     return {**burst, "messages_behind": max(seen)}
 
 
@@ -189,6 +197,36 @@ def felt(before: dict, now: dict) -> bool:
     return slower(before, now, FELT_MS) or failing(now) > failing(before)
 
 
+# --- what a run's own requests meet --------------------------------------------------------
+# A probe's burst is more than most runs send, so it can fill a queue or go over a quota
+# that the run never does. These look on while only the run sends anything.
+
+def _grown(lab: Lab, app: str, *names: str) -> tuple[float, ...]:
+    first, began = lab.scrape(app), time.monotonic()
+    time.sleep(RUN_WINDOW)
+    last, spent = lab.scrape(app), time.monotonic() - began
+    return (*(_samples(last, name) - _samples(first, name) for name in names), spent)
+
+
+def run_limited(lab: Lab) -> tuple[bool, dict]:
+    refused_, requests, spent = _grown(lab, "gateway", "gateway_rate_limit_rejections_total", "http_requests_total")
+    share = refused_ / requests if requests > 0 else 0.0
+    return share >= RUN_LIMITED_SHARE, {"requests_per_second": round(requests / spent, 2), "refused_share": round(share, 3)}
+
+
+def run_waited(lab: Lab) -> tuple[bool, dict]:
+    waited, spent = _grown(lab, "service", "db_pool_wait_seconds_total")
+    return waited / spent >= RUN_WAITED_SHARE, {"pool_wait_seconds_per_second": round(waited / spent, 3)}
+
+
+def run_behind(lab: Lab) -> tuple[bool, dict]:
+    seen, ends = [behind(lab)], time.monotonic() + RUN_WINDOW
+    while time.monotonic() < ends:
+        time.sleep(SETTLE)
+        seen.append(behind(lab))
+    return max(seen) >= LEAST_BEHIND, {"messages_behind": max(seen)}
+
+
 # --- the faults ---------------------------------------------------------------------------
 
 @dataclasses.dataclass(frozen=True)
@@ -205,8 +243,11 @@ class Fault:
     settings: dict = dataclasses.field(default_factory=dict)
     # What a client is answered because of it, besides 200.
     answers: tuple = ()
-    # What it is known to bring about besides: naming that too is not wrong.
+    # What it is known to bring about besides, each a signature and the app it is about:
+    # naming that there too is not wrong.
     consequences: tuple = ()
+    # Whether the run's own requests meet it, for one that depends on how many there are.
+    in_run: Callable[[Lab], tuple[bool, dict]] | None = None
     # Whether what holds checks says nothing of clients, so that felt has to as well.
     unseen: bool = False
 
@@ -219,28 +260,30 @@ FAULTS = {
                 ("garbage_collection",), collector,
                 lambda _b, n, _p: n["gc_cpu_cores"] >= 0.1, {"service": ("gc_live_mib", "gc_churn_mib")},
                 # It retains memory, and marks it many times a second under a limit of half a CPU.
-                consequences=("resource_pressure", "cpu_throttling"), unseen=True),
+                consequences=(("resource_pressure", "service"), ("cpu_throttling", "service")), unseen=True),
     "pool": Fault("a small database pool whose connections are held", "service", {"pool_max": 2, "pool_hold_ms": 200},
                   ("pool_exhaustion",), pool,
-                  lambda b, n, p: n["database_sessions"] <= p["pool_max"] and slower(b, n, p["pool_hold_ms"]), {"service": ("pool_max", "pool_hold_ms")}),
+                  lambda b, n, p: n["database_sessions"] <= p["pool_max"] and slower(b, n, p["pool_hold_ms"]), {"service": ("pool_max", "pool_hold_ms")},
+                  # Over what the connections serve, requests queue until the gateway gives up on them and asks again.
+                  consequences=(("retries", "gateway"),), in_run=run_waited),
     "lock": Fault("transactions that hold every stock row", "postgres", {"lock_hold_ms": 2000},
                   ("database_wait",), lock,
                   lambda b, n, p: n["blocked_sessions"] > 0 and slower(b, n, p["lock_hold_ms"] / 10), {"exporter": ("lock_hold_ms",)},
                   # Orders that wait hold the service's connections.
-                  consequences=("pool_exhaustion",)),
+                  consequences=(("pool_exhaustion", "service"),)),
     "restart": Fault("the service's pod is deleted, and the new one warms up slowly", "service", {},
                      ("cold_start",), pod_and_client,
                      lambda b, n, _p: n["pod_uid"] != b["pod_uid"] and slower(b, n, 100),
                      # While there is no pod the gateway's calls fail, and it makes them again.
-                     consequences=("retries",)),
+                     consequences=(("retries", "gateway"),)),
     "consumer_lag": Fault("the consumer takes longer over each message", "consumer", {"consumer_delay_ms": 500},
                           ("consumer_lag",), lag,
-                          lambda b, n, p: n["messages_behind"] >= 3 and slower(b, n, p["consumer_delay_ms"]), {"consumer": ("consumer_delay_ms",)},
+                          lambda b, n, p: n["messages_behind"] >= LEAST_BEHIND and slower(b, n, p["consumer_delay_ms"]), {"consumer": ("consumer_delay_ms",)},
                           # A request that waited 10 s gets a 504, and the gateway makes it again.
-                          consequences=("retries",)),
+                          consequences=(("retries", "gateway"),), in_run=run_behind),
     "rate_limit": Fault("the gateway refuses what is over a quota", "gateway", {"quota_rps": 20},
                         ("rate_limited",), refused,
-                        lambda _b, n, _p: n["refused_share"] >= 0.3, {"gateway": ("quota_rps",)}, ("429",)),
+                        lambda _b, n, _p: n["refused_share"] >= 0.3, {"gateway": ("quota_rps",)}, ("429",), in_run=run_limited),
     "retry_storm": Fault("the service fails a share of calls and the gateway keeps trying", "service", {"fail_percent": 60, "retry_attempts": 5},
                          ("retries",), amplification,
                          lambda _b, n, _p: n["calls_per_request"] >= 1.5, {"service": ("fail_percent",), "gateway": ("retry_attempts",)}, ("503",), unseen=True),
@@ -388,7 +431,7 @@ def in_step(lab: Lab) -> float:
 
 def apply(lab: Lab, kind: str, changes: list[str], with_others: bool = False, before_it: Callable[[], None] = lambda: None, unfelt: bool = False) -> dict:
     """Put a fault in and verify it. before_it is called when all is ready for it. One that
-    is to be unfelt is verified without a client noticing it."""
+    is to be unfelt is verified only while no client notices it."""
     fault, params, others = FAULTS[kind], parameters(kind, changes), open_faults(lab)
     if others and (not with_others or kind in ALONE or any(o["kind"] in (kind, *ALONE) for o in others)):
         raise LabError("already in force: " + ", ".join(o["kind"] for o in others))
@@ -403,14 +446,21 @@ def apply(lab: Lab, kind: str, changes: list[str], with_others: bool = False, be
     before_it()
     number = len(lab.journal()) + 1
     entry = {"id": f"{lab.owned['run_id']}-{number:04d}", "kind": kind, "target": fault.target, "parameters": params,
-             "expected_signatures": list(fault.expected), "expected_consequences": list(fault.consequences), "applied_at": utc(), "cleared_at": None,
+             "expected_signatures": list(fault.expected),
+             "expected_consequences": [{"signature": signature, "target_entity": f"workload:{NAMESPACE}/{app}"} for signature, app in fault.consequences],
+             "unfelt": unfelt, "applied_at": utc(), "cleared_at": None,
              "verified": False, "clear_verified": False, "clock_skew_ms": [skew], "evidence": {"before": before}}
+
+    def shows(seen: dict) -> bool:
+        if not fault.holds(before, seen, params):
+            return False
+        return not felt(before, seen) if unfelt else not fault.unseen or felt(before, seen)
     # Recorded first: a fault that is in force is always in the journal.
     lab.save_fault(entry)
     try:
         put_in(lab, kind, params, before)
         entry["verified"], entry["evidence"]["during"] = look_until(
-            lambda: fault.measure(lab, params), lambda seen: fault.holds(before, seen, params) and (unfelt or not fault.unseen or felt(before, seen)), HOLD_WAIT, once=kind == "healthy")
+            lambda: fault.measure(lab, params), shows, HOLD_WAIT, once=kind == "healthy")
         if entry["verified"]:
             entry["evidence"]["containers"] = lab.containers()
         lab.save_fault(entry)
@@ -420,10 +470,25 @@ def apply(lab: Lab, kind: str, changes: list[str], with_others: bool = False, be
         clear(lab, entry)
         raise
     if not entry["verified"]:
-        entry["error"] = "the fault did not show"
+        during = entry["evidence"]["during"]
+        noticed = unfelt and "error" not in during and fault.holds(before, during, params)
+        entry["error"] = "a client noticed the fault, which was to be unfelt" if noticed else "the fault did not show"
         clear(lab, entry)
-        raise LabError(f"{kind} did not show and was cleared: {entry['evidence']['during']}")
+        raise LabError(f"{kind} {'was noticed by a client' if noticed else 'did not show'} and was cleared: {during}")
     return entry
+
+
+def meets_run(lab: Lab, entry: dict) -> bool:
+    """Whether a run's own requests meet a fault that load decides. Any other they meet by
+    being made. Called while nothing but the run sends anything."""
+    look = FAULTS[entry["kind"]].in_run
+    if look is None:
+        return True
+    met, entry["evidence"]["in_run"] = look(lab)
+    if not met:
+        entry["verified"], entry["error"] = False, f"the run's own load did not meet the fault: {entry['evidence']['in_run']}"
+    lab.save_fault(entry)
+    return met
 
 
 def clear(lab: Lab, entry: dict, check: bool = True) -> dict:

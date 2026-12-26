@@ -159,6 +159,10 @@ func TestFitConfidenceModel(t *testing.T) {
 	field := fieldTrial(manifest.Trials[0])
 	field.ID, field.Seed, field.RunID, field.Assessment, field.Case = "field", "field", "run-field", "field.json", ""
 	manifest.Trials, assessments["field"] = append(manifest.Trials, field), assessments[manifest.Trials[0].ID]
+	// Nor does it when nobody can replay it with this engine.
+	older := assessments["field"]
+	older.Inputs.Engine, older.ConfidenceModel = "older", testConfidenceModel(nil)
+	assessments["field"] = older
 	fit, err := FitConfidenceModel("confidence.v1", manifest, assessments)
 	if err != nil {
 		t.Fatal(err)
