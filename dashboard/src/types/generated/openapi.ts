@@ -37286,6 +37286,7 @@ export interface operations {
                 "scope": string;
                 "subject"?: string;
                 "uncertain"?: boolean;
+                "unlisted"?: boolean;
               }>;
               "confidence_model"?: ({
                 "calibration_trials": number;
@@ -97647,6 +97648,7 @@ export interface operations {
                 "scope": string;
                 "subject"?: string;
                 "uncertain"?: boolean;
+                "unlisted"?: boolean;
               }>;
               "confidence_model"?: ({
                 "calibration_trials": number;
@@ -98916,6 +98918,7 @@ export interface operations {
                 "scope": string;
                 "subject"?: string;
                 "uncertain"?: boolean;
+                "unlisted"?: boolean;
               }>;
               "confidence_model"?: ({
                 "calibration_trials": number;
@@ -100187,6 +100190,7 @@ export interface operations {
                 "scope": string;
                 "subject"?: string;
                 "uncertain"?: boolean;
+                "unlisted"?: boolean;
               }>;
               "confidence_model"?: ({
                 "calibration_trials": number;

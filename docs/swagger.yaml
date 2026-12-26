@@ -593753,6 +593753,8 @@ paths:
                               type: string
                             uncertain:
                               type: boolean
+                            unlisted:
+                              type: boolean
                           required:
                             - evidence
                             - kind
@@ -597780,6 +597782,8 @@ paths:
                               type: string
                             uncertain:
                               type: boolean
+                            unlisted:
+                              type: boolean
                           required:
                             - evidence
                             - kind
@@ -600637,6 +600641,8 @@ paths:
                             subject:
                               type: string
                             uncertain:
+                              type: boolean
+                            unlisted:
                               type: boolean
                           required:
                             - evidence
@@ -606086,6 +606092,8 @@ paths:
                             subject:
                               type: string
                             uncertain:
+                              type: boolean
+                            unlisted:
                               type: boolean
                           required:
                             - evidence

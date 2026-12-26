@@ -714,6 +714,9 @@ export interface RcaRunChange {
   before?: string
   after?: string
   uncertain?: boolean
+  // unlisted says that not all the apps of both runs may be listed, so one only one of
+  // them lists may have been in both.
+  unlisted?: boolean
   // context says it cannot be behind a difference, and is listed only.
   context?: boolean
   evidence: RcaEvidenceRef[]

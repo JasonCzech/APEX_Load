@@ -2083,8 +2083,8 @@ device's launch and screen times.
     why: rule out a rollout of a new version first, then look for replicas that
     failed or failed their readiness check. Where nearly all
     of those wanted were ready as the symptom began, that is a reason against it, whether
-    the others were scaled in, were few or were ready again by then. So is that nearly
-    all of those wanted as the others went were left, and more were only wanted later.
+    the others were scaled in, were few or were ready again by then. So is that
+    those that went were not wanted any more, or were replaced before it began.
     Where the wanted ones were not measured on the same workload by the same source, or
     what was measured does not show how many were wanted as the others went, it is at
     most `medium`, for fewer may have been wanted. A
@@ -2960,8 +2960,16 @@ summary's view lists its own findings the same way, with no hypothesis.
   and accepting one accepts no other, also where nothing confirms the build or the
   baseline did not record its own. The generators (how many, their version, pool and
   size), which devices ran and how many, data that was only loaded again and what the
-  run itself did not record (an app too, where not all it opened may be listed) are left out of the key, unless there is nothing else: an
-  accepted cause stays accepted when only those differ.
+  run itself did not record are left out of the key, unless there is nothing else: beside
+  another change, an accepted cause stays accepted when only those differ. An app that
+  the run no longer opened counts, also when only the script says which build it was. It
+  is left out only where the list of apps may miss some (`device_apps_incomplete`).
+  **An app uploaded to a device cloud again can count as another build.** That is so when
+  nothing but the upload's reference tells its builds apart: no digest of its file, and no
+  build number. Then a cause accepted for one upload is not accepted for the next, though
+  the file is the same, and the history shows it as another cause; the limitation
+  `app_build_unknown` says so. Record the build number, or let APEX upload the file, whose
+  digest then tells.
   These keys are made with each analysis, so an analysis from before the engine told
   such changes apart holds another key for the same cause. That is so of causes that
   name a change since the baseline, and of some that rest on a device or on a
