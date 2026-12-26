@@ -88,18 +88,27 @@ describe('RcaHistory', () => {
     expect(Array.from(container.querySelectorAll('th[scope="col"]')).map(th => th.textContent)).toContain('First')
   })
 
-  it('compares with any other revision of the run', async () => {
-    mocks.api.getRootCauseRevisionDiff.mockResolvedValue({ ...rcaTestRevisionDiff(), revisions: [{ analysis_id: 'rca-third', revision: 3 }, { analysis_id: 'rca-first', revision: 1 }] })
+  it('compares with any other revision of the run, always from the older to the newer', async () => {
+    const shown = { ...rcaTestRevisionDiff(), revisions: [{ analysis_id: 'rca-third', revision: 3 }, { analysis_id: 'rca-first', revision: 1 }] }
+    const third = { ...rcaTestRevisionDiff(), analysis: { ...shown.analysis, analysis_id: 'rca-third', revision: 3 }, against: shown.analysis, revisions: [{ analysis_id: 'rca-1', revision: 2 }, { analysis_id: 'rca-first', revision: 1 }] }
+    mocks.api.getRootCauseRevisionDiff.mockImplementation(async (_run: string, analysis: string) => analysis === 'rca-third' ? third : shown)
     await render()
     await open()
     const select = () => container.querySelector('select')!
-    expect(select().value).toBe('rca-first')
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select(), 'rca-third')
+    const choose = (id: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select(), id)
       select().dispatchEvent(new Event('change', { bubbles: true }))
     })
-    expect(mocks.api.getRootCauseRevisionDiff).toHaveBeenLastCalledWith('run-1', 'rca-1', expect.anything(), 'rca-third')
+    expect(select().value).toBe('rca-first')
+    await choose('rca-third')
+    // The newer one is asked about against the one shown.
+    expect(mocks.api.getRootCauseRevisionDiff).toHaveBeenLastCalledWith('run-1', 'rca-third', expect.anything(), 'rca-1')
+    expect(container.textContent).toContain('Revision 3 against revision 2: ')
     expect(select().value).toBe('rca-third')
+    expect(Array.from(select().options).map(o => o.value)).toEqual(['rca-third', 'rca-first'])
+    await choose('rca-first')
+    expect(mocks.api.getRootCauseRevisionDiff).toHaveBeenLastCalledWith('run-1', 'rca-1', expect.anything(), 'rca-first')
+    expect(container.textContent).toContain('Revision 2 against revision 1: ')
   })
 
   it('keeps one part when the other fails, and a run of no scenario its revisions', async () => {
