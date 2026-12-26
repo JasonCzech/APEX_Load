@@ -482,6 +482,14 @@ func movement(anomalies []Anomaly, s Series, symptom Anomaly, windowStart time.T
 	return state
 }
 
+func changesBySeries(anomalies []Anomaly) map[string][]Anomaly {
+	out := map[string][]Anomaly{}
+	for _, a := range anomalies {
+		out[a.Series] = append(out[a.Series], a)
+	}
+	return out
+}
+
 // levelGroupAt returns the levels of the load level group a time falls in,
 // none when it falls in no level.
 func levelGroupAt(levels []LoadLevel, groups [][]int, at time.Time) []LoadLevel {
@@ -560,21 +568,36 @@ type earlierEpisodes struct {
 	// whole are, by the ID of each part, the changes that a larger one of the same
 	// series took over, from the start of the first to the end of the larger.
 	whole map[string]Anomaly
+	// changes are all of them as this symptom should be compared with them (asOf).
+	changes []Anomaly
 }
 
-func newEarlierEpisodes(symptom Anomaly, anomalies []Anomaly) earlierEpisodes {
-	out := earlierEpisodes{symptom: symptom, underWay: map[seriesDirection]bool{}, whole: map[string]Anomaly{}}
+func newEarlierEpisodes(symptom Anomaly, anomalies []Anomaly, byID map[string]Series) earlierEpisodes {
+	out := earlierEpisodes{symptom: symptom, underWay: map[seriesDirection]bool{}, whole: map[string]Anomaly{}, changes: anomalies}
+	for _, a := range anomalies {
+		// A superseded one did not end: the symptom is what it became.
+		if a.ID != symptom.ID && a.Scope == symptom.Scope && a.Series == symptom.Series && a.Direction == symptom.Direction && !a.Superseded && !a.End.After(symptom.Onset) {
+			out.before = append(out.before, a)
+		}
+	}
+	seen := make([]Anomaly, len(anomalies))
+	for i, a := range anomalies {
+		if seen[i] = a; byID[a.Series].role() == RoleCause {
+			seen[i] = a.asOf(symptom, out.before)
+		}
+	}
+	out.changes = seen
 	type takeover struct {
 		seriesDirection
 		at time.Time
 	}
 	superseded := map[takeover]Anomaly{}
-	for _, a := range anomalies {
+	for _, a := range seen {
 		if a.Superseded && a.Scope == symptom.Scope {
 			superseded[takeover{seriesDirection{a.Series, a.Direction}, a.End.UTC()}] = a
 		}
 	}
-	for _, a := range anomalies {
+	for _, a := range seen {
 		if first, has := superseded[takeover{seriesDirection{a.Series, a.Direction}, a.Onset.UTC()}]; has && a.Scope == symptom.Scope {
 			whole := a
 			whole.Onset, whole.OnsetUncertainty = first.Onset, first.OnsetUncertainty
@@ -586,9 +609,6 @@ func newEarlierEpisodes(symptom Anomaly, anomalies []Anomaly) earlierEpisodes {
 			if onsetOrder(a, symptom) != signatures.Follows {
 				out.underWay[seriesDirection{a.Series, a.Direction}] = true
 			}
-		case a.Series == symptom.Series && a.Direction == symptom.Direction && !a.Superseded:
-			// A superseded one did not end: the symptom is what it became.
-			out.before = append(out.before, a)
 		}
 	}
 	return out
@@ -729,10 +749,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 	var verdicts []SymptomVerdicts
 	peak := map[string]float64{}
 	symptoms, measured := 0, 0
-	bySeries := map[string][]Anomaly{}
-	for _, a := range anomalies {
-		bySeries[a.Series] = append(bySeries[a.Series], a)
-	}
+	bySeries := changesBySeries(anomalies)
 	groups := levelGroups(levels, params.LevelTolerance)
 	for _, symptom := range anomalies {
 		kind := symptomKind(symptom, byID[symptom.Series])
@@ -745,6 +762,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			walk = walker.from(seriesNodes(byID[symptom.Series]))
 			walks[symptom.Series] = walk
 		}
+		episodes := newEarlierEpisodes(symptom, anomalies, byID)
+		anomalies, bySeries := episodes.changes, changesBySeries(episodes.changes)
 		reached := walk.reach()
 		apart := walk.apart(reached)
 		devices := walker.reachedDevices(reached)
@@ -903,7 +922,6 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		if slower != nil {
 			slowerChange = changes[slower.ID]
 		}
-		episodes := newEarlierEpisodes(symptom, anomalies)
 		causes := map[string]Anomaly{}
 		fits := map[string]dependencyFit{}
 		causeNodes := map[string][]string{}
@@ -1259,7 +1277,12 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 	explainsBreach := func(h Hypothesis) bool {
 		return slices.ContainsFunc(h.Symptoms, func(id string) bool { return breached[id] })
 	}
+	changed := make(map[string]Anomaly, len(anomalies))
+	for _, a := range anomalies {
+		changed[a.ID] = a
+	}
 	for _, h := range merged {
+		h.dateByFirst(changed)
 		h.tidy()
 		states.confidence.judge(h)
 		hypotheses = append(hypotheses, *h)
@@ -1896,23 +1919,45 @@ func mergeHypothesis(merged map[string]*Hypothesis, h Hypothesis, r signatures.R
 	existing := merged[key]
 	if existing == nil {
 		h.ID = stableID("hypothesis", identity...)
+		h.instances = []Hypothesis{h}
 		merged[key] = &h
 		return h.ID
 	}
+	existing.instances = append(existing.instances, h)
 	existing.fold(h)
 	if h.Score > existing.Score {
 		existing.Score = h.Score
 	}
 	if h.surerThan(*existing) {
-		existing.Confidence, existing.ConfidenceReasons, existing.ConfidenceCap = h.Confidence, h.ConfidenceReasons, h.ConfidenceCap
-		existing.ConfidenceSymptom, existing.confidenceScore = h.ConfidenceSymptom, h.confidenceScore
-		existing.FalsificationResult = h.FalsificationResult
+		existing.isAsSureAs(h)
 	}
 	if confidenceOrder(h.earned) < confidenceOrder(existing.earned) {
 		existing.earned = h.earned
 	}
 	existing.doubted = existing.doubted && h.doubted
 	return existing.ID
+}
+
+// isAsSureAs gives the hypothesis the confidence of one symptom's instance.
+func (h *Hypothesis) isAsSureAs(instance Hypothesis) {
+	h.Confidence, h.ConfidenceReasons, h.ConfidenceCap = instance.Confidence, slices.Clone(instance.ConfidenceReasons), instance.ConfidenceCap
+	h.ConfidenceSymptom, h.confidenceScore = instance.ConfidenceSymptom, instance.confidenceScore
+	h.FalsificationResult = instance.FalsificationResult
+}
+
+// dateByFirst rests the confidence on the first of a symptom's episodes that give
+// as much of it. A symptom that came and went began with its first, and the strength
+// of a later one is no reason to say it began there.
+func (h *Hypothesis) dateByFirst(changes map[string]Anomaly) {
+	of, known := changes[h.ConfidenceSymptom]
+	for _, i := range h.instances {
+		a, ok := changes[i.ConfidenceSymptom]
+		if known && ok && a.Series == of.Series && a.Scope == of.Scope && a.Direction == of.Direction && a.Onset.Before(changes[h.ConfidenceSymptom].Onset) &&
+			i.Confidence == h.Confidence && (i.ConfidenceCap == nil) == (h.ConfidenceCap == nil) {
+			h.isAsSureAs(i)
+		}
+	}
+	h.instances = nil
 }
 
 // surerThan reports whether one symptom's instance, rather than what was merged

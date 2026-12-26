@@ -2042,6 +2042,7 @@ func (d *detector) record(dir *direction, from, end int, onsetAt, endAt time.Tim
 	a := d.o.anomaly(s, d.scope, dir.sign, "", onsetAt, endAt, recovered)
 	a.OnsetUncertainty, a.Level, a.Baseline = uncertainty, d.level, d.baseline
 	a.PeakZ = dir.sign * peak
+	a.episodes, a.dated, a.resolves = d.episodesOf(dir.sign, from, end), s.Bucket+s.clock(), time.Duration(d.o.params.ConfirmBuckets+1)*s.Bucket
 	a.moved(dir.ref.median, level)
 	a.asBaseline = d.newest != nil && dir.sign*(level-*d.newest) < dir.sign*a.Effect/2
 	d.o.anomalies = append(d.o.anomalies, a)

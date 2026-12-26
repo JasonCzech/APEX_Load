@@ -1,0 +1,106 @@
+package rca
+
+import (
+	"math/rand"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
+)
+
+// pulsing is a level with a little noise that rises in stretches of five buckets
+// with five between, the first at bucket 30. A bucket in each of those between is
+// left a little up, so that detection takes several rises for one change.
+func pulsing(rng *rand.Rand, low, high, left float64, late int) func(int) float64 {
+	return func(i int) float64 {
+		v := low + rng.NormFloat64()*low/100
+		if at := i - 30 - late; at >= 0 && at < 40 {
+			switch {
+			case at%10 < 5:
+				v += high - low
+			case at%10 == 7:
+				v += left
+			}
+		}
+		return v
+	}
+}
+
+// A pool that filled in bursts with the symptom's own is one change to detection.
+// That it began before a later burst of the symptom says nothing: each began with
+// its own. One whose every burst is ahead of the symptom's does come first.
+func TestAnEarlierEpisodeOfACauseDoesNotPrecedeALaterSymptom(t *testing.T) {
+	for name, tc := range map[string]struct {
+		late     int // how many buckets the symptom is behind
+		relation string
+		wrong    string
+	}{
+		"together": {0, RelationUnordered, RelationPrecedes},
+		"ahead":    {4, RelationPrecedes, RelationUnordered},
+	} {
+		merged := false
+		for seed := int64(1); seed <= 10; seed++ {
+			rng := rand.New(rand.NewSource(seed))
+			input := stateRun(pulsing(rng, 100, 900, 0, tc.late), TargetPass, oneLevel(stateBuckets), stateSeries(signatures.KindPool, "%", 100, pulsing(rng, 30, 90, 3, 0)))
+			a := Analyze(input, nil)
+			h := hypothesisFor(a.Hypotheses, signatures.PoolExhaustion.Name)
+			if h == nil {
+				t.Fatalf("%s, seed %d: no pool: %+v", name, seed, a.Anomalies)
+			}
+			causes := map[string]bool{}
+			for _, step := range h.Chain {
+				causes[step.From] = true
+				if step.Relation == tc.wrong {
+					t.Errorf("%s, seed %d: %+v", name, seed, step)
+				}
+			}
+			merged = merged || len(causes) < 4
+			first := slices.MinFunc(slices.DeleteFunc(slices.Clone(a.Anomalies), func(x Anomaly) bool { return !slices.Contains(h.Symptoms, x.ID) }), func(x, y Anomaly) int { return x.Onset.Compare(y.Onset) })
+			if name == "together" && (h.Confidence == ConfidenceHigh || h.ConfidenceSymptom != first.ID) {
+				t.Errorf("%s, seed %d: %s of %s, want the first burst %s: %v", name, seed, h.Confidence, h.ConfidenceSymptom, first.ID, h.ConfidenceReasons)
+			}
+		}
+		if !merged {
+			t.Errorf("%s: no bursts of the pool were one change, so this shows nothing", name)
+		}
+	}
+}
+
+func TestACauseIsComparedAsOfTheSymptom(t *testing.T) {
+	at := func(m float64) time.Time { return detectStart.Add(time.Duration(m * float64(time.Minute))) }
+	change := func(from, to, uncertain float64) Anomaly {
+		return Anomaly{Onset: at(from), End: at(to), OnsetUncertainty: time.Duration(uncertain * float64(time.Minute)), dated: 10 * time.Second, resolves: 40 * time.Second}
+	}
+	pulses := func(spans ...[2]float64) Anomaly {
+		a := change(spans[0][0], spans[len(spans)-1][1], .1)
+		for _, s := range spans {
+			a.episodes = append(a.episodes, timeSpan{at(s[0]), at(s[1])})
+		}
+		a.episodes[len(spans)-1].to = time.Time{}
+		return a
+	}
+	coarse := change(5, 15, 1)
+	coarse.resolves = 4 * time.Minute
+	for name, tc := range map[string]struct {
+		cause  Anomaly
+		before []Anomaly
+		order  string
+		onset  float64
+	}{
+		"one change":                                {change(5, 15, .1), nil, signatures.Precedes, 5},
+		"its second pulse began with the symptom":   {pulses([2]float64{5, 7}, [2]float64{10, 12}), nil, signatures.Unordered, 10},
+		"its second pulse began before":             {pulses([2]float64{5, 7}, [2]float64{9, 12}), nil, signatures.Precedes, 9},
+		"over, and what came later is not counted":  {pulses([2]float64{5, 7}, [2]float64{11, 12}), nil, signatures.Precedes, 5},
+		"over with the symptom's earlier episode":   {pulses([2]float64{5, 7}, [2]float64{11, 12}), []Anomaly{change(5, 7, .1)}, signatures.Follows, 11},
+		"it lasted, and the symptom came back soon": {coarse, []Anomaly{change(5, 8, .1)}, signatures.Unordered, 8},
+		"it lasted, and began before the symptom":   {coarse, []Anomaly{change(6.5, 8, .1)}, signatures.Precedes, 5},
+		"it was seen to last":                       {change(5, 15, .1), []Anomaly{change(5, 8, .1)}, signatures.Precedes, 5},
+	} {
+		symptom := change(10, 20, .1)
+		got := tc.cause.asOf(symptom, tc.before)
+		if order := onsetOrder(got, symptom); order != tc.order || !got.Onset.Equal(at(tc.onset)) {
+			t.Errorf("%s: %s from %s, want %s from %s", name, order, got.Onset, tc.order, at(tc.onset))
+		}
+	}
+}

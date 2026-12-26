@@ -283,6 +283,11 @@ type Anomaly struct {
 	// asBaseline says that against the baseline run alone, not the usual of
 	// several, it is less than half as large.
 	asBaseline bool
+	// episodes are the stretches it consists of, where it came and went
+	// (episodesOf), dated how far off a time of its series may be, and resolves
+	// the shortest time back that its buckets are sure to show.
+	episodes        []timeSpan
+	dated, resolves time.Duration
 	// PeakZ is the largest robust z-score in the anomaly, signed.
 	PeakZ    float64       `json:"peak_z"`
 	Baseline BaselineRef   `json:"baseline"`
@@ -422,6 +427,8 @@ type Hypothesis struct {
 	doubted bool
 	// confidenceScore is the score of ConfidenceSymptom's own instance.
 	confidenceScore float64
+	// instances are what it was for each symptom, before they were merged.
+	instances []Hypothesis
 }
 
 // ChainStep is one link in a hypothesis's causal chain: from a change behind it

@@ -1794,6 +1794,13 @@ device's launch and screen times.
   effect of a long cause does not. An episode that was over with neither still
   precedes: its effect may come later. So does one whose values stopped, or whose load
   level ended, while it was still changed: nothing shows that it was back.
+  Detection can take several such episodes for one change, as one noisy bucket
+  between them keeps it open. The change is then still compared by its episodes:
+  the one under way when the symptom began, or the last before it, gives the
+  onset that is compared (three buckets in a row near the baseline end an episode,
+  three away from it begin the next). Where the buckets of the cause are too wide
+  to show whether it was back between two episodes of the symptom, and it did not
+  begin before the first, their order is unknown.
   Events are over at once and keep their own rule.
 
   A cause that began later than its symptom is never compared, nor are discrete
@@ -2190,7 +2197,8 @@ device's launch and screen times.
   `confidence_symptom` is the symptom a hypothesis's confidence and reasons are
   for, as the evidence may earn less for its others (a thin percentile, or a
   symptom in a suspect window): the most confident one, then one that validity
-  does not cap, then the highest scored. The narrative's headline names it,
+  does not cap, then the highest scored. Of the episodes of one symptom that give
+  the same confidence it is the first, as that is when the symptom began. The narrative's headline names it,
   and only counts the symptoms of an older analysis that lacks it and has several.
 - **What follows from what.** A signature declares those it leads to:
   `database_wait` to `pool_exhaustion` to `retries`, `rebalance` to
