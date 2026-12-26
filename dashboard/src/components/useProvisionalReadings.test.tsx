@@ -188,8 +188,22 @@ describe('useProvisionalReadings', () => {
 
   it('knows that a run that ended long ago has none', async () => {
     fetchMock.mockResolvedValue(answer('not_held_here'))
-    await render({ streamed: reading() })
     await render({ streamed: reading(), status: 'COMPLETE', endedAt: new Date(Date.now() - PROVISIONAL_KEPT_MS).toISOString() })
+    expect(latest.readings).toEqual([])
+    // Nor has one that ended while this page slept.
+    await render({ streamed: reading(), startedAt: '2026-12-20T09:59:00Z' })
+    await wait(2 * PROVISIONAL_KEPT_MS)
+    await render({ streamed: reading(), startedAt: '2026-12-20T09:59:00Z', status: 'COMPLETE', endedAt: new Date(Date.now() - PROVISIONAL_KEPT_MS).toISOString() })
+    expect(latest.readings).toEqual([])
+  })
+
+  it('keeps the readings of a run it saw end, though its clock is ahead of the controller\'s', async () => {
+    fetchMock.mockResolvedValue(answer('not_held_here'))
+    await render({ streamed: reading() })
+    await render({ streamed: reading(), status: 'COMPLETE', endedAt: new Date(Date.now() - 2 * PROVISIONAL_KEPT_MS).toISOString() })
+    await wait(PROVISIONAL_KEPT_MS / 2)
+    expect(sequences()).toEqual([1])
+    await wait(PROVISIONAL_KEPT_MS / 2 + PROVISIONAL_MAX_RETRY_MS)
     expect(latest.readings).toEqual([])
   })
 
