@@ -2813,7 +2813,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   panel marks each that passed only version 1, with how many things version 2 rejects.
   One that version 1 decided with no `advisories` passed both, and has no mark; one
   stored before there were two versions was read by version 1 alone, and has it.
-  Version 2 reads the narrative one sentence or list item at a time:
+  Version 2 reads the narrative one sentence or list item at a time. One of more than
+  2 KiB, without the IDs it cites, is not checked and fails (`unchecked_wording`):
   - A claim with a number, a time, a series' name or a causal word cites the IDs it
     rests on, in the same claim (`missing_citation`).
   - Its numbers, times, directions and names are of what it cites, in the right
