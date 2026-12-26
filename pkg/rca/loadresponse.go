@@ -609,7 +609,7 @@ func (l loadResponses) near(symptom Anomaly, byID map[string]Series, walker grap
 		b.ranOut = within(r.bound)
 		bends := b.ranOut || r.bend != "" && within(r.bent)
 		if limit, _ := signatures.LimitOf(r.Kind); b.ranOut && limit.Usual {
-			b.doubt = fmt.Sprintf("%s near its limit is common in healthy systems, whose caches and heaps fill what they are given", r.Kind)
+			b.doubt = fmt.Sprintf("%s near its limit is common in healthy systems, whose caches and heaps fill what they are given", signatures.KindLabel(r.Kind))
 		}
 		if connected {
 			said.Connected = true

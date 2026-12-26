@@ -47,6 +47,8 @@ func TestChangeIntroduced(t *testing.T) {
 		"two changes":                        {[]RunChange{scriptChange("shop"), runtime}, steady, ConfidenceLow},
 		"one change, another not recorded":   {[]RunChange{scriptChange("shop"), unsaid}, steady, ConfidenceLow},
 		"one that may be of no consequence":  {[]RunChange{doubtful}, steady, ConfidenceLow},
+		"one change, and data loaded again":  {[]RunChange{scriptChange("shop"), {Kind: ChangeData, Scope: "shop", Subject: "users", Uncertain: true}}, steady, ConfidenceMedium},
+		"only data loaded again":             {[]RunChange{{Kind: ChangeData, Scope: "shop", Subject: "users", Uncertain: true}}, steady, ConfidenceLow},
 		"nothing known to have changed":      {[]RunChange{unsaid}, steady, ""},
 		"identical runs":                     {nil, steady, ""},
 		"no slower than earlier runs varied": {[]RunChange{scriptChange("shop")}, []float64{200, 290, 230, 260}, ""},
@@ -283,5 +285,26 @@ func TestChangeIntroducedRanksByItsConfidence(t *testing.T) {
 		if len(a.Hypotheses) != len(tc.confidences)+1 || a.Hypotheses[tc.at].Signature != signatures.ChangeIntroduced.Name || a.Hypotheses[tc.at].Rank != tc.at+1 {
 			t.Errorf("%s: %+v", name, a.Hypotheses)
 		}
+	}
+}
+
+// One hypothesis covers both groups' symptoms, and says for which it is not as sure.
+func TestAChangeInOneGroupSaysItIsUnsureOfTheOthers(t *testing.T) {
+	rng := rand.New(rand.NewSource(29))
+	both := func(ms float64) []Series {
+		return []Series{detectSeries(checkoutP95, noisy(rng, 60, ms, 5)), detectSeries("transaction/search/p95_ms", noisy(rng, 60, ms, 5))}
+	}
+	baseline := &DetectionBaseline{TestID: "base", Qualification: BaselineQualified, Levels: oneLevel(60), Series: both(200)}
+	for _, ms := range []float64{201, 199, 202} {
+		baseline.History = append(baseline.History, SummarizeRun("earlier", oneLevel(60), both(ms), DefaultDetectParams))
+	}
+	a := Analyze(AnalysisInput{Changes: []RunChange{scriptChange("shop")}, Detection: DetectionInput{Levels: oneLevel(60), Series: both(260), Baseline: baseline}}, NewBudgeter(DefaultBudget, nil, nil))
+	if len(a.Hypotheses) != 1 || len(a.Hypotheses[0].Symptoms) != 2 || a.Hypotheses[0].Confidence != ConfidenceMedium || len(a.Hypotheses[0].Limitations) != 0 {
+		t.Fatalf("%+v", a.Hypotheses)
+	}
+	a.Hypotheses = nil
+	a.introduce(both(260), map[string][]string{"transaction/checkout": {"shop"}, "transaction/search": {"other"}})
+	if len(a.Hypotheses) != 1 || a.Hypotheses[0].Confidence != ConfidenceMedium || !slices.Equal(a.Hypotheses[0].Limitations, []string{"for search the confidence is low: nothing changed in the load groups that ran it"}) {
+		t.Fatalf("%+v", a.Hypotheses)
 	}
 }

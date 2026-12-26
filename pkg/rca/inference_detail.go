@@ -44,6 +44,10 @@ type inferenceDetail struct {
 	from    time.Time
 	// about says whether a series measures something behind the symptom.
 	about func(Series) bool
+	// own says whether it is of what the hypothesis is about, and of names what it
+	// is of.
+	own func(Series) bool
+	of  func(Series) string
 	// flat says whether a series was judged through the window and did not move.
 	flat func(Series) bool
 }
@@ -56,6 +60,17 @@ func (d inferenceDetail) cite(h *Hypothesis) {
 	if !slices.Contains(inferenceSignatures, h.Signature) {
 		return
 	}
+	// Another server the symptom also calls is not this one. How long the requests of
+	// one took says something of the hypothesis when it is about that one, or when
+	// there is no other.
+	alone := map[string]bool{}
+	owned := false
+	for _, s := range d.series {
+		if measures(s) == signatures.KindInferencePhaseTime && d.about(s) {
+			alone[d.of(s)] = true
+			owned = owned || d.own(s)
+		}
+	}
 	flat := map[string]bool{}
 	type rise struct{ half, text string }
 	var rises []rise
@@ -66,6 +81,9 @@ func (d inferenceDetail) cite(h *Hypothesis) {
 		}
 		half := ""
 		if kind == signatures.KindInferencePhaseTime {
+			if !d.own(s) && (owned || len(alone) > 1) {
+				continue
+			}
 			if half = inferenceHalf(s); half == "" {
 				continue
 			}

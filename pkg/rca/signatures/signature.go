@@ -261,6 +261,8 @@ type Availability struct {
 	// Unjudged means a series of the kind was not judged through the
 	// symptom's window, so its silence there is no contradiction.
 	Unjudged bool
+	// Learning says that is because its baseline was still being built.
+	Learning bool
 	// Unmeasured names what the symptom depends on that no series of the kind
 	// measured, so the others' silence is no contradiction either.
 	Unmeasured string
@@ -540,7 +542,7 @@ func (s Signature) Judge(ctx Context) Result {
 		against[indicator.Kind] = against[indicator.Kind] || available.SlightConnected
 		if available.Unmeasured != "" {
 			r.Unjudged = append(r.Unjudged, indicator.Kind)
-			r.Reasons = append(r.Reasons, indicator.Kind+" was not measured for "+available.Unmeasured)
+			r.Reasons = append(r.Reasons, KindLabel(indicator.Kind)+" was not measured for "+available.Unmeasured)
 			continue
 		}
 		switch lead := available.earlier(indicator.Direction); {
@@ -549,17 +551,21 @@ func (s Signature) Judge(ctx Context) Result {
 		case lead > 0:
 			explained = true
 			against[indicator.Kind] = against[indicator.Kind] || available.Connected
-			r.Reasons = append(r.Reasons, indicator.Kind+" had already moved "+lead.Round(time.Second).String()+" before the symptom, too early to count as its cause")
+			r.Reasons = append(r.Reasons, KindLabel(indicator.Kind)+" had already moved "+lead.Round(time.Second).String()+" before the symptom, too early to count as its cause")
 		case available.otherWay(indicator.Direction):
 			explained = true
 			against[indicator.Kind] = against[indicator.Kind] || available.Connected
-			r.Reasons = append(r.Reasons, indicator.Kind+" moved the other way")
+			r.Reasons = append(r.Reasons, KindLabel(indicator.Kind)+" moved the other way")
 		case available.Unjudged:
 			r.Unjudged = append(r.Unjudged, indicator.Kind)
-			r.Reasons = append(r.Reasons, indicator.Kind+" was not judged through the symptom's window")
+			why := KindLabel(indicator.Kind) + " was not judged through the symptom's window"
+			if available.Learning {
+				why += ": what is usual for it was still being learned too shortly before the symptom began"
+			}
+			r.Reasons = append(r.Reasons, why)
 		case available.Counted:
 			r.Unjudged = append(r.Unjudged, indicator.Kind)
-			r.Reasons = append(r.Reasons, indicator.Kind+" was only counted where nothing timed it: a few that lasted long would not have moved the count")
+			r.Reasons = append(r.Reasons, KindLabel(indicator.Kind)+" was only counted where nothing timed it: a few that lasted long would not have moved the count")
 		case available.Held != "":
 			// The same before the symptom as during it: no cause of the change,
 			// and nothing against one either.
@@ -573,7 +579,7 @@ func (s Signature) Judge(ctx Context) Result {
 			} else {
 				r.Score -= w.PenaltyFlatLoose
 			}
-			r.Reasons = append(r.Reasons, cmp.Or(available.Room, indicator.Kind+" stayed within its baseline"))
+			r.Reasons = append(r.Reasons, cmp.Or(available.Room, KindLabel(indicator.Kind)+" stayed within its baseline"))
 		}
 	}
 	refuted, lacking := s.ruledOut(ctx, against, unknown)
@@ -634,7 +640,7 @@ func (s Signature) ruledOut(ctx Context, against, unknown map[string]bool) (refu
 }
 
 func notMeasuredThere(kind string) string {
-	return kind + " was not measured on what the symptom depends on"
+	return KindLabel(kind) + " was not measured on what the symptom depends on"
 }
 
 // decisive are the supporting observations a check of what was measured beside

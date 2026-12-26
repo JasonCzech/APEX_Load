@@ -92,7 +92,7 @@ func (p Params) ScoringFingerprint() string {
 		Metrics    string
 	}{
 		DefaultBudget, p.Detect, p.Validity,
-		[]any{p.LeadMargin, MaxGraphHops, MaxHypotheses, MaxCausesApart, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, arrivalShare, maxDeviceBursts,
+		[]any{p.LeadMargin, MaxGraphHops, MaxHypotheses, MaxCausesApart, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, FlatMinLead, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, arrivalShare, maxDeviceBursts,
 			EventLead, eventHabitStretches, eventHabitMin, eventHabitSize, eventScheduleBuckets, eventScheduleBursts, maxEventCitations, maxUnconnectedEvents, bonusProviderEvent, MaxEventSeries, MaxEventRecords, EventPollUncertainty, EventMinBucket,
 			generatorMetrics(p.Validity), maxFindingDevices, GeneratorPressureShare, GeneratorUseLookback, GeneratorRiseShare, GeneratorRefusedPct, MaxGenerators, maxSlightGenerators, ThreadsNearBound, QueueNearBound, ReplicasShortShare, DeviceMetrics, MaxDeviceTimeLabels, DeviceMinSpread, DeviceApartSDs},
 		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct},

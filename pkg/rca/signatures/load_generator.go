@@ -1,6 +1,9 @@
 package signatures
 
-import "strings"
+import (
+	"cmp"
+	"strings"
+)
 
 // LoadGenerator: the load generators were short of something (CPU, memory,
 // ports, garbage collection time) before the symptom began, so what the run
@@ -24,11 +27,21 @@ var LoadGenerator = Signature{
 		if !anomaly.Any {
 			return
 		}
-		r.Reasons = append(r.Reasons, "the generators were within their limits during the run's "+strings.Join(anomaly.Names, " and "))
+		r.Reasons = append(r.Reasons, "the generators were within their limits during the run's "+strings.Join(validityNames(anomaly.Names), " and "))
 		// They make every request, so this has to do with any symptom.
 		r.Refuted = true
 		if len(r.Supporting) > 0 {
 			r.Score -= ctx.weights().PenaltyHealthyGenerators
 		}
 	},
+}
+
+// validityNames say what the run's validity found in words.
+func validityNames(anomalies []string) []string {
+	words := map[string]string{"open_model_shortfall": "missed arrival target", "closed_model_slowdown": "loss of throughput while responses slowed"}
+	out := make([]string, len(anomalies))
+	for i, name := range anomalies {
+		out[i] = cmp.Or(words[name], strings.ReplaceAll(name, "_", " "))
+	}
+	return out
 }

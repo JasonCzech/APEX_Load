@@ -1492,7 +1492,9 @@ device's launch and screen times.
     and that nothing in the run explains. All of them get one hypothesis. It
     is medium when exactly one thing changed and a rolling baseline shows the
     shift, and low otherwise, as it is for a symptom that only other load groups
-    than the changed one ran. A shift from the rolling baseline that the newest
+    than the changed one ran (named in its limitations when the hypothesis is surer
+    for another). Data pool rows known only to have been loaded again do not count
+    beside a change that is certain. A shift from the rolling baseline that the newest
     run already had, at least half of it, came before these changes and is not
     explained by them. When the budget ran out before the hypotheses were
     judged, the changes are listed and explain nothing.
@@ -1580,9 +1582,12 @@ device's launch and screen times.
   not confirm, is at most `medium`. Only series detection judged in the symptom's scope
   count as measured: a series it cut, excluded or could not baseline says
   nothing by staying quiet. An indicator "stayed within its baseline" only if
-  it was judged through at least 90% of the symptom's window and did not move
+  it was judged through at least 90% of the symptom's window (from 5 minutes before the
+  onset, or from the end of its own baseline when that is at least 2.5 minutes before the
+  onset, as when the symptom began early in the run) and did not move
   in either direction in the 15 minutes before it; otherwise the reason says
-  it moved earlier, moved the other way or was not judged. Every signature's
+  it moved earlier, moved the other way or was not judged, and whether that is because
+  what is usual for it was still being learned. A report's charts use the same rule. Every signature's
   verdict for each symptom is kept in the assessment (`verdicts`, at most 50
   symptoms; `signature_verdicts_truncated`). A contradicted verdict's
   `contradiction` is `connected` when every kind of evidence the cause could show
@@ -2083,7 +2088,9 @@ device's launch and screen times.
   to `downstream_errors`. The confidence reasons say so.
 - **Load generators.** `load_generator` explains every service symptom by the
   run's own generators running short, and competes with every cause in the
-  system. A rise counts from 80% of its validity limit (68% CPU, 72% memory,
+  system. While it is supported, a cause that shows only in how long the generators' own
+  requests took (a dependency's time, DNS, connecting, TLS) is `low`: a generator that is
+  short of something makes every service look slow. A rise counts from 80% of its validity limit (68% CPU, 72% memory,
   64% of ports, 8% garbage collection, 8% steal, 8% throttling), or at 10
   packets per second dropped or sent again; one below that, or back to normal
   before the symptom began, is a reason against it. What counts is the use

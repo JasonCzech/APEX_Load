@@ -27,6 +27,11 @@ const (
 	// FlatLookback is how long before a symptom's onset an indicator that
 	// had already moved is not called flat.
 	FlatLookback = 15 * time.Minute
+	// FlatMinLead is how long before a symptom's onset an indicator must have been
+	// judged from for its silence to count, when what is usual for it was still
+	// being learned at the start of the lead window. A change that early in a run
+	// would otherwise leave every quiet indicator unjudged.
+	FlatMinLead = LeadMargin / 2
 )
 
 // Bounds on the per-dependency series a run's own requests give.
@@ -506,6 +511,30 @@ func levelGroupAt(levels []LoadLevel, groups [][]int, at time.Time) []LoadLevel 
 	return out
 }
 
+// quietThrough reports whether a series was judged closely enough around a symptom
+// for its silence to say that it stayed flat: through the window from windowStart,
+// or from where its baseline was built, FlatMinLead before the onset at the latest,
+// and with none of its movements dropped in the look-back. learning says it was
+// only its baseline that came too late.
+func (j JudgedSeries) quietThrough(s Series, symptom Anomaly, windowStart time.Time, levels []LoadLevel) (through, learning bool) {
+	if j.CutWithin(s.ID, symptom.Onset.Add(-FlatLookback), symptom.End) || s.MissingShare > 0 || s.SilenceUnproven {
+		return false, false
+	}
+	judged := func(from time.Time) bool {
+		return j.JudgedThrough(symptom.Scope, s.ID, from, symptom.End, levels, FlatMinJudged)
+	}
+	if judged(windowStart) {
+		return true, false
+	}
+	spans := j.spans[symptom.Scope][s.ID]
+	at := slices.IndexFunc(spans, func(span timeSpan) bool { return span.to.After(windowStart) })
+	if at < 0 || !judged(latest(windowStart, spans[at].from)) {
+		return false, false
+	}
+	late := spans[at].from.After(symptom.Onset.Add(-FlatMinLead))
+	return !late, late
+}
+
 // addMovement folds one series' movement into a kind's: any movement counts,
 // and the kind is judged only when every series was. Counted
 // holds for series of one thing; onlyCounted tells it of several.
@@ -513,7 +542,7 @@ func addMovement(into *signatures.Availability, state signatures.Availability) {
 	// One series that times what the others only count is enough.
 	into.Counted = state.Counted && (into.Counted || !into.Any)
 	into.Any = true
-	into.Unjudged = into.Unjudged || state.Unjudged
+	into.Unjudged, into.Learning = into.Unjudged || state.Unjudged, into.Learning || state.Learning
 	into.Up, into.Down = into.Up || state.Up, into.Down || state.Down
 	into.EarlierUp, into.EarlierDown = max(into.EarlierUp, state.EarlierUp), max(into.EarlierDown, state.EarlierDown)
 }
@@ -812,8 +841,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			state := movement(bySeries[s.ID], s, symptom, windowStart, loadGroup)
 			// A movement dropped anywhere in the look-back leaves "stayed
 			// flat" unproven, as does a window not judged through.
-			state.Unjudged = judged.CutWithin(s.ID, symptom.Onset.Add(-FlatLookback), symptom.End) ||
-				!judged.JudgedThrough(symptom.Scope, s.ID, windowStart, symptom.End, levels, FlatMinJudged) || s.MissingShare > 0 || s.SilenceUnproven
+			through, learning := judged.quietThrough(s, symptom, windowStart, levels)
+			state.Unjudged, state.Learning = !through, learning
 			return state
 		}
 		way := wayThere{kind: kind, apart: byID[symptom.Series].HubTimeApart || DeviceSeries(symptom.Series)}
@@ -885,7 +914,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				}
 			}
 		}
-		for kind, group := range around {
+		for _, kind := range slices.Sorted(maps.Keys(around)) { // The states keep this order.
+			group := around[kind]
 			available := ctx.Available[kind]
 			state, of := group[1], waits[1]
 			if available.Connected {
@@ -894,7 +924,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			if kind == signatures.KindDBWait {
 				state.Counted = onlyCounted(of, graph)
 			}
-			available.Unjudged, available.Up, available.Down, available.EarlierUp, available.EarlierDown = state.Unjudged, state.Up, state.Down, state.EarlierUp, state.EarlierDown
+			available.Unjudged, available.Learning, available.Up, available.Down, available.EarlierUp, available.EarlierDown = state.Unjudged, state.Learning, state.Up, state.Down, state.EarlierUp, state.EarlierDown
 			available.Counted = state.Counted
 			if level := held[kind]; level != nil {
 				said, unknown := level.others, noLimit[kind][0]
@@ -1137,7 +1167,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				}
 				inferenceDetail{series: series, changes: bySeries, symptom: symptom, from: windowStart, about: func(s Series) bool {
 					return walker.connected(seriesNodes(s), reached) || shareNode(seriesNodes(s), h.Nodes, graph)
-				}, flat: func(s Series) bool {
+				}, own: func(s Series) bool { return shareNode(seriesNodes(s), h.Nodes, graph) }, of: named.of, flat: func(s Series) bool {
 					did := movementOf(s)
 					return !did.Unjudged && !did.Up && !did.Down
 				}}.cite(&h)
@@ -1149,6 +1179,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 					h.Confidence = ConfidenceMedium
 					h.ConfidenceReasons = append(h.ConfidenceReasons, patternReason(symptom))
 				}
+				h.behindGenerators(r, results[signatures.LoadGenerator.Name], tuned.Signatures)
 				h.capByValidity(validity, symptom)
 				if attribution := states.attributions[symptom.ID]; attribution != nil {
 					h.explain(attribution, walk.located(r.Supporting, byID, reached, apart), slowedPhases(sig), graph.Resolve)
@@ -1332,8 +1363,13 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 	}
 	hypotheses = rankConsequences(rankDeeperFirst(hypotheses, walker))
 	dropRelated(hypotheses)
+	seriesOf := map[string]string{}
+	for id, a := range changed {
+		seriesOf[id] = a.Series
+	}
 	for i := range hypotheses {
-		hypotheses[i].sayBreadth()
+		hypotheses[i].sayBreadth(seriesOf)
+		hypotheses[i].sayOthersAlike(hypotheses, seriesOf)
 	}
 	if len(hypotheses) > MaxHypotheses {
 		limitations = append(limitations, Limitation{Code: LimitationHypothesesTruncated, Detail: fmt.Sprintf("kept the %d best ranked of %d hypotheses", MaxHypotheses, len(hypotheses))})
@@ -1678,7 +1714,7 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 	if signatures.Downstream(sig.Name) {
 		for _, indicator := range sig.Indicators {
 			if names := available[indicator.Kind].Unmeasured; names != "" {
-				h.Limitations = append(h.Limitations, indicator.Kind+" was not measured for "+names+", which the symptom also calls")
+				h.Limitations = append(h.Limitations, signatures.KindLabel(indicator.Kind)+" was not measured for "+names+", which the symptom also calls")
 			}
 		}
 	}
@@ -1693,6 +1729,8 @@ const (
 	// ReasonOverBefore follows the name of a series.
 	ReasonOverBefore   = " is measured on the symptom's own requests and was last seen to be changed before the symptom began,"
 	ReasonSameRequests = "the evidence is measured on the symptom's own requests, so which of the two came first is not known"
+	// ReasonTimedByGenerator: see behindGenerators.
+	ReasonTimedByGenerator = "a load generator was short of resources, which makes every service look slow, and this shows only in how long the generators' own requests took"
 )
 
 // locates reports whether what a signature is of is a place: a dependency, or a
@@ -1858,9 +1896,9 @@ func missingDetail(r signatures.Result) string {
 	var unmeasured, cut []string
 	for _, kind := range r.Missing {
 		if slices.Contains(r.Partial, kind) {
-			cut = append(cut, kind)
+			cut = append(cut, signatures.KindLabel(kind))
 		} else {
-			unmeasured = append(unmeasured, kind)
+			unmeasured = append(unmeasured, signatures.KindLabel(kind))
 		}
 	}
 	var parts []string
@@ -1871,7 +1909,7 @@ func missingDetail(r signatures.Result) string {
 		parts = append(parts, strings.Join(cut, ", ")+" partly cut")
 	}
 	if len(r.Unjudged) > 0 {
-		parts = append(parts, strings.Join(r.Unjudged, ", ")+" not judged through the symptom's window")
+		parts = append(parts, strings.Join(signatures.KindLabels(r.Unjudged), ", ")+" not judged through the symptom's window")
 	}
 	return strings.Join(parts, "; ")
 }
@@ -2098,12 +2136,71 @@ func (h *Hypothesis) tidy() {
 	h.Contradicting = uniqueBy(h.Contradicting, func(e EvidenceRef) string { return e.ID })
 }
 
+// behindGenerators lowers a cause that shows only in how long the run's own requests
+// took, while a load generator ran short: that makes every service look slow. What was
+// measured on the system stays as it is.
+func (h *Hypothesis) behindGenerators(r, generators signatures.Result, weights signatures.Weights) {
+	if h.Signature == signatures.LoadGenerator.Name || generators.Verdict != signatures.Supported || len(r.Supporting) == 0 || len(r.States) > 0 ||
+		!slices.ContainsFunc(generators.Supporting, func(o signatures.Observation) bool { return !o.Minor }) {
+		return
+	}
+	for _, o := range r.Supporting {
+		switch o.Kind {
+		case signatures.KindDownstreamLatency, signatures.KindDNS, signatures.KindConnect, signatures.KindTLS:
+			if o.SameRequests {
+				continue
+			}
+		}
+		return
+	}
+	h.Confidence = ConfidenceLow
+	h.ConfidenceReasons = append(h.ConfidenceReasons, ReasonTimedByGenerator)
+}
+
+// sayOthersAlike names the other things that the same signature is supported of for
+// the same symptoms: each is a rival, which Competing, a list of signatures, cannot say.
+func (h *Hypothesis) sayOthersAlike(all []Hypothesis, seriesOf map[string]string) {
+	var others []string
+	for _, other := range all {
+		if other.Signature != h.Signature || other.ID == h.ID || len(other.Chain) == 0 && len(other.Nodes) == 0 ||
+			!slices.ContainsFunc(other.Symptoms, func(id string) bool { return slices.Contains(h.Symptoms, id) }) {
+			continue
+		}
+		what := ""
+		if len(other.Chain) > 0 {
+			what = seriesOf[other.Chain[0].From]
+		}
+		if what == "" && len(other.Nodes) > 0 {
+			what = other.Nodes[0]
+		}
+		others = append(others, what)
+	}
+	if len(others) > 0 {
+		h.ConfidenceReasons = append(h.ConfidenceReasons, "the same kind of cause is also supported elsewhere for these symptoms, by "+strings.Join(someReasons(uniqueSorted(others)), ", "))
+	}
+}
+
 // sayBreadth adds how much the hypothesis explains, and how many others do too.
-func (h *Hypothesis) sayBreadth() {
-	if len(h.Symptoms) > 1 {
+// seriesOf is the series of each change: one that came and went four times is one
+// symptom.
+func (h *Hypothesis) sayBreadth(seriesOf map[string]string) {
+	var of []string
+	for _, id := range h.Symptoms {
+		of = append(of, cmp.Or(seriesOf[id], id))
+	}
+	switch of = uniqueSorted(of); {
+	case len(h.Symptoms) > 1 && len(of) == 1:
+		h.ConfidenceReasons = append(h.ConfidenceReasons, fmt.Sprintf("the same evidence explains %d changes of one symptom", len(h.Symptoms)))
+	case len(of) > 1 && len(of) < len(h.Symptoms):
+		h.ConfidenceReasons = append(h.ConfidenceReasons, fmt.Sprintf("the same evidence explains %d changes of %d symptoms", len(h.Symptoms), len(of)))
+	case len(h.Symptoms) > 1:
 		h.ConfidenceReasons = append(h.ConfidenceReasons, fmt.Sprintf("the same evidence explains %d symptoms", len(h.Symptoms)))
 	}
-	if len(h.Competing) > 0 {
+	switch len(h.Competing) {
+	case 0:
+	case 1:
+		h.ConfidenceReasons = append(h.ConfidenceReasons, "1 other hypothesis is also supported for these symptoms")
+	default:
 		h.ConfidenceReasons = append(h.ConfidenceReasons, fmt.Sprintf("%d other hypotheses are also supported for these symptoms", len(h.Competing)))
 	}
 }

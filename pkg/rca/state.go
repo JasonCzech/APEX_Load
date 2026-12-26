@@ -562,7 +562,7 @@ func (h heldLevels) levelsFor(symptom steadySymptom, of signatures.State, levels
 		case elsewhere:
 			weak[most.ID] = s.ID + " was at its limit at the loads without the symptom too"
 		case limit.Usual:
-			weak[most.ID] = fmt.Sprintf("%s near its limit is common in healthy systems, whose caches and heaps fill what they are given", most.Kind)
+			weak[most.ID] = fmt.Sprintf("%s near its limit is common in healthy systems, whose caches and heaps fill what they are given", signatures.KindLabel(most.Kind))
 		}
 		into.Saturated = append(into.Saturated, most.signature(of))
 	case len(states) == 1 && states[StateHeadroom] > 0 && h.blended:
@@ -613,7 +613,7 @@ func unknownLimits(held map[string]heldLevels) (Limitation, bool) {
 	if len(names) == 0 {
 		return Limitation{}, false
 	}
-	return Limitation{Code: LimitationStateBoundUnknown, Detail: fmt.Sprintf("the limit of %d monitored series is not known, so neither is how near it they stayed: %s; an rca_metric_kind decision with a bound settles it", len(names), nameSome(names))}, true
+	return Limitation{Code: LimitationStateBoundUnknown, Detail: fmt.Sprintf("the limit of %d monitored series is not known, so neither is how near it they stayed: %s; a metric decision that gives the limit settles it", len(names), nameSome(names))}, true
 }
 
 // stateHypothesis is the explanation of a symptom that was there throughout,

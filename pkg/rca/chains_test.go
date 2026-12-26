@@ -222,7 +222,7 @@ func TestTwoFaultsOfOneSignatureBehindOneTransaction(t *testing.T) {
 			t.Fatalf("%+v of %+v", faults, hypotheses)
 		}
 		for _, h := range hypotheses {
-			if h.Confidence != ConfidenceHigh || len(h.Chain) != 1 || len(h.Nodes) != 1 {
+			if h.Confidence != ConfidenceHigh || len(h.Chain) != 1 || len(h.Nodes) != 1 || !reasonWith(h.ConfidenceReasons, "the same kind of cause is also supported elsewhere for these symptoms, by ") {
 				t.Errorf("%+v", h)
 			}
 		}

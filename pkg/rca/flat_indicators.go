@@ -10,8 +10,7 @@ import (
 // of its signature's other indicators that stayed within their baseline around
 // its symptom. As for a verdict, a kind stayed flat only when every series of it
 // on the hypothesis's components did (every series of it when none is there),
-// each judged from when the cause began until the symptom ended. (A verdict asks
-// for the whole lead window, which a change early in a run never has.) They
+// each judged as closely as a verdict asks (quietThrough). They
 // decide nothing: an indicator that moved is support without them.
 func FlatIndicators(a *Assessment, h Hypothesis, input DetectionInput) []string {
 	at := slices.IndexFunc(signatures.All(), func(s signatures.Signature) bool { return s.Name == h.Signature })
@@ -20,14 +19,6 @@ func FlatIndicators(a *Assessment, h Hypothesis, input DetectionInput) []string 
 		return nil
 	}
 	windowStart := symptom.Onset.Add(-DefaultParams.LeadMargin)
-	began := symptom.Onset.Add(-symptom.OnsetUncertainty)
-	for _, step := range h.Chain {
-		for _, x := range a.Anomalies {
-			if x.ID == step.From && step.To == symptom.ID {
-				began = earliest(began, x.Onset.Add(-x.OnsetUncertainty))
-			}
-		}
-	}
 	group := levelGroupAt(input.Levels, levelGroups(input.Levels, DefaultParams.Detect.LevelTolerance), symptom.Onset)
 	bySeries := map[string][]Anomaly{}
 	for _, x := range a.Anomalies {
@@ -41,9 +32,8 @@ func FlatIndicators(a *Assessment, h Hypothesis, input DetectionInput) []string 
 	judged := a.Detection.Judged
 	flat := func(s Series) bool {
 		moved := movement(bySeries[s.ID], s, symptom, windowStart, group)
-		return !moved.Up && !moved.Down && !pressed[s.ID] && s.MissingShare == 0 &&
-			!judged.CutWithin(s.ID, symptom.Onset.Add(-FlatLookback), symptom.End) &&
-			judged.JudgedThrough(symptom.Scope, s.ID, began, symptom.End, input.Levels, FlatMinJudged)
+		through, _ := judged.quietThrough(s, symptom, windowStart, input.Levels)
+		return !moved.Up && !moved.Down && !pressed[s.ID] && through
 	}
 	var out []string
 	seen := map[string]bool{}

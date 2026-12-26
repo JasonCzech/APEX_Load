@@ -416,7 +416,7 @@ func TestCutBeforeTheOnsetIsPartial(t *testing.T) {
 		t.Fatalf("%+v", hypotheses)
 	}
 	detail := missingDetail(signatures.Result{Missing: []string{signatures.KindAppCrash, "cpu"}, Partial: []string{signatures.KindAppCrash}})
-	if detail != "cpu not measured; app_crash partly cut" {
+	if detail != "CPU not measured; the app crash count partly cut" {
 		t.Fatalf("detail %q", detail)
 	}
 }
