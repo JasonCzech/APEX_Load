@@ -195,11 +195,51 @@ describe('RcaMetricKinds', () => {
   })
 
   it('says when the monitor sources could not be read', async () => {
-    mocks.api.sources.mockRejectedValue(new ApiError('monitoring is not enabled', 409))
+    mocks.api.sources.mockRejectedValue(new ApiError('cannot load monitor sources', 500))
     await render()
     await set('Source ID', 'prom')
-    expect(container.textContent).toContain('could not be read, so what you type is not checked against them: monitoring is not enabled')
+    expect(container.textContent).toContain('could not be read, so what you type is not checked against them: cannot load monitor sources')
     expect(container.textContent).not.toContain('No monitor source of this project has this ID')
+  })
+
+  it('calls a project whose runs are not monitored no failure', async () => {
+    mocks.api.sources.mockRejectedValue(new ApiError('run monitoring is not enabled for this project', 409))
+    await render()
+    expect(container.textContent).toContain('This project does not collect monitoring during its runs, so what you type is not checked against its monitor sources.')
+    expect(container.textContent).not.toMatch(/could not be read|not enabled for this project/)
+  })
+
+  it('takes no second change before the list is read again', async () => {
+    const current = decided('a', 3, pool)
+    let answer: (rows: unknown[]) => void = () => undefined
+    mocks.api.list.mockResolvedValueOnce([current]).mockReturnValue(new Promise(resolve => { answer = resolve }))
+    await render()
+    await click('Change what busy of prom measures')
+    await set('Limit', '30')
+    await submit()
+    expect(mocks.api.update).toHaveBeenCalledTimes(1)
+    await click('Delete the decision about busy of prom')
+    await click('Change what busy of prom measures')
+    expect(mocks.api.remove).not.toHaveBeenCalled()
+    expect(control('Metric')!.value).toBe('')
+    const next = decided('a', 4, { ...pool, bound: 30 })
+    await act(async () => answer([next]))
+    await click('Delete the decision about busy of prom')
+    expect(mocks.api.remove).toHaveBeenCalledWith('p1', next)
+  })
+
+  it('leaves the focus alone after a refused delete', async () => {
+    mocks.api.list.mockResolvedValue([decided('a', 3, pool), decided('b', 1, { ...pool, metric: 'other' })])
+    mocks.api.remove.mockRejectedValue(new ApiError('unavailable', 503))
+    await render()
+    await click('Delete the decision about busy of prom')
+    expect(container.querySelector('.ux-notice-error')).not.toBeNull()
+    await set('Source ID', 'prom')
+    await set('Metric', 'third')
+    await set('Measures', 'cpu')
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    await submit()
+    expect((document.activeElement as HTMLElement).dataset.listFocus).toBeUndefined()
   })
 
   it('asks before what is typed is left or replaced', async () => {
