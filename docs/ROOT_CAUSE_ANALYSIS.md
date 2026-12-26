@@ -116,8 +116,8 @@ intervals that were not valid and any limitations.
   [Run validity gate](CICD_INTEGRATION.md#run-validity-gate)).
 
 Archived intervals are about one second long, so three consecutive intervals
-is a short window; the evaluation corpus (WP3.9) recalibrates the rules under a
-new version.
+is a short window; once the [evaluation corpus](#root-cause-evaluation) has been
+collected, it recalibrates the rules under a new version.
 
 ## Root-cause analysis budgets
 
@@ -154,7 +154,8 @@ approving each undecided mapping would do (all below). Each
 stage starts only within the wall-time and heap budget; a skipped stage is
 listed as `stage_skipped`.
 
-Baselines (Apple M4, Go 1.26.5, darwin/arm64, 2026-10-05, load average 4–6).
+Baselines (Apple M4 Pro, Go 1.26.12, darwin/arm64, 2026-12-25, four runs at a load
+average of 3 to 6, detector `detect.v8`).
 `BenchmarkRCAAnalyze` measures acceptance and validity, where a row is one
 generator resource sample from ten generators at one steady level;
 `BenchmarkRCADetect` measures onset detection over six hours of 10-second
@@ -162,13 +163,12 @@ buckets at one level, a quarter of the series stepping halfway:
 
 | Benchmark | Time per analysis | Allocated | Allocations |
 | --- | --- | --- | --- |
-| Analyze, 10,000 rows | 0.9–2.1 ms | 0.67 MB | 73 |
-| Analyze, 1,000,000 rows | 95–220 ms | 67 MB | 888 |
-| Detect, 48 series × 2,160 buckets | 17 ms | 6 MB | 1,654 |
-| Detect, 384 series × 2,160 buckets | 136–151 ms | 48 MB | 13,484 |
+| Analyze, 10,000 rows | 1.4–1.5 ms | 1.0 MB | 134 |
+| Analyze, 1,000,000 rows | 107–112 ms | 99 MB | 2,540 |
+| Detect, 48 series × 2,160 buckets | 47–48 ms | 8.3 MB | 2,160 |
+| Detect, 384 series × 2,160 buckets | 382–390 ms | 67 MB | 17,800 |
 
-The upper analysis times are from a heavily loaded machine (load average
-about 15). Allocation does not vary with load.
+Allocation does not vary with load.
 
 Rerun with `go test ./pkg/rca -run '^$' -bench BenchmarkRCA -benchtime 5x`.
 
@@ -512,7 +512,7 @@ evidence.
   points, the mean per bucket, a counter as its rate; histograms and
   summaries are not read). A dataset sampled more coarsely than the run's
   interval grid is regridded to its own interval, so detection still needs
-  ten of those buckets before an onset. Imported series count as external
+  ten of those buckets before an onset, or five that span five minutes. Imported series count as external
   evidence for hypotheses, like providers, and name their host as a node.
   Partitions that mix metrics or identities, and histogram or summary
   measures, are not enumerated (`imported_series_unenumerated`); empty
@@ -574,7 +574,7 @@ evidence.
   After detection, a series with more than 202 bursts keeps every burst a
   symptom needs, its first and last, and up to 200 in all of the rest,
   spread evenly over the run by onset (a crash loop's bursts all tie on
-  strength), `recurring` ones only in the room the others leave. Under the anomaly cap (`detection_anomalies_truncated`) the
+  strength), `recurring` ones only in the room the others leave. Under the anomaly cap (`anomalies_truncated`) the
   primary series' anomalies are kept first, so crash bursts never push a
   symptom out; device bursts then fill the room with the bursts the kept
   symptoms need, then those the other kept primary anomalies (causes) need,
@@ -786,7 +786,9 @@ evidence.
   where the level began; buckets from an onset on never join it. A `load`
   anomaly compares the level with the baseline run's buckets at the same level,
   when `baseline_test_id` names a run whose workload qualification is not
-  `unqualified`. A level with fewer than ten baseline buckets is not judged
+  `unqualified`. A level needs ten baseline buckets, or for a series with wide
+  buckets as many as span five minutes, but never fewer than five: a source polled
+  once a minute needs five. With fewer it is not judged
   (`insufficient_baseline`).
 - **Rolling baseline.** When three to five earlier runs were selected
   automatically, a symptom's `load` anomaly is judged by all of them: around
@@ -814,8 +816,8 @@ evidence.
   buckets beyond k while the alarm is on, so noise just before a change cannot
   complete it. The onset is the maximum-likelihood change point since the CUSUM
   last left zero. Its uncertainty spans every change point within two
-  log-likelihood units, plus one bucket and the series' clock uncertainty
-  (WP2.2). Three in-band buckets end an anomaly as `recovered`. Completions
+  log-likelihood units, plus one bucket and the series' clock uncertainty.
+  Three in-band buckets end an anomaly as `recovered`. Completions
   that go up and down by one, as 7, 7, 6 a second, may never have three in a row in
   band, so a short dip of theirs could stay open to the end of its level. One that is
   still open there ends, as `recovered`, where they came back (`detect.v8`), if the
@@ -938,8 +940,8 @@ to compare with, and in all 20 against a baseline run.
 The chance is honest for noise whose neighbouring buckets are unrelated, and
 up to five times too small at a correlation of 0.6; above that, more changes of
 slowly wandering series are kept than the level promises.
-The fault corpus (WP3.9) calibrates these values; until then they are the
-plan's starting values.
+The [evaluation corpus](#root-cause-evaluation) is to calibrate these values. None has
+been collected yet, so they are starting values chosen by judgement.
 
 ## Browser baseline anomalies
 
@@ -2210,8 +2212,10 @@ request, such as connect, has no series and is `not_judged` too.
 
 ## Root-cause evaluation
 
-The engine is calibrated and judged on a labelled corpus in
-`docs/qa/rca-eval/README.md` (WP3.9). Each trial names its run,
+The engine is to be calibrated and judged on a labelled corpus,
+described in the [corpus README](qa/rca-eval/README.md). The harness is built, but no
+trial has been collected yet: nothing is calibrated, and how accurate the engine is has
+not been measured. Each trial names its run,
 fault class, fault window and the signature that should rank first, or several
 (`expected_signatures`), each a `root` or a `consequence`; healthy
 controls name none. A trial's seed fixes its split: 30% calibrate, 70% are
@@ -2238,7 +2242,7 @@ graph `nodes` of a changed cause, are what engine v14 added; no conclusion
 changed. It also checks the release bars (top-1
 ≥ 80%, top-3 ≥ 90%, no unsupported high-confidence conclusion, false
 attribution ≤ 5%) and the corpus minimums (8 fault classes × 20 trials, 100
-controls). `--replay` first re-analyzes each trial's frozen archive with the
+controls, a place for every expected cause and a symptom it is seen by). `--replay` first re-analyzes each trial's frozen archive with the
 controller's current engine, and fails when a run is gone, its archive no longer
 matches its own hashes, or its evidence digest is not the one the trial pins. With or
 without it, an assessment that read other evidence than its trial pins is not scored,
@@ -2246,7 +2250,8 @@ and one that lost hypotheses to a size limit leaves the corpus not ready; `--req
 unless the corpus is ready and every bar is met. Without held-out trials it fails
 with `no corpus`. Each bar states its count and Wilson 95% interval. Every scoring of held-out trials is
 logged in the corpus's `ledger.json`, once for each engine version: a second,
-different result is refused. `--gate` judges the committed assessments without
+different result is refused, and so is spending it on a corpus short of its minimums,
+without `--unfinished`. `--gate` judges the committed assessments without
 changing anything, and also fails unless they are logged and of this build's engine;
 the weekly workflow `rca-accuracy.yml` runs it. The default split is calibration, so held-out
 labels are scored only when asked for. `apexctl rca trial add` records a finished
@@ -2281,7 +2286,7 @@ viewers read it, each save is a new revision and an audit event
 | Setting | Effect | Deployment list that also turns it on |
 | --- | --- | --- |
 | Compute root-cause analyses (`root_cause.enabled`) | Editors can request analyses; saved ones stay readable when it is off | `APEXLOAD_RCA_V2_PROJECTS` |
-| Show root cause (`root_cause.present`) | Summary, Results, the dashboard, Command Center, Diagnostics and reports present v2 (each response carries `presented`) | `APEXLOAD_RCA_V2_PRESENT_PROJECTS` |
+| Show root cause (`root_cause.present`) | Summary, Results, the dashboard, Command Center, the run report and exports present v2 (each response carries `presented`) | `APEXLOAD_RCA_V2_PRESENT_PROJECTS` |
 | Analyze every archived run (`root_cause.auto_analyze`) | Queues an analysis when a run's archive is finalized; needs `enabled` | `APEXLOAD_RCA_AUTO_ANALYZE_PROJECTS` |
 | Capture provider evidence at archive time (`root_cause.auto_enrich`) | Freezes an enriched evidence revision at finalize, and asks the run's providers again after an analysis (see Enrichment below) | `APEXLOAD_RCA_AUTO_ENRICH_PROJECTS` |
 | Business-key lookups (`business_keys.enabled`) | See [Business keys](NATIVE_ANALYTICS.md#business-keys) | `APEXLOAD_BUSINESS_KEY_PROJECTS` |
@@ -2403,7 +2408,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   and the time to reach the devices, which sessions never opened or were
   lost, how the devices and their app differ from the baseline's, and what they
   logged and showed around the symptoms; `archive.18` keeps the series behind
-  the leading hypotheses as charts). Changing a value makes a new analysis; a change to
+  the leading hypotheses as charts; `archive.19` says which steady time late or
+  missing interval summaries kept from being judged). Changing a value makes a new analysis; a change to
   a stage's logic bumps the engine's base version, and a change to how the
   archive is read bumps the adapter's. A POST
   whose digest matches a queued, running or completed analysis returns it;
@@ -2474,8 +2480,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   other automatic ones.
 - **Retention.** Analyses, critiques and evidence revisions are deleted with
   their run or their project. Deleting only the run's archive cancels its
-  queued and running analyses; completed ones, their critiques and the
-  evidence revisions they cite stay.
+  queued and running analyses; completed ones, their critiques and every
+  evidence revision stay.
 - **Baselines.** `baseline_test_id` names an archived run in the same
   project. Its workload qualification against the run appears as `baseline`
   coverage. Unless it is `unqualified`, onset detection compares each load
@@ -2505,7 +2511,7 @@ summary's view lists its own findings the same way, with no hypothesis.
     ran out of time, the analysis runs without a baseline and says so
     (`no_qualified_baseline`).
 - **Investigation.** Where a project presents v2, the run report's
-  Diagnostics area leads with a Root cause panel: the analysis (automatic or
+  **Where time goes** area leads with a Root cause panel: the analysis (automatic or
   requested, its revision), the run's validity, the series judged, a
   sentence saying how to read the outcome, and the hypotheses in their ranked order (highest
   confidence first, except that a cause ranks above the dependency it lies
@@ -2731,7 +2737,10 @@ summary's view lists its own findings the same way, with no hypothesis.
   the dashboard reads no ID for display. The titles are made on each read and
   are not stored, nor in the bundle.
 - **Notifications.** `rca_analysis_completed` announces a completed analysis
-  of a project that presents root cause, once per analysis: its outcome as
+  of a project that presents root cause, at most once per analysis. None is sent
+  when only accepted causes are left to tell of, or when an analysis made after asking
+  the providers (see Enrichment) changed neither the outcome nor the leading cause. So
+  do not wait for the event to learn that an analysis ended; read its state. It has the outcome as
   the status, the narrative's headline, the leading hypotheses and the
   report link, which is absolute when `APEXLOAD_PUBLIC_URL` is set.
   With that address both events also have `links.root_cause`, which opens the

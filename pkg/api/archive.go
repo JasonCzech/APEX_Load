@@ -915,7 +915,7 @@ type RunArchiveReport struct {
 	RootCauseSummary *ReportRootCauseSummary `json:"root_cause_summary,omitempty"`
 
 	// Validity says whether the run's load generators and telemetry could
-	// carry the load it reports (apexload rules validity.v1).
+	// carry the load it reports (rca.ValidityRulesVersion).
 	Validity *rca.Validity `json:"validity,omitempty"`
 
 	// TelemetryAcceptance is the run's telemetry verdict under its pinned

@@ -132,12 +132,15 @@ Dynatrace webhooks can subscribe to the same event names as Slack and Teams, inc
 ### Root-cause events
 
 - `rca_analysis_completed`: a root-cause analysis completed for a project
-  that presents root cause, sent once per analysis. Status is the outcome
+  that presents root cause, sent at most once per analysis. None is sent when only
+  causes the project accepted are left to tell of, or when an analysis repeated with the
+  providers' answers changed nothing, so do not wait for it. Status is the outcome
   (`supported`, `no_supported_hypothesis`, `insufficient_evidence`); severity
   is `danger` for an invalid run, `warning` for a suspect run or a supported
   cause, otherwise `info`; the summary is the reports' one-line root cause;
-  conditions name the analysis, its origin, the run's validity, the report
-  link (absolute when `APEXLOAD_PUBLIC_URL` is set) and up to three hypotheses. The
+  conditions name the analysis, its origin, the run's validity, up to three
+  hypotheses and, last, the report link (absolute when `APEXLOAD_PUBLIC_URL` is
+  set). The
   property `apexload.root_cause_url` opens the root cause; it needs that
   address, and `run_validity` has it too.
 - `run_validity`: a run whose load generators or telemetry could not carry

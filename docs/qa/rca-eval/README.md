@@ -3,8 +3,8 @@
 Status: harness built; corpus not collected
 
 This directory holds the labelled runs that the root-cause engine is
-calibrated and judged on (WP3.9, G26 and G29). Gate D-b opens when an
-immutable replay of the held-out split meets the release bars below. No
+to be calibrated and judged on. Its accuracy counts as shown once a replay of the
+held-out split meets the release bars below. No
 trials have been collected yet. They need the reference system under test
 and fault injection described in [Collecting trials](#collecting-trials).
 

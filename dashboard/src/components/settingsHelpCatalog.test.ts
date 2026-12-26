@@ -14,6 +14,12 @@ import {
 } from './settingsHelpCatalog'
 
 describe('settingsHelpCatalog', () => {
+  it('says what the project analysis settings are', () => {
+    const help = JSON.stringify(SETTINGS_DESTINATION_HELP.analysis)
+    for (const setting of ['computes root-cause analyses', 'shows them', 'every archived run', 'provider evidence', 'business-key lookups']) expect(help).toContain(setting)
+    expect(help).not.toContain('threshold')
+  })
+
   it('documents every settings/access destination and all personal sections', () => {
     const inPageIds = SETTINGS_DESTINATIONS
       .filter(dest => settingsOwner(dest.id) !== 'shared-assets')
