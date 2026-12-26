@@ -156,6 +156,42 @@ func TestMetricReadsLaterPartsOfOneMetric(t *testing.T) {
 	}
 }
 
+// Memory the page cache fills, and credits there are to be spent, run low in
+// health: they only describe memory available and CPU. What is left of memory is a
+// cause.
+func TestWhatRunsLowInHealthIsNoCause(t *testing.T) {
+	free := map[string]string{"system.memory.state": "free"}
+	for _, tc := range []struct {
+		namespace, metric string
+		labels            map[string]string
+		role              string
+	}{
+		{PrometheusMetric, "node_memory_MemFree_bytes", nil, RoleDetail},
+		{PrometheusMetric, "node_memory_MemAvailable_bytes", nil, RoleCause},
+		{PrometheusMetric, "container_memory_usage_bytes", nil, RoleDetail},
+		{PrometheusMetric, "container_memory_working_set_bytes", nil, RoleCause},
+		{OTelMetric, "system.memory.utilization", free, RoleDetail},
+		{OTelMetric, "system.memory.usage", free, RoleDetail},
+		{OTelMetric, "system.memory.usage", map[string]string{"state": "available"}, RoleCause},
+		{OTelMetric, "container.memory.usage", nil, RoleDetail},
+		{OTelMetric, "k8s.pod.memory.usage", nil, RoleDetail},
+		{OTelMetric, "k8s.node.memory.usage", nil, RoleDetail},
+		{OTelMetric, "k8s.pod.memory.working_set", nil, RoleCause},
+		{CloudWatch, "CPUCreditBalance", nil, RoleDetail},
+		{CloudWatch, "CPUUtilization", nil, RoleCause},
+		{AzureMonitor, "CPU Credits Remaining", nil, RoleDetail},
+		{Canonical, "logstash.pipeline.queue_events", nil, RoleCause},
+		{Canonical, "logstash.pipeline.queue_bytes", nil, RoleDetail},
+	} {
+		if e, ok := Metric(tc.namespace, tc.metric, Labels(tc.labels)); !ok || e.Role != tc.role {
+			t.Errorf("%s: %+v", tc.metric, e)
+		}
+	}
+	if e, _ := Lookup(Canonical, "logstash.pipeline.queue_events"); e.Kind != signatures.KindQueueDepth {
+		t.Errorf("events queued: %+v", e)
+	}
+}
+
 // A measure that is not of the whole of something has no limit, so its level
 // is never read as near one or clear of it.
 func TestPartsHaveNoLimitOfTheirOwn(t *testing.T) {
