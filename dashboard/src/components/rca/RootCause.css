@@ -449,3 +449,6 @@
 .rca-verdict-form button {
   justify-self: start;
 }
+
+/* These buttons keep the focus while one of them works, so they look disabled themselves. */
+.rca-panel .btn[aria-disabled="true"] { cursor: not-allowed; opacity: 0.55; box-shadow: none; transform: none; }

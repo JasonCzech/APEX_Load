@@ -34,7 +34,7 @@ const report = {
 function model(response: RcaAnalysisResponse | null, overrides: Partial<RootCauseAnalysisModel> = {}): RootCauseAnalysisModel {
   return {
     response: response?.assessment ? { ...response, assessment: normalizeRcaAssessment(response.assessment) } : response,
-    loading: false, error: '', requesting: false, requestError: '', cancelError: '',
+    loading: false, error: '', requesting: false, requestError: '', cancelError: null,
     request: vi.fn(), cancelling: false, cancel: vi.fn(), ended: [], reload: vi.fn(), ...overrides,
   }
 }
@@ -152,6 +152,7 @@ describe('RootCausePanel', () => {
       await render(model(rcaTestResponse({ view: rcaTestReportView() })))
       await act(async () => button('Copy as ticket')!.click())
       expect(container.querySelector<HTMLTextAreaElement>('textarea.rca-ticket')!.value).toBe('# Resource pressure')
+      expect(document.activeElement).toBe(container.querySelector('textarea.rca-ticket'))
     } finally {
       vi.unstubAllGlobals()
     }
@@ -513,10 +514,44 @@ describe('RootCausePanel', () => {
 
   it('says why a cancel failed only while the analysis is still pending', async () => {
     const running: RcaAnalysisResponse = { analysis_id: 'rca-2', revision: 3, state: 'running', presented: true }
-    await render(model(running, { cancelError: 'failed to cancel root-cause analysis' }))
+    await render(model(running, { cancelError: { analysisId: 'rca-2', text: 'failed to cancel root-cause analysis' } }))
     expect(container.textContent).toContain('The analysis was not cancelled: failed to cancel')
-    await render(model(rcaTestResponse(), { cancelError: 'failed to cancel root-cause analysis' }))
+    await render(model(rcaTestResponse(), { cancelError: { analysisId: 'rca-1', text: 'failed to cancel root-cause analysis' } }))
     expect(container.textContent).not.toContain('was not cancelled')
+    // Another analysis that became pending since is one nobody tried to cancel.
+    await render(model({ ...running, analysis_id: 'rca-3' }, { cancelError: { analysisId: 'rca-2', text: 'failed to cancel root-cause analysis' } }))
+    expect(container.textContent).toContain('is running')
+    expect(container.textContent).not.toContain('was not cancelled')
+  })
+
+  it('stays, with the focus on its heading, while a failed first load is tried again', async () => {
+    const show = (overrides: Partial<RootCauseAnalysisModel>) => act(async () => {
+      root.render(<RootCausePanel testId="run-1" model={model(null, overrides)} report={report} history={[]} canAnalyze route={{}} onRouteChange={onRouteChange} liveSummary={rcaTestSummary({ presented: true })} />)
+    })
+    await show({ error: 'archive unavailable' })
+    button('Retry')!.focus()
+    await act(async () => button('Retry')!.click())
+    await show({ loading: true })
+    expect(container.textContent).toContain('Loading the root-cause analysis…')
+    expect(document.activeElement?.textContent).toBe('Root cause')
+  })
+
+  it('keeps the focus on a hypothesis action while it works, and starts no second one', async () => {
+    let done!: (text: string) => void
+    const recordFinding = vi.fn(() => new Promise<string>(resolve => { done = resolve }))
+    const annotate = vi.fn()
+    await act(async () => {
+      root.render(<RootCausePanel testId="run-1" model={model(rcaTestResponse())} report={report} history={[]} canAnalyze route={{}} onRouteChange={onRouteChange} hypothesisActions={{ recordFinding, annotate, addNote: vi.fn() }} />)
+    })
+    button('Record as finding')!.focus()
+    await act(async () => button('Record as finding')!.click())
+    expect(button('Record as finding')!.getAttribute('aria-disabled')).toBe('true')
+    expect(button('Record as finding')!.disabled).toBe(false)
+    await act(async () => button('Annotate timeline')!.click())
+    expect(annotate).not.toHaveBeenCalled()
+    await act(async () => done('Recorded.'))
+    expect(document.activeElement).toBe(button('Record as finding'))
+    expect(button('Record as finding')!.getAttribute('aria-disabled')).toBeNull()
   })
 
   it('says what becomes of a newer analysis: pending beside a pinned one, or failed', async () => {
@@ -783,7 +818,7 @@ describe('RootCausePanel', () => {
     mocks.mappings.candidates.mockResolvedValue({ candidates: [], analyses_read: 50 })
     mocks.mappings.create.mockResolvedValue({})
     const { dependency, provider, entity_id } = offered.candidates[0]
-    mocks.mappings.list.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'm1', name: 'm1', revision: 1, definition: { dependency, provider, entity_id, decision: 'approved' } }])
+    mocks.mappings.list.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'm1', name: 'm1', revision: 1, definition: { dependency, provider, entity_id, decision: 'approved' } }])
     mocks.mappings.analyzeAgain.mockClear()
     mocks.mappings.analyzeAgain.mockResolvedValue({ analysis_id: 'rca-9', state: 'queued' })
     await act(async () => { root.render(<RootCausePanel testId="run-1" model={model(response)} report={report} history={[]} canAnalyze route={{}} onRouteChange={onRouteChange} projectId="p1" />) })

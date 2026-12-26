@@ -17,6 +17,9 @@ type Verdict = RcaMappingDefinition['decision']
 
 const VERB: Record<Verdict, string> = { approved: 'Approve', rejected: 'Reject' }
 
+// entryNamed is the entry of a list, or its heading, that takes the focus for an ID.
+const entryNamed = (root: HTMLElement | null, id: string) => Array.from(root?.querySelectorAll<HTMLElement>('[data-mapping-focus]') || []).find(el => el.dataset.mappingFocus === id)
+
 // The runs whose newest analysis the controller looks at (Go rcaMappingCandidateRuns).
 const CANDIDATE_RUNS = 50
 
@@ -95,14 +98,13 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
   // focusNext is what takes the focus once the lists are read again after a
   // decision: the first of these still listed, or else the section's heading.
   const focusNext = useRef<string[] | null>(null)
-  const entry = (id: string) => Array.from(rootRef.current?.querySelectorAll<HTMLElement>('[data-mapping-focus]') || []).find(el => el.dataset.mappingFocus === id)
   const focusFirst = (ids: string[]) => {
     // Only the focus a disabled or removed button of these lists left behind, not
     // that of somebody who moved on while the decision was saved.
     const active = document.activeElement
     if (active && active !== document.body && !(rootRef.current?.contains(active) && active.closest('[data-mapping-focus]'))) return
     for (const id of ids) {
-      const target = entry(id)
+      const target = entryNamed(rootRef.current, id)
       if (target) return target.focus()
     }
   }
@@ -250,7 +252,7 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
   useEffect(() => {
     if (!loaded || stale || linkFollowed.current === linked) return
     linkFollowed.current = linked
-    if (linkedId) entry(linkedId)?.focus()
+    if (linkedId) entryNamed(rootRef.current, linkedId)?.focus()
   }, [linked, linkedId, loaded, stale])
   const savedText = `It counts once a run is analyzed again.${stale
     ? loadError ? ' The lists below could not be read again and do not show it yet.' : ''
