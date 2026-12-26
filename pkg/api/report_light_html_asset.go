@@ -1434,6 +1434,15 @@ const lightDashboardScript = `(function () {
           parent.appendChild(many);
         }
       };
+      var rcChart = function (parent, src, alt) {
+        if (typeof src !== 'string' || src.indexOf('data:image/svg+xml;base64,') !== 0) return;
+        var fig = el('figure', 'light-snap-fig');
+        var img = el('img', '');
+        img.src = src;
+        img.alt = alt;
+        fig.appendChild(img);
+        parent.appendChild(fig);
+      };
       rcRows(box, rc.facts);
       if (rc.hypotheses && rc.hypotheses.length) {
         var hul = el('ul', 'light-list');
@@ -1442,18 +1451,12 @@ const lightDashboardScript = `(function () {
           var hli = el('li');
           hli.appendChild(el('strong', '', '#' + hy.rank + ' ' + hy.title + (hy.strength ? ' (' + hy.strength + ')' : '')));
           rcRows(hli, hy.rows);
-          if (typeof hy.chart === 'string' && hy.chart.indexOf('data:image/svg+xml;base64,') === 0) {
-            var hyFig = el('figure', 'light-snap-fig');
-            var hyImg = el('img', '');
-            hyImg.src = hy.chart;
-            hyImg.alt = 'Cause against symptom: ' + hy.title;
-            hyFig.appendChild(hyImg);
-            hli.appendChild(hyFig);
-          }
+          rcChart(hli, hy.chart, 'Cause against symptom: ' + hy.title);
           hul.appendChild(hli);
         }
         box.appendChild(hul);
       }
+      rcChart(box, rc.chart, 'Not explained: what changed');
       for (var gi = 0; rc.groups && gi < rc.groups.length; gi++) {
         var group = rc.groups[gi];
         if (group.title) box.appendChild(el('h4', '', group.title));

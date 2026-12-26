@@ -961,14 +961,30 @@ func (h ReportRootCauseHypothesis) recoveryText(location *time.Location) string 
 }
 
 // rcaUTCTimePattern matches a moment inside a text, as every text but a claim's
-// own values writes it.
-var rcaUTCTimePattern = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\b`)
+// own values writes it, and rcaUTCSpanPattern the times of day between which the
+// engine says that a run was in doubt.
+var (
+	rcaUTCTimePattern = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})? UTC\b`)
+	rcaUTCSpanPattern = regexp.MustCompile(`\bfrom (\d{2}:\d{2}:\d{2}) to (\d{2}:\d{2}:\d{2}) UTC\b`)
+)
 
-// rcaTimesIn puts the moments of a text in a report's zone, as the report writes
-// its others.
+// rcaTimesIn writes the moments of a text as a report writes its others, in its
+// zone. A span has no date to find its times in another zone by, so it stays in UTC.
 func rcaTimesIn(text string, location *time.Location) string {
+	text = rcaUTCSpanPattern.ReplaceAllStringFunc(text, func(match string) string {
+		times := rcaUTCSpanPattern.FindStringSubmatch(match)
+		from, err := time.Parse(time.TimeOnly, times[1])
+		to, toErr := time.Parse(time.TimeOnly, times[2])
+		if err != nil || toErr != nil {
+			return match
+		}
+		return "from " + from.Format("3:04:05 PM") + " to " + to.Format("3:04:05 PM") + " UTC"
+	})
 	return rcaUTCTimePattern.ReplaceAllStringFunc(text, func(match string) string {
 		at, err := time.Parse(rcaTextTimeLayout, match)
+		if err != nil {
+			at, err = time.Parse(rcaTextMinuteLayout, match)
+		}
 		if err != nil {
 			return match
 		}
@@ -976,8 +992,12 @@ func rcaTimesIn(text string, location *time.Location) string {
 	})
 }
 
-// rcaTextTimeLayout is how a moment is written inside a text.
-const rcaTextTimeLayout = "2006-01-02 15:04:05 UTC"
+// rcaTextTimeLayout is how a moment is written inside a text, and
+// rcaTextMinuteLayout one that is only known, or matters, to the minute.
+const (
+	rcaTextTimeLayout   = "2006-01-02 15:04:05 UTC"
+	rcaTextMinuteLayout = "2006-01-02 15:04 UTC"
+)
 
 func rcaTextTime(at time.Time) string { return at.UTC().Round(time.Second).Format(rcaTextTimeLayout) }
 

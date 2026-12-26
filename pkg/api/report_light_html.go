@@ -225,6 +225,8 @@ type lightRootCauseSummary struct {
 	Hypotheses []lightRootCauseHypothesisRow `json:"hypotheses,omitempty"`
 	Groups     []reportRootCauseGroup        `json:"groups,omitempty"`
 	Next       []string                      `json:"next_actions,omitempty"`
+	// Chart is what changed without a cause that explains it, as an SVG data URI.
+	Chart string `json:"chart,omitempty"`
 }
 
 type lightRootCauseHypothesisRow struct {
@@ -680,10 +682,10 @@ func buildLightDashboardPayload(
 		ReleaseTrend:    report.ReleaseTrend,
 	}
 	if !startedAt.IsZero() {
-		payload.StartedAt = startedAt.In(loc).Format("2006-01-02 15:04:05 MST")
+		payload.StartedAt = formatReportDateTimeIn(startedAt, loc)
 	}
 	if !completedAt.IsZero() {
-		payload.CompletedAt = completedAt.In(loc).Format("2006-01-02 15:04:05 MST")
+		payload.CompletedAt = formatReportDateTimeIn(completedAt, loc)
 	}
 	if annotations != nil {
 		notes := &lightAnnotationsSummary{
@@ -1651,14 +1653,17 @@ func buildLightRootCause(d *runArchiveHTMLReportData, loc *time.Location) *light
 			Rank: h.Rank, Title: h.Title, Strength: h.Strength(), Rows: lightRootCauseRows(reportHypothesisRows(view, h, loc)),
 		}
 		if spec, ok := rcaDocumentChartSpec(view, h, loc); ok {
-			row.Chart = "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(svgPanelChart(spec)))
+			row.Chart = lightPanelChart(spec)
 		}
 		out.Hypotheses = append(out.Hypotheses, row)
+	}
+	if spec, ok := rcaUnexplainedChartSpec(view, loc); ok {
+		out.Chart = lightPanelChart(spec)
 	}
 	if more := len(d.RootCauseHypotheses) - len(hypotheses); more > 0 {
 		out.Groups = append(out.Groups, reportRootCauseGroup{Items: []reportRootCauseItem{{Text: lightRootCauseMore(more)}}})
 	}
-	for _, group := range reportRootCauseGroups(view, d.RootCauseHypotheses) {
+	for _, group := range reportRootCauseGroups(view, d.RootCauseHypotheses, loc) {
 		limit := min(len(group.Items), maxLightRootCauseItems)
 		if group.Whole {
 			limit = len(group.Items)
@@ -1673,6 +1678,11 @@ func buildLightRootCause(d *runArchiveHTMLReportData, loc *time.Location) *light
 		out.Groups = append(out.Groups, reportRootCauseGroup{Title: group.Title, Items: items})
 	}
 	return out
+}
+
+// lightPanelChart is a chart as an SVG data URI.
+func lightPanelChart(spec reportDocumentChartSpec) string {
+	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(svgPanelChart(spec)))
 }
 
 func lightRootCauseRows(rows []reportRootCauseRow) []reportRootCauseRow {

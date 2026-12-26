@@ -48,6 +48,7 @@ func reportRootCauseFacts(view *ReportRootCause, location *time.Location) []repo
 	var rows []reportRootCauseRow
 	add := func(label string, values ...string) {
 		if strings.TrimSpace(strings.Join(values, "")) != "" {
+			values = rcaAllTimesIn(values, location)
 			// Claims of one kind are one list under its label.
 			if last := len(rows) - 1; label != "" && last >= 0 && rows[last].Label == label {
 				rows[last].Values = append(rows[last].Values, values...)
@@ -140,7 +141,7 @@ func reportHypothesisRows(view *ReportRootCause, h ReportRootCauseHypothesis, lo
 	var rows []reportRootCauseRow
 	add := func(label string, values ...string) {
 		if strings.TrimSpace(strings.Join(values, "")) != "" {
-			rows = append(rows, reportRootCauseRow{Label: label, Values: values})
+			rows = append(rows, reportRootCauseRow{Label: label, Values: rcaAllTimesIn(values, location)})
 		}
 	}
 	add("Accepted cause", h.acceptedText())
@@ -178,7 +179,7 @@ func reportHypothesisRows(view *ReportRootCause, h ReportRootCauseHypothesis, lo
 
 // reportRootCauseGroups state what the analysis found beside its hypotheses.
 // hypotheses are those the profile shows.
-func reportRootCauseGroups(view *ReportRootCause, hypotheses []ReportRootCauseHypothesis) []reportRootCauseGroup {
+func reportRootCauseGroups(view *ReportRootCause, hypotheses []ReportRootCauseHypothesis, location *time.Location) []reportRootCauseGroup {
 	var groups []reportRootCauseGroup
 	add := func(title string, items ...reportRootCauseItem) {
 		if len(items) > 0 {
@@ -277,7 +278,22 @@ func reportRootCauseGroups(view *ReportRootCause, hypotheses []ReportRootCauseHy
 	}
 	add("Evidence coverage gaps", items...)
 	add("Limitations", texts(view.Limitations)...)
+	for _, group := range groups {
+		for i, item := range group.Items {
+			group.Items[i] = reportRootCauseItem{Text: rcaTimesIn(item.Text, location), Details: rcaAllTimesIn(item.Details, location)}
+		}
+	}
 	return groups
+}
+
+// rcaAllTimesIn is rcaTimesIn for each of the texts, which stay as they are: they
+// are the view's own.
+func rcaAllTimesIn(texts []string, location *time.Location) []string {
+	var out []string
+	for _, text := range texts {
+		out = append(out, rcaTimesIn(text, location))
+	}
+	return out
 }
 
 // reportCoverageText is a coverage row's status and detail.
@@ -332,7 +348,10 @@ func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []Repo
 			*lines = append(*lines, reportDocumentChartMarker+chart.ID)
 		}
 	}
-	for _, group := range reportRootCauseGroups(view, hypotheses) {
+	if chart, ok := rcaUnexplainedChartSpec(view, location); ok {
+		*lines = append(*lines, reportDocumentChartMarker+chart.ID)
+	}
+	for _, group := range reportRootCauseGroups(view, hypotheses, location) {
 		indent := ""
 		if group.Title != "" {
 			*lines = append(*lines, group.Title+":")
@@ -370,11 +389,21 @@ func (d *runArchiveHTMLReportData) HypothesisChart(h ReportRootCauseHypothesis) 
 	return svgPanelChart(spec)
 }
 
+// UnexplainedChart is what changed without a cause that explains it, empty without a
+// chart.
+func (d *runArchiveHTMLReportData) UnexplainedChart() template.HTML {
+	spec, ok := rcaUnexplainedChartSpec(d.RootCause, reportTimeLocation(d.Report))
+	if !ok {
+		return ""
+	}
+	return svgPanelChart(spec)
+}
+
 func (d *runArchiveHTMLReportData) RootCauseGroups() []reportRootCauseGroup {
 	if d.RootCause == nil {
 		return nil
 	}
-	return reportRootCauseGroups(d.RootCause, d.RootCauseHypotheses)
+	return reportRootCauseGroups(d.RootCause, d.RootCauseHypotheses, reportTimeLocation(d.Report))
 }
 
 // MainFinding is what the root cause says happened, for the start of a report whose

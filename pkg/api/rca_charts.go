@@ -26,6 +26,20 @@ const (
 	rcaChartDefaultBucket = 10 * time.Second
 )
 
+// rcaUnexplainedChartID stands in for a hypothesis's ID on the chart of what no
+// hypothesis explains, which has symptoms and no cause.
+const rcaUnexplainedChartID = "unexplained"
+
+// rcaChartHypotheses are what an analysis has charts of: its leading hypotheses,
+// and last, as if it were one, what none of them explains.
+func rcaChartHypotheses(a *rca.Assessment) []rca.Hypothesis {
+	out := slices.Clone(a.Hypotheses[:min(len(a.Hypotheses), maxRCAChartHypotheses)])
+	if len(a.UnexplainedSymptoms) > 0 {
+		out = append(out, rca.Hypothesis{ID: rcaUnexplainedChartID, Symptoms: a.UnexplainedSymptoms, ConfidenceSymptom: a.UnexplainedSymptoms[0]})
+	}
+	return out
+}
+
 // What a chart's series is to its hypothesis.
 const (
 	rcaChartSymptom       = "symptom"
@@ -50,6 +64,7 @@ const rcaChartFlatTitle = "Stayed within its baseline"
 // that step, except the one its change began in, which is as measured, and those
 // of a series with Extreme.
 type RCAHypothesisChart struct {
+	// HypothesisID is "unexplained" on the chart of what no hypothesis explains.
 	HypothesisID string           `json:"hypothesis_id"`
 	Start        time.Time        `json:"start"`
 	StepMs       int64            `json:"step_ms"`
@@ -143,7 +158,7 @@ func rcaChartsFrom(a *rca.Assessment, series []rca.Series, gaps map[string]time.
 		byID[series[i].ID] = &series[i]
 	}
 	var out []RCAHypothesisChart
-	for _, h := range a.Hypotheses[:min(len(a.Hypotheses), maxRCAChartHypotheses)] {
+	for _, h := range rcaChartHypotheses(a) {
 		var quiet []string
 		if flat != nil {
 			quiet = flat(h)
@@ -485,7 +500,7 @@ func rcaChartsOf(payload rcaAnalysisPayload) []RCAHypothesisChart {
 	for _, chart := range payload.Charts {
 		stored[chart.HypothesisID] = chart
 	}
-	leading := a.Hypotheses[:min(len(a.Hypotheses), maxRCAChartHypotheses)]
+	leading := rcaChartHypotheses(a)
 	if slices.ContainsFunc(leading, func(h rca.Hypothesis) bool { return len(stored[h.ID].Series) == 0 }) && len(payload.Excerpts) > 0 {
 		series, gaps := rcaExcerptSeries(payload.Excerpts)
 		for _, chart := range rcaChartsFrom(a, series, gaps, a.Detection.Levels, nil) {
@@ -648,6 +663,9 @@ func rcaDocumentChartSpec(view *ReportRootCause, h ReportRootCauseHypothesis, lo
 		ID: rcaDocumentChartPrefix + strconv.Itoa(h.Rank), Title: fmt.Sprintf("#%d %s: cause against symptom", h.Rank, h.Title),
 		StartLabel: formatReportDateTimeIn(chart.Start, location), EndLabel: formatReportDateTimeIn(chart.Start.Add(time.Duration(n-1)*step), location),
 	}
+	if h.ID == rcaUnexplainedChartID {
+		spec.ID, spec.Title = rcaDocumentChartPrefix+rcaUnexplainedChartID, "Not explained: what changed"
+	}
 	if chart.Sampled {
 		spec.Title += " (sampled)"
 	}
@@ -691,16 +709,26 @@ func rcaDocumentChartSpec(view *ReportRootCause, h ReportRootCauseHypothesis, lo
 	return spec, true
 }
 
-// rcaDocumentChartSpecs are the charts of the hypotheses a profile shows.
+// rcaUnexplainedChartSpec is the chart of what no hypothesis explains.
+func rcaUnexplainedChartSpec(view *ReportRootCause, location *time.Location) (reportDocumentChartSpec, bool) {
+	return rcaDocumentChartSpec(view, ReportRootCauseHypothesis{ID: rcaUnexplainedChartID}, location)
+}
+
+// rcaDocumentChartSpecs are the charts of the hypotheses a profile shows, and of
+// what none explains.
 func rcaDocumentChartSpecs(report *RunArchiveReport, profile RunArchiveReportProfile) []reportDocumentChartSpec {
 	if report == nil {
 		return nil
 	}
 	var specs []reportDocumentChartSpec
-	for _, h := range reportRootCauseHypotheses(report.RootCauseView, profile) {
-		if spec, ok := rcaDocumentChartSpec(report.RootCauseView, h, reportTimeLocation(report)); ok {
+	view := reportRootCauseForProfile(report.RootCauseView, profile)
+	for _, h := range reportRootCauseHypotheses(view, profile) {
+		if spec, ok := rcaDocumentChartSpec(view, h, reportTimeLocation(report)); ok {
 			specs = append(specs, spec)
 		}
+	}
+	if spec, ok := rcaUnexplainedChartSpec(view, reportTimeLocation(report)); ok {
+		specs = append(specs, spec)
 	}
 	return specs
 }

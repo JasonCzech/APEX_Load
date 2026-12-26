@@ -3013,7 +3013,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   excerpts, the assessment as stored assessments are cut, the inventory,
   the remaining excerpts, and last the SLA details. It leaves the charts out.
 - **Evidence charts.** Each analysis also stores a chart of each of its five
-  leading hypotheses: at most six series, each with its role (`symptom`,
+  leading hypotheses, and one of what no hypothesis explains (its `hypothesis_id` is
+  `unexplained`, and it has no cause): at most six series, each with its role (`symptom`,
   `cause` or `contradicting`), its onset and that onset's uncertainty, and the
   steady `load`. All share one window (from before the earliest change to after
   the last, or the whole run when a change has no onset) of at most 120 steps.
@@ -3028,7 +3029,9 @@ summary's view lists its own findings the same way, with no hypothesis.
   began until the symptom ended and did not move; it is drawn for contrast and
   does not lower the confidence. The panel, HTML, light HTML, PDF, Word and
   PowerPoint draw one panel per series on one time axis, each on its own
-  scale, for the hypotheses the report profile shows. An analysis stored
+  scale, for the hypotheses the report profile shows. A chart whose scale does not
+  start at 0 says where it starts. What no hypothesis explains is drawn after
+  them; the Executive report draws it when there is no hypothesis. An analysis stored
   before `archive.18` is drawn from its excerpts, marked `sampled`, in steps wide
   enough for each to hold a sample, for a sample says nothing of the time after it. When an
   analysis is too large to store, its charts are cut before its excerpts.

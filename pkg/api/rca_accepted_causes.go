@@ -63,7 +63,7 @@ type ReportAcceptedCause struct {
 	Text string `json:"text"`
 }
 
-func rcaAcceptedUntil(at time.Time) string { return at.UTC().Format("2006-01-02 15:04 UTC") }
+func rcaAcceptedUntil(at time.Time) string { return at.UTC().Format(rcaTextMinuteLayout) }
 
 func rcaAcceptedCauseView(c storage.RCAAcceptedCause, now time.Time) RCAAcceptedCause {
 	out := RCAAcceptedCause{CauseKey: c.CauseKey, Signature: c.Signature, Title: "A cause", Place: c.Place, Reason: c.Reason, AcceptedBy: firstNonEmpty(c.AuthorName, c.CreatedBy),

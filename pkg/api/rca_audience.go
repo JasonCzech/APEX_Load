@@ -29,6 +29,10 @@ func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportPr
 		Summary: view.Summary, Decision: view.Decision, Confidence: view.Confidence, Validity: view.Validity, ValidityReasons: view.ValidityReasons,
 		Acceptance: view.Acceptance, CausesSummary: view.CausesSummary, Notes: view.notesWithoutObservations(), Charts: slices.Clone(view.Charts), Hypotheses: []ReportRootCauseHypothesis{},
 	}
+	if len(view.Hypotheses) > 0 {
+		// The leading cause's chart is the one to decide on.
+		out.Charts = slices.DeleteFunc(out.Charts, func(c RCAHypothesisChart) bool { return c.HypothesisID == rcaUnexplainedChartID })
+	}
 	for _, h := range view.Hypotheses {
 		kept := ReportRootCauseHypothesis{ID: h.ID, Rank: h.Rank, Title: h.Title, Confidence: h.Confidence, Severity: h.Severity, Impact: h.Impact, Accepted: h.Accepted,
 			OnsetSymptom: h.OnsetSymptom, Onset: h.Onset, OnsetUncertaintyMs: h.OnsetUncertaintyMs, ChangedThroughout: h.ChangedThroughout, Episodes: h.Episodes, Recovery: h.Recovery, EndedAt: h.EndedAt, Owner: h.Owner}

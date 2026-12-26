@@ -335,3 +335,111 @@ func TestNetworkPhasesNameADependencyAsTheAnalysisDoes(t *testing.T) {
 		t.Fatalf("%v", phases.byDependency)
 	}
 }
+
+// A change that no cause explains is drawn too, in every format, so that a report
+// says when it happened. Readers who decide see it when no cause is ranked.
+func TestUnexplainedChangeHasAChart(t *testing.T) {
+	a, series, levels := rcaChartFixture()
+	other := a.Anomalies[0]
+	other.ID, other.Series = "other", "transaction/login/p95_ms"
+	a.Anomalies, a.UnexplainedSymptoms = append(a.Anomalies, other), []string{"other"}
+	login := series[0]
+	login.ID = other.Series
+	series = append(series, login)
+	bare := *a
+	bare.Hypotheses, bare.Outcome = []rca.Hypothesis{}, rca.OutcomeNoSupportedHypothesis
+	for _, tc := range []struct {
+		profile string
+		a       *rca.Assessment
+		drawn   bool
+	}{{"engineer", a, true}, {"executive", a, false}, {"engineer", &bare, true}, {"executive", &bare, true}} {
+		view := reportRootCauseFromV2(tc.a, nil)
+		view.Charts = rcaChartsOf(rcaAnalysisPayload{Assessment: tc.a, Charts: rcaHypothesisCharts(tc.a, series, levels, nil)})
+		if want := len(tc.a.Hypotheses) + 1; len(view.Charts) != want {
+			t.Fatalf("%d charts", len(view.Charts))
+		}
+		report := consistencyMatrixReport()
+		report.RootCauseView = &view
+		texts := rcaExportTexts(t, report, tc.profile)
+		profile, _ := lookupRunArchiveReportProfile(tc.profile)
+		lines := strings.Join(buildRunArchiveReportPDFLines(report, profile, nil, consistencyMatrixManifest()), "\n")
+		for name, got := range map[string]bool{
+			"html":  strings.Contains(texts["html"], `data-chart-id="root-cause-unexplained"`) && strings.Contains(texts["html"], "Symptom: login"),
+			"docx":  strings.Contains(texts["docx"], `descr="Not explained: what changed`),
+			"pptx":  strings.Contains(texts["pptx"], "Not explained: what changed"),
+			"light": strings.Count(texts["light"], "data:image/svg+xml;base64,") == len(tc.a.Hypotheses)+1,
+			"pdf":   strings.Contains(lines, reportDocumentChartMarker+"root-cause-unexplained"),
+		} {
+			if got != tc.drawn {
+				t.Errorf("%s, %d hypotheses: drawn in %s is %v", tc.profile, len(tc.a.Hypotheses), name, got)
+			}
+		}
+	}
+}
+
+// A report writes every moment one way, in its own zone.
+func TestRootCauseMomentsReadOneWay(t *testing.T) {
+	zone, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for text, want := range map[string]string{
+		"p95 latency from 2026-10-05 13:04:40 UTC":       "p95 latency from Oct 5, 2026, 8:04:40 AM CDT",
+		"accepted until 2026-10-05 13:04 UTC by A":       "accepted until Oct 5, 2026, 8:04:00 AM CDT by A",
+		"suspect from 13:04:40 to 13:05:00 UTC (slow)":   "suspect from 1:04:40 PM to 1:05:00 PM UTC (slow)",
+		"transactions.jsonl?from=2026-10-05T13:04:00Z":   "transactions.jsonl?from=2026-10-05T13:04:00Z",
+		"nothing at 2026-10-45 13:04:40 UTC is a moment": "nothing at 2026-10-45 13:04:40 UTC is a moment",
+	} {
+		if got := rcaTimesIn(text, zone); got != want {
+			t.Errorf("%q", got)
+		}
+	}
+	at := time.Date(2026, 10, 5, 13, 4, 40, 0, time.UTC)
+	view := &ReportRootCause{Source: reportRootCauseV2,
+		Contributions: []ReportStepContributions{{Change: "p95 latency from " + rcaTextTime(at), Steps: []string{"since " + rcaTextTime(at)}}},
+		LoadResponse:  []string{"bent at " + rcaTextTime(at)}}
+	h := ReportRootCauseHypothesis{Chain: []string{"cpu, changed at " + rcaTextTime(at)}}
+	said := fmt.Sprint(reportRootCauseGroups(view, nil, time.UTC), reportHypothesisRows(view, h, time.UTC))
+	if strings.Contains(said, "13:04") || strings.Count(said, "Oct 5, 2026, 1:04:40 PM UTC") != 4 {
+		t.Errorf("%s", said)
+	}
+	if view.Contributions[0].Steps[0] != "since "+rcaTextTime(at) {
+		t.Error("the view itself was changed")
+	}
+}
+
+// A metric tile's label and value stay two words in Word.
+func TestDOCXKeepsALabelFromItsValue(t *testing.T) {
+	body, _, err := convertReportHTMLToDOCXBody([]byte(`<html><body><main><div class="overview"><div class="metric"><span class="metric-label">CPU peak</span><span class="metric-value">38.1%</span></div></div></main></body></html>`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := regexp.MustCompile(`<[^>]+>`).ReplaceAllString(string(body), ""); !strings.Contains(text, "CPU peak: 38.1%") {
+		t.Fatalf("%q", text)
+	}
+}
+
+// What would disprove a cause comes before why its confidence is what it is, and a
+// card whose text needs more room is drawn wider rather than cut.
+func TestPPTXLongHypothesisKeepsItsDisproof(t *testing.T) {
+	order := pptxHypothesisMetricOrder([]string{"title", "confidence", "confidence_reasons", rcaSlideLabels["falsification"], "next_steps"})
+	if slices.Index(order, rcaSlideLabels["falsification"]) > slices.Index(order, "confidence_reasons") {
+		t.Errorf("%q", order)
+	}
+	const width, height = 880.0, pptxContentBotPt - pptxContentTopPt
+	long := pptxFinding{Title: "Resource pressure", Body: strings.TrimSuffix(strings.Repeat("CPU and memory on the services stay within their baseline while it is slow.\n", 14), "\n")}
+	findings := []pptxFinding{long, long, long}
+	take := pptxFindingsPerSlide(findings, width)
+	if _, needed := pptxFindingRows(findings[:take], width, 1e6); take == 3 || needed[0] > height {
+		t.Errorf("%d cards a row need %.0f of %.0f", take, needed[0], height)
+	}
+}
+
+// A run whose load changed and whose results did not says that the load did.
+func TestNoChangeToExplainSaysTheLoadChanged(t *testing.T) {
+	a := noSymptomNarrativeAssessment()
+	a.Detection.Levels = []rca.LoadLevel{{VUsers: 10}, {VUsers: 20}}
+	if told := strings.Join(narrativeLines(newRCANarrative(a, newRCASeriesWords(a))), "\n"); !strings.Contains(told, "while the load went between 10 and 20 VUsers") {
+		t.Errorf("%s", told)
+	}
+}
