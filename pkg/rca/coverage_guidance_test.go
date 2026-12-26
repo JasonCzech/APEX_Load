@@ -107,9 +107,15 @@ func TestDeviceGuidanceComesFirstForASymptomOnADevice(t *testing.T) {
 	if at := slices.Index(got, "device_resource_pressure"); at < slices.Index(got, "resource_pressure") || at < slices.Index(got, "node_pressure") {
 		t.Fatalf("%v", got)
 	}
+	// Beside others they leave the most of the places to what those need.
+	mixed := append(lackingVerdicts(signatures.KindLatency), onDevice...)
+	got = guidedSignatures(unmeasuredSignatures(mixed, nil, []Series{ui}))[:MaxCoverageGuidance]
+	if !signatures.AboutDevice(got[0]) || signatures.AboutDevice(got[maxNearGuidance]) || !slices.Contains(got, "resource_pressure") || !slices.Contains(got, "pool_exhaustion") {
+		t.Fatalf("%v", got)
+	}
 	// A hypothesis's competitors still come before them.
 	got = guidedSignatures(unmeasuredSignatures(onDevice, []Hypothesis{{Signature: "slow_query"}}, []Series{ui}))
-	if slices.Index(got, "database_wait") > slices.Index(got, "device_resource_pressure") {
+	if at := slices.Index(got, "database_wait"); at < 0 || at > slices.Index(got, "device_resource_pressure") {
 		t.Fatalf("%v", got)
 	}
 }

@@ -113,13 +113,19 @@ var runEvidenceKinds = map[string]runEvidence{
 // any others: what is sampled of the app is read on Android only.
 func runEvidenceOn(kind string, ios, others bool) string {
 	text := runEvidenceKinds[kind].text
-	if !ios || !slices.ContainsFunc(rca.DeviceMetrics, func(m rca.DeviceMetric) bool { return m.Sampled() && m.Kind == kind }) {
+	if !ios || !sampledOnAndroid(kind) {
 		return text
 	}
 	if others {
 		return text + " It is not available on iOS."
 	}
 	return "This is not available on iOS: ApexLoad reads it on Android devices only."
+}
+
+// sampledOnAndroid reports whether a kind is one ApexLoad samples of the app, which
+// it can on Android only.
+func sampledOnAndroid(kind string) bool {
+	return slices.ContainsFunc(rca.DeviceMetrics, func(m rca.DeviceMetric) bool { return m.Sampled() && m.Kind == kind })
 }
 
 // guidanceKindLabel names a kind inside a sentence.
@@ -504,7 +510,9 @@ func guideRCACoverage(guidance []rca.CoverageGuidance, manifest *RunArchiveManif
 	refused := func(kind string) bool {
 		return slices.ContainsFunc(sources, func(s guidanceSource) bool { _, is := s.refused(kind); return is })
 	}
-	var out []rca.CoverageGuidance
+	// What none of the run's devices can report is worth no place that something
+	// could be done about: the coverage says it of the platform too.
+	var out, never []rca.CoverageGuidance
 	for _, g := range guidance {
 		if slices.ContainsFunc(g.MissingKinds, quiet) && !slices.ContainsFunc(g.MissingKinds, refused) {
 			continue
@@ -517,13 +525,22 @@ func guideRCACoverage(guidance []rca.CoverageGuidance, manifest *RunArchiveManif
 		}
 		g.Text = "Nothing measured " + strings.Join(labels, " or ") + "."
 		g.Suggestions = turnAbout(lists, rca.MaxCoverageSuggestions)
+		if ios && !others && !slices.ContainsFunc(g.MissingKinds, func(kind string) bool { return !sampledOnAndroid(kind) }) {
+			never = append(never, g)
+			continue
+		}
 		out = append(out, g)
 	}
+	out = append(out, never...)
 	if len(out) <= rca.MaxCoverageGuidance {
 		return out, nil
 	}
+	var left []string
+	for _, g := range out[rca.MaxCoverageGuidance:] {
+		left = append(left, rcaSignatureTitle(g.Signature))
+	}
 	return out[:rca.MaxCoverageGuidance], []rca.Limitation{{Code: rca.LimitationCoverageGuidanceTruncated,
-		Detail: fmt.Sprintf("%d causes had no evidence to be judged by; guidance is given for the %d most relevant", len(out), rca.MaxCoverageGuidance)}}
+		Detail: fmt.Sprintf("%d causes had no evidence to be judged by; guidance is given for the %d most relevant, and none for: %s", len(out), rca.MaxCoverageGuidance, strings.Join(left, ", "))}}
 }
 
 // turnAbout takes the first of each list, then the second of each, without
