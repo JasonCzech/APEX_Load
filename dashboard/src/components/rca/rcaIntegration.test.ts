@@ -301,6 +301,23 @@ describe('rcaActions', () => {
     const steady = { ...a, state_symptoms: [{ target, state: 'no_onset' }] } as unknown as typeof a
     expect(rcaHypothesisAnnotation({ ...a.hypotheses[0], symptoms: ['t'] }, steady)).toBeNull()
   })
+  it('places a timeline note at the onset the server states, when that is not the earliest', () => {
+    const a = assessment()
+    const told = { id: 'hypothesis-cpu', rank: 1, title: 'Resource pressure', onset: '2026-10-05T12:05:00Z', onset_symptom: 'Login · p95 latency' }
+    expect(rcaHypothesisAnnotation(a.hypotheses[0], a, told)).toMatchObject({ timestamp: '2026-10-05T12:05:00.000Z', text: expect.not.stringContaining('did not begin') })
+    expect(rcaHypothesisAnnotation(a.hypotheses[0], a, { ...told, changed_throughout: true })!.text).toContain('It did not begin here: Login · p95 latency already differed from the baseline run')
+    expect(rcaHypothesisAnnotation(a.hypotheses[0], a, { ...told, onset_symptom: undefined, changed_throughout: true })!.text).toContain('It did not begin here: what it rests on already differed')
+    // The server states no onset, so the earliest symptom's does not stand in for it.
+    expect(rcaHypothesisAnnotation(a.hypotheses[0], a, { ...told, onset: undefined })).toBeNull()
+  })
+  it('says in a finding what the analysis does not claim of the cause', () => {
+    const a = assessment()
+    const told = { id: 'hypothesis-cpu', rank: 1, title: 'Resource pressure' }
+    const cause = (caveats: object) => rcaHypothesisFinding(a.hypotheses[0], a, 'rca-1', 2, { ...told, ...caveats }).root_cause
+    expect(cause({ place_only: true })).toMatch(/\nThis is where it happened; what caused it there is not known\.$/)
+    expect(cause({ changed_throughout: true })).toMatch(/\nWhat it explains already differed from the baseline run when first judged\.$/)
+    expect(cause({})).not.toMatch(/where it happened|already differed/)
+  })
   it('carries the disproof check and the next steps, without links, into a finding and a note', () => {
     const a = assessment()
     const told = rcaTestReportView().hypotheses[0]
