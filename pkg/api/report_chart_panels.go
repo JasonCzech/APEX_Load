@@ -108,12 +108,19 @@ func (p reportChartPanel) tick(v float64) string {
 	return strconv.FormatFloat(rounded, 'f', -1, 64)
 }
 
-// heading is the panel's title, cut so that its note is always whole.
+// heading is the panel's title, cut so that its note, and that its axis does not
+// start at zero, are always whole.
 func (p reportChartPanel) heading() string {
-	if p.Note == "" {
+	var note string
+	if p.Note != "" {
+		note = ", " + p.Note
+	}
+	if low, ok := p.zoomed(); ok {
+		note += "; the axis starts at " + p.tick(low) + ", not at 0"
+	}
+	if note == "" {
 		return truncateLabel(p.Title, reportChartPanelRunes)
 	}
-	note := ", " + p.Note
 	return truncateLabel(p.Title, max(reportChartPanelRunes-len([]rune(note)), 24)) + note
 }
 

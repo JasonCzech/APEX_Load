@@ -1934,7 +1934,7 @@ func (w rcaSeriesWords) say(text string, say func(string) string) string {
 // rcaValidityPhrasePattern matches the engine's phrases that list a run's
 // validity reason codes: for the whole run, or for the time of a symptom. The
 // dashboard's rcaReasonCodesInWords matches the same.
-var rcaValidityPhrasePattern = regexp.MustCompile(`(the run is [a-z]+|the run's validity is unknown|the run was [a-z]+ from [0-9:]+ to [0-9:]+) \(([a-z0-9_]+(?:, [a-z0-9_]+)*)\)`)
+var rcaValidityPhrasePattern = regexp.MustCompile(`(the run is [a-z]+|the run's validity is unknown|the run was [a-z]+ (?:at [0-9]+ separate times )?from [0-9:]+ to [0-9:]+) \(([a-z0-9_]+(?:, [a-z0-9_]+)*)\)`)
 
 // rcaMetricPhrasePattern matches how the engine names a metric of a device, a
 // device hub or a load generator: "cpu_pct of Pixel 8 held at least 70%".
@@ -2197,6 +2197,7 @@ var rcaCodeTitles = map[string]string{
 	rca.LimitationMappingOpportunitiesTruncated:  "More mappings to decide than shown",
 	limitationMessagingDimensionsCut:             "Some queues and topics left out",
 	limitationMetricSemanticsBoundUnit:           "Decided limits in another unit than their metric's",
+	limitationMetricSemanticsUnmatched:           "Metric decisions that matched nothing in this run",
 	limitationMetricSemanticsKeywordOnly:         "Metrics read from their names alone",
 	limitationMetricSemanticsOverrideConflict:    "Conflicting decisions on what a metric measures",
 	limitationMonitorKindUnsupported:             "Monitor data of a kind that is not read",

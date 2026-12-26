@@ -416,6 +416,14 @@ func TestReportChartPanelZoom(t *testing.T) {
 	if low, _ := (reportChartPanel{Values: []float64{100, 900}, Zoom: true}).scale(); low != 0 {
 		t.Errorf("a large change from %v", low)
 	}
+	for note, want := range map[string]string{"": "Cause: x (ms); the axis starts at 499, not at 0", "it began at 1:02 PM": "Cause: x (ms), it began at 1:02 PM; the axis starts at 499, not at 0"} {
+		if got := (reportChartPanel{Title: "Cause: x (ms)", Note: note, Values: []float64{500, 504}, Zoom: true}).heading(); got != want {
+			t.Errorf("heading %q", got)
+		}
+	}
+	if got := (reportChartPanel{Title: "Cause: x (ms)", Values: []float64{100, 900}, Zoom: true}).heading(); got != "Cause: x (ms)" {
+		t.Errorf("heading from zero %q", got)
+	}
 	p := reportChartPanel{Values: []float64{99.92, 99.99}, Zoom: true}
 	if low, high := p.scale(); p.tick(low) == p.tick(high) || p.tick(high) != "99.99" {
 		t.Errorf("ticks %s and %s", p.tick(low), p.tick(high))

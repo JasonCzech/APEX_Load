@@ -333,6 +333,7 @@ func TestRCASentenceSaysReasonCodesInWords(t *testing.T) {
 	for phrase, want := range map[string]string{
 		"the run is suspect (generator_cpu, generator_memory) throughout, so its symptoms may come from the load generators": "The run is suspect (a load generator held high CPU; a load generator was near its memory limit) throughout, so its symptoms may come from the load generators",
 		"the run's validity is unknown (generator_stats_missing), so its symptoms may partly come from the load generators":  "The run's validity is unknown (load generator statistics are missing), so its symptoms may partly come from the load generators",
+		"the run was suspect at 2 separate times from 23:59:30 to 00:01:00 (generator_gc), during the symptom":               "The run was suspect at 2 separate times from 23:59:30 to 00:01:00 UTC (a load generator was often paused for garbage collection), during the symptom",
 		"the run was suspect from 10:00:00 to 10:01:30 (generator_gc), during the symptom":                                   "The run was suspect from 10:00:00 to 10:01:30 UTC (a load generator was often paused for garbage collection), during the symptom",
 	} {
 		if got := rcaReasonText(phrase); got != want {
