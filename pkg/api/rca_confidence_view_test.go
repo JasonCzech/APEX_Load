@@ -48,8 +48,8 @@ func TestRootCauseChangeTestsView(t *testing.T) {
 	}
 	a.Detection.Tests = []rca.DetectionTests{{Family: rca.RoleSymptom, Tested: 1, Untested: 3, Rejected: 1, Level: 0.1}, {Family: rca.RoleCause, Tested: 1240, Rejected: 12, Level: 0.1}}
 	want := []string{
-		"Symptoms: 1 test for a change; 3 series not tested, with too little data to compare; 1 change set aside as chance. Of the tests that passed, about 10% at most are chance. A change that breached a target is kept whether or not it passed.",
-		"Causes: 1,240 tests for a change; 0 series not tested, with too little data to compare; 12 changes set aside as chance. Of the tests that passed, about 10% at most are chance.",
+		"Symptoms: 1 test for a change; 3 series not tested, with too little data to compare; 1 change set aside as chance. Of the tests that passed, about 10% at most are chance. That is not corrected for series that move together, so it can be more. A change that breached a target is kept whether or not it passed.",
+		"Causes: 1,240 tests for a change; 0 series not tested, with too little data to compare; 12 changes set aside as chance. Of the tests that passed, about 10% at most are chance. That is not corrected for series that move together, so it can be more.",
 	}
 	if got := reportRootCauseFromV2(a, nil).ChangeTests; !slices.Equal(got, want) {
 		t.Fatalf("says\n%s", strings.Join(got, "\n"))
@@ -59,7 +59,7 @@ func TestRootCauseChangeTestsView(t *testing.T) {
 	a.Detection.Tests = []rca.DetectionTests{{Family: rca.RoleSymptom, Untested: 2, Level: 0.1}, {Family: rca.RoleCause, Tested: 300, Skipped: 1200, Level: 0.1}}
 	want = []string{
 		"Symptoms: 0 tests for a change; 2 series not tested, with too little data to compare; 0 changes set aside as chance.",
-		"Causes: 300 tests for a change; 0 series not tested, with too little data to compare; 1,200 series not looked at, as the analysis reached its limits first; 0 changes set aside as chance. Of the tests that passed, about 10% at most are chance.",
+		"Causes: 300 tests for a change; 0 series not tested, with too little data to compare; 1,200 series not looked at, as the analysis reached its limits first; 0 changes set aside as chance. Of the tests that passed, about 10% at most are chance. That is not corrected for series that move together, so it can be more.",
 	}
 	if got := reportRootCauseFromV2(a, nil).ChangeTests; !slices.Equal(got, want) {
 		t.Fatalf("says\n%s", strings.Join(got, "\n"))

@@ -1207,7 +1207,7 @@ func rcaChangeTestLines(tests []rca.DetectionTests) []string {
 		}
 		text += "; " + count(t.Rejected, "change", "changes") + " set aside as chance."
 		if t.Tested > 0 {
-			text += " Of the tests that passed, about " + rcaShareText(t.Level) + " at most are chance."
+			text += " Of the tests that passed, about " + rcaShareText(t.Level) + " at most are chance. That is not corrected for series that move together, so it can be more."
 			if t.Family == rca.RoleSymptom {
 				text += " A change that breached a target is kept whether or not it passed."
 			}
