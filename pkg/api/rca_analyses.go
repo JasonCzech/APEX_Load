@@ -282,8 +282,9 @@ type RCAAnalysisResponse struct {
 	AutoAnalyze bool `json:"auto_analyze,omitempty"`
 	// Request is what the analysis was asked, for asking it again.
 	Request *rcaAnalysisRequest `json:"request,omitempty"`
-	// BaselineAutomatic says nobody asked for the baseline in Request, so asking
-	// again leaves it out.
+	// BaselineAutomatic says the baseline in Request was chosen from earlier
+	// runs, so asking again leaves it out. One the request or a pinned_run
+	// browser policy names was not.
 	BaselineAutomatic bool `json:"baseline_automatic,omitempty"`
 	// Origin is requested (asked for) or automatic (queued at archive
 	// finalize).
@@ -578,8 +579,9 @@ func (tr *TestRunner) autoEnrichRCAEvidence(test *ManagedTest, record *storage.R
 }
 
 // rcaBaselineAsked reports whether an analysis's baseline is one its request
-// named, given its receipts, so that asking again has to name it too. The browser
-// policy only selects one, with a receipt, for a request that named none.
+// named, or a pinned_run browser policy did, given its receipts, so that asking
+// again names it too. The browser policy only selects one, with a receipt, for a
+// request that named none.
 func rcaBaselineAsked(browser *rca.BrowserBaselineSelection, automatic *rca.RunBaselineSelection, named bool) bool {
 	return browser == nil && (automatic == nil || named)
 }

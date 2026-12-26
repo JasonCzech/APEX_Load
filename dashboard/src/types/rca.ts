@@ -792,8 +792,8 @@ export interface RcaAnalysisResponse {
   view?: ReportRootCause
   // request is what the analysis was asked, for asking it again.
   request?: RcaAnalysisRequest
-  // baseline_automatic says nobody asked for the baseline in request, so asking
-  // again leaves it out.
+  // baseline_automatic says the baseline in request was chosen from earlier
+  // runs, so asking again leaves it out.
   baseline_automatic?: boolean
   error?: string
   // presented says whether the project presents v2 in Summary and

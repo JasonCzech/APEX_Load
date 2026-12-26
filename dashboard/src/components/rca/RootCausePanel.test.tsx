@@ -13,7 +13,7 @@ import { rcaTestCharts, rcaTestImpact, rcaTestMappingCandidates, rcaTestReportVi
 import type { RcaHypothesisActions } from './RootCausePanel'
 import type { RootCauseAnalysisModel } from './useRootCauseAnalysis'
 
-const mocks = vi.hoisted(() => ({ mappings: { candidates: vi.fn(), list: vi.fn(async () => []), create: vi.fn(), analyzeAgain: vi.fn() }, api: { getTestArchiveExemplars: vi.fn(), downloadTestArchiveArtifact: vi.fn(), getRootCauseCritiques: vi.fn(), getRootCauseWindowLinks: vi.fn(), getRootCauseCharts: vi.fn(), getRootCauseHandoff: vi.fn() } }))
+const mocks = vi.hoisted(() => ({ mappings: { candidates: vi.fn(), list: vi.fn(async (): Promise<unknown[]> => []), create: vi.fn(), analyzeAgain: vi.fn() }, api: { getTestArchiveExemplars: vi.fn(), downloadTestArchiveArtifact: vi.fn(), getRootCauseCritiques: vi.fn(), getRootCauseWindowLinks: vi.fn(), getRootCauseCharts: vi.fn(), getRootCauseHandoff: vi.fn() } }))
 vi.mock('../../hooks/api/rcaMappingsApi', () => ({ rcaMappingsApi: mocks.mappings }))
 vi.mock('../../hooks/useApi', () => ({ useApi: () => mocks.api }))
 
@@ -782,6 +782,8 @@ describe('RootCausePanel', () => {
     response.request = { enrich: true, baseline_test_id: 'run-0' }
     mocks.mappings.candidates.mockResolvedValue({ candidates: [], analyses_read: 50 })
     mocks.mappings.create.mockResolvedValue({})
+    const { dependency, provider, entity_id } = offered.candidates[0]
+    mocks.mappings.list.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'm1', name: 'm1', revision: 1, definition: { dependency, provider, entity_id, decision: 'approved' } }])
     mocks.mappings.analyzeAgain.mockClear()
     mocks.mappings.analyzeAgain.mockResolvedValue({ analysis_id: 'rca-9', state: 'queued' })
     await act(async () => { root.render(<RootCausePanel testId="run-1" model={model(response)} report={report} history={[]} canAnalyze route={{}} onRouteChange={onRouteChange} projectId="p1" />) })

@@ -211,8 +211,8 @@ func (b *graphBuilder) bindSources(sources []GraphSource, observations []GraphOb
 		node.Attributes["service"] = service
 		matched := false
 		for _, answers := range []func(*GraphNode) bool{
-			func(d *GraphNode) bool { return d.Label == CanonicalDependency(service) },
-			func(d *GraphNode) bool { return d.Label == DependencyLabel(d.Type, service) },
+			func(d *GraphNode) bool { return d.Label == service },
+			func(d *GraphNode) bool { return d.Attributes["target"] == service },
 			func(d *GraphNode) bool { return bindsHost(service, d) },
 		} {
 			for _, id := range dependencies {
@@ -278,8 +278,8 @@ func nameBindings(names []string) string {
 }
 
 // bindsHost reports whether a binding names a dependency's host. One that
-// names a port, or a dependency type, names only what is on that port or of
-// that type.
+// names a port, a dependency type or an operation names only what is on that
+// port, of that type or that operation.
 func bindsHost(service string, d *GraphNode) bool {
 	host := d.Attributes["host"]
 	if host == "" {
@@ -290,6 +290,12 @@ func bindsHost(service string, d *GraphNode) bool {
 	}
 	if DependencyHost(service) != host {
 		return false
+	}
+	// What follows a # in a URL is no operation.
+	if at, operation, named := strings.Cut(service, "#"); named && !strings.Contains(at, "/") {
+		if _, called, _ := strings.Cut(d.Attributes["target"], "#"); called != operation {
+			return false
+		}
 	}
 	bound, target := targetPort(service), targetPort(d.Attributes["target"])
 	return bound == "" || target == "" || bound == target

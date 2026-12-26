@@ -28,6 +28,9 @@ interface Rerun {
   state: 'offered' | 'requesting' | 'queued' | 'failed'
   analysisId?: string
   error?: string
+  // linked is the mapping whose decision outdated it, for a run too old for the
+  // controller to say whether it is outdated.
+  linked?: RcaMappingCandidate
 }
 
 function candidateEffect(candidate: RcaMappingCandidate): string {
@@ -108,9 +111,13 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
         if (controller.signal.aborted) return
         setCandidates(offered)
         setDecisions(decided)
-        // An analysis asked for before the newest decision has to be asked for again.
+        // The controller says which runs are outdated: one asked for before the
+        // newest decision has to be asked for again, and one whose decision was
+        // undone does not.
         const outdated = new Set((offered.outdated || []).map(run => run.test_id))
-        setReruns(current => current.filter(r => r.state !== 'queued' || !outdated.has(r.run.test_id)))
+        setReruns(current => current.filter(r => outdated.has(r.run.test_id)
+          ? r.state !== 'queued'
+          : r.state === 'requesting' || r.state === 'queued' || (r.linked && rcaCandidateDecided(decided, r.linked))))
       })
       .catch(err => {
         if (controller.signal.aborted) return
@@ -119,11 +126,11 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
     return () => controller.abort()
   }, [projectId, reload])
 
-  // offerReruns adds the runs a decision affects to those to analyze again. A
-  // run asked for before this decision needs asking again.
-  const offerReruns = (runs: RcaMappingCandidateRun[]) => setReruns(current => {
-    const ids = new Set(runs.map(run => run.test_id))
-    return [...current.filter(r => !ids.has(r.run.test_id)), ...runs.map(run => ({ run, state: 'offered' as const }))]
+  // offerLinked adds the runs of the linked mapping, just decided, to those to
+  // analyze again. One asked for before this decision needs asking again.
+  const offerLinked = (linked: RcaMappingCandidate) => setReruns(current => {
+    const ids = new Set(linked.runs.map(run => run.test_id))
+    return [...current.filter(r => !ids.has(r.run.test_id)), ...linked.runs.map(run => ({ run, state: 'offered' as const, linked }))]
   })
 
   // refused says why a write was refused. Another person's change of the
@@ -144,7 +151,7 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
     setNotice({ tone: 'error', title: 'The decision was not saved', text: getErrorMessage(err, 'Unable to save the decision') })
   }
 
-  const write = async (pair: RcaMappingDefinition, read: RcaMappingDecision | undefined, done: string, runs: RcaMappingCandidateRun[], focus: string[], run: () => Promise<unknown>) => {
+  const write = async (pair: RcaMappingDefinition, read: RcaMappingDecision | undefined, done: string, focus: string[], run: () => Promise<unknown>) => {
     const other = pair.decision === 'approved' && (decisions || []).find(d => d.id !== read?.id && d.definition.dependency === pair.dependency && d.definition.decision === 'approved')
     if (other && done !== 'Decision deleted' && !await confirmAction(`${pair.dependency} is already approved as ${rcaMappingTargetText(other.definition)}. With both approved, the evidence of both is connected to every transaction that calls it. Approve ${rcaMappingTargetText(pair)} too?`, { title: 'Approve a second component', confirmLabel: 'Approve both' })) return
     setBusy(true)
@@ -154,8 +161,7 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
     try {
       await run()
       written = true
-      setNotice({ tone: 'success', title: done, text: runs.length ? 'Analyze the runs below again to use it.' : 'An analysis uses it once its run is analyzed again. Recent runs analyzed before it are listed below.' })
-      offerReruns(runs)
+      setNotice({ tone: 'success', title: done, text: 'It counts once a run is analyzed again. Recent runs analyzed with other decisions are listed below.' })
       setReload(value => value + 1)
     } catch (err) {
       await refused(err, pair, read)
@@ -171,18 +177,20 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
   const decide = (candidate: RcaMappingCandidate, decision: Verdict) => {
     const definition = rcaMappingDefinition(candidate, decision)
     const current = rcaDecisionFor(decisions || [], definition)
-    const affected = candidate.runs.filter(run => run.impact?.length)
-    return write(definition, current, `Mapping ${decision}`, decision === 'approved' && affected.length > 0 ? affected : candidate.runs, after(groups.flatMap(group => group.candidates.map(c => c.id)), candidate.id, 'undecided'), () => current
-      ? rcaMappingsApi.update(projectId, current, definition)
-      : rcaMappingsApi.create(projectId, rcaMappingName(definition), definition))
+    return write(definition, current, `Mapping ${decision}`, after(groups.flatMap(group => group.candidates.map(c => c.id)), candidate.id, 'undecided'), async () => {
+      await (current
+        ? rcaMappingsApi.update(projectId, current, definition)
+        : rcaMappingsApi.create(projectId, rcaMappingName(definition), definition))
+      if (linkedOpen && candidate === linked) offerLinked(linked)
+    })
   }
   const revise = (current: RcaMappingDecision, decision: Verdict) => {
     const definition = { ...current.definition, decision }
-    return write(definition, current, `Mapping ${decision}`, [], [current.id, 'decided'], () => rcaMappingsApi.update(projectId, current, definition))
+    return write(definition, current, `Mapping ${decision}`, [current.id, 'decided'], () => rcaMappingsApi.update(projectId, current, definition))
   }
   const remove = async (current: RcaMappingDecision) => {
     const accepted = await confirmAction(`Delete the decision that ${current.definition.dependency} ${current.definition.decision === 'approved' ? 'is' : 'is not'} ${rcaMappingTargetText(current.definition)}? It becomes undecided again.`, { title: 'Delete mapping decision', confirmLabel: 'Delete decision', destructive: true })
-    if (accepted) await write(current.definition, current, 'Decision deleted', [], after((decisions || []).map(d => d.id), current.id, 'decided'), () => rcaMappingsApi.remove(projectId, current))
+    if (accepted) await write(current.definition, current, 'Decision deleted', after((decisions || []).map(d => d.id), current.id, 'decided'), () => rcaMappingsApi.remove(projectId, current))
   }
 
   const analyzeAgain = async (targets: Rerun[]) => {

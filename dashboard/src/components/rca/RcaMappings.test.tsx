@@ -55,12 +55,14 @@ describe('RcaMappings', () => {
 
   it('approves a new pair, then offers the runs it changes for analysis again', async () => {
     mocks.api.analyzeAgain.mockResolvedValue({ analysis_id: 'rca-2', state: 'queued' })
+    const all = rcaTestMappingCandidates()
+    mocks.api.candidates.mockResolvedValueOnce(all).mockResolvedValue({ ...all, candidates: all.candidates.slice(1), outdated: [{ ...all.candidates[0].runs[0], impact: undefined, dependencies: [cart.dependency] }] })
     await render()
     await click(named(`Approve: ${CART}`)[0])
     expect(mocks.api.create).toHaveBeenCalledWith('p1', CART.replace('service, ', ''), { ...cart, decision: 'approved' })
     expect(mocks.api.update).not.toHaveBeenCalled()
     expect(mocks.api.candidates).toHaveBeenCalledTimes(2)
-    // Only the run the approval would change is offered, with its baseline.
+    // Only the run the controller calls outdated is offered, with its baseline.
     const reruns = region('Runs to analyze again')!
     expect(reruns.querySelectorAll('li')).toHaveLength(1)
     await click(named('Analyze Checkout soak again')[0])
@@ -117,6 +119,21 @@ describe('RcaMappings', () => {
     // The queued analysis reads the approval that was just withdrawn.
     expect(region('Runs to analyze again')!.textContent).not.toContain('Analysis queued.')
     expect(named('Analyze Checkout soak again')).toHaveLength(1)
+  })
+
+  it('no longer offers a run whose decision was undone, even one that could not be asked again', async () => {
+    const all = rcaTestMappingCandidates()
+    const outdated = { ...all, candidates: all.candidates.slice(1), outdated: [{ ...all.candidates[0].runs[0], impact: undefined, dependencies: [cart.dependency] }] }
+    mocks.api.candidates.mockResolvedValueOnce(all).mockResolvedValueOnce(outdated).mockResolvedValue(all)
+    mocks.api.list.mockResolvedValueOnce([]).mockResolvedValueOnce([decided('m1', 1, { ...cart, decision: 'approved' })]).mockResolvedValue([])
+    mocks.api.analyzeAgain.mockRejectedValue(new Error('offline'))
+    await render()
+    await click(named(`Approve: ${CART}`)[0])
+    await click(named('Analyze Checkout soak again')[0])
+    expect(region('Runs to analyze again')!.textContent).toContain('offline')
+    await click(named('Delete the decision: http:cart.shop.local is cart-service (Dynatrace)')[0])
+    expect(mocks.api.remove).toHaveBeenCalled()
+    expect(region('Runs to analyze again')).toBeNull()
   })
 
   it('moves the focus to what is decided next, and to the heading after the last', async () => {
@@ -211,8 +228,14 @@ describe('RcaMappings', () => {
     await render({ linked })
     expect(document.activeElement?.getAttribute('aria-label')).toBe(CART)
     expect(container.textContent).not.toContain('no longer awaits a decision')
+    mocks.api.list.mockResolvedValueOnce([decided('m1', 1, { ...cart, decision: 'approved' })]).mockResolvedValue([])
     await click(named(`Approve: ${CART}`)[0])
     expect(mocks.api.create).toHaveBeenCalledWith('p1', expect.any(String), { ...cart, decision: 'approved' })
+    // The controller does not look at its run, which is offered while the
+    // decision stands.
+    expect(named('Analyze Checkout soak again')).toHaveLength(1)
+    await click(named('Delete the decision: http:cart.shop.local is cart-service (Dynatrace)')[0])
+    expect(region('Runs to analyze again')).toBeNull()
   })
 
   it('names a run approval changes, though others come first', async () => {

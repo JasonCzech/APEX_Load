@@ -274,25 +274,52 @@ func TestACeilingKeepsTheNote(t *testing.T) {
 	}
 }
 
-// A binding to one operation, as an earlier analysis labeled it, is not one to
-// every operation of the host.
-func TestSourceBindingKeepsToItsOperation(t *testing.T) {
-	for _, service := range []string{"soap:shop.test#Pay", "soap:Shop.test:443#Pay", "Shop.test:443#Pay", "shop.test#Pay"} {
-		graph, _ := BuildGraph(GraphInput{
-			Calls: []GraphCall{
-				{Transaction: "pay", Action: "Pay", DependencyType: "soap", Target: "Shop.test:443#Pay"},
-				{Transaction: "get", Action: "Get", DependencyType: "soap", Target: "shop.test#Get"},
-			},
-			Sources: []GraphSource{{ID: "prom", Provider: "prometheus", Label: "metrics", Service: service}},
+// A binding names what it says and nothing beside it: a port, a type or an
+// operation, however an earlier analysis labeled it.
+func TestSourceBindingReach(t *testing.T) {
+	pay := GraphCall{Transaction: "pay", Action: "Pay", DependencyType: "soap", Target: "Shop.test:443#Pay"}
+	get := GraphCall{Transaction: "get", Action: "Get", DependencyType: "soap", Target: "shop.test#Get"}
+	secure := GraphCall{Transaction: "cart", Action: "GET /cart", DependencyType: "http", Target: "api.shop.local:443"}
+	plain := GraphCall{Transaction: "cart", Action: "GET /cart", DependencyType: "http", Target: "api.shop.local:80"}
+	several := []GraphCall{
+		{Transaction: "cart", Action: "GET /cart", DependencyType: "http", Target: "api.shop.local"},
+		{Transaction: "cart", Action: "Get", DependencyType: "soap", Target: "api.shop.local#Get"},
+		{Transaction: "cart", Action: "Stock", DependencyType: "grpc", Target: "api.shop.local:443"},
+	}
+	const api, operation, grpc = "http:api.shop.local", "soap:api.shop.local#Get", "grpc:api.shop.local:443"
+	for _, c := range []struct {
+		calls   []GraphCall
+		service string
+		want    []string
+	}{
+		{[]GraphCall{pay, get}, "soap:shop.test#Pay", []string{"soap:shop.test#Pay"}},
+		{[]GraphCall{pay, get}, "soap:Shop.test:443#Pay", []string{"soap:shop.test#Pay"}},
+		{[]GraphCall{pay, get}, "Shop.test:443#Pay", []string{"soap:shop.test#Pay"}},
+		{[]GraphCall{pay, get}, "shop.test#Pay", []string{"soap:shop.test#Pay"}},
+		{[]GraphCall{pay, get}, "shop.test#pay", nil},
+		{[]GraphCall{pay, get}, "https://shop.test/ws/#/home", []string{"soap:shop.test#Get", "soap:shop.test#Pay"}},
+		{[]GraphCall{secure}, "http:API.shop.local:443", []string{api}},
+		{[]GraphCall{secure}, "api.shop.local", []string{api}},
+		{[]GraphCall{secure}, "api.shop.local:80", nil},
+		{[]GraphCall{secure}, "http:api.shop.local:80", nil},
+		{[]GraphCall{plain}, "api.shop.local:443", nil},
+		{[]GraphCall{plain}, "http:api.shop.local:443", nil},
+		{several, "api.shop.local:443", []string{grpc}},
+		{several, "api.shop.local:80", []string{api, operation}},
+		{several, "API.shop.local", []string{grpc, api, operation}},
+	} {
+		graph, limitations := BuildGraph(GraphInput{Calls: c.calls,
+			Sources: []GraphSource{{ID: "prom", Provider: "prometheus", Label: "metrics", Service: c.service}},
 		}, nil)
 		var bound []string
 		for _, e := range graph.Edges {
 			if e.Kind == EdgeMeasuredBy {
-				bound = append(bound, e.From)
+				bound = append(bound, strings.TrimPrefix(e.From, NodeDependency+":"))
 			}
 		}
-		if !slices.Equal(bound, []string{DependencyNodeID("soap:shop.test#Pay")}) {
-			t.Errorf("%s: %v", service, bound)
+		slices.Sort(bound)
+		if !slices.Equal(bound, c.want) || hasLimitation(limitations, LimitationSourceBindingUnmatched) != (len(c.want) == 0) {
+			t.Errorf("%s: %v, want %v", c.service, bound, c.want)
 		}
 	}
 }

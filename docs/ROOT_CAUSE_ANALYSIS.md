@@ -1138,8 +1138,8 @@ decisions frozen into the evidence revision.
   the monitoring form) says which dependency it measures, so a run whose only
   monitoring is Prometheus can reach medium or high confidence. The binding is
   matched against the dependencies' labels (`http:payments.shop.local`), else
-  their targets, else their hosts (one that names a port matches only that
-  port), and the first of these any dependency answers to gives it a
+  their targets, else their hosts (one that names a port or, as `host#operation`,
+  an operation matches only that), and the first of these any dependency answers to gives it a
   `measured_by` edge. Every series and event of the source is then of that
   dependency too. By itself that allows medium confidence, and high when the
   same series also began before the symptom. The walk ends at the source: its
@@ -2579,8 +2579,10 @@ summary's view lists its own findings the same way, with no hypothesis.
     next request goes by the last one that completed, or makes it again. One that
     chose none while an earlier run could not be read failed too. Once the run's
     archive has changed, the next request that names none makes the selection again.
-    An analysis whose baseline nobody asked for, chosen here or by the browser
-    policy, says `baseline_automatic`: leave the baseline out to ask it again.
+    An analysis whose baseline was chosen, here or by a browser policy in mode
+    `latest_compatible`, says `baseline_automatic`: leave the baseline out to ask
+    it again. A run that a `pinned_run` policy names was not chosen, so naming it
+    asks the same.
   - When the chosen run is gone or its evidence changed, another is selected.
     When it only cannot be read just now, a request fails and can be repeated.
   - The chosen run's archive has half of what the run's own leaves of the
