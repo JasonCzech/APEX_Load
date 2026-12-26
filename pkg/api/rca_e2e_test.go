@@ -393,11 +393,19 @@ func TestRCAEndToEndStagedRun(t *testing.T) {
 		t.Fatalf("levels %+v", a.Detection.Levels)
 	}
 	// Every interval at a level is compared only with earlier intervals at
-	// the same load, so stepping up is not an onset.
+	// the same load, so stepping up is not an onset. A rise dated inside one
+	// level is another matter: on a busy machine the local target can speed up
+	// while the load holds, and that is a change of its own.
+	stepFrom, stepTo := a.Detection.Levels[0].End, a.Detection.Levels[1].Start.Add(a.Detection.Params.LevelSettle)
 	for _, anomaly := range a.Anomalies {
-		if anomaly.Scope == rca.ScopeTime && strings.HasSuffix(anomaly.Series, "/throughput") && anomaly.Direction == rca.DirectionIncrease {
-			t.Fatalf("the load step was reported as an onset: %+v", anomaly)
+		if anomaly.Scope != rca.ScopeTime || !strings.HasSuffix(anomaly.Series, "/throughput") || anomaly.Direction != rca.DirectionIncrease {
+			continue
 		}
+		if anomaly.Onset.Add(anomaly.OnsetUncertainty).Before(stepFrom) || anomaly.Onset.Add(-anomaly.OnsetUncertainty).After(stepTo) {
+			t.Logf("throughput rose within a load level, away from the step: %s at %s (level %s)", anomaly.Series, anomaly.Onset.Format(time.RFC3339), anomaly.Level)
+			continue
+		}
+		t.Fatalf("the load step was reported as an onset: %+v", anomaly)
 	}
 }
 
