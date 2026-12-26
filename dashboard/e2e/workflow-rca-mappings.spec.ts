@@ -23,11 +23,14 @@ test('approving a mapping leads to a new analysis of the run, whose confidence t
   const decisions = async () => await (await request.get(`${mappingsPath}?${project}`)).json() as RcaMappingDecision[]
   const about = (rows: RcaMappingDecision[], entity: string) => rows.filter(d => d.definition.dependency === 'http:cart.shop.local' && d.definition.entity_id === entity)
 
+  let requested: unknown
   const offered = rcaTestMappingCandidates(runId)
   await page.route('**/api/v1/analysis/rca-mapping-candidates**', async route => {
     const decided = await decisions()
     const approved = new Set(decided.filter(d => d.definition.decision === 'approved').map(d => d.definition.dependency))
-    await route.fulfill({ json: { ...offered, candidates: offered.candidates.filter(c => !approved.has(c.dependency)
+    // The controller names the run once a decision is newer than its analysis.
+    const outdated = decided.length > 0 && !requested ? [{ ...offered.candidates[0].runs[0], impact: undefined, dependencies: ['http:cart.shop.local'] }] : []
+    await route.fulfill({ json: { ...offered, outdated, candidates: offered.candidates.filter(c => !approved.has(c.dependency)
       && !decided.some(d => d.definition.dependency === c.dependency && (d.definition.entity_id || '') === (c.entity_id || '') && (d.definition.node_id || '') === (c.node_id || ''))) } })
   })
   const analysis = (approved: boolean, id: string, revision: number) => {
@@ -42,7 +45,6 @@ test('approving a mapping leads to a new analysis of the run, whose confidence t
     }
     return response
   }
-  let requested: unknown
   let usedApproval = false
   const base = `/api/v1/tests/${runId}`
   await page.route('**/api/v1/tests**', async route => {

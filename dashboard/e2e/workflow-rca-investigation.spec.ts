@@ -429,19 +429,19 @@ test('root cause tells what is behind each change, hands a cause over and stops 
   await expect(devices.getByRole('region', { name: 'Device log lines' })).toContainText(`${await pageClock(page, '2026-10-05T12:03:21Z')}  [crash] payment screen stopped responding`)
   await expect(devices.locator('img, video')).toHaveCount(0)
   const screenshot = devices.getByRole('listitem').filter({ hasText: 'Screenshot at' })
-  await screenshot.getByRole('button', { name: 'Show', exact: true }).click()
+  await screenshot.getByRole('button', { name: /^Show / }).click()
   await expect.poll(() => screenshot.getByRole('img').evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(1)
-  await screenshot.getByRole('button', { name: 'Hide', exact: true }).click()
+  await screenshot.getByRole('button', { name: /^Hide / }).click()
   await expect(screenshot.getByRole('img')).toHaveCount(0)
   const video = devices.getByRole('listitem').filter({ hasText: 'Video from 1:05' })
-  await video.getByRole('button', { name: 'Show', exact: true }).click()
+  await video.getByRole('button', { name: /^Show / }).click()
   await expect(video.getByRole('alert')).toContainText('It could not be shown: the file is gone')
 
   // The files expire before the analysis; a viewer is told what is held back.
   evidence = 'expired'
   await page.reload()
   await expect((await opened(/^Devices at the symptom \(1\)/)).getByText('expired', { exact: true })).toHaveCount(2)
-  await expect(devices.getByRole('button', { name: 'Show', exact: true })).toHaveCount(0)
+  await expect(devices.getByRole('button', { name: /^Show / })).toHaveCount(0)
   await expect(devices.getByRole('region', { name: 'Device log lines' })).toBeVisible()
   evidence = 'restricted'
   await page.reload()
