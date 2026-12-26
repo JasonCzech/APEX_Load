@@ -223,7 +223,7 @@ type Observation struct {
 	// or KindReplicasReady series counts compare with those ready, nil when that
 	// was not measured.
 	Replicas *ReplicaGap
-	// Outlasted is how long the symptom went on once this was back to normal, 0
+	// Outlasted is how long the symptom went on once this was last back to normal, 0
 	// when it was not or is an event, which is over at once.
 	Outlasted time.Duration
 	// AtBound says a count of threads was at or near the most there can be.
@@ -244,9 +244,10 @@ type Observation struct {
 type ReplicaGap struct {
 	// Short means fewer were ready than wanted as the symptom began.
 	Short bool
-	// WantedLater says, of ready replicas that became fewer, that nearly all of those
-	// wanted as they went were left: it is short because more were wanted later.
-	WantedLater bool
+	// NotMissed says, of ready replicas that became fewer, that each time nearly all of
+	// those then wanted were left, or as many were ready again before the symptom: what
+	// it is short of is not those that went.
+	NotMissed bool
 	// Untold says that what was measured does not show how many were wanted as they
 	// went, so a scale-in is not told from a loss.
 	Untold bool

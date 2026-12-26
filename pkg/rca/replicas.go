@@ -73,7 +73,7 @@ func replicaGap(desired Series, a, symptom Anomaly, ready Series) *signatures.Re
 		gap.ReadyFor = symptom.End.Sub(complete)
 	}
 	if gap.Short && a.Series == ready.ID {
-		gap.WantedLater, gap.Untold = wantedAsTheyWent(desired, ready, a.Onset.Add(-within), at.Add(within), slack)
+		gap.NotMissed, gap.Untold = wantedAsTheyWent(desired, ready, a.Onset.Add(-within), at, within, slack)
 	}
 	return &gap
 }
@@ -81,22 +81,30 @@ func replicaGap(desired Series, a, symptom Anomaly, ready Series) *signatures.Re
 func shortOf(wanted, ready float64) bool { return wanted-ready > ReplicasShortShare*wanted }
 
 // wantedAsTheyWent holds the replicas a workload wanted against those left each time
-// some went between from and to, or the last time before that where none did. later says
-// that nearly all of those wanted were left each time, so that too few were ready only
-// once more were wanted. untold says that this could not be told: the wanted count was
-// not measured as they went, or the ready one had a gap in which it was that low.
-func wantedAsTheyWent(desired, ready Series, from, to time.Time, slack time.Duration) (later, untold bool) {
+// some went between from and at, give or take within, or the last time before that where
+// none did. notMissed says that each time nearly all of those wanted were left, or as
+// many as before were ready again by at, so that what was missing then is not those that
+// went. untold says that this could not be told: the wanted count was not measured as
+// they went, or the ready one had a gap in which it was that low.
+func wantedAsTheyWent(desired, ready Series, from, at time.Time, within, slack time.Duration) (notMissed, untold bool) {
+	to := at.Add(within)
 	wanted, served := usableBetween(desired, time.Time{}, to.Add(slack)), usableBetween(ready, time.Time{}, to)
-	judged := false
+	judged, most := false, math.Inf(-1) // most is the most that were ready after a fall, until at
 	for i := len(served) - 1; i > 0; i-- {
 		before, after := served[i-1], served[i]
 		if judged && after.At.Before(from) {
 			break
 		}
+		if !after.At.After(at) {
+			most = max(most, after.Value)
+		}
 		if after.Value >= before.Value {
 			continue
 		}
 		judged = true
+		if most >= before.Value {
+			continue
+		}
 		fewest, measured := fewestThrough(wanted, before.At, after.At, slack)
 		switch {
 		case measured && shortOf(fewest, after.Value):
@@ -110,12 +118,12 @@ func wantedAsTheyWent(desired, ready Series, from, to time.Time, slack time.Dura
 
 // fewestThrough is the lowest value a count had from one time to another, give or take
 // that two scrapes of one poll need not be of one moment. measured is false where it
-// was silent for longer than slack in that time.
+// was silent for longer than slack around any of that time.
 func fewestThrough(points []SeriesPoint, from, to time.Time, slack time.Duration) (fewest float64, measured bool) {
 	first := sort.Search(len(points), func(i int) bool { return points[i].At.After(from) })
 	fewest, seen := math.Inf(1), from
 	if first > 0 && from.Sub(points[first-1].At) <= slack {
-		fewest = points[first-1].Value
+		fewest, seen = points[first-1].Value, points[first-1].At
 	}
 	for _, p := range points[first:] {
 		if p.At.After(to.Add(slack)) || p.At.Sub(seen) > slack {
