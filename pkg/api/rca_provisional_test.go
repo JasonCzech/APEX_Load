@@ -1337,6 +1337,42 @@ func TestRCAProvisionalSourceThatBrokeInTheLevel(t *testing.T) {
 	}
 }
 
+// A provider series of more places than one names says so here too.
+func TestRCAProvisionalBoundsTheNodesOfASeries(t *testing.T) {
+	f := newProvisionalFixture(t)
+	f.publish(f.run, 60, 100, steadyCheckout)
+	f.publish(f.run, 1, 10, steadyCheckout)
+	run, ok := f.server.runner.rcaProvisionalSnapshot(provisionalRunID)
+	if !ok {
+		t.Fatal("not readable")
+	}
+	summaries := run.summaries()
+	level, levels, ok := rcaProvisionalLevel(archiveLoadLevels(summaries, run.started, archiveArrivalModel(run.workload)), f.at(60), time.Time{})
+	if !ok {
+		t.Fatal("no level")
+	}
+	entities := map[string]string{}
+	for i := range maxProviderSeriesNodes + 8 {
+		entities[fmt.Sprintf("dt.entity.service.%d", i)] = fmt.Sprintf("SERVICE-%d", i)
+	}
+	monitors := &liveMonitors{jobs: []storage.RunMonitorJob{provisionalMonitorJob("a", monitorprovider.PackPrometheusQuery, 0, run.started)}, provider: map[string][]analysis.MetricPoint{}}
+	value := 30.0
+	for i := range 60 {
+		at := f.at(i + 1)
+		monitors.provider["source-a"] = append(monitors.provider["source-a"], analysis.MetricPoint{SchemaVersion: analysis.SchemaVersion, ProjectID: run.project, RunID: run.id, Source: "source-a", MetricName: "cpu", Kind: analysis.KindGauge, Unit: "percent", TimestampUTC: at, Value: &value, Quality: analysis.QualityValid,
+			Provider: &analysis.ProviderMeasurement{Name: "prometheus", MetricID: "cpu", EntityIDs: entities}})
+	}
+	use := &rcaProvisionalUse{}
+	input, missing := rcaProvisionalInput(context.Background(), run, summaries, level, levels, monitors.sources(), nil, defaultRCAProvisionalLimits, f.service.budget, rca.NewBudgeter(f.service.budget, nil, use.bytes), use)
+	most := 0
+	for _, s := range input.Detection.Series {
+		most = max(most, len(s.Nodes))
+	}
+	if most != maxProviderSeriesNodes || !slices.ContainsFunc(missing, func(text string) bool { return strings.HasPrefix(text, "Run graph cut short: 1 provider series") }) {
+		t.Fatalf("%d nodes, %q", most, missing)
+	}
+}
+
 func TestRCAProvisionalNamesWhatWasNotJudged(t *testing.T) {
 	result := rca.ProvisionalResult{
 		Unjudged:    []string{"transaction/Checkout/p95_ms", "transaction/Search/p95_ms", "transaction/Pay/p95_ms", "transaction/Login/p95_ms", "monitor/dynatrace/src/cpu/abc"},

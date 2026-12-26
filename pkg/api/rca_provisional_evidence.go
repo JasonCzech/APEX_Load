@@ -440,6 +440,9 @@ func rcaProvisionalInput(ctx context.Context, run rcaProvisionalSnapshot, summar
 	}
 	input.Generators = generators.names
 	input.Detection.Series = slices.Concat(series, generators.series, monitors.list(), devices.list())
+	for _, l := range boundSeriesNodes(input.Detection.Series) {
+		missing = append(missing, rcaLimitationText(l))
+	}
 	return input, missing
 }
 
