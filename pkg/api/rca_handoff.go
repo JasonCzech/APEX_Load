@@ -164,7 +164,7 @@ func newRCAHandoff(a *rca.Assessment, view *ReportRootCause, h ReportRootCauseHy
 		Schema: rcaHandoffSchema, AnalysisID: view.AnalysisID, Revision: view.Revision, HypothesisID: h.ID, Rank: h.Rank, Title: h.Title,
 		What: rcaHandoffItems(h.Explains), Confidence: h.Confidence, Severity: h.Severity, Impact: rcaHandoffItems(h.Impact),
 		When:     RCAHandoffWhen{Onset: h.Onset, OnsetUncertaintyMs: h.OnsetUncertaintyMs, End: h.WindowEnd, ChangedThroughout: h.ChangedThroughout},
-		Validity: rcaValidityTitle(view.Validity) + reportJoinedSuffix(rcaValidityReasonTexts(view.ValidityReasons)), Acceptance: rcaHumanize(view.Acceptance),
+		Validity: rcaValidityTitle(view.Validity) + rcaValidityReasonsSuffix(view.ValidityReasons), Acceptance: rcaHumanize(view.Acceptance),
 		Contradicting: h.Contradicting, Falsification: h.Falsification, Disproof: h.Disproof, NextSteps: []string{}, Owner: h.Owner,
 		Exemplars: []RCAHandoffExemplar{}, Links: []RCAHandoffLink{}, Notes: append(view.notesWithoutObservations(), h.Limitations...),
 	}

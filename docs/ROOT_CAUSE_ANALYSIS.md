@@ -41,8 +41,8 @@ intervals that were not valid and any limitations.
 
 | Verdict | Rule (first values, recalibrated by the evaluation corpus) |
 | --- | --- |
-| `suspect` | A generator held CPU at or above 85%, lost 10% or more to steal, was throttled in 10% or more of its CFS periods, used 90% of its container's memory limit or 80% of its ephemeral ports, or was paused for garbage collection for 10% of the time, for three consecutive intervals; or live table capacity rejected operations, or left operations with unknown outcomes; or a mobile device's session did not open, a device was lost, or over 10% of the devices' samples are missing |
-| `invalid` | A generator container was OOM-killed, more than 0.1% of an interval's results were dropped, an open model shed arrivals, test data ran out, at least half of the device sessions did not open, or every device was lost |
+| `suspect` | A generator held CPU at or above 85%, lost 10% or more of its CPU to other machines on its host (steal), was throttled in 10% or more of its CFS periods, used 90% of its container's memory limit or 80% of its ephemeral ports, or was paused for garbage collection for 10% of the time, for three consecutive intervals; or live table capacity rejected operations, or left operations with unknown outcomes; or a mobile device's session did not open, a device was lost, or over 10% of the devices' samples are missing |
+| `invalid` | A generator container was OOM-killed, more than 0.1% of an interval's results were dropped, planned arrivals of an open model were dropped as no VUser was free (shed), test data ran out, at least half of the device sessions did not open, or every device was lost |
 | `unknown` | Generator statistics are missing for more than 10% of judged intervals, a generator's archive was not collected, no intervals were archived, or the run's live table evidence has gaps |
 
 - **Dropped results** are counted per protocol result, so their share is
@@ -106,7 +106,8 @@ intervals that were not valid and any limitations.
 - **Reason codes.** `reasons` holds rule codes such as `generator_cpu`. The
   dashboard, the reports, notification summaries and the CI gate's error say
   them in words ("A load generator held high CPU"); JSON fields and
-  notification `reason:` conditions keep the codes for machines.
+  notification `reason:` conditions keep the codes for machines (Slack and Teams
+  messages leave those out).
 - **Run summary.** The verdict replaces the peak generator-CPU rule:
   `suspect` is a warning resource finding, `invalid` a critical one, and every
   verdict appears as the `Run validity` signal.

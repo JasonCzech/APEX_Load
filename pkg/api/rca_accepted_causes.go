@@ -295,7 +295,7 @@ func rcaAnnouncementOf(a *rca.Assessment, completedAt *time.Time, accepted map[s
 		said = append(said, reportRootCauseFromV2(&rest, completedAt).Summary, reportCountNoun(int64(out.accepted), "accepted cause is", "accepted causes are")+" left out.")
 	} else {
 		if a.Validity.Verdict == rca.ValidityInvalid {
-			said = append(said, "The run is invalid"+reportJoinedSuffix(rcaValidityReasonTexts(a.Validity.Reasons))+".")
+			said = append(said, "The run is invalid"+rcaValidityReasonsSuffix(a.Validity.Reasons)+".")
 		}
 		said = append(said, "Every cause found is accepted for now.")
 	}

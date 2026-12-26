@@ -557,7 +557,7 @@ type validityReasonWording struct {
 var validityReasonWordings = map[string]validityReasonWording{
 	rca.RuleGeneratorCPU: {text: "a load generator held high CPU", detail: "a load generator held CPU at or above %.0f%%",
 		threshold: func(r rca.ValidityRules) float64 { return r.CPUPct }},
-	rca.RuleGeneratorSteal: {text: "a load generator lost CPU to steal", detail: "a load generator lost at least %.0f%% of CPU to steal",
+	rca.RuleGeneratorSteal: {text: "a load generator's CPU was taken by other machines on its host", detail: "a load generator lost at least %.0f%% of its CPU to other machines on its host",
 		threshold: func(r rca.ValidityRules) float64 { return r.StealPct }},
 	rca.RuleGeneratorThrottled: {text: "a load generator's CPU was throttled", detail: "a load generator was throttled in at least %.0f%% of CPU periods",
 		threshold: func(r rca.ValidityRules) float64 { return r.ThrottledFraction * 100 }},
@@ -571,7 +571,7 @@ var validityReasonWordings = map[string]validityReasonWording{
 	rca.RuleGeneratorOOMKill:             {text: "a load generator container was OOM-killed"},
 	rca.RuleDroppedResults: {text: "results were dropped", detail: "more than %.1f%% of an interval's results were dropped",
 		threshold: func(r rca.ValidityRules) float64 { return r.DroppedFraction * 100 }},
-	rca.RuleShedArrivals:  {text: "the open model shed arrivals"},
+	rca.RuleShedArrivals:  {text: "planned arrivals were dropped, as no VUser was free"},
 	rca.RuleDataExhausted: {text: "test data ran out"},
 	rca.RuleGeneratorStatsMissing: {text: "load generator statistics are missing", detail: "generator statistics are missing for more than %.0f%% of judged intervals",
 		threshold: func(r rca.ValidityRules) float64 { return r.MissingFraction * 100 }},
@@ -603,6 +603,26 @@ func rcaValidityReasonTexts(reasons []string) []string {
 	return out
 }
 
+// rcaValidityReasonsSuffix gives validity reasons in parentheses, as part of the
+// sentence before them.
+func rcaValidityReasonsSuffix(reasons []string) string {
+	texts := rcaValidityReasonTexts(reasons)
+	for i, text := range texts {
+		texts[i] = rcaLowerFirst(text)
+	}
+	return reportJoinedSuffix(texts)
+}
+
+// rcaValidityReasonList joins validity reasons into one sentence, which begins with
+// a capital.
+func rcaValidityReasonList(reasons []string) string {
+	texts := rcaValidityReasonTexts(reasons)
+	for i := 1; i < len(texts); i++ {
+		texts[i] = rcaLowerFirst(texts[i])
+	}
+	return rcaListed(texts, "; ")
+}
+
 func validityRootCauseDetail(validity *rca.Validity) string {
 	if validity.Verdict == rca.ValidityValid {
 		return fmt.Sprintf("Generators and telemetry carried the load across %d judged interval(s).", validity.IntervalsJudged)
@@ -613,7 +633,7 @@ func validityRootCauseDetail(validity *rca.Validity) string {
 		text := wording.text
 		switch {
 		case !ok:
-			text = rcaHumanize(reason)
+			text = rcaLowerFirst(rcaHumanize(reason))
 		case wording.threshold != nil:
 			text = fmt.Sprintf(wording.detail, wording.threshold(validity.Rules))
 		}

@@ -2469,7 +2469,7 @@ func finalizeCIRunOutcome(response *ciRunResponse, metadata ciRunMetadata) {
 	response.Outcome = "run_invalid"
 	response.Error = fmt.Sprintf("Run validity is %s, which the project's CI validity gate (%s) fails", response.Validity.Verdict, metadata.ValidityGate)
 	if len(response.Validity.Reasons) > 0 {
-		response.Error += ": " + strings.Join(rcaValidityReasonTexts(response.Validity.Reasons), "; ")
+		response.Error += ": " + rcaValidityReasonList(response.Validity.Reasons)
 	}
 }
 

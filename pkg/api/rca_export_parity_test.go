@@ -264,6 +264,10 @@ func rcaMarkedView(t *testing.T) (*ReportRootCause, map[string][]string) {
 	marks["hypotheses.severity"] = append(marks["hypotheses.severity"], strings.ToUpper(marks["hypotheses.severity"][0]), strings.ToLower(marks["hypotheses.severity"][0]))
 	marks["observations.severity"] = append(marks["observations.severity"], strings.ToUpper(marks["observations.severity"][0]))
 	marks["coverage.status"] = append(marks["coverage.status"], strings.ToLower(marks["coverage.status"][0]))
+	// Inside a sentence a reason begins without a capital.
+	for _, mark := range slices.Clone(marks["validity_reasons"]) {
+		marks["validity_reasons"] = append(marks["validity_reasons"], rcaLowerFirst(mark))
+	}
 	return &view, marks
 }
 

@@ -76,7 +76,7 @@ func reportRootCauseFacts(view *ReportRootCause, location *time.Location) []repo
 		add(confidence, rcaHumanize(view.Confidence))
 	}
 	if view.Validity != "" {
-		add("Run validity", rcaValidityTitle(view.Validity)+reportJoinedSuffix(rcaValidityReasonTexts(view.ValidityReasons)))
+		add("Run validity", rcaValidityTitle(view.Validity)+rcaValidityReasonsSuffix(view.ValidityReasons))
 	}
 	if view.Acceptance != "" {
 		add("Acceptance criteria", rcaHumanize(view.Acceptance))
@@ -376,6 +376,16 @@ func (d *runArchiveHTMLReportData) RootCauseGroups() []reportRootCauseGroup {
 
 var rcaNumberedKey = regexp.MustCompile(`^[a-z_]+_\d+$`)
 
+// rcaSlideHypothesisKey begins the key of a hypothesis on a slide.
+const rcaSlideHypothesisKey = "Hypothesis "
+
+// rcaSlideLabels are a hypothesis's CSV measures named as the documents label them.
+var rcaSlideLabels = map[string]string{
+	"chain": "Evidence", "evidence": "Archived evidence", "contradicting": "Contradicting evidence", "falsification": "Would disprove it",
+	"disproof_check": "Disproof check", "competing": "Also supported", "limitations": "Limitation", "owner": "Likely owner",
+	"window_end": "Last change ended", "accepted": "Accepted cause", "relation": "Related causes",
+}
+
 // rcaSlideRows are the root cause's CSV rows as a slide tells them: what the analysis
 // says first, what it is and which engine made it last, and no machine keys.
 func rcaSlideRows(rows []pptxCSVRow) []pptxCSVRow {
@@ -384,6 +394,9 @@ func rcaSlideRows(rows []pptxCSVRow) []pptxCSVRow {
 	for _, row := range rows {
 		if rcaNumberedKey.MatchString(row.Key) {
 			row.Key = rcaHumanize(row.Key)
+		}
+		if label, ok := rcaSlideLabels[row.Metric]; ok && strings.HasPrefix(row.Key, rcaSlideHypothesisKey) {
+			row.Metric = label
 		}
 		if row.Metric == "onset_uncertainty_ms" {
 			if ms, err := strconv.ParseInt(row.Value, 10, 64); err == nil {
@@ -400,6 +413,14 @@ func rcaSlideRows(rows []pptxCSVRow) []pptxCSVRow {
 			}
 			told[row.Metric] = len(lead)
 			lead = append(lead, row)
+		case row.Key == "" && row.Metric == "validity":
+			// Its reasons are told with it.
+			row.Metric, row.Value = "Run validity", rcaValidityTitle(row.Value)
+			if at := slices.IndexFunc(rows, func(r pptxCSVRow) bool { return r.Key == "" && r.Metric == "validity_reasons" && r.Value != "" }); at >= 0 {
+				row.Value += ": " + rows[at].Value
+			}
+			lead = append(lead, row)
+		case row.Key == "" && row.Metric == "validity_reasons":
 		case row.Key == "" && (row.Metric == "summary" || row.Metric == "decision_needed"):
 			lead = append(lead, row)
 		case row.Key == "" && slices.Contains([]string{"source", "schema_version", "analysis_id", "engine", "completed_at", "revision"}, row.Metric):
