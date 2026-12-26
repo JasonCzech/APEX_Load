@@ -513,26 +513,42 @@ func levelGroupAt(levels []LoadLevel, groups [][]int, at time.Time) []LoadLevel 
 
 // quietThrough reports whether a series was judged closely enough around a symptom
 // for its silence to say that it stayed flat: through the window from windowStart,
-// or from where its baseline was built, FlatMinLead before the onset at the latest,
-// and with none of its movements dropped in the look-back. learning says it was
-// only its baseline that came too late.
+// or from FlatMinLead before the onset where only its baseline was being learned
+// before that, and with none of its movements dropped in the look-back. A baseline is
+// learned at each new load; time without values is not learning, and may have held
+// anything. learning says it was measured throughout, and its baseline came too late.
 func (j JudgedSeries) quietThrough(s Series, symptom Anomaly, windowStart time.Time, levels []LoadLevel) (through, learning bool) {
 	if j.CutWithin(s.ID, symptom.Onset.Add(-FlatLookback), symptom.End) || s.MissingShare > 0 || s.SilenceUnproven {
 		return false, false
 	}
-	judged := func(from time.Time) bool {
-		return j.JudgedThrough(symptom.Scope, s.ID, from, symptom.End, levels, FlatMinJudged)
+	judged := func(from, to time.Time) bool {
+		return j.JudgedThrough(symptom.Scope, s.ID, from, to, levels, FlatMinJudged)
 	}
-	if judged(windowStart) {
+	lead := symptom.Onset.Add(-FlatMinLead)
+	switch {
+	case judged(windowStart, symptom.End):
+		return true, false
+	case symptom.Scope != ScopeTime || !s.measuredThrough(windowStart, symptom.Onset, levels):
+		return false, false
+	case judged(lead, symptom.Onset) && judged(lead, symptom.End):
 		return true, false
 	}
-	spans := j.spans[symptom.Scope][s.ID]
-	at := slices.IndexFunc(spans, func(span timeSpan) bool { return span.to.After(windowStart) })
-	if at < 0 || !judged(latest(windowStart, spans[at].from)) {
-		return false, false
+	return false, s.measuredThrough(windowStart, symptom.End, levels)
+}
+
+// measuredThrough reports whether a series had values through the part of a span
+// inside a load level, whatever was made of them.
+func (s Series) measuredThrough(from, to time.Time, levels []LoadLevel) bool {
+	var seen JudgedSeries
+	if s.Bucket <= 0 {
+		s.Bucket = MedianStep(s.Points)
 	}
-	late := spans[at].from.After(symptom.Onset.Add(-FlatMinLead))
-	return !late, late
+	for _, p := range s.Points {
+		if end := p.At.Add(s.BucketAt(p.At)); usableForSeries(s, p) && end.After(from) && p.At.Before(to) {
+			seen.markSpan("", s.ID, p.At, end)
+		}
+	}
+	return seen.JudgedThrough("", s.ID, from, to, levels, FlatMinJudged)
 }
 
 // addMovement folds one series' movement into a kind's: any movement counts,

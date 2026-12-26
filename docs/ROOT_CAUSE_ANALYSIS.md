@@ -1617,7 +1617,8 @@ device's launch and screen times.
   nothing by staying quiet. An indicator "stayed within its baseline" only if
   it was judged through at least 90% of the symptom's window (from 5 minutes before the
   onset, or from the end of its own baseline when that is at least 2.5 minutes before the
-  onset, as when the symptom began early in the run) and did not move
+  onset, as when the symptom began early in the run or soon after a load step, if it
+  was measured from 5 minutes before the onset on all the same) and did not move
   in either direction in the 15 minutes before it; otherwise the reason says
   it moved earlier, moved the other way or was not judged, and whether that is because
   what is usual for it was still being learned. A report's charts use the same rule. Every signature's
