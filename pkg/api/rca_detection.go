@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/collectoragent"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/rca"
@@ -1240,10 +1241,15 @@ func monitorSeriesTemplate(point analysis.MetricPoint, project, file string, met
 // it leaves out the scenario the run was launched from: a copied scenario or an
 // ad-hoc run measures the same series. The full identity stays on the series.
 // Without a complete identity, the ID is of these legacy fields and the
-// dimensions.
+// dimensions. What type of resource an Azure point is of only describes it, and
+// older collectors did not say it.
 func measuredSeriesDigest(point analysis.MetricPoint, project string, grid analysis.SeriesObservation, legacy []string) (digest, identity string) {
 	if strings.TrimSpace(point.ProjectID) == "" {
 		point.ProjectID = project
+	}
+	if _, typed := point.Dimensions[collectoragent.AzureResourceType]; typed {
+		point.Dimensions = maps.Clone(point.Dimensions)
+		delete(point.Dimensions, collectoragent.AzureResourceType)
 	}
 	full, err := analysis.MeasurementSeriesIdentityOfRecorded(point, grid)
 	if err != nil {
