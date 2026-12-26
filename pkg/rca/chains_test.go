@@ -274,6 +274,23 @@ func TestACauseBehindOneDependencyLeavesTheOthers(t *testing.T) {
 	}
 }
 
+// A less certain cause that began after the dependency slowed is not put before it,
+// also where a load step came at that moment.
+func TestALateCauseAtALoadStepIsNotLifted(t *testing.T) {
+	graph, _ := BuildGraph(GraphInput{Calls: []GraphCall{call("checkout", "GET /payments", "payments")}, Entities: []GraphEntity{{Provider: "dynatrace", ID: "SERVICE-1"}},
+		Mappings: []GraphMapping{{ID: "m1", Revision: 1, Dependency: "http:payments", Provider: "dynatrace", EntityID: "SERVICE-1", Decision: MappingApproved}}}, nil)
+	for _, follows := range []bool{false, true} {
+		ranked := rankDeeperFirst([]Hypothesis{
+			{ID: "slow", Signature: "downstream_slowdown", Symptoms: []string{"s"}, Nodes: []string{DependencyNodeID("http:payments")}, Confidence: ConfidenceHigh},
+			{ID: "cpu", Signature: "resource_pressure", Symptoms: []string{"s"}, Nodes: []string{EntityNodeID("dynatrace", "SERVICE-1")}, Confidence: ConfidenceLow,
+				Chain: []ChainStep{{From: "c", To: "s", Relation: RelationLoadCoincident, follows: follows}}},
+		}, newGraphWalker(graph))
+		if lifted := ranked[0].ID == "cpu"; lifted == follows {
+			t.Errorf("began after it %v: lifted %v", follows, lifted)
+		}
+	}
+}
+
 // One service's CPU and another's pool, each behind its own transaction. Both
 // changed before both transactions slowed, but neither explains the one it is
 // not connected to, however certain it is of the other.

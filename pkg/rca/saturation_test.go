@@ -67,9 +67,19 @@ func TestSaturationNeedsAResourceRunningOut(t *testing.T) {
 		series     Series
 		confidence string
 	}{
-		"a busy disk":               {"disk_io_saturation", presetSeries(signatures.KindDiskBusy, "%", "db", 100, 12, 97, before), ConfidenceHigh},
-		"an idle disk":              {"disk_io_saturation", presetSeries(signatures.KindDiskBusy, "%", "db", 100, 2, 6, before), ConfidenceLow},
-		"a disk with no bound":      {"disk_io_saturation", presetSeries(signatures.KindDiskBusy, "%", "db", 0, 2, 6, before), ConfidenceMedium},
+		"a busy disk":          {"disk_io_saturation", presetSeries(signatures.KindDiskBusy, "%", "db", 100, 12, 97, before), ConfidenceHigh},
+		"an idle disk":         {"disk_io_saturation", presetSeries(signatures.KindDiskBusy, "%", "db", 100, 2, 6, before), ConfidenceLow},
+		"a disk with no bound": {"disk_io_saturation", presetSeries(signatures.KindDiskBusy, "%", "db", 0, 2, 6, before), ConfidenceMedium},
+		"a pool filled":        {"pool_exhaustion", presetSeries(signatures.KindPool, "%", "db", 100, 20, 98, before), ConfidenceHigh},
+		"a pool hardly used":   {"pool_exhaustion", presetSeries(signatures.KindPool, "connections", "db", 100, 2, 10, before), ConfidenceLow},
+		"a pool with no bound": {"pool_exhaustion", presetSeries(signatures.KindPool, "connections", "db", 0, 2, 10, before), ConfidenceHigh},
+		"an average of pools": {"pool_exhaustion", func() Series {
+			s := presetSeries(signatures.KindPool, "%", "db", 100, 10, 40, before)
+			s.Semantics.Blended = true
+			return s
+		}(), ConfidenceMedium},
+		"a busy CPU":                {"resource_pressure", presetSeries(signatures.KindCPU, "%", "db", 100, 30, 92, before), ConfidenceHigh},
+		"an idle CPU":               {"resource_pressure", presetSeries(signatures.KindCPU, "%", "db", 100, 3, 25, before), ConfidenceLow},
 		"held back":                 {"cpu_throttling", presetSeries(signatures.KindCPUThrottle, "%", "api", 100, 0, 60, before), ConfidenceHigh},
 		"hardly held back":          {"cpu_throttling", presetSeries(signatures.KindCPUThrottle, "%", "api", 100, 0, 3, before), ConfidenceLow},
 		"replicas behind":           {"replication_lag", presetSeries(signatures.KindDBReplicationLag, "seconds", "db", 0, 0.02, 30, before), ConfidenceHigh},

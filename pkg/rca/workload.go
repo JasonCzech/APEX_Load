@@ -119,8 +119,8 @@ func (k WorkloadKey) Recorded() bool {
 func (k WorkloadKey) Mix() map[string]float64 {
 	totals := map[string]float64{}
 	peaks := map[string]float64{}
-	for name, group := range k.Groups {
-		peak := 0.0
+	for _, name := range slices.Sorted(maps.Keys(k.Groups)) { // A sum depends on its order.
+		group, peak := k.Groups[name], 0.0
 		for _, level := range group.Levels {
 			if finite(level) && level > peak {
 				peak = level

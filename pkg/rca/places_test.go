@@ -201,7 +201,7 @@ func TestMappingCandidatesFromPointLabels(t *testing.T) {
 
 func TestBindingPorts(t *testing.T) {
 	dependency := &GraphNode{Type: "http", Attributes: map[string]string{"target": "https://api.shop.local:8443/cart", "host": "api.shop.local"}}
-	for service, want := range map[string]bool{"api.shop.local": true, "api.shop.local:8443": true, "http:api.shop.local": true, "api.shop.local:9090": false, "http://u@api.shop.local:9090/x": false, "shop.local": false} {
+	for service, want := range map[string]bool{"api.shop.local": true, "api.shop.local:8443": true, "http:api.shop.local": true, "api.shop.local:9090": false, "http://u@api.shop.local:9090/x": false, "http://u@api.shop.local:8443/x": true, "http://api.shop.local": true, "https://api.shop.local:8443": true, "http://shop.local:8443": false, "shop.local": false} {
 		if got := bindsHost(service, dependency, []string{dependency.Attributes["target"]}); got != want {
 			t.Errorf("%s: %t", service, got)
 		}
@@ -288,6 +288,7 @@ func TestSourceBindingReach(t *testing.T) {
 	}
 	other := GraphCall{Transaction: "cart", Action: "GET /cart", DependencyType: "http", Target: "api.shop.local:8443"}
 	bare, database := several[0], GraphCall{Transaction: "cart", Action: "SELECT", DependencyType: "database", Target: "db.shop.local"}
+	topic := GraphCall{Transaction: "cart", Action: "send", DependencyType: "kafka", Target: "Orders"}
 	const api8443 = "http:api.shop.local:8443"
 	const api, operation, grpc = "http:api.shop.local", "soap:api.shop.local#Get", "grpc:api.shop.local:443"
 	for _, c := range []struct {
@@ -322,7 +323,14 @@ func TestSourceBindingReach(t *testing.T) {
 		{[]GraphCall{database}, "db.shop.local:5432", []string{"database:db.shop.local"}},
 		{several, "api.shop.local:443", []string{grpc}},
 		{several, "api.shop.local:80", []string{api, operation}},
-		{several, "API.shop.local", []string{grpc, api, operation}},
+		{several, "api.shop.local", []string{api}},
+		{several, "API.shop.local", []string{api}},
+		{several, "API.shop.local:443", []string{grpc}},
+		{several, "API.shop.local#Get", []string{operation}},
+		{[]GraphCall{other, bare}, "http://API.shop.local:8443", []string{api8443}},
+		{[]GraphCall{other}, "http://api.shop.local:8443/cart", []string{api8443}},
+		{[]GraphCall{other}, "http://api.shop.local:9090", nil},
+		{[]GraphCall{topic}, "Orders", []string{"kafka:Orders"}},
 	} {
 		graph, limitations := BuildGraph(GraphInput{Calls: c.calls,
 			Sources: []GraphSource{{ID: "prom", Provider: "prometheus", Label: "metrics", Service: c.service}},

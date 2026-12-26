@@ -29,6 +29,8 @@ func saturationFit(a, symptom Anomaly, s Series, evidence string, confirm int) (
 	case signatures.KindCPUThrottle:
 		part = ThrottleMaterial
 	case signatures.KindDBReplicationLag:
+	case signatures.KindCPU, signatures.KindMemory, signatures.KindPool, signatures.KindGPUCompute, signatures.KindKVCache:
+		return roomLeft(a, symptom, s, evidence, confirm)
 	default:
 		return "", ""
 	}
@@ -57,6 +59,30 @@ func saturationFit(a, symptom Anomaly, s Series, evidence string, confirm int) (
 		return ConfidenceLow, fmt.Sprintf("%s was only at %.3g of at most %.3g when the symptom began, so little of the time was lost to it", s.ID, reached, bound.Value)
 	}
 	return "", ""
+}
+
+// roomLeft holds a resource with a limit to low while it had as much room as rules
+// a full one out (signatures.Limit.Clear). An average of several may hide a full one
+// among them. Of one whose limit is not known nothing is said.
+func roomLeft(a, symptom Anomaly, s Series, evidence string, confirm int) (ceiling, reason string) {
+	limit, _ := signatures.LimitOf(evidence)
+	bound := s.Semantics.Bound
+	if s.Semantics.Polarity == signatures.LowerIsWorse || bound.Source == "" || bound.Value <= 0 {
+		return "", ""
+	}
+	reached := a.from + a.Effect
+	if use, known := useAround(s, symptom.Onset, a.OnsetUncertainty+symptom.OnsetUncertainty, confirm); known {
+		reached = use
+	}
+	part := reached / bound.Value
+	if part >= limit.Clear {
+		return "", ""
+	}
+	reason = fmt.Sprintf("%s was at %.0f%% of its limit when the symptom began, so it had not run out", s.ID, 100*part)
+	if s.Semantics.Blended {
+		return ConfidenceMedium, reason + " unless one of those it stands for had"
+	}
+	return ConfidenceLow, reason
 }
 
 // timed reports whether a series says how long something took, or for what part

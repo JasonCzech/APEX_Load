@@ -1079,6 +1079,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				o.Beside = deviceBeside(s, series, moved)
 			}
 		}
+		ctx.Observations = withoutBystanders(ctx.Observations)
 		temporal, left, stopped := states.temporal.grade(symptom, ctx.Observations, causes)
 		uncompared, unfinished = uncompared+left, unfinished || stopped
 		results := make(map[string]signatures.Result, len(all))
@@ -1154,7 +1155,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				}
 				id := merge(h, r)
 				// The verdict is of all of them, and names the surest.
-				if i == 0 || confidenceOrder(h.Confidence) < confidenceOrder(best.Confidence) || h.Confidence == best.Confidence && h.Score > best.Score {
+				if i == 0 || h.aheadOf(best) {
 					best, became[sig.Name] = h, id
 				}
 				if slices.Contains(corroborated.absorbed, sig.Name) && len(corroborated.events[sig.Name]) > 0 && became[signatures.ProviderEvent.Name] == "" {
@@ -1252,24 +1253,34 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		}
 		became := map[string]string{}
 		for _, sig := range all {
-			r := results[sig.Name]
-			if r.Verdict != signatures.Supported {
+			if results[sig.Name].Verdict != signatures.Supported {
 				continue
 			}
-			h := stateHypothesis(sig, r, symptom, cited, nodes, weak)
-			h.compete(sig, results, supported)
-			h.FalsificationResult = falsificationResult(sig.FalsifyState(said, r))
-			if best := strongestState(r.States); best != nil {
-				h.Path = walk.path(nodes[best.ID])
+			best := Hypothesis{}
+			for i, part := range statesApart(sig, results[sig.Name], said, func(levels map[string]signatures.Levels) signatures.Result {
+				return sig.JudgeState(tuned.Signatures, symptom.kind, levels)
+			}, byID, ties) {
+				h := stateHypothesis(sig, part.result, symptom, cited, nodes, weak)
+				h.compete(sig, results, supported)
+				h.FalsificationResult = falsificationResult(sig.FalsifyState(part.levels, part.result))
+				if strongest := strongestState(part.result.States); strongest != nil {
+					h.Path = walk.path(nodes[strongest.ID])
+				}
+				h.capByValidity(validity, symptom.Anomaly)
+				id := merge(h, part.result)
+				if i == 0 || h.aheadOf(best) {
+					best, became[sig.Name] = h, id
+				}
 			}
-			h.capByValidity(validity, symptom.Anomaly)
-			became[sig.Name] = merge(h, r)
 		}
 		verdicts = append(verdicts, symptomVerdicts(symptom.Anomaly, all, results, became))
 		breached[symptom.ID] = s.Target.Status == TargetFail && !s.Target.Ambiguous
-		if s.Target.Status == TargetFail {
+		switch {
+		case s.Target.Status == TargetFail:
 			// It has no peak to be ranked by, and matters more than any change.
 			peak[symptom.ID] = math.Inf(1)
+		case s.Target.breached():
+			peak[symptom.ID] = math.MaxFloat64
 		}
 	}
 	placeLoose(merged, loose, verdicts)
@@ -1380,39 +1391,30 @@ type causePart struct {
 // Each is judged without the others' changes, and must hold on its own.
 func causesApart(sig signatures.Signature, ctx signatures.Context, r signatures.Result, byID map[string]Series, ties *chainGraph) []causePart {
 	whole := []causePart{{ctx: ctx, result: r}}
-	if !signatures.Downstream(sig.Name) && sig.Name != signatures.DatabaseWait.Name && sig.Name != signatures.PoolExhaustion.Name {
+	if !causesByThemselves(sig) {
 		return whole
 	}
-	var things [][]signatures.Observation
+	var measured []thingMeasured
 	for _, o := range r.Supporting {
-		if !o.Connected {
-			continue
+		if o.Connected {
+			measured = append(measured, thingMeasured{o.AnomalyID, o.Series, o.Entity})
 		}
-		one := []signatures.Observation{o}
-		things = slices.DeleteFunc(things, func(thing []signatures.Observation) bool {
-			same := slices.ContainsFunc(thing, func(other signatures.Observation) bool {
-				return other.Entity == o.Entity || ties.tie(byID[other.Series], byID[o.Series]) != notTied
-			})
-			if same {
-				one = append(one, thing...)
-			}
-			return same
-		})
-		things = append(things, one)
 	}
-	if len(things) < 2 || len(things) > MaxCausesApart {
+	things := thingsApart(measured, byID, ties)
+	if len(things) < 2 {
 		return whole
 	}
 	var out []causePart
-	for i := range things {
-		others := map[string]bool{}
-		for j, thing := range things {
-			for _, o := range thing {
-				others[o.AnomalyID] = others[o.AnomalyID] || i != j
-			}
-		}
+	for i, own := range things {
+		others := slices.Concat(slices.Delete(slices.Clone(things), i, i+1)...)
 		of := ctx
-		of.Observations = slices.DeleteFunc(slices.Clone(ctx.Observations), func(o signatures.Observation) bool { return others[o.AnomalyID] })
+		of.Observations = slices.DeleteFunc(slices.Clone(ctx.Observations), func(o signatures.Observation) bool {
+			return slices.ContainsFunc(others, func(other thingMeasured) bool { return other.id == o.AnomalyID })
+		})
+		of.States = slices.DeleteFunc(slices.Clone(ctx.States), func(s signatures.State) bool {
+			state := thingMeasured{s.ID, s.Series, s.Entity}
+			return state.oneOf(others, byID, ties) && !state.oneOf(own, byID, ties)
+		})
 		result := sig.Judge(of)
 		if result.Verdict != signatures.Supported {
 			return whole
@@ -1422,9 +1424,97 @@ func causesApart(sig signatures.Signature, ctx signatures.Context, r signatures.
 	return out
 }
 
+// statesApart is causesApart for what stayed at its limit throughout.
+func statesApart(sig signatures.Signature, r signatures.Result, levels map[string]signatures.Levels, judge func(map[string]signatures.Levels) signatures.Result, byID map[string]Series, ties *chainGraph) []statePart {
+	whole := []statePart{{levels, r}}
+	if !causesByThemselves(sig) {
+		return whole
+	}
+	var measured []thingMeasured
+	for _, s := range r.States {
+		if s.Connected {
+			measured = append(measured, thingMeasured{s.ID, s.Series, s.Entity})
+		}
+	}
+	things := thingsApart(measured, byID, ties)
+	if len(things) < 2 {
+		return whole
+	}
+	var out []statePart
+	for _, own := range things {
+		of := maps.Clone(levels)
+		for kind, level := range of {
+			level.Saturated = slices.DeleteFunc(slices.Clone(level.Saturated), func(s signatures.State) bool {
+				return s.Connected && !slices.ContainsFunc(own, func(t thingMeasured) bool { return t.id == s.ID })
+			})
+			of[kind] = level
+		}
+		out = append(out, statePart{of, judge(of)})
+	}
+	return out
+}
+
+// statePart is what a signature says of a symptom from the levels of one thing.
+type statePart struct {
+	levels map[string]signatures.Levels
+	result signatures.Result
+}
+
+// causesByThemselves reports whether each thing a signature's evidence is of, a
+// database, a pool or a dependency, is a cause by itself.
+func causesByThemselves(sig signatures.Signature) bool {
+	return signatures.Downstream(sig.Name) || sig.Name == signatures.DatabaseWait.Name || sig.Name == signatures.PoolExhaustion.Name
+}
+
+// thingMeasured is a change or a level, and the thing it is of.
+type thingMeasured struct{ id, series, entity string }
+
+func (t thingMeasured) oneOf(others []thingMeasured, byID map[string]Series, ties *chainGraph) bool {
+	return slices.ContainsFunc(others, func(o thingMeasured) bool {
+		return o.series == t.series || o.entity != "" && o.entity == t.entity || ties.tie(byID[o.series], byID[t.series]) != notTied
+	})
+}
+
+// thingsApart groups what is measured by the thing it is of, where there are from
+// two to MaxCausesApart.
+func thingsApart(measured []thingMeasured, byID map[string]Series, ties *chainGraph) [][]thingMeasured {
+	var things [][]thingMeasured
+	for _, m := range measured {
+		one := []thingMeasured{m}
+		things = slices.DeleteFunc(things, func(thing []thingMeasured) bool {
+			same := m.oneOf(thing, byID, ties)
+			if same {
+				one = append(one, thing...)
+			}
+			return same
+		})
+		things = append(things, one)
+	}
+	if len(things) > MaxCausesApart {
+		return nil
+	}
+	return things
+}
+
+// withoutBystanders leaves out what changed after the symptom on something that
+// nothing connects to it, where something connected had changed the same way in
+// time: a busy host elsewhere says nothing against the one behind the symptom.
+func withoutBystanders(observations []signatures.Observation) []signatures.Observation {
+	return slices.DeleteFunc(slices.Clone(observations), func(o signatures.Observation) bool {
+		return o.Order == signatures.Follows && !o.Connected && slices.ContainsFunc(observations, func(other signatures.Observation) bool {
+			return other.Connected && other.Order != signatures.Follows && other.Kind == o.Kind && other.Direction == o.Direction
+		})
+	})
+}
+
 // falsificationResult is a signature's as a hypothesis keeps it.
 func falsificationResult(f signatures.Falsification) *FalsificationResult {
 	return &FalsificationResult{Status: f.Status, Reason: f.Reason, Kinds: f.Kinds, References: f.References}
+}
+
+// aheadOf orders what one signature says of two things, the surer first.
+func (h Hypothesis) aheadOf(other Hypothesis) bool {
+	return confidenceOrder(h.Confidence) < confidenceOrder(other.Confidence) || h.Confidence == other.Confidence && h.Score > other.Score
 }
 
 // newHypothesis starts a hypothesis. Its falsification check is not made until
@@ -1491,7 +1581,7 @@ func buildHypothesis(sig signatures.Signature, r signatures.Result, symptom Anom
 		if o.SameRequests && o.Order == signatures.Unordered {
 			relation = RelationSameRequests
 		}
-		h.Chain = append(h.Chain, ChainStep{From: o.AnomalyID, To: symptom.ID, Relation: relation, Temporal: temporal[o.AnomalyID]})
+		h.Chain = append(h.Chain, ChainStep{From: o.AnomalyID, To: symptom.ID, Relation: relation, Temporal: temporal[o.AnomalyID], follows: o.Order == signatures.Follows})
 		h.Supporting = append(h.Supporting, causes[o.AnomalyID].Evidence...)
 		connected = connected || o.Connected
 		precedes = precedes || o.Order == signatures.Precedes
@@ -1737,7 +1827,7 @@ func (h Hypothesis) onlyFollows(symptoms []string) bool {
 	follows := false
 	for _, step := range h.Chain {
 		if slices.Contains(symptoms, step.To) {
-			if step.Relation != signatures.Follows {
+			if step.Relation != signatures.Follows && !step.follows {
 				return false
 			}
 			follows = true

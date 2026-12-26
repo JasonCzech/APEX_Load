@@ -302,3 +302,41 @@ func TestForTheWorseKnowsWhatShouldBeHigh(t *testing.T) {
 		}
 	}
 }
+
+// A drop counts what was missing while it lasted, at the load it was at.
+func TestImpactCountsADropWhileItLasted(t *testing.T) {
+	member := func(value func(int) float64) impactMember {
+		s := impactSeries("transaction/Checkout/throughput", value)
+		return impactMember{name: "Checkout", series: map[string]*Series{impactThroughput: &s}}
+	}
+	at := func(i int) time.Time { return detectStart.Add(time.Duration(i) * detectBucket) }
+	was, whole, seconds := 100.0, timeSpan{at(0), at(120)}, detectBucket.Seconds()
+	levels := []LoadLevel{{Start: at(0), End: at(100), VUsers: 10}, {Start: at(100), End: at(120), VUsers: 100}}
+	drop := Anomaly{Series: "transaction/Checkout/throughput", Direction: DirectionDecrease, Scope: ScopeTime, Onset: at(110), End: at(120), ReferenceMedian: &was}
+	bend := drop
+	bend.Scope, bend.Onset = ScopeLevel, at(60)
+	rise := drop
+	rise.Direction, rise.Onset = DirectionIncrease, at(0)
+	fell := func(i int) float64 {
+		switch {
+		case i < 100:
+			return 10
+		case i < 110:
+			return 100
+		}
+		return 50
+	}
+	for name, tc := range map[string]struct {
+		changes []Anomaly
+		want    float64
+	}{
+		"nothing fell":                 {nil, 1000 + 1000 + 500},
+		"at the end of the high load":  {[]Anomaly{drop}, 1000 + 1000 + 1000},
+		"from a lower load on":         {[]Anomaly{bend}, 1000 + 1000 + 1000},
+		"a rise is none that was lost": {[]Anomaly{rise}, 1000 + 1000 + 500},
+	} {
+		if got, known := member(fell).completed(whole, tc.changes, levels); !known || math.Abs(got-tc.want*seconds) > 1e-6 {
+			t.Errorf("%s: %v, want %v", name, got/seconds, tc.want)
+		}
+	}
+}

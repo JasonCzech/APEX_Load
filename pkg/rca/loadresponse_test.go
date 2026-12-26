@@ -1,6 +1,7 @@
 package rca
 
 import (
+	"fmt"
 	"math/rand"
 	"slices"
 	"strings"
@@ -97,7 +98,7 @@ func TestFitLoadResponseSeldomBendsALine(t *testing.T) {
 				}
 			}
 			t.Logf("%s saturates=%v: %d of %d", name, saturates, bent, runs)
-			if bent*50 > runs {
+			if bent*60 > runs {
 				t.Errorf("%s, saturates %v: %d of %d bent", name, saturates, bent, runs)
 			}
 		}
@@ -123,6 +124,21 @@ func stairs(vusers ...float64) []LoadLevel {
 	for i, v := range vusers {
 		start := detectStart.Add(time.Duration(i*n) * detectBucket)
 		out[i] = LoadLevel{Start: start, End: start.Add(time.Duration(n) * detectBucket), VUsers: v}
+	}
+	return out
+}
+
+// upAndDown are the levels of a quick ramp up and a slow way down.
+func upAndDown() []LoadLevel {
+	var out []LoadLevel
+	from := 0
+	for _, l := range []struct {
+		vusers float64
+		n      int
+	}{{10, 6}, {20, 6}, {30, 6}, {40, 6}, {30, 32}, {20, 32}, {10, 32}} {
+		start := detectStart.Add(time.Duration(from) * detectBucket)
+		from += l.n
+		out = append(out, LoadLevel{Start: start, End: detectStart.Add(time.Duration(from) * detectBucket), VUsers: l.vusers})
 	}
 	return out
 }
@@ -170,13 +186,16 @@ func TestCapacityLimitNamesWhatRanOutAtTheBend(t *testing.T) {
 		"one load before":                   {knee, five, []Series{pool(20, 40, 101, 101, 101)}, ResponseReachesBound, ConfidenceMedium, signatures.Supported, "one load before"},
 		"a queue that bends there":          {knee, five, []Series{stateSeries(signatures.KindThreadQueue, "count", 0, byLevel(10, 10, 10, 60, 110))}, ResponseBends, ConfidenceMedium, signatures.Supported, "bends at 40"},
 		"two loads before":                  {knee, five, []Series{pool(20, 101, 101, 101, 101)}, ResponseReachesBound, "", signatures.Contradicted, ""},
-		"full at every load":                {knee, five, []Series{pool(101, 101, 101, 101, 101)}, ResponseFlat, "", signatures.Contradicted, ""},
+		"full at every load":                {knee, five, []Series{pool(101, 101, 101, 101, 101)}, ResponseFlat, "", signatures.MissingEvidence, ""},
 		"only grew with the load":           {knee, five, []Series{cpu(10, 20, 30, 40, 50)}, ResponseExpected, "", signatures.Contradicted, ""},
-		"memory":                            {knee, five, []Series{stateSeries(signatures.KindMemory, "%", 100, byLevel(20, 40, 60, 97, 98))}, ResponseReachesBound, ConfidenceLow, signatures.Supported, ""},
-		"unconnected":                       {knee, five, []Series{func() Series { s := pool(20, 40, 60, 101, 101); s.Nodes = nil; return s }()}, ResponseReachesBound, ConfidenceLow, signatures.Supported, ""},
-		"nothing measured":                  {knee, five, nil, "", "", signatures.MissingEvidence, ""},
-		"linear in both":                    {byLevel(100, 120, 140, 160, 180), five, []Series{cpu(10, 20, 30, 40, 50)}, ResponseExpected, "", "", ""},
-		"the way down is not fitted":        {byLevel(100, 120, 140, 160, 900, 900), stairs(10, 20, 30, 40, 20, 10), []Series{cpu(10, 20, 30, 40, 90, 90)}, ResponseExpected, "", "", ""},
+		"full on the way down too": {func(i int) float64 { return []float64{100, 102, 104, 300}[min(i/6, 3)] * (1 + float64(i*7%5-2)/500) }, upAndDown(), []Series{stateSeries(signatures.KindPool, "%", 100, func(i int) float64 {
+			return []float64{20, 40, 60, 100}[min(i/6, 3)]
+		})}, ResponseReachesBound, ConfidenceMedium, signatures.Supported, "reached its limit at 40"},
+		"memory":                     {knee, five, []Series{stateSeries(signatures.KindMemory, "%", 100, byLevel(20, 40, 60, 97, 98))}, ResponseReachesBound, ConfidenceLow, signatures.Supported, ""},
+		"unconnected":                {knee, five, []Series{func() Series { s := pool(20, 40, 60, 101, 101); s.Nodes = nil; return s }()}, ResponseReachesBound, ConfidenceLow, signatures.Supported, ""},
+		"nothing measured":           {knee, five, nil, "", "", signatures.MissingEvidence, ""},
+		"linear in both":             {byLevel(100, 120, 140, 160, 180), five, []Series{cpu(10, 20, 30, 40, 50)}, ResponseExpected, "", "", ""},
+		"the way down is not fitted": {byLevel(100, 120, 140, 160, 900, 900), stairs(10, 20, 30, 40, 20, 10), []Series{cpu(10, 20, 30, 40, 90, 90)}, ResponseExpected, "", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := capacityRun(t, tc.latency, tc.levels, tc.monitored...)
@@ -230,6 +249,22 @@ func TestCapacityResourcesAreRanked(t *testing.T) {
 	a := capacityRun(t, byLevel(100, 102, 104, 300, 500), stairs(10, 20, 30, 40, 50), queue, pool)
 	h := hypothesisFor(a.Hypotheses, "capacity_limit")
 	if h == nil || !strings.HasPrefix(h.ConfidenceReasons[1], pool.ID) || !strings.HasPrefix(h.ConfidenceReasons[2], queue.ID) || len(h.States) != 1 || len(h.Chain) != 1 {
+		t.Fatalf("%+v", h)
+	}
+}
+
+// What is doubted does not decide, nor crowd out what does.
+func TestCapacityNamesTheUndoubtedFirst(t *testing.T) {
+	var monitored []Series
+	for i := range MaxCapacityResources {
+		memory := stateSeries(signatures.KindMemory, "%", 100, byLevel(20, 40, 60, 97, 98))
+		memory.ID = fmt.Sprintf("monitor/prometheus/prom/a%d/1", i)
+		monitored = append(monitored, memory)
+	}
+	queue := stateSeries(signatures.KindThreadQueue, "count", 0, byLevel(10, 10, 10, 60, 110))
+	a := capacityRun(t, byLevel(100, 102, 104, 300, 500), stairs(10, 20, 30, 40, 50), append(monitored, queue)...)
+	h := hypothesisFor(a.Hypotheses, "capacity_limit")
+	if h == nil || h.Confidence != ConfidenceMedium || !strings.HasPrefix(h.ConfidenceReasons[1], queue.ID) || !slices.ContainsFunc(h.Limitations, func(l string) bool { return strings.HasPrefix(l, "1 more") }) {
 		t.Fatalf("%+v", h)
 	}
 }
