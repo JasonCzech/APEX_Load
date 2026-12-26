@@ -40,7 +40,8 @@ func TestRCATrialPromote(t *testing.T) {
 	f := newTrialFixture(t)
 	f.controller.status = "FAILED" // as its fault may have made it
 	f.controller.baseline = "run-base"
-	if err := f.promote(t, promotedCandidatesJSON, promotionJSON); err != nil {
+	reviewed := strings.Replace(promotedCandidatesJSON, `"run_id":"run-1"`, `"run_id":"run-1","evidence_digest":"`+hexDigest("a")+`"`, 1)
+	if err := f.promote(t, reviewed, promotionJSON); err != nil {
 		t.Fatal(err)
 	}
 	got := f.trials(t)[0]
@@ -65,7 +66,7 @@ func TestRCATrialPromote(t *testing.T) {
 		}
 	}
 	bare()
-	if err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", f.corpus, "--split", "all", "--replay", "--api", f.url}, &bytes.Buffer{}); err != nil {
+	if err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", f.corpus, "--split", "all", "--unfinished", "--replay", "--api", f.url}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	bare()
@@ -83,22 +84,24 @@ func TestRCATrialPromoteFailsWhenARequirementIsMissing(t *testing.T) {
 		arrange               func(*rcaTrialController)
 		want                  string
 	}{
-		"a second reviewer":             {nil, []edit{{`,{"name":"Bob Example","as":"analyst-2","independent":true}`, ``}}, nil, "second reviewer"},
-		"a second who judged alone":     {nil, []edit{{`"as":"analyst-2","independent":true`, `"as":"analyst-2","independent":false`}}, nil, "second reviewer"},
-		"a reviewer, not a robot":       {nil, []edit{{`"Bob Example"`, `"robot"`}}, nil, "no verdict of a person"},
-		"a reviewer who names a cause":  {nil, []edit{{`"Bob Example"`, `"Cid Example"`}}, nil, "no verdict of a person"},
-		"two people":                    {nil, []edit{{`"Bob Example"`, `"Ann Example"`}}, nil, "listed twice"},
-		"a name to go by":               {nil, []edit{{`"analyst-2"`, `"bob example"`}}, nil, "other than their name"},
-		"agreement":                     {[]edit{{`"rejected"`, `"confirmed","actual_signature":"garbage_collection"`}}, []edit{{`"Bob Example"`, `"Cid Example"`}}, nil, "named garbage_collection"},
-		"an undisputed verdict":         {[]edit{{`"actual_signature":"pool_exhaustion","status":"candidate"`, `"actual_signature":"pool_exhaustion","status":"disputed"`}}, nil, nil, "contradicts"},
-		"all the verdicts":              {[]edit{{`"project_id":"shop"`, `"project_id":"shop","truncated":true`}}, nil, nil, "does not have all the project's verdicts"},
-		"a cause":                       {nil, []edit{{`"analysis_id":"rca-1"`, `"analysis_id":"rca-2"`}}, nil, "no candidate says"},
-		"evidence":                      {nil, []edit{{`{"kind":"incident_record","reference":"INC-17","shows":"pool at its limit"}`, ``}}, nil, "evidence of the cause"},
-		"evidence beside the analysis":  {nil, []edit{{`INC-17`, `analysis rca-1`}}, nil, "no evidence of the cause"},
-		"a fault end":                   {[]edit{{`,"fault_end":"2027-01-05T12:12:00Z"`, ``}}, nil, nil, "fault end"},
-		"a fault during the run":        {[]edit{{`12:08:00Z`, `10:08:00Z`}, {`12:12:00Z`, `10:12:00Z`}}, nil, nil, "not during run"},
-		"the run":                       {nil, nil, func(c *rcaTrialController) { delete(c.evidence, "run-1") }, "test not found"},
-		"the archive as it was":         {nil, nil, func(c *rcaTrialController) { c.tampered = true }, "retained archive is missing"},
+		"a second reviewer":            {nil, []edit{{`,{"name":"Bob Example","as":"analyst-2","independent":true}`, ``}}, nil, "second reviewer"},
+		"a second who judged alone":    {nil, []edit{{`"as":"analyst-2","independent":true`, `"as":"analyst-2","independent":false`}}, nil, "second reviewer"},
+		"a reviewer, not a robot":      {nil, []edit{{`"Bob Example"`, `"robot"`}}, nil, "no verdict of a person"},
+		"a reviewer who names a cause": {nil, []edit{{`"Bob Example"`, `"Cid Example"`}}, nil, "no verdict of a person"},
+		"two people":                   {nil, []edit{{`"Bob Example"`, `"Ann Example"`}}, nil, "listed twice"},
+		"a name to go by":              {nil, []edit{{`"analyst-2"`, `"bob example"`}}, nil, "other than their name"},
+		"agreement":                    {[]edit{{`"rejected"`, `"confirmed","actual_signature":"garbage_collection"`}}, []edit{{`"Bob Example"`, `"Cid Example"`}}, nil, "named garbage_collection"},
+		"an undisputed verdict":        {[]edit{{`"actual_signature":"pool_exhaustion","status":"candidate"`, `"actual_signature":"pool_exhaustion","status":"disputed"`}}, nil, nil, "contradicts"},
+		"all the verdicts":             {[]edit{{`"project_id":"shop"`, `"project_id":"shop","truncated":true`}}, nil, nil, "does not have all the project's verdicts"},
+		"a cause":                      {nil, []edit{{`"analysis_id":"rca-1"`, `"analysis_id":"rca-2"`}}, nil, "no candidate says"},
+		"evidence":                     {nil, []edit{{`{"kind":"incident_record","reference":"INC-17","shows":"pool at its limit"}`, ``}}, nil, "evidence of the cause"},
+		"evidence beside the analysis": {nil, []edit{{`INC-17`, `analysis rca-1`}}, nil, "no evidence of the cause"},
+		"a fault end":                  {[]edit{{`,"fault_end":"2027-01-05T12:12:00Z"`, ``}}, nil, nil, "fault end"},
+		"a fault during the run":       {[]edit{{`12:08:00Z`, `10:08:00Z`}, {`12:12:00Z`, `10:12:00Z`}}, nil, nil, "not during run"},
+		"the run":                      {nil, nil, func(c *rcaTrialController) { delete(c.evidence, "run-1") }, "test not found"},
+		"the archive as it was":        {nil, nil, func(c *rcaTrialController) { c.tampered = true }, "retained archive is missing"},
+		"what was reviewed": {[]edit{{`"run_id":"run-1"`, `"run_id":"run-1","evidence_digest":"` + hexDigest("a") + `"`}}, nil,
+			func(c *rcaTrialController) { c.evidence["run-1"] = hexDigest("d") }, "not the one the reviewers' analysis read"},
 		"the names that were removed":   {nil, []edit{{`"Example & Sons"`, ``}}, nil, "removed_names"},
 		"a label without names":         {nil, []edit{{`pool at its limit`, `EXAMPLE \u0026 sons had its pool full`}}, nil, "identifiers are not removed: the trial"},
 		"an archive without names":      {nil, []edit{{`"Example & Sons"`, `"Garbage_Collection"`}}, nil, "identifiers are not removed: the analysis"},

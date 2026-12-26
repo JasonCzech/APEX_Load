@@ -27,7 +27,7 @@ type HeldOutEvaluation struct {
 	Engine      string    `json:"engine"`
 	EvaluatedAt time.Time `json:"evaluated_at"`
 	Trials      int       `json:"trials"`
-	// TrialsSHA256 identifies the held-out trials and their labels, and
+	// TrialsSHA256 identifies the controlled held-out trials and their labels, and
 	// AssessmentsSHA256 what the engine concluded about them. Bars are how that
 	// was scored then: scoring it otherwise later is no other result.
 	TrialsSHA256      string      `json:"trials_sha256"`
@@ -35,10 +35,16 @@ type HeldOutEvaluation struct {
 	Bars              []BarResult `json:"bars"`
 }
 
-// NewHeldOutEvaluation is the ledger's entry for the held-out trials'
+// ControlledHeldOut are the held-out trials that an engine is judged by. Field
+// trials count toward no bar and come later, so they are not among them.
+func (m EvalManifest) ControlledHeldOut() []EvalTrial {
+	return slices.DeleteFunc(m.TrialsIn(SplitHeldOut), func(t EvalTrial) bool { return t.origin() != OriginControlled })
+}
+
+// NewHeldOutEvaluation is the ledger's entry for the controlled held-out trials'
 // assessments and their scores.
 func NewHeldOutEvaluation(manifest EvalManifest, assessments map[string]Assessment, scores EvalScores, at time.Time) (HeldOutEvaluation, error) {
-	trials := manifest.TrialsIn(SplitHeldOut)
+	trials := manifest.ControlledHeldOut()
 	switch {
 	case scores.Split != SplitHeldOut:
 		return HeldOutEvaluation{}, errors.New("only held-out scores are logged")

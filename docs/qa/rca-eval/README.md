@@ -35,8 +35,9 @@ Each trial records:
 - What the right answer is, at least one per fault trial:
   - `expected_signature`: the signature that should rank first. When
     `target_entity` is set, the hypothesis must also be about it, matched
-    against the graph nodes its evidence measured, by node ID or by the
-    entity ID that ends one. It is short for one entry with the role `root` in
+    against the graph nodes its evidence measured, by node ID, by the
+    entity ID that ends one, or, for `workload:<namespace>/<name>`, by the name of
+    a pod of it. Without one the place is not judged, which is a corpus gap. It is short for one entry with the role `root` in
     `expected_signatures`, and a trial has one or the other.
   - `expected_signatures`: for several faults at once, or a fault with known
     consequences. Each has a `signature`, a `role` (`root` for what was
@@ -58,7 +59,8 @@ Each trial records:
   (matched as `target_entity` is, for instance a transaction's name) and a
   `role`: `symptom` for what the run's users saw of it, `cause` for what the
   fault acted on. What a root is about is a cause target already. Only
-  [detection](#detection) is judged by them.
+  [detection](#detection) is judged by them. A controlled fault trial that expects a
+  root and has no `symptom` target is a corpus gap, as calibration needs both.
 - `providers`, optional: whose evidence the run has, by their lower-case names
   (`prometheus`, `dynatrace`).
 - `origin`, optional: `controlled` (the default) for a fault injected on purpose
@@ -96,7 +98,8 @@ trials only when asked to, with `--split held_out` or `--split all`.
 | --- | --- |
 | Fault classes | at least 8, each with at least 20 trials |
 | Healthy controls | at least 100 |
-| Special cases | at least one each of misleading correlation, missing evidence and generator bottleneck |
+| Special cases | at least one fault trial each of misleading correlation, missing evidence and generator bottleneck |
+| Labels | a `target_entity` for every root, and a `symptom` target, in each fault trial that expects a root |
 | Top-1 recovery on held-out controlled faults | ≥ 80% |
 | Top-3 recovery on held-out controlled faults | ≥ 90% |
 | Unsupported high-confidence conclusions | 0 |
@@ -115,7 +118,8 @@ error is given as the share of top-1 recoveries whose earliest cause began
 within one minute of the fault, plus its median and 90th percentile. Every
 share of trials carries a Wilson 95% interval. A wrong conclusion is any high-confidence
 hypothesis on a control, or one whose signature a fault trial expects neither as a
-root nor as a consequence. An assessment that lost hypotheses to a size limit
+root nor as a consequence. A trial whose label does not say which hypothesis is right
+(only a validity verdict, say) is left out. An assessment that lost hypotheses to a size limit
 (`hypotheses_cut`) may have lost a wrong one: unless it lists one, its trial is left
 out of that rate, the bar is not met and the corpus is not ready. `multi_fault` and
 `reliability`'s `listed` leave it out too. Save the whole analysis, not a bundle. False attribution is a control whose outcome is `supported`.
@@ -251,8 +255,10 @@ trial's saved assessment as it was, when the run or its baseline is gone, when a
 archive no longer matches the hashes its manifest records, or when its evidence
 digest is not the pinned one. A pin made under an earlier engine still holds: the
 controller also states what earlier engines took the digest to be. The project's
-mapping and metric-kind decisions are not pinned, and a replay reads today's.
-Scores list each engine version they came from; a mix of versions is a corpus gap,
+mapping and metric-kind decisions and what its providers answered after an analysis
+(`enrichment`) are not pinned, and a replay reads today's. It warns when they are not
+those the saved assessment read.
+Scores list each engine version the controlled trials' came from; a mix of versions is a corpus gap,
 and held-out assessments of more than one are not scored at all.
 
 Each bar states what was counted (`rate`) with its Wilson 95% interval, and a
@@ -263,12 +269,14 @@ conclusion in 70 trials still allows a true rate of about 5%.
 
 The held-out trials are a fair test only while nobody tunes by them, so an engine
 version is judged by them once. `--split held_out` and `--split all` write the
-engine version, time, digests of the held-out labels and of their assessments, and the
+engine version, time, digests of the controlled held-out labels and of their assessments, and the
 bars to `ledger.json` before they show anything. The same result again changes
 nothing, and neither does a change of how assessments are scored. Another result of an engine version that is listed is refused, whether the
 assessments or the held-out trials changed: it needs a new version, which any change
 of the engine or its parameters makes. Collect the whole corpus before the first
-evaluation. Commit the ledger with the assessments. Calibration trials may be scored
+evaluation: while it is short of a minimum, both are refused unless `--unfinished` says
+that the engine version's one evaluation is to be spent on it. Field trials are not part
+of an evaluation, and may be promoted later. Commit the ledger with the assessments. Calibration trials may be scored
 as often as wanted, and added later.
 
 The ledger keeps honest people honest. Nothing stops anyone from deleting an entry,
@@ -285,7 +293,8 @@ apexctl rca eval --corpus docs/qa/rca-eval --gate
 It scores the committed held-out assessments and changes nothing. It fails when:
 
 - there are no held-out trials (`no corpus`), which is so today and stays so until
-  trials are collected;
+  trials are collected. While the manifest and the ledger are both empty, the weekly run
+  only warns that nothing was judged; one on request fails;
 - the corpus is not ready or a bar is not met;
 - the assessments are of another engine version than the build's, archive adapter
   included: replay them on the lab host after each change of the engine;
@@ -432,7 +441,7 @@ It fails and records nothing when any of these is missing:
 | One place | A confirmed hypothesis puts the cause at the candidate's `target_entity`. A root's `target_entity` has to be there, by whole ID or by the entity ID that ends it, for each reviewer who confirmed one, and at least one reviewer has to have named a place, so or in their own words. Where the recorded run calls the place something else, `places` in the promotion file says so: `{"service:acme-orders": "service:orders"}` |
 | Evidence of the cause that is not from the analysis | At least one `incident_record`, `change_log` or `metric`, with a reference that is not the analysis itself |
 | A known fault window | `fault_start` and a later `fault_end`, of a listed reviewer's verdict on a root or in their own words, or of `trial`, that overlap the run. A window given with a consequence is not taken, and where the reviewers give different ones, or one gives only a start and it is another, `trial` has to say which is right |
-| A retained archive | The controller has the run's archive, and it matches its own hashes. Its digest is pinned. `run_id` names another run than the candidate's, where a cleaned copy is what is kept; the trial's `field` then has the `reviewed_run_id` and its `reviewed_evidence_digest`. No other trial may have either run |
+| A retained archive | The controller has the run's archive, it matches its own hashes, and it holds the evidence that the reviewers' analysis read. Its digest is pinned. `run_id` names another run than the candidate's, where a cleaned copy is what is kept; the trial's `field` then has the `reviewed_run_id` and its `reviewed_evidence_digest`. No other trial may have either run |
 | Customers' identifiers removed | None of `removed_names`, nor a reviewer's `name` as a whole word, is in the trial or in the assessment, in capitals or not. In a script without spaces between words, such as Chinese, Japanese or Thai, and in Korean, a reviewer's `name` is refused inside a longer word too |
 
 A program cannot tell whether the reviewers were independent, whether the evidence

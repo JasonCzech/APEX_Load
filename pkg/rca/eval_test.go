@@ -190,6 +190,13 @@ func readyCorpus() (EvalManifest, map[string]Assessment) {
 		if t.Class != HealthyClass {
 			t.FaultStart = &start
 		}
+		if t.ExpectedSignature != "" {
+			t.TargetEntity, t.Targets = "service:orders", []EvalTarget{{Entity: "checkout", Role: RoleSymptom}}
+			a.Hypotheses = slices.Clone(a.Hypotheses)
+			for i := range a.Hypotheses {
+				a.Hypotheses[i].Nodes = []string{t.TargetEntity}
+			}
+		}
 		manifest.Trials = append(manifest.Trials, t)
 		assessments[t.ID] = a
 	}
@@ -398,5 +405,63 @@ func TestAnIncidentIsOneTrial(t *testing.T) {
 	}
 	if manifest.HeldOutRuns()["run-a"] != manifest.Trials[0].ID {
 		t.Error("the run a held-out trial is a copy of may be calibrated with")
+	}
+}
+
+// A label that says only what the run is worth does not say which hypothesis is
+// right, so a confident one is not counted as wrong.
+func TestAValidityLabelCallsNoHypothesisWrong(t *testing.T) {
+	start := detectStart
+	manifest := EvalManifest{Schema: EvalManifestSchema, Trials: []EvalTrial{
+		{ID: "gen", Seed: "g", Class: "generator", FaultStart: &start, Assessment: "g.json", ExpectedValidity: ValiditySuspect},
+		{ID: "lock", Seed: "l", Class: "lock", FaultStart: &start, Assessment: "l.json", ExpectedSignature: "database_wait"},
+	}}
+	assessments := map[string]Assessment{"gen": evalAssessment(start, ConfidenceHigh, "load_generator"), "lock": evalAssessment(start, ConfidenceHigh, "retries")}
+	scores, err := ScoreEvaluation(manifest, assessments, SplitAll)
+	if err != nil || scores.UnsupportedHighConfidence.Successes != 1 || scores.UnsupportedHighConfidence.Total != 1 {
+		t.Fatalf("%v %+v", err, scores.UnsupportedHighConfidence)
+	}
+}
+
+func TestCorpusGapsNameWhatLabelsLack(t *testing.T) {
+	ready, _ := readyCorpus()
+	for name, tc := range map[string]struct {
+		change func(*EvalTrial)
+		want   string
+	}{
+		"no place":              {func(t *EvalTrial) { t.TargetEntity = "" }, "without a target_entity"},
+		"no symptom":            {func(t *EvalTrial) { t.Targets = nil }, "without a symptom in targets"},
+		"a case on a control":   {func(t *EvalTrial) { t.Class, t.ExpectedSignature = HealthyClass, "" }, "no misleading_correlation trials"},
+		"a field trial is free": {func(t *EvalTrial) { t.Origin, t.TargetEntity, t.Case = OriginField, "", "" }, "no misleading_correlation trials"},
+	} {
+		m := EvalManifest{Schema: ready.Schema, Trials: slices.Clone(ready.Trials)}
+		if gaps := m.CorpusGaps(); len(gaps) != 0 {
+			t.Fatal(gaps)
+		}
+		tc.change(&m.Trials[slices.IndexFunc(m.Trials, func(t EvalTrial) bool { return t.Case == CaseMisleadingCorrelation })])
+		if gaps := m.CorpusGaps(); len(gaps) != 1 || !strings.Contains(gaps[0], tc.want) {
+			t.Errorf("%s: %v", name, gaps)
+		}
+	}
+}
+
+func TestAWorkloadStandsForItsPods(t *testing.T) {
+	for node, want := range map[string]bool{
+		"workload:rca-lab/service":               true,
+		"pod:rca-lab/service-dff8ff64d-q96fn":    true,
+		"pod:rca-lab/service-q96fn":              true,
+		"pod:rca-lab/service-0":                  true,
+		"pod:rca-lab/service":                    false,
+		"pod:other/service-0":                    false,
+		"pod:rca-lab/service-api-7d9f8b6c-x2x4z": false,
+		"pod:rca-lab/service-cache-0":            false,
+		"service:rca-lab/service-0":              false,
+	} {
+		if IsEntity(node, "workload:rca-lab/service") != want {
+			t.Errorf("%s: want %v", node, want)
+		}
+	}
+	if IsEntity("pod:rca-lab/service-0", "rca-lab/service") {
+		t.Error("a name that is not said to be a workload's matched a pod")
 	}
 }

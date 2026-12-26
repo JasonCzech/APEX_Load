@@ -32,7 +32,8 @@ func writeRCAFitCorpus(t *testing.T) string {
 			if (n%10 >= 4) == (n%11 == 0) {
 				name = "dead_letters"
 			}
-			a.Outcome, a.Hypotheses = rca.OutcomeSupported, []rca.Hypothesis{{ID: "h", Signature: name, Rank: 1, Score: score, Confidence: rca.ConfidenceHigh}}
+			a.Outcome, a.Hypotheses = rca.OutcomeSupported, []rca.Hypothesis{{ID: "h", Signature: name, Rank: 1, Score: score, Confidence: rca.ConfidenceHigh, Nodes: []string{"service:orders"}}}
+			trial.TargetEntity, trial.Targets = "service:orders", []rca.EvalTarget{{Entity: "checkout", Role: rca.RoleSymptom}}
 		}
 		manifest.Trials = append(manifest.Trials, trial)
 		data, _ := json.Marshal(a)

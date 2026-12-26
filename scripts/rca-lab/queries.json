@@ -73,11 +73,12 @@
   },
   {
     "name": "postgres_lock_wait_sessions",
-    "expression": "max by (namespace) (avg_over_time(pg_lock_wait_sessions{namespace=\"rca-lab\"}[30s]))",
+    "expression": "label_replace(max by (namespace) (avg_over_time(pg_lock_wait_sessions{namespace=\"rca-lab\"}[30s])), \"statefulset\", \"postgres\", \"\", \"\")",
     "unit": "sessions",
     "semantics": "gauge",
     "allowed_labels": [
-      "namespace"
+      "namespace",
+      "statefulset"
     ],
     "min_series": 1,
     "kind": "db_wait"

@@ -373,6 +373,8 @@ def main() -> None:
                 print(f"{trial['id']:24} {trial['split']:12} {', '.join(f['kind'] for f in trial['faults'])}")
             hours = len(left) * sum(collection.plan["phases_seconds"].values()) / 3600
             print(f"{len(left)} of {len(collection.plan['trials'])} trials left: {hours:.1f} hours of phases alone")
+            for gap in collection.plan.get("gaps", []):
+                print(f"with all of them the corpus is not ready: {gap}")
             return
         # Held throughout: nobody else changes the lab during a trial.
         with lab.lock():

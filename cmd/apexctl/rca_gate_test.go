@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +35,13 @@ func rcaGateCorpus(t *testing.T, engine string, missed int) string {
 		trial.EvidenceDigest = hex.EncodeToString(sum[:])
 		if trial.Class != rca.HealthyClass {
 			trial.FaultStart = &start
+		}
+		if trial.ExpectedSignature != "" {
+			trial.TargetEntity, trial.Targets = "service:orders", []rca.EvalTarget{{Entity: "checkout", Role: rca.RoleSymptom}}
+			a.Hypotheses = slices.Clone(a.Hypotheses)
+			for i := range a.Hypotheses {
+				a.Hypotheses[i].Nodes = []string{trial.TargetEntity}
+			}
 		}
 		manifest.Trials = append(manifest.Trials, trial)
 		a.SchemaVersion, a.Inputs.Engine, a.Inputs.Archive = rca.AssessmentSchemaVersion, engine, trial.EvidenceDigest

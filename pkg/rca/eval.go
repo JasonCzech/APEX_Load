@@ -604,6 +604,7 @@ type EvalMeasures struct {
 	// hypothesis that is wrong: any on a healthy control, or on a fault trial a
 	// signature it does not expect, as a root or a consequence. A trial that lists
 	// none but lost hypotheses to a size limit is left out: it may have had one.
+	// So is one whose label does not say what is right, as for Precision.
 	UnsupportedHighConfidence *Rate `json:"unsupported_high_confidence,omitempty"`
 	// FalseAttribution counts healthy controls with any supported hypothesis.
 	FalseAttribution *Rate `json:"false_attribution,omitempty"`
@@ -653,8 +654,9 @@ type MultiFault struct {
 // EvalScores is a harness run's result. Identical manifests and
 // assessments always give identical scores.
 type EvalScores struct {
-	Schema  string   `json:"schema"`
-	Split   string   `json:"split"`
+	Schema string `json:"schema"`
+	Split  string `json:"split"`
+	// Engines are the versions the controlled trials' assessments came from.
 	Engines []string `json:"engines"`
 	// The measures, and all that follows but PerOrigin, are of the controlled
 	// trials.
@@ -682,7 +684,7 @@ type evalTally struct {
 	EvalMeasures
 	signatureTrials, top1, top3, wrongHigh, attributed, abstained, onsetOK int
 	outcomeTrials, outcomeAgreed, validityTrials, validityAgreed           int
-	supported, right, highUnknown                                          int
+	supported, right, highUnknown, highUnlabelled                          int
 	onsetErrors                                                            []float64
 	detection                                                              detectionTally
 }
@@ -691,7 +693,7 @@ func (c *evalTally) measures() EvalMeasures {
 	m := c.EvalMeasures
 	m.Top1, m.Top3 = optionalRate(c.top1, c.signatureTrials), optionalRate(c.top3, c.signatureTrials)
 	m.Precision = optionalRate(c.right, c.supported)
-	m.UnsupportedHighConfidence = optionalRate(c.wrongHigh, m.Trials-c.highUnknown)
+	m.UnsupportedHighConfidence = optionalRate(c.wrongHigh, m.Trials-c.highUnknown-c.highUnlabelled)
 	m.FalseAttribution = optionalRate(c.attributed, m.HealthyControls)
 	m.Abstention = optionalRate(c.abstained, c.signatureTrials)
 	m.OutcomeAgreement, m.ValidityAgreement = optionalRate(c.outcomeAgreed, c.outcomeTrials), optionalRate(c.validityAgreed, c.validityTrials)
@@ -752,6 +754,8 @@ func (c *evalTally) add(j judgedTrial) {
 		c.HypothesesCut++
 	}
 	switch {
+	case !j.saysWhatIsRight():
+		c.highUnlabelled++
 	case slices.ContainsFunc(j.ranked, func(h Hypothesis) bool { return h.Confidence == ConfidenceHigh && !j.expects(h) }):
 		c.wrongHigh++
 	case j.a.HypothesesCut > 0:
@@ -868,7 +872,7 @@ func ScoreEvaluation(manifest EvalManifest, assessments map[string]Assessment, s
 	if err := manifest.Validate(); err != nil {
 		return EvalScores{}, err
 	}
-	scores := EvalScores{Schema: EvalScoresSchema, Split: split, PerCase: []CaseScore{}, Gaps: corpusGaps(manifest)}
+	scores := EvalScores{Schema: EvalScoresSchema, Split: split, PerCase: []CaseScore{}, Gaps: manifest.CorpusGaps()}
 	classes, providers, origins := map[string]*evalTally{}, map[string]*evalTally{}, map[string]*evalTally{}
 	cases := map[string]*struct{ correct, total int }{}
 	var all evalTally
@@ -881,12 +885,12 @@ func ScoreEvaluation(manifest EvalManifest, assessments map[string]Assessment, s
 		if !ok {
 			return EvalScores{}, fmt.Errorf("trial %s has no assessment", t.ID)
 		}
-		engines[a.Inputs.Engine] = true
 		j := judgeTrial(t, a)
 		tallyOf(origins, t.origin()).add(j)
 		if t.origin() != OriginControlled {
 			continue
 		}
+		engines[a.Inputs.Engine] = true
 		all.add(j)
 		several.add(j)
 		tallyOf(classes, t.Class).add(j)
@@ -996,14 +1000,14 @@ func (s EvalScores) unmeasured() []string {
 	return out
 }
 
-// corpusGaps compares the whole corpus, both splits, with the plan's
+// CorpusGaps compares the whole corpus, both splits, with the plan's
 // minimums.
-func corpusGaps(manifest EvalManifest) []string {
+func (m EvalManifest) CorpusGaps() []string {
 	gaps := []string{}
 	perClass := map[string]int{}
-	controls, unpinned := 0, 0
+	controls, unpinned, unplaced, untargeted := 0, 0, 0, 0
 	cases := map[string]bool{}
-	for _, t := range manifest.Trials {
+	for _, t := range m.Trials {
 		if t.origin() != OriginControlled {
 			continue
 		}
@@ -1012,8 +1016,15 @@ func corpusGaps(manifest EvalManifest) []string {
 			controls++
 		case len(t.expected(EvalRoleRoot)) > 0:
 			perClass[t.Class]++
+			if slices.ContainsFunc(t.expected(EvalRoleRoot), func(s EvalSignature) bool { return s.TargetEntity == "" }) {
+				unplaced++
+			}
+			if len(t.targetsOf(RoleSymptom)) == 0 {
+				untargeted++
+			}
 		}
-		if t.Case != "" {
+		// A control's case is not scored.
+		if t.Case != "" && t.Class != HealthyClass {
 			cases[t.Case] = true
 		}
 		if t.EvidenceDigest == "" || t.BaselineRunID != "" && t.BaselineEvidenceDigest == "" {
@@ -1022,6 +1033,12 @@ func corpusGaps(manifest EvalManifest) []string {
 	}
 	if unpinned > 0 {
 		gaps = append(gaps, fmt.Sprintf("%d trials without a pinned evidence digest", unpinned))
+	}
+	if unplaced > 0 {
+		gaps = append(gaps, fmt.Sprintf("%d fault trials expect a root without a target_entity: a cause put in the wrong place would count as right", unplaced))
+	}
+	if untargeted > 0 {
+		gaps = append(gaps, fmt.Sprintf("%d fault trials without a symptom in targets: a change that was missed cannot be told, and nothing can be calibrated", untargeted))
 	}
 	for _, name := range sortedKeys(perClass) {
 		if perClass[name] < MinTrialsPerClass {

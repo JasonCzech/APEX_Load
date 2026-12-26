@@ -314,6 +314,7 @@ func TestRCATrialPlan(t *testing.T) {
 		"a control with a fault":      {`"class":"healthy"`, `"class":"healthy","faults":[{"kind":"pool"}]`},
 		"a name that leaves the tree": {`"name":"cpu"`, `"name":"../cpu"`},
 		"a name twice":                {`"name":"cpu"`, `"name":"pool"`},
+		"a place given twice":         {`[{"kind":"pool"},`, `[{"kind":"pool","target_entity":"x"},`},
 		"no trials":                   {`"trials":4`, `"trials":0`},
 	} {
 		if !strings.Contains(trialPlanJSON, change[0]) {
@@ -324,9 +325,42 @@ func TestRCATrialPlan(t *testing.T) {
 			t.Errorf("%s was accepted", name)
 		}
 	}
-	// The committed example is a plan.
-	if _, err := readRCATrialPlan(filepath.Join("..", "..", "scripts", "rca-lab", "plan.example.json")); err != nil {
-		t.Error(err)
+	// The committed example is a plan, whose trials make a corpus that is ready. This
+	// small one's do not, and it says so before anything is run.
+	if out := f.planned(t, filepath.Join("..", "..", "scripts", "rca-lab", "plan.example.json")); out.Gaps == nil || len(out.Gaps) != 0 {
+		t.Errorf("the example leaves gaps: %q", out.Gaps)
+	}
+	f.write(t, f.plan, []byte(trialPlanJSON))
+	gaps := strings.Join(f.planned(t, f.plan).Gaps, "; ")
+	for _, want := range []string{"5 fault trials expect a root without a target_entity", "3 fault trials without a symptom", "class two_faults has 1", "no missing_evidence"} {
+		if !strings.Contains(gaps, want) {
+			t.Errorf("no %q in %q", want, gaps)
+		}
+	}
+}
+
+func (f *trialFixture) planned(t *testing.T, plan string) (planned rcaPlannedTrials) {
+	t.Helper()
+	var out bytes.Buffer
+	if err := executeWorkflowCommand(context.Background(), "rca", []string{"trial", "plan", "--plan", plan}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(out.Bytes(), &planned); err != nil {
+		t.Fatal(err)
+	}
+	return planned
+}
+
+// Where a planned fault is becomes part of its label, so that the right signature in
+// another place is not right.
+func TestRCATrialAddKeepsWhereTheFaultWas(t *testing.T) {
+	f := newTrialFixture(t, poolFault())
+	f.write(t, f.plan, []byte(strings.Replace(trialPlanJSON, `"set":{"pool_max":2}}]`, `"set":{"pool_max":2},"target_entity":"workload:shop/orders"}]`, 1)))
+	if err := f.add("pool-001", "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.trials(t)[0].ExpectedSignatures; len(got) != 1 || got[0].TargetEntity != "workload:shop/orders" {
+		t.Fatalf("%+v", got)
 	}
 }
 
@@ -356,14 +390,14 @@ func TestRCAEvalReplayIsHeldToThePinnedEvidence(t *testing.T) {
 		before, _ := os.ReadFile(saved)
 		tc.arrange(f.controller)
 		requests := len(f.controller.requested)
-		err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", f.corpus, "--split", "all", "--replay", "--api", f.url}, &bytes.Buffer{})
+		err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", f.corpus, "--split", "all", "--unfinished", "--replay", "--api", f.url}, &bytes.Buffer{})
 		after, _ := os.ReadFile(saved)
 		if tc.want == "" {
 			if err != nil || bytes.Equal(before, after) || f.controller.requested[requests] != "run-1 vs run-base" {
 				t.Errorf("%s: %v %v", name, err, f.controller.requested)
 			}
 			// What was saved is still known as the trial's, without a replay.
-			if _, err := rcaEval(f.corpus, "--split", "all"); err != nil {
+			if _, err := rcaEval(f.corpus, "--split", "all", "--unfinished"); err != nil {
 				t.Errorf("%s: the replayed assessment is not scored: %v", name, err)
 			}
 			if got := f.trials(t)[0].ReplayedDigests[hexDigest("a")]; got != strings.TrimSuffix(f.controller.evidence["run-1"], hexDigest("a")) {
