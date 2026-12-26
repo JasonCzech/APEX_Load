@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -412,45 +411,31 @@ func scoreRCACalibration(manifest rca.EvalManifest, evidence map[string]*rcaAnal
 	return rca.ScoreEvaluation(manifest, assessments, rca.SplitCalibration)
 }
 
-// rcaNullTableName is the file of the null table for a candidate's alarm threshold
-// and relative floor, the two its simulation reads that calibration changes.
-func rcaNullTableName(p rca.Params) string {
-	return fmt.Sprintf("fdr_null_h%g_floor%g.json", p.Detect.H, p.Detect.RelativeFloor)
-}
-
-// rcaNullTables gives a candidate its null table (rcaNullTableName), from the
-// directory. A candidate judged without one would set nothing aside as chance and
-// could not be compared.
+// rcaNullTables gives a candidate the null table for its alarm threshold, from
+// the directory's fdr_null_h<threshold>.json. A candidate judged without one
+// would set nothing aside as chance and could not be compared.
 func rcaNullTables(dir string) func(rca.Params) (rca.Params, error) {
 	return func(p rca.Params) (rca.Params, error) {
 		if p.ChanceKnown() {
 			return p, nil
 		}
-		name := rcaNullTableName(p)
+		name := fmt.Sprintf("fdr_null_h%g.json", p.Detect.H)
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		if dir == "" || err != nil {
-			return p, fmt.Errorf("no null table for the alarm threshold %g and the relative floor %g; write %s with APEXLOAD_RCA_NULL_TABLE=write APEXLOAD_RCA_NULL_TABLE_H=%g APEXLOAD_RCA_NULL_TABLE_FLOOR=%g APEXLOAD_RCA_NULL_TABLE_OUT=$PWD/%s go test ./pkg/rca -run TestNullTable -timeout 60m, and name its directory in %s", p.Detect.H, p.Detect.RelativeFloor, name, p.Detect.H, p.Detect.RelativeFloor, name, envRCACalibrationNullTables)
+			return p, fmt.Errorf("no null table for the alarm threshold %g; write %s with APEXLOAD_RCA_NULL_TABLE=write APEXLOAD_RCA_NULL_TABLE_H=%g APEXLOAD_RCA_NULL_TABLE_OUT=$PWD/%s go test ./pkg/rca -run TestNullTable -timeout 60m, and name its directory in %s", p.Detect.H, name, p.Detect.H, name, envRCACalibrationNullTables)
 		}
 		return p.WithNullTable(data)
 	}
 }
 
-// checkRCANullTables fails when a table is missing that any stage may ask for,
-// whatever those before it choose: before hours of comparison and not after them.
+// checkRCANullTables names every table the stages need and that is missing: before
+// hours of comparison and not after them.
 func checkRCANullTables(stages []rcaCalibrationStage, prepare func(rca.Params) (rca.Params, error)) error {
-	from := map[string]rca.Params{rcaNullTableName(rca.DefaultParams): rca.DefaultParams}
 	var missing []error
 	for _, stage := range stages {
-		for _, p := range slices.Collect(maps.Values(from)) {
-			for _, c := range stage.candidates(p) {
-				name := rcaNullTableName(c.Params)
-				if _, known := from[name]; known {
-					continue
-				}
-				from[name] = c.Params
-				if _, err := prepare(c.Params); err != nil {
-					missing = append(missing, err)
-				}
+		for _, c := range stage.candidates(rca.DefaultParams) {
+			if _, err := prepare(c.Params); err != nil {
+				missing = append(missing, err)
 			}
 		}
 	}
@@ -793,16 +778,10 @@ func TestRCACalibrationCompletesOnASmallCorpus(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d := rca.DefaultDetectParams
-		for _, h := range []float64{5, 6, 8} {
-			for _, times := range []float64{0.5, 1, 2} {
-				p := rca.DefaultParams
-				p.Detect.H, p.Detect.RelativeFloor = h, d.RelativeFloor*times
-				body := bytes.Replace(data, fmt.Appendf(nil, " h=%g ", d.H), fmt.Appendf(nil, " h=%g ", p.Detect.H), 1)
-				body = bytes.Replace(body, fmt.Appendf(nil, " floor=%g ", d.RelativeFloor), fmt.Appendf(nil, " floor=%g ", p.Detect.RelativeFloor), 1)
-				if err := os.WriteFile(filepath.Join(tables, rcaNullTableName(p)), body, 0o600); err != nil {
-					t.Fatal(err)
-				}
+		for _, h := range []float64{5, 6} {
+			body := bytes.Replace(data, fmt.Appendf(nil, " h=%g ", rca.DefaultDetectParams.H), fmt.Appendf(nil, " h=%g ", h), 1)
+			if err := os.WriteFile(filepath.Join(tables, fmt.Sprintf("fdr_null_h%g.json", h)), body, 0o600); err != nil {
+				t.Fatal(err)
 			}
 		}
 	}
@@ -884,20 +863,13 @@ func TestRCACalibrationCompletesOnASmallCorpus(t *testing.T) {
 	}
 }
 
-// A missing table is said before anything is compared, whichever stage needs it.
+// A missing table is said before anything is compared.
 func TestRCACalibrationNamesEveryMissingNullTable(t *testing.T) {
 	err := checkRCANullTables(rcaCalibrationStages(), rcaNullTables(t.TempDir()))
 	if err == nil {
 		t.Fatal("none is missing")
 	}
-	d := rca.DefaultDetectParams
-	for _, h := range []float64{5, 6, 8} {
-		for _, times := range []float64{0.5, 1, 2} {
-			p := rca.DefaultParams
-			p.Detect.H, p.Detect.RelativeFloor = h, d.RelativeFloor*times
-			if strings.Contains(err.Error(), "write "+rcaNullTableName(p)+" with") == p.ChanceKnown() {
-				t.Errorf("%s: %v", rcaNullTableName(p), err)
-			}
-		}
+	if text := err.Error(); strings.Count(text, "no null table") != 2 || !strings.Contains(text, "write fdr_null_h5.json with") || !strings.Contains(text, "write fdr_null_h6.json with") {
+		t.Error(text)
 	}
 }
