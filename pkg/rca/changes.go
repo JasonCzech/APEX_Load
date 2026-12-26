@@ -35,6 +35,9 @@ const ChangeSubjectDevices = "devices"
 // ChangeUnrecorded stands for what a run did not record.
 const ChangeUnrecorded = "unrecorded"
 
+// ChangeNone says a run had none of something, as opposed to not saying.
+const ChangeNone = "none"
+
 // ChangeScopeRun is the scope of what holds for the whole run.
 const ChangeScopeRun = "run"
 

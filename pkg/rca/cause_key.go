@@ -70,7 +70,9 @@ func (a *Assessment) changesBehind(h Hypothesis) []EvidenceRef {
 		}
 		all = append(all, c.Evidence...)
 		reloaded := c.Kind == ChangeData && c.Uncertain
-		if !reloaded && c.After != ChangeUnrecorded && c.Kind != ChangeGenerators && c.Subject != ChangeSubjectDevices {
+		// Where the apps may not all be listed, one the run does not list was not recorded.
+		unlisted := c.Kind == ChangeAppBuild && c.Uncertain && c.After == ChangeNone
+		if !reloaded && !unlisted && c.After != ChangeUnrecorded && c.Kind != ChangeGenerators && c.Subject != ChangeSubjectDevices {
 			telling = append(telling, c.Evidence...)
 		}
 	}
