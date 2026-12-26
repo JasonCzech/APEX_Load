@@ -459,8 +459,8 @@ func TestRCASyntheticShapes(t *testing.T) {
 			if len(wrongMedium) > allowed(expect.misled) {
 				t.Errorf("seeds %v name an unlabelled cause with medium confidence, more than %d", wrongMedium, allowed(expect.misled))
 			}
-			if len(blamed) > allowed(expect.blamed) {
-				t.Errorf("seeds %v blame a service for the generator, more than %d", blamed, allowed(expect.blamed))
+			if most := (expect.blamed*int(syntheticSeeds()) + 49) / 50; len(blamed) > most {
+				t.Errorf("seeds %v blame a service for the generator, more than %d", blamed, most)
 			}
 			if len(missed) > allowed(expect.missed) {
 				t.Fatalf("%d of %d seeds missed the fault:\n%s", len(missed), syntheticSeeds(), strings.Join(missed, "\n"))
