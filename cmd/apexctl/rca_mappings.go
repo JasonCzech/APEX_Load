@@ -210,6 +210,9 @@ func (c *ApiClient) rcaMappingCandidate(ctx context.Context, scope url.Values, i
 // decision, or as its first. The approval of two that contradict each other is
 // the one in force, so that is the one revised.
 func (c *ApiClient) decideRCAMapping(ctx context.Context, scope url.Values, pair rcaMapping, expected int64, out io.Writer) error {
+	// The controller lists decisions by the labels dependencies have now; an older
+	// report gives another for the same one.
+	pair.Dependency = rca.CanonicalDependency(pair.Dependency)
 	rows, err := c.rcaDecisions(ctx, rcaMappingsRoute, scope)
 	if err != nil {
 		return err
