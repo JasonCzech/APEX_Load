@@ -35,7 +35,8 @@ const rcaShowBody = `{"analysis_id":"a1","revision":2,"state":"completed","compl
 		"hypotheses":[{"rank":1,"title":"Database *wait*","confidence":"medium","severity":"major","onset":"2026-12-20T14:05:00Z","accepted":{"text":"Accepted until Monday."},
 			"explains":["Checkout p95"],"impact":["Devices: 2 of 3"],"chain":["Database waits rose 20 s before."],"reasons":["The evidence began after the symptom."],"falsification":"Waits that stay flat.","disproof":"Not met. Waits rose.","probability_text":"about 80% were right","contradicting":["CPU was idle."],
 			"next_steps":[{"kind":"check","text":"Read the slow queries"},{"kind":"link","text":"Open the dashboard","url":"https://apm.example/d_1"},{"kind":"link","text":"Do not open","url":"javascript:alert(1)"}],"owner":"Database team"}],
-		"unexplained":["Login p95"],"limitations":["Short run."],"confidence_model":["Model m1."],"change_tests":["Symptoms: 4 tests for a change."],"narrative":{"claims":[{"kind":"what","text":"Checkout slowed."},{"kind":"certainty","text":"Suspect run (a load generator held high CPU)."},{"kind":"missing","text":"No database metrics."}]},
+		"unexplained":["Login p95"],"limitations":["Short run."],"notes":["The archive changed since."],"baseline_selection":"Run b1 was chosen.","changes":["The build differs."],"changes_with_build":["The build differs (commit abc)."],
+		"targets":[{"target":"Checkout p95 under 2 s","status":"fail","findings":["It rose at 14:05.","And again."]}],"confidence_model":["Model m1."],"change_tests":["Symptoms: 4 tests for a change."],"narrative":{"claims":[{"kind":"what","text":"Checkout slowed."},{"kind":"certainty","text":"Suspect run (a load generator held high CPU)."},{"kind":"missing","text":"No database metrics."}]},
 		"causes_summary":"3 known causes were considered.","causes":[{"title":"Database wait","status":"supported","reason":"Waits rose."},{"title":"CPU or memory pressure","status":"ruled_out","reason":"CPU stayed flat."},{"title":"Garbage collection","status":"not_measured","reason":"Nothing measured it.","measure_with":["Connect the JVM pack."]}]},
 	"device_excerpts":[{"device":"Tablet A","vuser_id":3,"from":"2026-12-20T14:04:55Z","to":"2026-12-20T14:05:05Z","omitted_lines":4,"incomplete":true,"lines":[{"line":1,"at":"2026-12-20T14:05:00Z","level":"E","text":"crash \u001b[31m| <b>"}]}],
 	"device_media":[{"device":"Tablet A","vuser_id":3,"kind":"video","artifact":"session.mp4","at":"2026-12-20T14:05:00Z","action":"Pay"}]}`
@@ -58,6 +59,12 @@ func TestRCAShowFormats(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, table)
 		}
 	}
+	for _, want := range []string{"Checkout slowed.\nNote\n  - The archive changed since.\n", "Baseline\n  - Run b1 was chosen.\n", "What differs from the baseline's setup\n  - The build differs (commit abc).\n",
+		"Limits breached\n  - Checkout p95 under 2 s (fail): It rose at 14:05.; And again.\n"} {
+		if !strings.Contains(table, want) {
+			t.Errorf("no %q in\n%s", want, table)
+		}
+	}
 	if strings.Contains(table, "generator_cpu") {
 		t.Errorf("a code is shown:\n%s", table)
 	}
@@ -65,7 +72,7 @@ func TestRCAShowFormats(t *testing.T) {
 		t.Errorf("unsafe text:\n%q", table)
 	}
 	markdown := rcaShowOutput(t, rcaShowBody, "--format", "markdown", "--wait", "1s")
-	for _, want := range []string{"## Root cause\n\nCheckout slowed.\n", "| Rank | Cause | Confidence | Severity | Since |\n|---|---|---|---|---|\n| 1 | Database \\*wait\\* | medium |", "### 1. Database \\*wait\\*\n",
+	for _, want := range []string{"## Root cause\n\nCheckout slowed.\n\n**Note**\n\n- The archive changed since.\n", "| Rank | Cause | Confidence | Severity | Since |\n|---|---|---|---|---|\n| 1 | Database \\*wait\\* | medium |", "### 1. Database \\*wait\\*\n",
 		"- [Open the dashboard](https://apm.example/d_1)\n", `crash \[31m\| \<b\>`} {
 		if !strings.Contains(markdown, want) {
 			t.Errorf("no %q in\n%s", want, markdown)
@@ -98,5 +105,24 @@ func TestRCAShowFormatsOfOtherAnswers(t *testing.T) {
 		if err := executeWorkflowCommand(context.Background(), "rca", append(args, "--api", "http://127.0.0.1:1"), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "--format") {
 			t.Errorf("%v: %v", args, err)
 		}
+	}
+}
+
+// A run's analysis can be asked for as the dashboard asks for it.
+func TestRCAAnalyzeAsksForBrowserSymptoms(t *testing.T) {
+	var asked string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		asked = string(body)
+		_, _ = io.WriteString(w, `{"analysis_id":"a1","state":"queued"}`)
+	}))
+	defer server.Close()
+	for flag, want := range map[string]string{"--browser-symptoms": `{"baseline_test_id":"","browser_symptoms":true,"enrich":false}`, "--enrich": `{"baseline_test_id":"","enrich":true}`} {
+		if err := executeWorkflowCommand(context.Background(), "rca", []string{"analyze", "--id", "run", flag, "--api", server.URL}, &bytes.Buffer{}); err != nil || asked != want {
+			t.Errorf("%s: %v %s", flag, err, asked)
+		}
+	}
+	if err := executeWorkflowCommand(context.Background(), "rca", []string{"show", "--id", "run", "--browser-symptoms", "--api", server.URL}, &bytes.Buffer{}); err == nil {
+		t.Error("show took --browser-symptoms")
 	}
 }

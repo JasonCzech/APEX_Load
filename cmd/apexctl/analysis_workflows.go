@@ -125,6 +125,7 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 	afterKey := flags.String("after-key", "", "monitor evidence pagination cursor")
 	analysisID := flags.String("analysis-id", "", "root-cause v2 analysis ID")
 	enrich := flags.Bool("enrich", false, "capture a new root-cause evidence revision before analysis")
+	browserSymptoms := flags.Bool("browser-symptoms", false, "rca analyze: read the pages' LCP and INP as symptoms where no transaction can be judged")
 	baselineID := flags.String("baseline-id", "", "baseline run for root-cause analysis")
 	wait := flags.Duration("wait", 0, "rca analyze, status and show: poll up to this long until the analysis ends (show: until an automatic analysis completes); at most 10m")
 	format := flags.String("format", rcaShowFormats[0], "rca show: json, table or markdown")
@@ -155,6 +156,9 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 	}
 	if err := validateRCAShowFormat(*format); err != nil {
 		return err
+	}
+	if *browserSymptoms && (kind != "rca" || action != "analyze") {
+		return errors.New("--browser-symptoms requires rca analyze")
 	}
 	if *format != rcaShowFormats[0] && (kind != "rca" || action != "show") {
 		return errors.New("--format requires rca show")
@@ -203,7 +207,11 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 		switch action {
 		case "analyze":
 			method, path = http.MethodPost, base+"/analyses"
-			body, _ = json.Marshal(map[string]any{"enrich": *enrich, "baseline_test_id": *baselineID})
+			request := map[string]any{"enrich": *enrich, "baseline_test_id": *baselineID}
+			if *browserSymptoms {
+				request["browser_symptoms"] = true
+			}
+			body, _ = json.Marshal(request)
 		case "status", "bundle":
 			if *analysisID == "" {
 				return errors.New("--analysis-id is required")

@@ -54,6 +54,8 @@ func TestRCAMappingsCommands(t *testing.T) {
 	}
 	deleted := decided("m0", "approved", 2)
 	deleted.Deleted = true
+	named := decided("m1", "approved", 2)
+	named.Name, named.Definition.EntityName = "http:api.shop.local is api", "api"
 	pair := []string{"--dependency", s1.Dependency, "--provider", s1.Provider, "--entity-id", s1.EntityID}
 	for name, tc := range map[string]struct {
 		args      []string
@@ -63,29 +65,32 @@ func TestRCAMappingsCommands(t *testing.T) {
 		err       string
 		output    string
 	}{
-		"candidates":             {args: []string{"candidates"}, output: `"gain": 2`},
-		"list needs no id":       {args: []string{"list"}, decisions: []rcaMappingDecision{decided("m1", "approved", 1)}, output: `"m1"`},
-		"approve a candidate":    {args: []string{"approve", "--candidate", "mapping-1"}, write: `POST   {"definition":{"dependency":"http:api.shop.local","provider":"dynatrace","entity_id":"S1","entity_name":"api","decision":"approved"},"name":"http:api.shop.local is api"}`},
-		"approve by an older ID": {args: []string{"approve", "--candidate", "mapping-old"}, write: `POST   {"definition":{"dependency":"http:api.shop.local","provider":"dynatrace","entity_id":"S1","entity_name":"api","decision":"approved"},"name":"http:api.shop.local is api"}`},
-		"reject a node":          {args: []string{"reject", "--candidate", "mapping-2"}, write: `POST   {"definition":{"dependency":"http:pay.shop.local","node_id":"workload:shop/pay","decision":"rejected"},"name":"http:pay.shop.local is workload:shop/pay"}`},
-		"a decided candidate":    {args: []string{"approve", "--candidate", "mapping-9"}, err: "decided since"},
-		"revise the decision":    {args: append([]string{"approve"}, pair...), decisions: []rcaMappingDecision{decided("m1", "rejected", 4)}, write: `PUT /m1  {"definition":{"dependency":"http:api.shop.local","provider":"dynatrace","entity_id":"S1","decision":"approved"},"name":"api","revision":4}`},
-		"by an older label":      {args: []string{"approve", "--dependency", "http:API.shop.local:443", "--provider", "dynatrace", "--entity-id", "S1"}, decisions: []rcaMappingDecision{decided("m1", "rejected", 4)}, write: `PUT /m1  {"definition":{"dependency":"http:api.shop.local"`},
-		"the one in force":       {args: append([]string{"reject"}, pair...), decisions: []rcaMappingDecision{decided("m1", "rejected", 1), decided("m2", "approved", 3)}, write: `PUT /m2  {"definition":{"dependency":"http:api.shop.local","provider":"dynatrace","entity_id":"S1","decision":"rejected"},"name":"api","revision":3}`},
-		"already so":             {args: append([]string{"approve"}, pair...), decisions: []rcaMappingDecision{decided("m1", "approved", 2)}, output: `"m1"`},
-		"one deleted since":      {args: append([]string{"approve"}, pair...), decisions: []rcaMappingDecision{deleted}, write: `POST   {"definition":{"dependency":"http:api.shop.local","provider":"dynatrace","entity_id":"S1","decision":"approved"},"name":"http:api.shop.local is S1"}`},
-		"beside a deleted one":   {args: append([]string{"approve"}, pair...), decisions: []rcaMappingDecision{deleted, decided("m1", "rejected", 1)}, write: "PUT /m1"},
-		"list without deleted":   {args: []string{"list"}, decisions: []rcaMappingDecision{deleted}, output: "[]"},
-		"changed since read":     {args: append([]string{"approve", "--revision", "1"}, pair...), decisions: []rcaMappingDecision{decided("m1", "rejected", 2)}, err: "at revision 2, not 1"},
-		"changed as it saved":    {args: append([]string{"approve"}, pair...), decisions: []rcaMappingDecision{decided("m1", "rejected", 2)}, conflict: true, err: "revision conflict", write: "PUT /m1"},
-		"deleted since read":     {args: append([]string{"approve", "--revision", "1"}, pair...), err: "no decision to revise"},
-		"delete":                 {args: []string{"delete", "--id", "m1", "--revision", "2"}, write: "DELETE /m1 2"},
-		"delete at no version":   {args: []string{"delete", "--id", "m1"}, err: "--revision"},
-		"half a pair":            {args: []string{"approve", "--dependency", "x", "--provider", "dynatrace"}, err: "a pair is"},
-		"both kinds of target":   {args: append([]string{"approve", "--node-id", "service:x"}, pair...), err: "a pair is"},
-		"no pair":                {args: []string{"approve"}, err: "--candidate"},
-		"an id to approve":       {args: []string{"approve", "--id", "m1"}, err: "not --id"},
-		"unknown":                {args: []string{"merge"}, err: "unknown"},
+		"candidates":                 {args: []string{"candidates"}, output: `"gain": 2`},
+		"list needs no id":           {args: []string{"list"}, decisions: []rcaMappingDecision{decided("m1", "approved", 1)}, output: `"m1"`},
+		"approve a candidate":        {args: []string{"approve", "--candidate", "mapping-1"}, write: `POST   {"definition":{"dependency":"http:api.shop.local","provider":"dynatrace","entity_id":"S1","entity_name":"api","decision":"approved"},"name":"http:api.shop.local is api"}`},
+		"approve by an older ID":     {args: []string{"approve", "--candidate", "mapping-old"}, write: `POST   {"definition":{"dependency":"http:api.shop.local","provider":"dynatrace","entity_id":"S1","entity_name":"api","decision":"approved"},"name":"http:api.shop.local is api"}`},
+		"reject a node":              {args: []string{"reject", "--candidate", "mapping-2"}, write: `POST   {"definition":{"dependency":"http:pay.shop.local","node_id":"workload:shop/pay","decision":"rejected"},"name":"http:pay.shop.local is workload:shop/pay"}`},
+		"a decided candidate":        {args: []string{"approve", "--candidate", "mapping-9"}, err: "decided since"},
+		"revise the decision":        {args: append([]string{"approve"}, pair...), decisions: []rcaMappingDecision{decided("m1", "rejected", 4)}, write: `PUT /m1  {"definition":{"dependency":"http:api.shop.local","provider":"dynatrace","entity_id":"S1","decision":"approved"},"name":"api","revision":4}`},
+		"by an older label":          {args: []string{"approve", "--dependency", "http:API.shop.local:443", "--provider", "dynatrace", "--entity-id", "S1"}, decisions: []rcaMappingDecision{decided("m1", "rejected", 4)}, write: `PUT /m1  {"definition":{"dependency":"http:api.shop.local"`},
+		"the one in force":           {args: append([]string{"reject"}, pair...), decisions: []rcaMappingDecision{decided("m1", "rejected", 1), decided("m2", "approved", 3)}, write: `PUT /m2  {"definition":{"dependency":"http:api.shop.local","provider":"dynatrace","entity_id":"S1","decision":"rejected"},"name":"api","revision":3}`},
+		"already so":                 {args: append([]string{"approve"}, pair...), decisions: []rcaMappingDecision{decided("m1", "approved", 2)}, output: `"m1"`},
+		"another entity name":        {args: append([]string{"approve", "--entity-name", "Checkout API"}, pair...), decisions: []rcaMappingDecision{decided("m1", "approved", 2)}, write: `PUT /m1  {"definition":{"dependency":"http:api.shop.local","provider":"dynatrace","entity_id":"S1","entity_name":"Checkout API","decision":"approved"},"name":"api","revision":2}`},
+		"the same entity name":       {args: append([]string{"approve", "--entity-name", "api"}, pair...), decisions: []rcaMappingDecision{named}, output: `"m1"`},
+		"a name made of the old one": {args: append([]string{"approve", "--entity-name", "Checkout API"}, pair...), decisions: []rcaMappingDecision{named}, write: `PUT /m1  {"definition":{"dependency":"http:api.shop.local","provider":"dynatrace","entity_id":"S1","entity_name":"Checkout API","decision":"approved"},"name":"http:api.shop.local is Checkout API","revision":2}`},
+		"one deleted since":          {args: append([]string{"approve"}, pair...), decisions: []rcaMappingDecision{deleted}, write: `POST   {"definition":{"dependency":"http:api.shop.local","provider":"dynatrace","entity_id":"S1","decision":"approved"},"name":"http:api.shop.local is S1"}`},
+		"beside a deleted one":       {args: append([]string{"approve"}, pair...), decisions: []rcaMappingDecision{deleted, decided("m1", "rejected", 1)}, write: "PUT /m1"},
+		"list without deleted":       {args: []string{"list"}, decisions: []rcaMappingDecision{deleted}, output: "[]"},
+		"changed since read":         {args: append([]string{"approve", "--revision", "1"}, pair...), decisions: []rcaMappingDecision{decided("m1", "rejected", 2)}, err: "at revision 2, not 1"},
+		"changed as it saved":        {args: append([]string{"approve"}, pair...), decisions: []rcaMappingDecision{decided("m1", "rejected", 2)}, conflict: true, err: "revision conflict", write: "PUT /m1"},
+		"deleted since read":         {args: append([]string{"approve", "--revision", "1"}, pair...), err: "no decision to revise"},
+		"delete":                     {args: []string{"delete", "--id", "m1", "--revision", "2"}, write: "DELETE /m1 2"},
+		"delete at no version":       {args: []string{"delete", "--id", "m1"}, err: "--revision"},
+		"half a pair":                {args: []string{"approve", "--dependency", "x", "--provider", "dynatrace"}, err: "a pair is"},
+		"both kinds of target":       {args: append([]string{"approve", "--node-id", "service:x"}, pair...), err: "a pair is"},
+		"no pair":                    {args: []string{"approve"}, err: "--candidate"},
+		"an id to approve":           {args: []string{"approve", "--id", "m1"}, err: "not --id"},
+		"unknown":                    {args: []string{"merge"}, err: "unknown"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			controller := &rcaMappingsController{decisions: tc.decisions, conflict: tc.conflict}
