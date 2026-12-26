@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,6 +87,7 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 	}
 	query := storage.BrowserBaselineCandidateQuery{ProjectID: project, ApplicationID: current.ApplicationID, ScenarioID: current.ScenarioID, CurrentTestID: testID, Limit: storage.MaxBrowserBaselineCandidatePage}
 	var inventory []rca.BrowserSelectionCandidate
+	completed := map[string]time.Time{}
 	more := true
 	for more && len(inventory) < rca.MaxBaselineInventory {
 		var page []storage.BrowserBaselineCandidate
@@ -96,6 +96,7 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 		}
 		for _, c := range page {
 			inventory = append(inventory, rca.BrowserSelectionCandidate{TestID: c.TestID, CompletedAt: c.CompletedAt})
+			completed[c.TestID] = c.CompletedAt
 		}
 		if len(page) == 0 {
 			break
@@ -134,9 +135,11 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 		}
 		return read(candidate, of)
 	}
+	// unread are the runs that could not be read just now. One whose archive is
+	// gone or corrupt is as unusable the next time.
 	unread := map[string]bool{}
 	missed := func(id string, err error) {
-		unread[id] = !errors.Is(err, errNoRCACandidate) && !errors.Is(err, sql.ErrNoRows)
+		unread[id] = !errors.Is(err, errNoRCACandidate) && !storedRecordUnreadable(err) && isTransientArchiveError(err)
 	}
 	selection, err := rca.SelectRunBaseline(ctx, testID, archiveRunStarted(manifest), inventory, more, rca.RunBaselineInspector{
 		Inspect: func(ctx context.Context, c rca.BrowserSelectionCandidate) (found rca.RunBaselineInspection, err error) {
@@ -187,28 +190,40 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 			if selection.Status == rca.BaselineNoneQualified {
 				selection.Status, selection.Reasons = rca.BaselineSelectionIncomplete, []string{rca.ReasonArchiveUnreadable}
 			}
+			// One that comes before the run chosen may be the better baseline.
+			if selection.Status == rca.BaselineSelected && (selection.Acceptance != rca.AcceptancePassed || completed[r.TestID].After(completed[selection.SelectedTestID])) {
+				selection.Reasons = []string{rca.ReasonArchiveUnreadable}
+			}
 		}
 	}
 	return selection, nil
 }
 
-// otherEnvironment says two runs recorded different CI environments.
-func otherEnvironment(a, b *RunArchiveManifest) bool {
-	recorded := func(m *RunArchiveManifest) string {
-		if ci := startProvenance(m).CI; ci != nil {
-			return strings.TrimSpace(ci.Environment)
-		}
-		return ""
+// recordedEnvironment is the CI environment a run says it ran against, "" when it
+// says none.
+func recordedEnvironment(m *RunArchiveManifest) string {
+	if ci := startProvenance(m).CI; ci != nil {
+		return strings.TrimSpace(ci.Environment)
 	}
-	x, y := recorded(a), recorded(b)
-	return x != "" && y != "" && x != y
+	return ""
+}
+
+// otherEnvironment says two runs recorded different CI environments. CI systems
+// do not tell the names of environments apart by case.
+func otherEnvironment(a, b *RunArchiveManifest) bool {
+	return environmentsDiffer(recordedEnvironment(a), recordedEnvironment(b))
+}
+
+func environmentsDiffer(a, b string) bool {
+	return a != "" && b != "" && !strings.EqualFold(a, b)
 }
 
 // chosenRCABaseline is the receipt an earlier analysis of the same archive was
 // given, nil when none was. A request that names no baseline, or that one, is
 // about the same comparison, so it is not left without it. A selection that could
-// not complete, or was made for the archive as it was before, is not kept to:
-// tried says there was one, and that it may be made again.
+// not complete, that could not read a run it may have preferred, or that was made
+// for the archive as it was before, is not kept to: tried says there was one, and
+// that it may be made again.
 func chosenRCABaseline(store storage.RCAStore, project, testID, archiveDigest, requested string) (chosen *rca.RunBaselineSelection, tried bool) {
 	var analyses []*storage.RCAAnalysis
 	if latest, err := store.LatestRCAAnalyses(project, []string{testID}); err == nil && latest[testID].Latest != nil {
@@ -229,6 +244,10 @@ func chosenRCABaseline(store storage.RCAStore, project, testID, archiveDigest, r
 			continue
 		}
 		if selection.Status == rca.BaselineSelectionIncomplete || payload.Inputs.Archive != archiveDigest || selection.Version != rca.BaselineSelectionVersion || validateRCABaselineSelection(payload) != nil {
+			tried = true
+			continue
+		}
+		if requested == "" && slices.Contains(selection.Reasons, rca.ReasonArchiveUnreadable) {
 			tried = true
 			continue
 		}
@@ -361,7 +380,8 @@ func (s *Server) summarizeRCABaselineRun(ctx context.Context, run rca.BaselineRu
 	if err := rcaHistoryCut(limitations); err != nil {
 		return rca.RunHistory{}, err
 	}
-	addSummaryLLMSeries(transactions, archiveIdentityScope(manifest), summaries)
 	key := comparisonWorkloadKey(&baselineComparisonRun{manifest: manifest}, nil, "")
-	return rca.SummarizeRun(run.TestID, archiveLoadLevels(summaries, archiveRunStarted(manifest), archiveArrivalModel(&key)), transactions.list(), rca.DefaultDetectParams), nil
+	levels := archiveLoadLevels(summaries, archiveRunStarted(manifest), archiveArrivalModel(&key))
+	newLLMCollector(summaries, levels).addTo(transactions, archiveIdentityScope(manifest))
+	return rca.SummarizeRun(run.TestID, levels, transactions.list(), rca.DefaultDetectParams), nil
 }

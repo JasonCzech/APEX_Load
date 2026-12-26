@@ -253,7 +253,7 @@ func TestRCAAutomaticBaselineKeepsToTheEnvironment(t *testing.T) {
 		}
 	}
 	server, store := baselineTestServer(t)
-	scenarioRun(t, server, store, "rca-run", "scenario", 0, 0, in("production"))
+	scenarioRun(t, server, store, "rca-run", "scenario", 0, 0, in("Production"))
 	scenarioRun(t, server, store, "staging", "scenario", 1, 0, in("staging"))
 	scenarioRun(t, server, store, "production", "scenario", 2, 0, in("production"))
 	scenarioRun(t, server, store, "unrecorded", "scenario", 3, 0, in(""))
@@ -300,9 +300,14 @@ func TestRCARunChanges(t *testing.T) {
 		"pacing": {func(m *RunArchiveManifest) {
 			group(m, func(g *rca.WorkloadGroup) { g.Pacing, g.ScriptDigest = "q", "v1:b" })
 		}, "pacing shop  >"},
-		"a commit":           {func(m *RunArchiveManifest) { m.Provenance.CI.Commit = "bbbbbbbbbbbbbbbb" }, "build run  aaaaaaaaaaaa>bbbbbbbbbbbb"},
-		"no commit":          {func(m *RunArchiveManifest) { m.Provenance.CI = nil }, "build run  aaaaaaaaaaaa>unrecorded"},
-		"an environment":     {func(m *RunArchiveManifest) { m.Provenance.CI.Environment = "stage" }, "environment run  perf>stage"},
+		"a commit":                         {func(m *RunArchiveManifest) { m.Provenance.CI.Commit = "bbbbbbbbbbbbbbbb" }, "build run  aaaaaaaaaaaa>bbbbbbbbbbbb"},
+		"no commit":                        {func(m *RunArchiveManifest) { m.Provenance.CI = nil }, "build run  aaaaaaaaaaaa>unrecorded"},
+		"an environment":                   {func(m *RunArchiveManifest) { m.Provenance.CI.Environment = "stage" }, "environment run  perf>stage"},
+		"an environment written otherwise": {func(m *RunArchiveManifest) { m.Provenance.CI.Environment = "Perf" }, ""},
+		"the rows and the use of a pool": {func(m *RunArchiveManifest) {
+			m.Provenance.Groups[0].LinkedDataPools[0].RowsRevision = "r2"
+			m.Provenance.Inputs = &RunInputsSnapshot{Groups: []EffectiveInputsGroup{{Name: "shop", Data: []EffectiveDataNeed{{Alias: "users", Strategy: "random"}}}}}
+		}, "data shop users >"},
 		"a release":          {func(m *RunArchiveManifest) { m.Provenance.ReleaseID = "" }, "release run  r1>none"},
 		"the rows of a pool": {func(m *RunArchiveManifest) { m.Provenance.Groups[0].LinkedDataPools[0].RowsRevision = "r2" }, "data shop users > ?"},
 		"another pool": {func(m *RunArchiveManifest) {
@@ -540,18 +545,13 @@ func TestRCAAFailedSelectionIsMadeAgain(t *testing.T) {
 	})
 	t.Run("one that cannot be read now is asked for again", func(t *testing.T) {
 		server, _ := setup(t)
-		manifest := server.runner.archives["good-1"].ManifestPath
-		if err := os.Rename(manifest, manifest+".away"); err != nil {
-			t.Fatal(err)
-		}
+		restore := unreadableFile(t, server.runner.archives["good-1"].ManifestPath)
 		_, _, err := server.queueRCAAnalysis(context.Background(), storage.DefaultProjectID, "rca-run", server.runner.archives["rca-run"], rcaAnalysisRequest{}, storage.RCAOriginRequested)
 		var refused *rcaRequestError
 		if !errors.As(err, &refused) || refused.Status != http.StatusServiceUnavailable {
 			t.Fatal(err)
 		}
-		if err := os.Rename(manifest+".away", manifest); err != nil {
-			t.Fatal(err)
-		}
+		restore()
 		if again := ask(t, server, false); again.Request.BaselineTestID != "good-1" {
 			t.Fatalf("%+v", again.BaselineSelection)
 		}
@@ -583,6 +583,155 @@ func TestRCAAFailedSelectionIsMadeAgain(t *testing.T) {
 	})
 }
 
+// unreadableFile makes a file fail to open, as a store that does not answer
+// does, until the returned function is called.
+func unreadableFile(t *testing.T, path string) func() {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads files whatever their mode")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	restore := func() { _ = os.Chmod(path, info.Mode()) }
+	t.Cleanup(restore)
+	return restore
+}
+
+// One whose archive is gone or corrupt will not be read later either: the
+// selection says what the others lacked, and is not made again.
+func TestRCABrokenCandidateSettlesTheSelection(t *testing.T) {
+	for name, damage := range map[string]func(path string) error{
+		"gone":    os.Remove,
+		"corrupt": func(path string) error { return os.WriteFile(path, []byte("{"), 0o600) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			server, store := baselineTestServer(t)
+			scenarioRun(t, server, store, "rca-run", "scenario", 0, 100, changeFlow)
+			scenarioRun(t, server, store, "missed", "scenario", 3, 0, func(m *RunArchiveManifest) { m.SLABreached, m.SLADetails = true, []string{"p95 over its limit"} })
+			scenarioRun(t, server, store, "broken", "scenario", 4, 0, nil)
+			if err := damage(server.runner.archives["broken"].ManifestPath); err != nil {
+				t.Fatal(err)
+			}
+			_, payload := automaticAnalysis(t, server, store)
+			if s := payload.BaselineSelection; s == nil || s.Status != rca.BaselineNoneQualified || len(s.Rejected) != 2 {
+				t.Fatalf("%+v", s)
+			}
+		})
+	}
+}
+
+// A run that would have been chosen before the one that was, had it been
+// readable, is looked at again by the next request.
+func TestRCAUnreadableNewerRunIsLookedAtAgain(t *testing.T) {
+	server, store := baselineTestServer(t)
+	scenarioRun(t, server, store, "rca-run", "scenario", 0, 100, changeFlow)
+	scenarioRun(t, server, store, "newer", "scenario", 3, 0, nil)
+	scenarioRun(t, server, store, "older", "scenario", 5, 0, nil)
+	restore := unreadableFile(t, server.runner.archives["newer"].ManifestPath)
+	if _, payload := automaticAnalysis(t, server, store); payload.Request.BaselineTestID != "older" {
+		t.Fatalf("%+v", payload.BaselineSelection)
+	}
+	restore()
+	analysis, _, err := server.queueRCAAnalysis(context.Background(), storage.DefaultProjectID, "rca-run", server.runner.archives["rca-run"], rcaAnalysisRequest{}, storage.RCAOriginRequested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again := rcaAnalysisPayloadOf(analysis); again.Request.BaselineTestID != "newer" {
+		t.Fatalf("%+v", again.BaselineSelection)
+	}
+}
+
+// A baseline that cannot be read just then costs one analysis its comparison,
+// not the run: the same request makes it, unless it failed so often that the
+// next would only read the run again to say the same.
+func TestRCABaselineUnreadableWhileAnalyzed(t *testing.T) {
+	setup := func(t *testing.T) (*Server, *storage.SQLiteStore, string) {
+		server, store := baselineTestServer(t)
+		scenarioRun(t, server, store, "rca-run", "scenario", 0, 100, changeFlow)
+		scenarioRun(t, server, store, "good", "scenario", 3, 0, nil)
+		t.Setenv(envRCAV2Projects, storage.DefaultProjectID)
+		t.Setenv(envRCAAutoAnalyzeProjects, storage.DefaultProjectID)
+		return server, store, filepath.Join(server.runner.archives["good"].ArchivePath, "transactions.jsonl")
+	}
+	analyze := func(t *testing.T, server *Server, store *storage.SQLiteStore, request rcaAnalysisRequest) (*storage.RCAAnalysis, rcaAnalysisPayload, bool) {
+		t.Helper()
+		analysis, created, err := server.queueRCAAnalysis(context.Background(), storage.DefaultProjectID, "rca-run", server.runner.archives["rca-run"], request, storage.RCAOriginRequested)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if created {
+			if ran, err := server.runNextRCAAnalysis(context.Background(), nil); err != nil || !ran {
+				t.Fatal(ran, err)
+			}
+		}
+		if analysis, err = store.GetRCAAnalysis(storage.DefaultProjectID, "rca-run", analysis.ID); err != nil {
+			t.Fatal(err)
+		}
+		return analysis, rcaAnalysisPayloadOf(analysis), created
+	}
+	automatic := func(t *testing.T, server *Server, store *storage.SQLiteStore) (rcaAnalysisPayload, bool) {
+		t.Helper()
+		// The first is queued as the run ends; what is asked for later keeps
+		// to the baseline that chose.
+		if latest, err := store.LatestRCAAnalyses(storage.DefaultProjectID, []string{"rca-run"}); err != nil {
+			t.Fatal(err)
+		} else if latest["rca-run"].Latest == nil {
+			_, payload := automaticAnalysis(t, server, store)
+			return payload, true
+		}
+		_, payload, created := analyze(t, server, store, rcaAnalysisRequest{})
+		if payload.Assessment == nil || payload.Request.BaselineTestID != "good" {
+			t.Fatalf("%+v", payload)
+		}
+		return payload, created
+	}
+	t.Run("the same request compares once it can be read", func(t *testing.T) {
+		server, store, path := setup(t)
+		restore := unreadableFile(t, path)
+		if first, _ := automatic(t, server, store); !rcaLimitation(first.Assessment, rca.LimitationStageSkipped) {
+			t.Fatalf("%+v", first.Assessment)
+		}
+		restore()
+		if again, created := automatic(t, server, store); !created || rcaLimitation(again.Assessment, rca.LimitationStageSkipped) || len(again.Assessment.Changes) == 0 {
+			t.Fatalf("%v %+v", created, again.Assessment.Limitations)
+		}
+	})
+	t.Run("not forever", func(t *testing.T) {
+		server, store, path := setup(t)
+		restore := unreadableFile(t, path)
+		for attempt := range maxRCAReadAttempts {
+			payload, created := automatic(t, server, store)
+			if last := attempt == maxRCAReadAttempts-1; !created || rcaLimitation(payload.Assessment, rca.LimitationStageSkipped) == last || rcaLimitation(payload.Assessment, limitationDetectionEvidenceCut) != last {
+				t.Fatalf("attempt %d: %v %+v", attempt, created, payload.Assessment.Limitations)
+			}
+		}
+		if _, created := automatic(t, server, store); created {
+			t.Fatal("analyzed again")
+		}
+		// Naming the baseline has all of the read time, so it is another request.
+		restore()
+		if _, named, created := analyze(t, server, store, rcaAnalysisRequest{BaselineTestID: "good"}); !created || named.Assessment == nil || len(named.Assessment.Changes) == 0 || rcaLimitation(named.Assessment, limitationDetectionEvidenceCut) {
+			t.Fatalf("%v %+v", created, named)
+		}
+	})
+	t.Run("a named one fails, to be asked again", func(t *testing.T) {
+		server, store, path := setup(t)
+		restore := unreadableFile(t, path)
+		if analysis, payload, _ := analyze(t, server, store, rcaAnalysisRequest{BaselineTestID: "good"}); analysis.State != storage.RCAStateFailed || !strings.Contains(payload.Error, "request the analysis again") {
+			t.Fatalf("%s %q", analysis.State, payload.Error)
+		}
+		restore()
+		if _, payload, _ := analyze(t, server, store, rcaAnalysisRequest{BaselineTestID: "good"}); payload.Assessment == nil || len(payload.Assessment.Changes) == 0 {
+			t.Fatalf("%+v", payload)
+		}
+	})
+}
+
 // An earlier run that cannot be read just now is not said to be no baseline.
 func TestRCAUnreadableCandidateIsNoRefusal(t *testing.T) {
 	for _, file := range []string{"manifest", "summaries"} {
@@ -594,17 +743,13 @@ func TestRCAUnreadableCandidateIsNoRefusal(t *testing.T) {
 			if file == "summaries" {
 				path = filepath.Join(filepath.Dir(path), "interval_summaries.jsonl")
 			}
-			if err := os.Rename(path, path+".away"); err != nil {
-				t.Fatal(err)
-			}
+			restore := unreadableFile(t, path)
 			_, payload := automaticAnalysis(t, server, store)
 			s := payload.BaselineSelection
 			if s == nil || s.Status != rca.BaselineSelectionIncomplete || len(s.Rejected) != 1 || !slices.Equal(s.Rejected[0].Reasons, []string{rca.ReasonArchiveUnreadable}) {
 				t.Fatalf("%+v", s)
 			}
-			if err := os.Rename(path+".away", path); err != nil {
-				t.Fatal(err)
-			}
+			restore()
 			analysis, _, err := server.queueRCAAnalysis(context.Background(), storage.DefaultProjectID, "rca-run", server.runner.archives["rca-run"], rcaAnalysisRequest{}, storage.RCAOriginRequested)
 			if err != nil {
 				t.Fatal(err)
