@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/jasonczech/apexload/pkg/rca"
 )
 
 // How the deck shapes a server section's CSV rows (EX6 restyle, part 2).
@@ -1359,6 +1361,9 @@ func pptxGroupFindings(group *pptxRowGroup, location *time.Location) ([]pptxFind
 		if hypothesis && finding.Severity == "" {
 			finding.Severity = "Hypothesis"
 		}
+		if hypothesis && finding.Severity == rca.ImpactMinor {
+			finding.Tone = "neutral" // A minor impact is no warning.
+		}
 		var body []string
 		for _, metric := range item.Metrics {
 			if metric == "title" || metric == "severity" || pptxNoiseMetrics[metric] {
@@ -1387,7 +1392,7 @@ func pptxGroupFindings(group *pptxRowGroup, location *time.Location) ([]pptxFind
 // pptxHypothesisLead are a root-cause hypothesis's measures that follow its
 // title and confidence on a slide. They come last in the CSV, where a full
 // slide would cut them.
-var pptxHypothesisLead = []string{"onset", "onset_uncertainty_ms", "confidence_reasons"}
+var pptxHypothesisLead = []string{"onset", "onset_uncertainty", "onset_uncertainty_ms", "confidence_reasons"}
 
 // pptxHypothesisMetricOrder is an item's measures in slide order: only a
 // hypothesis (an item with confidence_reasons) differs from the CSV.

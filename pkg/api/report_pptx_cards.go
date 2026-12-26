@@ -102,15 +102,28 @@ func pptxFitParagraphs(paragraphs []string, width, size float64, lines int) []st
 	return out
 }
 
+// pptxFindingBodySize is the type size of a finding card's text.
+const pptxFindingBodySize = 9.5
+
 // findingCards lays findings out as cards: a tone bar, a severity chip and
 // the finding's key, its title, and what was observed.
 func (s *pptxShapes) findingCards(findings []pptxFinding, x, y, w, h float64) {
 	columns := pptxFindingColumns(w)
 	cardW := (w - float64(columns-1)*pptxStackGap) / float64(columns)
 	cardH := (h - pptxStackGap) / 2
-	if len(findings) <= columns && h < pptxContentBotPt-pptxContentTopPt {
-		// One row under stat cards takes the height left.
-		cardH = math.Min(h, 220)
+	if len(findings) <= columns {
+		// One row takes the width, and the height its texts need of what is left.
+		columns = max(len(findings), 1)
+		cardW = (w - float64(columns-1)*pptxStackGap) / float64(columns)
+		need := 220.0
+		for _, finding := range findings {
+			lines, paragraphs := 0, strings.Split(finding.Body, "\n")
+			for _, paragraph := range paragraphs {
+				lines += pptxLines(paragraph, cardW-28, pptxFindingBodySize, pptxProseEm)
+			}
+			need = max(need, 92+float64(lines)*(pptxFindingBodySize*pptxLineHeight+1.5)+3*float64(len(paragraphs)))
+		}
+		cardH = math.Min(h, need)
 	}
 	for index, finding := range findings {
 		cx := x + float64(index%columns)*(cardW+pptxStackGap)
@@ -129,7 +142,7 @@ func (s *pptxShapes) findingCards(findings []pptxFinding, x, y, w, h float64) {
 		}
 		title, size := pptxFitText(firstNonEmptyReportText(finding.Title, "Untitled finding"), innerW, 2, pptxBoldCharEm, 13, 11.5)
 		s.text("Finding title", innerX, cy+38, innerW, 34, "t", pptxPara("", false, 0, pptxRun(title, pptxRunStyle{Size: size, Bold: true, Color: pptxInk})))
-		const bodySize = 9.5
+		const bodySize = pptxFindingBodySize
 		bodyTop := cy + 78
 		lines := int((cy + cardH - 12 - bodyTop) / (bodySize*pptxLineHeight + 1.5))
 		var paragraphs []string

@@ -162,7 +162,7 @@ func TestRootCauseOnsetAndReasonsInEveryFormat(t *testing.T) {
 	if err := writeReportPPTX(report, &pptx, profile, nil, manifest); err != nil {
 		t.Fatal(err)
 	}
-	contains("pptx", parts("pptx", pptx.Bytes(), "ppt/slides/"), formatReportDateTime(*view.Hypotheses[0].Onset), "10,000", reason)
+	contains("pptx", parts("pptx", pptx.Bytes(), "ppt/slides/"), formatReportDateTime(*view.Hypotheses[0].Onset), "± 10 s", reason)
 	// A card shows what fits; the speaker notes hold the whole hypothesis.
 	if notes := parts("pptx notes", pptx.Bytes(), "ppt/notesSlides/"); !strings.Contains(notes, "builtin:service.cpu.time/11") {
 		t.Error("the speaker notes cut the hypothesis's evidence")
@@ -436,5 +436,69 @@ func TestRCAReasonCodesTogetherReadAsWords(t *testing.T) {
 	browser := reportBrowserBaselineFromV2(&rca.BrowserBaseline{Baseline: rca.BaselineRef{TestID: "base", Qualification: rca.BaselinePartial, Reasons: []string{rca.ReasonConfigChanged}}})
 	if len(browser.Qualification) != 1 || browser.Qualification[0] != "Baseline run base partial: runtime settings changed" {
 		t.Errorf("%q", browser.Qualification)
+	}
+}
+
+// A deck's root cause begins with what the analysis says, in words, and the PDF
+// writes a label once.
+func TestRootCauseSlidesAndPagesReadAsText(t *testing.T) {
+	a := impactTestAssessment()
+	a.Hypotheses[0].Impact.Severity = rca.ImpactMinor
+	view := reportRootCauseFromV2(a, nil)
+	view.Engine = rca.EngineVersion()
+	var rows []pptxCSVRow
+	if err := csvRootCauseRows(func(group, key, metric, value string) error {
+		rows = append(rows, pptxCSVRow{Group: group, Key: key, Metric: metric, Value: value})
+		return nil
+	}, "rca", &view, view.Hypotheses); err != nil {
+		t.Fatal(err)
+	}
+	block := pptxBlock{Server: true}
+	pptxShapeServerRows(&block, rcaSlideRows(rows), time.UTC)
+	at := func(label string) int {
+		return slices.IndexFunc(block.Points, func(p pptxPoint) bool { return p.Label == label })
+	}
+	if at("Summary") != 0 || at("What happened") < 0 || at("What to check next") < 0 || at("Source") < at("What to check next") || at("Engine") < at("Source") {
+		t.Errorf("the points are in the order %+v", block.Points)
+	}
+	for _, p := range block.Points {
+		if strings.Contains(p.Label, "_") || strings.HasPrefix(p.Label, "narrative") {
+			t.Errorf("a machine key is a label: %q", p.Label)
+		}
+	}
+	if len(block.Findings) == 0 {
+		t.Fatal("no cards")
+	}
+	for i, f := range block.Findings {
+		if strings.Contains(f.Key, "_") || strings.Contains(f.Body, "(ms)") {
+			t.Errorf("card %+v", f)
+		}
+		if i == 0 && (f.Key != "Hypothesis 1" || f.Tone != "neutral" || !strings.Contains(f.Body, "Onset uncertainty: ± 10 s")) {
+			t.Errorf("card %+v", f)
+		}
+	}
+
+	var lines []string
+	pdfRootCauseLines(&lines, &view, view.Hypotheses, time.UTC)
+	labels := map[string]int{}
+	for _, line := range lines {
+		if strings.HasPrefix(line, "#") {
+			labels = map[string]int{}
+		}
+		if label, _, ok := strings.Cut(strings.TrimSpace(line), ":"); ok && slices.Contains([]string{"Impact", "Next steps", rcaClaimTitle(rcaClaimNextCheck), rcaClaimTitle(rcaClaimMissing)}, label) {
+			if labels[label]++; labels[label] > 1 {
+				t.Errorf("%q is written %d times", label, labels[label])
+			}
+		}
+	}
+	engine := "Source: root-cause analysis, engine apexload.rca.engine.v18+params.0123456789abcdef+signatures.0123456789abcdef+confidence.0123"
+	engine = strings.ReplaceAll(engine, " ", "_")
+	for _, line := range wrapPDFLines([]string{engine})[:1] {
+		if !strings.HasSuffix(line, "+") && !strings.HasSuffix(line, ".") {
+			t.Errorf("the engine is broken inside a word: %q", line)
+		}
+	}
+	if got := wrapPDFLines([]string{"  - " + strings.Repeat("word ", 30)}); len(got) != 2 || !strings.HasPrefix(got[0], "  - word") || !strings.HasPrefix(got[1], "    word") {
+		t.Errorf("a wrapped item is %q", got)
 	}
 }

@@ -3,6 +3,9 @@ package api
 import (
 	"fmt"
 	"html/template"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -293,7 +296,19 @@ func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []Repo
 		return
 	}
 	labelled := func(indent string, rows []reportRootCauseRow) {
-		for _, row := range rows {
+		for i := 0; i < len(rows); i++ {
+			// Rows of one label ("What to check next") are one list, as several values are.
+			row := reportRootCauseRow{Label: rows[i].Label, Values: slices.Clone(rows[i].Values)}
+			for ; row.Label != "" && i+1 < len(rows) && rows[i+1].Label == row.Label; i++ {
+				row.Values = append(row.Values, rows[i+1].Values...)
+			}
+			if row.Label != "" && len(row.Values) > 1 {
+				*lines = append(*lines, indent+row.Label+":")
+				for _, value := range row.Values {
+					*lines = append(*lines, indent+"  - "+value)
+				}
+				continue
+			}
 			for _, value := range row.Values {
 				if row.Label != "" {
 					value = row.Label + ": " + value
@@ -353,4 +368,41 @@ func (d *runArchiveHTMLReportData) RootCauseGroups() []reportRootCauseGroup {
 		return nil
 	}
 	return reportRootCauseGroups(d.RootCause, d.RootCauseHypotheses)
+}
+
+var rcaNumberedKey = regexp.MustCompile(`^[a-z_]+_\d+$`)
+
+// rcaSlideRows are the root cause's CSV rows as a slide tells them: what the analysis
+// says first, what it is and which engine made it last, and no machine keys.
+func rcaSlideRows(rows []pptxCSVRow) []pptxCSVRow {
+	var lead, rest, last []pptxCSVRow
+	told := map[string]int{}
+	for _, row := range rows {
+		if rcaNumberedKey.MatchString(row.Key) {
+			row.Key = rcaHumanize(row.Key)
+		}
+		if row.Metric == "onset_uncertainty_ms" {
+			if ms, err := strconv.ParseInt(row.Value, 10, 64); err == nil {
+				row.Metric, row.Value = "onset_uncertainty", strings.TrimSpace(rcaUncertaintyText(ms))
+			}
+		}
+		switch {
+		case row.Key == "narrative":
+			// Claims of one kind are one point.
+			row.Key, row.Metric = "", rcaClaimTitle(row.Metric)
+			if at, ok := told[row.Metric]; ok {
+				lead[at].Value += " " + row.Value
+				continue
+			}
+			told[row.Metric] = len(lead)
+			lead = append(lead, row)
+		case row.Key == "" && (row.Metric == "summary" || row.Metric == "decision_needed"):
+			lead = append(lead, row)
+		case row.Key == "" && slices.Contains([]string{"source", "schema_version", "analysis_id", "engine", "completed_at", "revision"}, row.Metric):
+			last = append(last, row)
+		default:
+			rest = append(rest, row)
+		}
+	}
+	return slices.Concat(lead, rest, last)
 }

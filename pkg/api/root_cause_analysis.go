@@ -253,7 +253,7 @@ func summarizeRunHealth(testID string, report *RunArchiveReport) (RunRootCauseSu
 		}
 	}
 	if report.Completeness.Status != "" && report.Completeness.Status != "complete" {
-		addFinding("reporting", "warning", "Archive evidence is incomplete", fmt.Sprintf("Report completeness is %s at %.0f%%.", report.Completeness.Status, report.Completeness.ScorePct), []string{"completeness"}, 35)
+		addFinding("reporting", "warning", "Archive evidence is incomplete", fmt.Sprintf("The report is %.0f%% complete (%s).", report.Completeness.ScorePct, rcaLowerFirst(reportTokenLabel(report.Completeness.Status))), []string{"completeness"}, 35)
 	}
 
 	sort.SliceStable(summary.TopFindings, func(left, right int) bool {
