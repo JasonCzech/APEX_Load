@@ -337,7 +337,7 @@ func TestRCATargetSeriesMeasureTheRule(t *testing.T) {
 	names.add(&TransactionEvent{Population: "transaction", ActionName: "Pay"})
 	names.add(&TransactionEvent{Population: "transaction", ActionName: "Rare"})
 	var series []rca.Series
-	for _, metric := range []string{"p50_ms", "p95_ms", "p99_ms", "error_rate", "throughput"} {
+	for _, metric := range []string{"p50_ms", "p95_ms", "p99_ms", "error_rate", "throughput", "ttft_p95_ms", "tpot_p95_ms"} {
 		series = append(series, rca.Series{ID: "transaction/Pay/" + metric})
 	}
 	series = append(series, rca.Series{ID: "transaction/Rare/p95_ms"})
@@ -346,6 +346,11 @@ func TestRCATargetSeriesMeasureTheRule(t *testing.T) {
 		want string
 	}{
 		{TransactionSLARule{Metric: "p95_duration_ms", Comparator: "lte"}, "p95_ms [] false"},
+		{TransactionSLARule{Metric: "p90_duration_ms", Comparator: "lte"}, "p95_ms [] true"},
+		{TransactionSLARule{Metric: "p95_ttft_ms", Comparator: "lte"}, "ttft_p95_ms [] false"},
+		{TransactionSLARule{Metric: "p90_ttft_ms", Comparator: "lte"}, "ttft_p95_ms [] true"},
+		{TransactionSLARule{Metric: "p95_tpot_ms", Comparator: "lte"}, "tpot_p95_ms [] false"},
+		{TransactionSLARule{Metric: "p90_tpot_ms", Comparator: "lte"}, "tpot_p95_ms [] true"},
 		{TransactionSLARule{Metric: "p99_duration_ms", Comparator: "lte"}, "p99_ms [{transaction/Pay/p95_ms increase}] false"},
 		{TransactionSLARule{Metric: "max_duration_ms", Comparator: "lte"}, "p99_ms [{transaction/Pay/p95_ms increase}] true"},
 		{TransactionSLARule{Metric: "p50_duration_ms", Comparator: "lte"}, "p50_ms [] false"},

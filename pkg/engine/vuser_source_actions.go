@@ -1137,6 +1137,11 @@ func sourceTransactionStatusSuccess(status string) bool {
 	return status == sourceTransactionPass
 }
 
+// SetTransactionFailure is the message of a transaction a script records as not
+// passed with lr_set_transaction. The script chose its result and its duration,
+// so no request is what failed it.
+const SetTransactionFailure = "the script set the transaction as not passed"
+
 func sourceTransactionFailureResult(name, status string, startedAt time.Time) *protocol.Result {
 	if sourceTransactionStatusSuccess(status) {
 		return nil
@@ -1413,7 +1418,11 @@ func (vu *VUser) handleSourceTransactionActionContext(ctx context.Context, actio
 			return fmt.Errorf("lr_set_transaction requires name, a finite non-negative duration in seconds, and PASS, FAIL, or STOP status")
 		}
 		success := sourceTransactionStatusSuccess(status)
-		vu.recordTransaction(transactionName, duration, success, sourceTransactionFailureResult(transactionName, status, time.Now().Add(-duration)))
+		failure := sourceTransactionFailureResult(transactionName, status, time.Now().Add(-duration))
+		if failure != nil {
+			failure.ErrorMessage = SetTransactionFailure
+		}
+		vu.recordTransaction(transactionName, duration, success, failure)
 		vu.Variables[sourceTransactionStatusKey(transactionName)] = strconv.FormatBool(success)
 		return nil
 	default:

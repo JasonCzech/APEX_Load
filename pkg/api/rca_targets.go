@@ -60,12 +60,13 @@ func targetSeriesMetrics(rule TransactionSLARule) (metrics []string, exact bool)
 		return nil, false
 	}
 	metric := rule.Metric
-	near := strings.HasPrefix(metric, "p95_") || strings.HasPrefix(metric, "p90_")
+	// A p90 moves with the p95, but is below it.
+	own, near := strings.HasPrefix(metric, "p95_"), strings.HasPrefix(metric, "p90_")
 	switch {
 	case strings.HasSuffix(metric, "_duration_ms"):
 		switch {
-		case near:
-			return []string{"p95_ms"}, true
+		case own || near:
+			return []string{"p95_ms"}, own
 		case strings.HasPrefix(metric, "p50_"):
 			return []string{"p50_ms"}, true
 		case strings.HasPrefix(metric, "p99_"):
@@ -79,9 +80,9 @@ func targetSeriesMetrics(rule TransactionSLARule) (metrics []string, exact bool)
 	case metric == "tps" || metric == "minimum_count":
 		return []string{"throughput"}, true
 	case strings.HasSuffix(metric, "_ttft_ms"):
-		return []string{"ttft_p95_ms"}, near
+		return []string{"ttft_p95_ms"}, own
 	case strings.HasSuffix(metric, "_tpot_ms"):
-		return []string{"tpot_p95_ms"}, near
+		return []string{"tpot_p95_ms"}, own
 	case strings.HasSuffix(metric, "_itl_ms"):
 		// The time between two tokens stalls where a request's mean hides it.
 		return []string{"tpot_p95_ms"}, false

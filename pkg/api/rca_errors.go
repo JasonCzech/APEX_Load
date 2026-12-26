@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -52,6 +53,8 @@ type errorCollector struct {
 	// failing are, per VUser, the failed requests its transactions may still
 	// name as what failed them.
 	failing map[timeAnatomyIdentity][]requestFailure
+	// failingBytes is what failing holds.
+	failingBytes int
 	// peer is the collector of the run this one is compared with
 	// (dependencyCollector.peer).
 	peer *errorCollector
@@ -92,15 +95,7 @@ func (c *errorCollector) add(tx *TransactionEvent) {
 		return
 	}
 	population := eventPopulation(tx.Population, tx.BusinessTransaction, tx.DependencyType)
-	class, status := "", 0
-	if !tx.Success {
-		// A transaction often carries only the message of the request that
-		// failed, with its status in it.
-		if httpStatusRow(tx) {
-			status = errorStatusCode(tx.StatusCode, tx.ErrorMessage)
-		}
-		class = engine.ClassifyError(status, tx.ErrorMessage, false)
-	}
+	class, status := rowFailure(tx.Success, tx.DependencyType, tx.StatusCode, tx.ErrorMessage, tx.TTFBMs > 0 || tx.BytesReceived > 0)
 	var cause *requestFailure
 	if population == "transaction" {
 		if found, ok := c.failedBy(tx); ok && status == 0 && class == engine.ErrorClassOther {
@@ -165,7 +160,7 @@ func (c *errorCollector) add(tx *TransactionEvent) {
 	default:
 		return
 	}
-	if len(c.entries) > 2*rca.MaxErrorTransactions || c.bytes > maxErrorCollectorBytes {
+	if len(c.entries) > 2*rca.MaxErrorTransactions || c.bytes+c.failingBytes > maxErrorCollectorBytes {
 		for c.bytes > maxErrorCollectorBytes/4*3 {
 			to := c.rows.widen()
 			if to == nil {
@@ -328,8 +323,13 @@ type requestFailure struct {
 	status                 int
 	message                string
 	iteration              int64
-	// closed says a transaction it failed has ended.
-	closed bool
+	// covered says a transaction has ended in which another failed first, so
+	// that one stands for it in any around that.
+	covered bool
+}
+
+func (f *requestFailure) bytes() int {
+	return int(unsafe.Sizeof(*f)) + len(f.class) + len(f.action) + len(f.eventID) + len(f.message)
 }
 
 func requestFailureOf(tx *TransactionEvent, class string, status int, action string) requestFailure {
@@ -359,7 +359,8 @@ func (c *errorCollector) failed(s *errorStats, cell *errorCell, f requestFailure
 }
 
 // Bounds of errorCollector.failing: VUsers, failures of each and bytes of
-// message; a longer one is kept as its signature.
+// message; a longer one is kept as its signature. All of it stays within an
+// eighth of maxErrorCollectorBytes.
 const (
 	maxFailingVUsers  = 10_000
 	maxFailingOfVUser = 8
@@ -375,17 +376,8 @@ func (c *errorCollector) keepFailing(tx *TransactionEvent, class string, status 
 	}
 	kept, seen := c.failing[key]
 	if n := len(kept); n > 0 && kept[n-1].iteration != tx.Iteration {
+		c.failingBytes -= failuresBytes(kept)
 		kept = kept[:0]
-	}
-	if n := len(kept); n == maxFailingOfVUser {
-		// The earliest may have failed a transaction around the others: one of
-		// an ended transaction after it gives way, or else the latest.
-		first := slices.IndexFunc(kept, func(f requestFailure) bool { return f.closed })
-		at := n - 1
-		if next := slices.IndexFunc(kept[first+1:], func(f requestFailure) bool { return f.closed }); first >= 0 && next >= 0 {
-			at = first + 1 + next
-		}
-		kept = slices.Delete(kept, at, at+1)
 	}
 	if !seen && len(c.failing) >= maxFailingVUsers {
 		c.forgetFailing()
@@ -394,7 +386,42 @@ func (c *errorCollector) keepFailing(tx *TransactionEvent, class string, status 
 	if len(f.message) > maxFailingMessage {
 		f.message = rcaErrorSignature(f.message)
 	}
-	c.failing[key] = append(kept, f)
+	kept = append(kept, f)
+	c.failingBytes += f.bytes()
+	if len(kept) > maxFailingOfVUser {
+		at := leastTelling(kept)
+		c.failingBytes -= kept[at].bytes()
+		kept = slices.Delete(kept, at, at+1)
+	}
+	c.failing[key] = kept
+	for c.failingBytes > maxErrorCollectorBytes/8 && len(c.failing) > 0 {
+		c.forgetFailing()
+	}
+}
+
+// leastTelling is the failure an open transaction is least likely to have
+// failed by, though which are open is not known. It is one that another stands
+// for, or else the one that came soonest after the one before it, for between
+// those hardly a transaction can have begun. The first is never it.
+func leastTelling(kept []requestFailure) int {
+	least := 1
+	for at := 1; at < len(kept); at++ {
+		if kept[at].covered {
+			return at
+		}
+		if kept[at].started.Sub(kept[at-1].started) < kept[least].started.Sub(kept[least-1].started) {
+			least = at
+		}
+	}
+	return least
+}
+
+func failuresBytes(kept []requestFailure) int {
+	bytes := 0
+	for i := range kept {
+		bytes += kept[i].bytes()
+	}
+	return bytes
 }
 
 // forgetFailing drops the VUsers whose last failure is oldest, half of them.
@@ -405,16 +432,23 @@ func (c *errorCollector) forgetFailing() {
 	}
 	slices.SortFunc(last, time.Time.Compare)
 	middle := last[len(last)/2]
-	maps.DeleteFunc(c.failing, func(_ timeAnatomyIdentity, kept []requestFailure) bool { return !kept[len(kept)-1].at.After(middle) })
+	maps.DeleteFunc(c.failing, func(_ timeAnatomyIdentity, kept []requestFailure) bool {
+		old := !kept[len(kept)-1].at.After(middle)
+		if old {
+			c.failingBytes -= failuresBytes(kept)
+		}
+		return old
+	})
 }
 
 // failedBy is the first request that failed inside a transaction, which any
 // failure of its VUser while it is open fails (noteSourceTransactionResult).
-// A transaction's row follows those of its requests. Of what it held only the
-// first is kept, for a transaction around it.
+// A transaction's row follows those of its requests. What it held stays, for a
+// row says when it began and not whether what is still open began before that: a
+// script may set a transaction (lr_set_transaction) that lasted as long as it likes.
 func (c *errorCollector) failedBy(tx *TransactionEvent) (requestFailure, bool) {
 	key, quality := timeAnatomyIdentityOf(tx.Group, tx.VUserID, tx.VUserLifetime)
-	if quality == timeAnatomyIdentityNone {
+	if quality == timeAnatomyIdentityNone || tx.ErrorMessage == engine.SetTransactionFailure {
 		return requestFailure{}, false
 	}
 	kept := c.failing[key]
@@ -422,16 +456,46 @@ func (c *errorCollector) failedBy(tx *TransactionEvent) (requestFailure, bool) {
 	if i < 0 {
 		return requestFailure{}, false
 	}
-	kept[i].closed = true
-	c.failing[key] = slices.Delete(kept, i+1, len(kept))
+	for later := i + 1; later < len(kept); later++ {
+		kept[later].covered = true
+	}
 	return kept[i], true
 }
 
-// httpStatusRow reports whether a row's status is an HTTP one. Adapters of
-// other protocols record 500 for whatever failed, and gRPC its own codes. A
-// browser's actions and the transactions markers close name no protocol.
-func httpStatusRow(tx *TransactionEvent) bool {
-	switch strings.ToLower(strings.TrimSpace(tx.DependencyType)) {
+// rowFailure is a failed row's class and the HTTP status it was answered with, 0
+// for none. A transaction often carries only the message of the request that
+// failed, with its status in it. answered says that something was received.
+func rowFailure(success bool, dependency string, recorded int, message string, answered bool) (string, int) {
+	if success {
+		return "", 0
+	}
+	status := 0
+	if httpStatusRow(dependency) {
+		status = errorStatusCode(recorded, message)
+		if recorded == http.StatusBadRequest && !answered && neverSent(dependency, message) {
+			status = 0
+		}
+	}
+	return engine.ClassifyError(status, message, false), status
+}
+
+// neverSent reports whether a request recorded with 400 that received nothing
+// was refused before it was sent: the HTTP adapter records that status, and why,
+// of one it cannot build.
+func neverSent(dependency, message string) bool {
+	switch strings.ToLower(strings.TrimSpace(dependency)) {
+	case "http", "https", "http1", "http2", "http3", "soap":
+		return message != "" && errorStatusCode(0, message) == 0
+	}
+	return false
+}
+
+// httpStatusRow reports whether the status of a row to such a dependency is an
+// HTTP one. Adapters of other protocols record 500 for whatever failed, and gRPC
+// its own codes. A browser's actions and the transactions markers close name no
+// protocol.
+func httpStatusRow(dependency string) bool {
+	switch strings.ToLower(strings.TrimSpace(dependency)) {
 	case "", "http", "https", "http1", "http2", "http3", "soap", "java_http", "websocket", "ws", "wss", rca.DependencyBrowser:
 		return true
 	}
@@ -444,14 +508,20 @@ func firstFailureBefore(a, b rca.FirstFailure) bool {
 }
 
 // rcaErrorSignature is error text fit to publish, to agents too: without
-// invisible characters and email addresses, scrubbed again with the rules for bare tokens the
+// invisible characters, email addresses and the names observers sign in with, scrubbed again with the rules for bare tokens the
 // archive leaves out, and with its numbers and IDs replaced.
 func rcaErrorSignature(message string) string {
-	text := emailAddress.ReplaceAllString(stripAgentUnsafeRunes(strings.ToValidUTF8(message, "\uFFFD"), true), "<email>")
+	text := observerName.ReplaceAllString(stripAgentUnsafeRunes(strings.ToValidUTF8(message, "\uFFFD"), true), "$1(<user>)$2")
+	text = emailAddress.ReplaceAllString(text, "<email>")
 	return truncateRunes(normalizeArchiveErrorSignature(scrub.Value(text, scrub.Policy{})), maxErrorSignatureRunes)
 }
 
-var emailAddress = regexp.MustCompile(`[\w.!%+-]+@[\w-]+(?:\.[\w-]+)+`)
+var (
+	// An address in a URL has its @ encoded.
+	emailAddress = regexp.MustCompile(`[\w.!%+-]+(?:@|%40)[\w-]+(?:\.[\w-]+)+`)
+	// observerName is how the engine names a browser observer.
+	observerName = regexp.MustCompile(`(\bobserver \d+ )\([^\n]*?\)(\s|:|$)`)
+)
 
 // entry is a transaction's or action's counts, or nil once they gave way.
 func (c *errorCollector) entry(dimension, name string) *errorStats {
@@ -515,6 +585,9 @@ func (c *errorCollector) finish() {
 			delete(c.entries, key)
 		}
 	}
+	// No row is left to fail by them.
+	clear(c.failing)
+	c.failingBytes = 0
 	c.prune(maxErrorCollectorBytes)
 }
 
