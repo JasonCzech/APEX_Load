@@ -256,11 +256,14 @@ class CollectTest(unittest.TestCase):
     def test_a_generator_is_named_before_the_first_run(self):
         self.plan["trials"] = [self.trial("pool-001", "pool"), self.trial("generator-001", "generator")]
         with mock.patch.object(test_rcafaults.FakeLab, "generator", side_effect=LabError("name the load generator's container in RCALAB_GENERATOR")):
+            # The plan is checked without it, as a dry run does.
+            self.assertEqual(len(self.collection().left()), 2)
             with self.assertRaisesRegex(LabError, "RCALAB_GENERATOR"):
-                self.collection()
+                self.collection().collect()
+            self.assertEqual(self.controller.runs, {})
             # Once none of its trials is left it is not needed.
             (self.corpus / "manifest.json").write_text('{"trials": [{"id": "generator-001", "seed": "s/generator-001"}]}')
-            self.collection()
+            self.assertEqual(self.collection().collect(), 1)
 
     def test_faults_that_refuse_are_cleared_like_any_other(self):
         self.plan["trials"] = [self.trial("a-001", "rate_limit", "pool"), self.trial("b-001", "retry_storm", "downstream")]
