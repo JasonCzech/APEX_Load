@@ -229,7 +229,7 @@ func parseAppExit(message, app string) (appExit, bool) {
 		return appExit{}, false
 	}
 	if strings.Contains(said, "RBSProcessExitContext| voluntary") {
-		return appExit{reason: "iOS says the app ended itself"}, true
+		return appExit{reason: stopByItself}, true
 	}
 	unknown := appExit{reason: stopInUnknownWords}
 	match := exitStatus.FindStringSubmatch(said)
@@ -243,29 +243,29 @@ func parseAppExit(message, app string) (appExit, bool) {
 	}
 	switch {
 	case number == exitDomainSignal && value == 5:
-		return appExit{reason: "iOS says it crashed: SIGTRAP (its own code stopped on an error)", crashed: true}, true
+		return appExit{reason: stopTrap, crashed: true}, true
 	case number == exitDomainSignal && value == 6:
-		return appExit{reason: "iOS says it crashed: SIGABRT (it gave up after an error)", crashed: true}, true
+		return appExit{reason: stopAbort, crashed: true}, true
 	case number == exitDomainSignal && value == 11:
-		return appExit{reason: "iOS says it crashed: SIGSEGV (it used memory it may not use)", crashed: true}, true
+		return appExit{reason: stopSegv, crashed: true}, true
 	case number == exitDomainSignal:
 		if name == "" {
 			name = code
 		}
 		// SIGILL, SIGEMT, SIGFPE, SIGBUS and SIGSYS are crashes too; SIGKILL is
 		// iOS ending the app.
-		return appExit{reason: fmt.Sprintf("iOS says a signal ended it (%s)", name), crashed: slices.Contains([]uint64{4, 7, 8, 10, 12}, value), byMemory: value == 9}, true
+		return appExit{reason: fmt.Sprintf(stopSignal, name), crashed: slices.Contains([]uint64{4, 7, 8, 10, 12}, value), byMemory: value == 9}, true
 	case number == exitDomainJetsam:
-		return appExit{reason: "iOS says it ended the app to free memory", byMemory: true}, true
+		return appExit{reason: stopForMemory, byMemory: true}, true
 	case number == exitDomainRunningBoard && value == 0:
-		return appExit{reason: "iOS says it was closed on request; no step of this script did that", fromOutside: true}, true
+		return appExit{reason: stopOnRequest, fromOutside: true}, true
 	case number == exitDomainFrontBoard && value == exitCodeForceQuit:
-		return appExit{reason: "iOS says it was force-quit; no step of this script did that", fromOutside: true}, true
+		return appExit{reason: stopForceQuit, fromOutside: true}, true
 	}
 	if name != "" {
 		code = name + "(" + code + ")"
 	}
-	return appExit{reason: fmt.Sprintf("iOS gives a reason APEX Load does not know yet: %s(%s), %s", domain, number, code)}, true
+	return appExit{reason: fmt.Sprintf(stopUnknownReason, domain, number, code)}, true
 }
 
 // namesApp reports an entry about this app: not one whose bundle id only

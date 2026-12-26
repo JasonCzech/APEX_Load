@@ -13,6 +13,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
@@ -996,6 +997,7 @@ type metricSLADeviceTransaction struct {
 	BusinessTransaction bool                       `json:"business_transaction"`
 	Success             bool                       `json:"success"`
 	ErrorMessage        string                     `json:"error_message"`
+	ErrorClass          string                     `json:"error_class"`
 	ProtocolEvidence    map[string]json.RawMessage `json:"protocol_evidence"`
 	ClientMetrics       *struct {
 		Device *struct {
@@ -1009,7 +1011,7 @@ type metricSLADeviceTransaction struct {
 // as the observer recorded it: its error text cannot tell a dead server from
 // a slow screen).
 func (row *metricSLADeviceTransaction) lostDevice(noAnswer bool) bool {
-	return !row.Success && (noAnswer || strings.Contains(row.ErrorMessage, protocol.SessionLostPrefix) || row.ActionName == metricSLADeviceSessionAction)
+	return !row.Success && (noAnswer || strings.Contains(row.ErrorMessage, protocol.SessionLostPrefix) || engine.ClassifyRowError(0, row.ErrorMessage, row.ErrorClass, false) == engine.ErrorClassSessionLost || row.ActionName == metricSLADeviceSessionAction)
 }
 
 // deviceStep reports whether the row is a device step's, and whether that

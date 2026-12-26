@@ -51,6 +51,8 @@ func buildRunArchiveBrowserDiagnosticsContext(ctx context.Context, record *stora
 			return nil
 		}
 		bundle.TotalEvents++
+		// A device step can have a browser step's name.
+		plainDeviceExportRow(tx)
 		event := BrowserDiagnosticsEvent{
 			Index:         int(bundle.TotalEvents),
 			Timestamp:     tx.Timestamp,

@@ -196,8 +196,8 @@ func (vu *VUser) flushDeviceSamples() {
 	var device *protocol.DeviceMetrics
 	func() {
 		defer func() {
-			if recovered := recover(); recovered != nil {
-				slog.Warn("device sample flush panicked", "vuser", vu.ID, "panic", recoveredPanicLogTextWithConfig(recovered, vu.RedactionConfig))
+			if recover() != nil {
+				slog.Warn("device sample flush panicked", devicePanicLogAttrs("vuser", vu.ID)...)
 				device = nil
 			}
 		}()

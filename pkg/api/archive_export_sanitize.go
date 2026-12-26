@@ -21,6 +21,9 @@ type sanitizedRunArchivePlan struct {
 	sizes            map[string]int64
 	omit             map[string]struct{}
 	transactionStats sanitizedTransactionStats
+	// summaryStats are set when the interval summaries are not exported as
+	// they are on disk (writePlainDeviceSummaries).
+	summaryStats *sanitizedTransactionStats
 }
 
 // buildSanitizedRunArchivePlan prepares disclosure-safe representations for
@@ -79,6 +82,10 @@ func prepareSanitizedRunArchivePlanWith(ctx context.Context, record *storage.Run
 	if err != nil {
 		return nil, fmt.Errorf("sanitize transaction archive: %w", err)
 	}
+	summaries, summariesChanged, err := writePlainDeviceSummaries(ctx, record, manifest, io.Discard)
+	if err != nil {
+		return nil, fmt.Errorf("prepare interval summaries for safe export: %w", err)
+	}
 	maskedManifest := maskRunArchiveManifest(manifest)
 	maskedManifest.TransactionCount = stats.Count
 	maskedManifest.Artifacts = make([]RunArchiveArtifact, 0, len(manifest.Artifacts))
@@ -116,6 +123,12 @@ func prepareSanitizedRunArchivePlanWith(ctx context.Context, record *storage.Run
 	for _, artifact := range manifest.Artifacts {
 		if artifact.Name == strings.TrimSpace(manifest.TransactionsParquetFile) && artifact.Name != "" {
 			continue
+		}
+		if summariesChanged && artifact.Name != "" && artifact.Name == strings.TrimSpace(manifest.IntervalSummariesParquetFile) {
+			continue
+		}
+		if summariesChanged && artifact.Name == strings.TrimSpace(manifest.IntervalSummariesFile) {
+			artifact.SizeBytes, artifact.SHA256, artifact.Count = summaries.SizeBytes, summaries.SHA256, summaries.Count
 		}
 		if artifact.RecordType == runArchiveHARRecordType && !includeHAR || artifact.RecordType == runArchiveDeviceRecordType || artifact.RecordType == runArchiveDeviceSessionsRecordType {
 			harNames = append(harNames, artifact.Name)
@@ -159,6 +172,16 @@ func prepareSanitizedRunArchivePlanWith(ctx context.Context, record *storage.Run
 		// sanitized JSONL stream.
 		plan.omit[parquetName] = struct{}{}
 		maskedManifest.TransactionsParquetFile = ""
+	}
+	if summariesChanged {
+		plan.summaryStats = &summaries
+		plan.sizes[strings.TrimSpace(manifest.IntervalSummariesFile)] = summaries.SizeBytes
+		// The parquet holds the same records; an import writes it again from
+		// the lines.
+		if parquetName := strings.TrimSpace(manifest.IntervalSummariesParquetFile); parquetName != "" {
+			plan.omit[parquetName] = struct{}{}
+			maskedManifest.IntervalSummariesParquetFile = ""
+		}
 	}
 
 	if testManifestName := strings.TrimSpace(maskedManifest.TestManifestFile); testManifestName != "" {
@@ -281,8 +304,21 @@ func sanitizedArchivePlanForRequest(ctx context.Context, record *storage.RunArch
 		replacements:     prepared.replacements,
 		sizes:            prepared.sizes,
 		omit:             prepared.omit,
-		stream:           make(map[string]func(io.Writer) error, 1),
+		stream:           make(map[string]func(io.Writer) error, 2),
 		transactionStats: prepared.transactionStats,
+		summaryStats:     prepared.summaryStats,
+	}
+	if prepared.summaryStats != nil {
+		plan.stream[strings.TrimSpace(manifest.IntervalSummariesFile)] = func(destination io.Writer) error {
+			written, _, err := writePlainDeviceSummaries(ctx, record, manifest, destination)
+			if err != nil {
+				return err
+			}
+			if written != *prepared.summaryStats {
+				return fmt.Errorf("interval summaries changed while preparing sanitized export")
+			}
+			return nil
+		}
 	}
 	transactionName := strings.TrimSpace(manifest.TransactionsFile)
 	plan.stream[transactionName] = func(destination io.Writer) error {

@@ -34,6 +34,28 @@ const (
 	ErrorClassOther            = "other"
 )
 
+// IsErrorClass reports one of the taxonomy classes.
+func IsErrorClass(class string) bool {
+	switch class {
+	case ErrorClassTimeout, ErrorClassConnection, ErrorClassHTTP4xx, ErrorClassHTTP5xx, ErrorClassAssertion, ErrorClassResourceLimit,
+		ErrorClassSessionLost, ErrorClassAppCrash, ErrorClassAppNotResponding, ErrorClassOther:
+		return true
+	}
+	return false
+}
+
+// ClassifyRowError is ClassifyError of an archived row. A device row that was
+// exported and imported again has APEX's own reason in place of its full error,
+// and exported is the class of that error, which the export wrote beside it: it
+// counts there, and only there. Without it (an older export) the reason's own
+// class does.
+func ClassifyRowError(statusCode int, errorMessage, exported string, success bool) string {
+	if !success && exported != "" && IsErrorClass(exported) && plainDeviceRowText(errorMessage) {
+		return exported
+	}
+	return ClassifyError(statusCode, errorMessage, success)
+}
+
 // ClassifyError buckets a failed result into a taxonomy class for the error
 // breakdown graph. A successful result returns "" (not an error). Apart from a
 // lost observer session and a crashed or unresponsive device app, which the
@@ -43,6 +65,9 @@ const (
 func ClassifyError(statusCode int, errorMessage string, success bool) string {
 	if success {
 		return ""
+	}
+	if class := plainDeviceErrorClass(errorMessage); class != "" {
+		return class
 	}
 	msg := strings.ToLower(errorMessage)
 	// The engine names a lost observer session itself, whatever status the

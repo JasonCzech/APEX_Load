@@ -248,7 +248,7 @@ func (a *Appium) noteProcess(ctx context.Context, action *protocol.Action) {
 	}
 	if exit := a.stopReason(ctx, s.name, since); exit.crashed {
 		a.countBeforeStep(ctx, []crashEvent{{kind: crashKindCrash, app: s.name, at: time.Now().UTC(), source: crashSourceLog, reasoned: true,
-			exception: exit.reason, message: "the app was running again by the time of this step"}})
+			exception: exit.reason, message: ownRunningAgain}})
 		// So it needs no restart.
 		a.crash.relaunch, a.crash.crashed = false, false
 	}
@@ -297,7 +297,7 @@ func (a *Appium) endedUnseen(ctx context.Context, s *iosApp) []crashEvent {
 	}
 	s.startedAgain = true
 	return []crashEvent{{kind: crashKindCrash, app: s.name, at: time.Now().UTC(), source: crashSourceLog, reasoned: true,
-		exception: exit.reason, message: "it was in the background, and this step started it again"}}
+		exception: exit.reason, message: ownStartedAgain}}
 }
 
 // countColdAfterAll counts a launch as cold that found the app in the

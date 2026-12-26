@@ -47,6 +47,7 @@ func writeArchiveTransactionsCSV(items []TransactionEvent, writer io.Writer) err
 		return err
 	}
 	for _, item := range items {
+		plainDeviceExportRow(&item)
 		if err := csvWriter.Write([]string{
 			item.EventID,
 			formatArchiveCSVTime(item.Timestamp),

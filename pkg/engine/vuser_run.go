@@ -568,7 +568,7 @@ func (run *vuserRun) prepareIteration() (ready, skipped bool) {
 	}
 	if controller, ok := run.vu.Proto.(protocol.IterationController); ok {
 		if err := controller.BeginIteration(run.iterationBoundaryCtx); err != nil {
-			run.logger.Error("iteration setup failed", "iteration", run.iteration+1, "err", scrubSensitiveError(err, run.vu.RedactionConfig))
+			run.logger.Error("iteration setup failed", "iteration", run.iteration+1, "err", run.vu.stepLogError(fromAdapter(deviceScript(run.vu.Script), err)))
 			return false, false
 		}
 	}
@@ -1104,7 +1104,7 @@ func (run *vuserRun) runLeaf(actionRef *dsl.Action, depth int) (actionFlow, bool
 			if !markerOwned || requestTransactions {
 				run.restoreIterationBoundary()
 			}
-			run.logger.Error("action error", "action", action.Name, "err", scrubSensitiveError(err, run.vu.RedactionConfig))
+			run.logger.Error("action error", "action", action.Name, "err", run.vu.stepLogError(err))
 			run.iterSuccess = false
 			if !run.continueOnError {
 				run.failIteration()
@@ -1126,7 +1126,7 @@ func (run *vuserRun) runLeaf(actionRef *dsl.Action, depth int) (actionFlow, bool
 			run.iterSuccess = false
 			run.iterTransactionSource = result
 			if run.logCfg.OnErrorOnly || run.logCfg.Level == "extended" {
-				run.logger.Error("action failed", actionLogAttrs(action.Name, nil, result, run.logCfg, true, run.vu.RedactionConfig)...)
+				run.logger.Error("action failed", run.vu.failedActionLogAttrs(action.Name, nil, result, run.logCfg, run.vu.RedactionConfig)...)
 			}
 			if !run.continueOnError {
 				run.failIteration()
@@ -1213,7 +1213,7 @@ func (run *vuserRun) runLeaf(actionRef *dsl.Action, depth int) (actionFlow, bool
 		}
 		run.vu.emitDebugActionFailure(action.Name, action.Type, execStart, max(0, time.Since(execStart)-quotaWait), err, run.vu.newDebugActionMeta(actionRef, resolved, "", nil, 0))
 		run.vu.noteSourceTransactionResult(action, false)
-		run.logger.Error("action error", "action", action.Name, "err", scrubSensitiveError(err, run.vu.RedactionConfig))
+		run.logger.Error("action error", "action", action.Name, "err", run.vu.stepLogError(err))
 		run.iterSuccess = false
 		if run.actionTxMode {
 			run.vu.recordTransaction(action.Name, max(0, time.Since(actionTxStart)-quotaWait), false, nil)
@@ -1284,7 +1284,7 @@ func (run *vuserRun) runLeaf(actionRef *dsl.Action, depth int) (actionFlow, bool
 		run.iterSuccess = false
 		run.iterTransactionSource = result
 		if run.logCfg.OnErrorOnly || run.logCfg.Level == "extended" {
-			run.logger.Error("action failed", actionLogAttrs(action.Name, resolved, result, run.logCfg, true, run.vu.RedactionConfig)...)
+			run.logger.Error("action failed", run.vu.failedActionLogAttrs(action.Name, resolved, result, run.logCfg, run.vu.RedactionConfig)...)
 		}
 		if !run.continueOnError {
 			run.failIteration()

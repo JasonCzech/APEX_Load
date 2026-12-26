@@ -220,15 +220,15 @@ func (w *crashWatch) detects() bool {
 func (w *crashWatch) reason() string {
 	switch {
 	case w.byState && w.stateRefused:
-		return "the server does not know mobile: queryAppState, so nothing shows that the app stopped"
+		return watchNoAppState
 	case w.app == "" || w.detects():
 		return w.appReason
 	case w.seenBehind:
-		return boundReason(fmt.Sprintf("the app %s was only seen behind another app in this session, never in front; check its bundle id", w.app))
+		return boundReason(fmt.Sprintf(watchOnlyBehind, w.app))
 	case w.notRunning:
-		return boundReason(fmt.Sprintf("the app %s was not seen running in this session; if it did run, check its bundle id", w.app))
+		return boundReason(fmt.Sprintf(watchNotRunning, w.app))
 	}
-	return boundReason(fmt.Sprintf("the server gave no state for the app %s, so nothing shows that it stopped", w.app))
+	return boundReason(fmt.Sprintf(watchNoState, w.app))
 }
 
 // watchedApp is one app crash detection watches, and where it came from.
@@ -363,14 +363,14 @@ func (a *Appium) probeLog(ctx context.Context) {
 		types, path, err := a.driver.logTypes(probeCtx, a.session)
 		switch {
 		case err != nil:
-			w.unavailable = boundReason("the server would not list its log types: " + err.Error())
+			w.unavailable = boundReason(ownNoLogTypes + err.Error())
 		case !slices.Contains(types, "logcat"):
-			w.unavailable = boundReason(fmt.Sprintf("the server offers no logcat log (log types: %s)", strings.Join(types, ", ")))
+			w.unavailable = boundReason(fmt.Sprintf(ownNoLogcat, strings.Join(types, ", ")))
 		default:
 			readCtx, cancelRead := context.WithTimeout(ctx, crashLogReadTimeout)
 			defer cancelRead()
 			if entries, err := a.driver.readLog(readCtx, a.session, path, "logcat"); err != nil {
-				w.unavailable = boundReason("the device log could not be read: " + err.Error())
+				w.unavailable = boundReason(ownLogUnread + err.Error())
 			} else {
 				w.logType, w.logPath = "logcat", path
 				// Crash detection discards the backlog; the whole device
@@ -382,12 +382,12 @@ func (a *Appium) probeLog(ctx context.Context) {
 			a.noteDeviceLogUnreadable()
 		}
 	case "ios":
-		w.unavailable = "iOS crash logs are not read yet; the app's state shows that it stopped, not why"
+		w.unavailable = ownNoIOSLog
 		if a.readsStopReason() {
-			w.unavailable = "an iPad's or iPhone's log is read only after the app stopped, to find the reason, and APEX Load does not keep it"
+			w.unavailable = ownIOSLogAfterStop
 		}
 	default:
-		w.unavailable = "the platform is unknown, so no device log is read"
+		w.unavailable = ownNoPlatform
 	}
 }
 
@@ -415,7 +415,7 @@ func (a *Appium) reprobeLog(ctx context.Context, action *protocol.Action) time.D
 	}
 	w.failures = 0
 	w.recoveredNow = true
-	w.recovered = boundReason(fmt.Sprintf("the device log became readable again at %s; it had been unavailable: %s", time.Now().UTC().Format(time.RFC3339), was))
+	w.recovered = boundReason(fmt.Sprintf(ownLogAgain, time.Now().UTC().Format(time.RFC3339), was))
 	a.noteCrashRecord()
 	return time.Since(started)
 }
@@ -482,7 +482,7 @@ func (a *Appium) watchSessionApp(ctx context.Context) {
 			w.pinned = app
 			w.apps = []watchedApp{{pkg: app, from: from}}
 		} else {
-			w.appReason = boundReason(fmt.Sprintf("the session's app %q is a system app, which is never watched", app))
+			w.appReason = boundReason(fmt.Sprintf(watchSystemApp, app))
 		}
 	} else {
 		// The fallback app is derived again as every session opens. The
@@ -564,7 +564,7 @@ func (a *Appium) readCrashLog(ctx context.Context) []crashEvent {
 			}
 			w.failures++
 			if unknownCommand(err) || w.failures >= maxCrashLogFailures {
-				w.unavailable = boundReason(fmt.Sprintf("the device log could not be read (%d failures in a row): %s", w.failures, err.Error()))
+				w.unavailable = boundReason(fmt.Sprintf(ownLogFailed, w.failures, err.Error()))
 				w.logType, w.logPath = "", ""
 				w.probedAt, w.stepsSinceProbe = time.Now(), 0
 				a.noteCrashRecord()
@@ -832,12 +832,12 @@ func (a *Appium) checkCrashes(ctx context.Context, action *protocol.Action, resu
 	w.recoveredNow = false
 	if len(found) == 0 && err != nil && !w.byState && (w.logType == "" || recovered) && w.app != "" && !w.down[w.app] && !w.closed[w.app] &&
 		a.appStateCheckApplies(action, launch) && a.appNotRunning(ctx, w.app) {
-		note := "the device log is unavailable"
+		note := ownLogUnavailable
 		if w.unavailable != "" {
 			note += " (" + w.unavailable + ")"
 		}
 		if recovered {
-			note = "the device log became readable again before this step; what it logged while unreadable was discarded with its backlog"
+			note = ownLogBacklogGone
 		}
 		found = []crashEvent{{kind: crashKindCrash, app: w.app, at: time.Now().UTC(), source: crashSourceAppState, note: note}}
 	}

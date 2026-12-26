@@ -823,7 +823,7 @@ func (lc *lifecycleRun) runLeaf(step *dsl.Action) (actionFlow, bool) {
 				}
 				vu.recordTransaction(action.Name, result.Duration, false, result)
 			}
-			logger.Error(phase+" action failed", "action", action.Name, "err", scrubSensitiveError(err, vu.RedactionConfig))
+			logger.Error(phase+" action failed", "action", action.Name, "err", vu.stepLogError(err))
 			if !ignoreErrors {
 				return flowTeardown, false
 			}
@@ -914,7 +914,7 @@ func (lc *lifecycleRun) runLeaf(step *dsl.Action) (actionFlow, bool) {
 		execElapsed := max(0, time.Since(execStart)-quotaWait)
 		vu.emitDebugActionFailure(action.Name, action.Type, execStart, execElapsed, err, vu.newDebugActionMeta(step, resolved, "", nil, 0))
 		vu.noteSourceTransactionResult(action, false)
-		logger.Error(phase+" action failed", "action", action.Name, "err", scrubSensitiveError(err, vu.RedactionConfig))
+		logger.Error(phase+" action failed", "action", action.Name, "err", vu.stepLogError(err))
 		if !ignoreErrors {
 			return flowTeardown, false
 		}
@@ -937,9 +937,9 @@ func (lc *lifecycleRun) runLeaf(step *dsl.Action) (actionFlow, bool) {
 	}
 	if result != nil && !result.Success {
 		if lc.logCfg.OnErrorOnly || lc.logCfg.Level == logLevelExtended {
-			logger.Error(phase+" action unsuccessful", "action", action.Name, "status", result.StatusCode, "error", result.ErrorMessage)
+			logger.Error(phase+" action unsuccessful", "action", action.Name, "status", result.StatusCode, "error", vu.stepLogText(result.ErrorMessage))
 		} else {
-			logger.Warn(phase+" action unsuccessful", "action", action.Name, "error", result.ErrorMessage)
+			logger.Warn(phase+" action unsuccessful", "action", action.Name, "error", vu.stepLogText(result.ErrorMessage))
 		}
 		if !ignoreErrors {
 			return flowTeardown, false

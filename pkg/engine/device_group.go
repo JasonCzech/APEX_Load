@@ -24,7 +24,7 @@ import (
 
 // errDeviceStillOpening is why a device has no results although no server
 // refused it: the run's duration was over before its session was ready.
-var errDeviceStillOpening = errors.New("the session was still opening when the run ended")
+var errDeviceStillOpening = errors.New(DeviceStillOpening)
 
 // noDevicePlace is the place in the group (vuserIdentity.local) of an added
 // VUser that still waits for one: see awaitDevicePlace.

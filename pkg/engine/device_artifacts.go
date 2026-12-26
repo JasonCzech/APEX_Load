@@ -191,8 +191,8 @@ func (vu *VUser) finishDeviceArtifacts(ctx context.Context) {
 		return
 	}
 	defer func() {
-		if recovered := recover(); recovered != nil {
-			slog.Warn("device evidence could not be finished", "vuser", vu.ID, "panic", recovered)
+		if recover() != nil {
+			slog.Warn("device evidence could not be finished", devicePanicLogAttrs("vuser", vu.ID)...)
 		}
 	}()
 	provider.FinishDeviceArtifacts(ctx)
@@ -209,8 +209,8 @@ func (vu *VUser) beginTeardownSteps() {
 	vu.teardownStepsBegun = true
 	started := time.Now()
 	defer func() {
-		if recovered := recover(); recovered != nil {
-			slog.Warn("the device session could not be prepared for the teardown steps", "vuser", vu.ID, "panic", recovered)
+		if recover() != nil {
+			slog.Warn("the device session could not be prepared for the teardown steps", devicePanicLogAttrs("vuser", vu.ID)...)
 		}
 		vu.noteSourceTransactionThinkTime(time.Since(started))
 	}()

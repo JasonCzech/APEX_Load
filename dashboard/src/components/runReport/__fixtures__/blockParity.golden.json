@@ -910,8 +910,8 @@
                 "190.2",
                 "-12.4",
                 "5.0",
-                "not available: gfxinfo did not answer within 5000 ms",
-                "CPU: top (app); Memory: dumpsys meminfo (app); Battery: dumpsys battery (device); Janky frames: not available: gfxinfo did not answer within 5000 ms"
+                "not available: mobile: shell dumpsys gfxinfo: did not answer within the 5000 ms a sample round may take",
+                "CPU: top (app); Memory: dumpsys meminfo (app); Battery: dumpsys battery (device); Janky frames: not available: mobile: shell dumpsys gfxinfo: did not answer within the 5000 ms a sample round may take"
               ]
             ]
           },

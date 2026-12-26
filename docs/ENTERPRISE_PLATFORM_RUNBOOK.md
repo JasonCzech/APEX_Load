@@ -2275,6 +2275,11 @@ device when load stages add devices to an Appium group during the run, which hol
 load's own ramp. It also does not send why a device did not open, so the run's error has no
 reason.
 
+**Logs give short reasons for device steps.** The generator's and the controller's logs give
+APEX's own short reason for a failed device step or session, because the Appium driver's
+words can name the device. Read the full error in the run's **Device** tab. An error APEX found
+itself, such as a missing parameter or secret, is logged in full.
+
 **A device that does not open no longer fails a run with load.** This is about Appium
 groups without a device list, on Android too, except arrival-rate groups and groups of
 several devices that initialize **At once** (**Init/teardown once per group** in the

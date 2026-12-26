@@ -355,13 +355,13 @@ func (a *Appium) launchActivity(action *protocol.Action, bundle string) (activit
 		switch {
 		case capability == "":
 		case !ValidAndroidActivity(capability) || (ActivityPackage(capability) != "" && ActivityPackage(capability) != bundle):
-			return "", boundReason(fmt.Sprintf("the session's appium:appActivity %q is not an activity of %s a launch may start; the app was activated, so the OS reported no launch time", capability, bundle)), nil
+			return "", boundReason(fmt.Sprintf(launchOtherActivity, capability, bundle)), nil
 		default:
 			activity = capability
 		}
 	}
 	if activity != "" && !a.uiAutomator2() {
-		return "", boundReason(fmt.Sprintf("activity %q not started: mobile: startActivity needs a UiAutomator2 session; the app was activated, so the OS reported no launch time", activity)), nil
+		return "", boundReason(fmt.Sprintf(launchNoActivity, activity)), nil
 	}
 	return activity, "", nil
 }
@@ -684,7 +684,7 @@ func (a *Appium) finishLaunch(result *protocol.Result, launch *launchOutcome, er
 		evidence["activity_note"] = launch.activityNote
 	}
 	if launch.unmet != appStateUnknown {
-		evidence["precondition_unmet"] = fmt.Sprintf("app state %d", launch.unmet)
+		evidence["precondition_unmet"] = fmt.Sprintf(launchAppState, launch.unmet)
 	}
 	if launch.osState != "" {
 		evidence["os_state"] = launch.osState
@@ -700,7 +700,7 @@ func (a *Appium) finishLaunch(result *protocol.Result, launch *launchOutcome, er
 	}
 	if err == nil && launch.stateUnknown {
 		result.WarningCodes = append(result.WarningCodes, WarningLaunchStateUnknown)
-		evidence["not_counted"] = "the app's state could not be read after it was sent to the background, so it may still have been in front: this is no warm launch time"
+		evidence["not_counted"] = launchNotCounted
 	} else if err == nil && launch.started && !launch.readyAt.IsZero() {
 		launch.launchMs = milliseconds(result.Duration)
 		evidence["launch_ms"] = launch.launchMs

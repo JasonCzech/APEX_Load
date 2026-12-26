@@ -774,8 +774,8 @@ func (vu *VUser) safeProtoExecuteStream(ctx context.Context, action *protocol.Ac
 			if vu.Script != nil {
 				protoName = vu.Script.Protocol
 			}
-			err = fmt.Errorf("protocol %q panicked executing action %q: %v\n%s",
-				protoName, actionName, r, debug.Stack())
+			err = fromAdapterPanic(deviceScript(vu.Script), fmt.Sprintf("protocol %q executing action %q", protoName, actionName),
+				fmt.Errorf("protocol %q panicked executing action %q: %v\n%s", protoName, actionName, r, debug.Stack()))
 		}
 	}()
 	if streaming, ok := vu.Proto.(protocol.StreamingProtocol); ok {
@@ -784,7 +784,8 @@ func (vu *VUser) safeProtoExecuteStream(ctx context.Context, action *protocol.Ac
 		}
 		return streaming.ExecuteStream(ctx, action, emit)
 	}
-	return vu.Proto.Execute(ctx, action)
+	result, err = vu.Proto.Execute(ctx, action)
+	return result, fromAdapter(err != nil && deviceScript(vu.Script), err)
 }
 
 const unresolvedParamToken = "{{param."

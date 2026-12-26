@@ -223,7 +223,7 @@
           "value": 5
         },
         "janky_pct": {
-          "unavailable": "gfxinfo did not answer within 5000 ms"
+          "unavailable": "mobile: shell dumpsys gfxinfo: did not answer within the 5000 ms a sample round may take"
         },
         "sources": [
           {
@@ -243,7 +243,7 @@
           },
           {
             "metric": "janky_frames_pct",
-            "unavailable": "gfxinfo did not answer within 5000 ms"
+            "unavailable": "mobile: shell dumpsys gfxinfo: did not answer within the 5000 ms a sample round may take"
           }
         ]
       }

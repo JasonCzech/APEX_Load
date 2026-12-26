@@ -179,11 +179,12 @@ export function stepOutcome(row: DeviceStepRow): StepOutcome {
 
 /**
  * The kind of the step's crash or not-responding event, or undefined when it
- * has none. Without the excerpt the step's error says which it was.
+ * has none. Without the excerpt the step's error says which it was: the full
+ * error, or the short reason that an imported run has in its place.
  */
 export function stepCrashKind(row: DeviceStepRow): string | undefined {
   if (row.crash?.kind) return row.crash.kind
-  if (row.has_crash) return row.error?.startsWith('app_not_responding:') ? 'app_not_responding' : 'app_crash'
+  if (row.has_crash) return row.error?.startsWith('app_not_responding:') || row.error?.startsWith('the app stopped responding') ? 'app_not_responding' : 'app_crash'
   return row.background_crash
 }
 

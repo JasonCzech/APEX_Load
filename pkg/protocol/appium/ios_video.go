@@ -283,25 +283,25 @@ func stopFault(err error) string {
 	}
 	switch {
 	case failure == nil:
-		return "the iPad did not answer the stop in time"
+		return clipNoStopAnswer
 	case isSessionGone(err):
-		return "the session ended while the iPad was recording"
+		return clipSessionEnded
 	case failure.deviceUnreachable():
-		return "WebDriverAgent stopped while the iPad was recording"
+		return clipHelperStopped
 	case videoFault(err) == videoNeedsTunnel:
-		return "the root tunnel to it was gone. Run sudo appium driver run xcuitest tunnel-creation on its Mac before the next run"
+		return clipTunnelGone
 	case strings.Contains(message, "no recording active"):
 		// iOS ends a recording with the session that started it, and
 		// WebDriverAgent goes on saying that it runs.
-		return "iOS had already ended the recording, probably because the session that started it was over"
+		return clipEndedByIOS
 	case strings.Contains(message, "no active screen recording"):
-		return "WebDriverAgent no longer knew the recording"
+		return clipUnknown
 	case strings.Contains(message, "unable to locate"):
-		return "the recording was not found on it"
+		return clipNotFound
 	case strings.Contains(message, "to stop screen recording"):
-		return "it did not stop recording in time"
+		return clipNotStopped
 	}
-	return "Appium could not stop or fetch the recording, and Appium's log says why"
+	return clipNotFetched
 }
 
 // startIPadRecording starts a recording on an iPad whose recorder is
@@ -317,7 +317,7 @@ func (a *Appium) startIPadRecording(ctx context.Context) error {
 		a.applyEvidenceRecord()
 	case !recorderAnswered(err):
 		v.settled, v.retryAt = false, time.Time{}
-		v.held = &heldClip{omission: a.newArtifact(protocol.ArtifactDeviceVideo, 0), why: "the iPad did not answer the start of a recording, and may have started one", startOnly: true}
+		v.held = &heldClip{omission: a.newArtifact(protocol.ArtifactDeviceVideo, 0), why: clipNoStartAnswer, startOnly: true}
 	}
 	return err
 }
@@ -449,7 +449,7 @@ func (a *Appium) releaseHeld(clean bool) {
 		omission.OmittedReason = protocol.DeviceEvidenceOmittedCleanUp
 		text := videoCleanUpPrefix + held.why
 		if held.secret {
-			text += "; it may show a secret typed after that"
+			text += clipMayShowSecret
 		}
 		if current && (e.ios.cleanUp == "" || held.secret) {
 			e.ios.cleanUp = text
@@ -613,7 +613,7 @@ func (a *Appium) abandonIPadRecording() {
 		return
 	}
 	if e.active != nil {
-		a.holdClip(protocol.DeviceEvidenceOmittedRunStopped, "the run ended while the iPad was recording")
+		a.holdClip(protocol.DeviceEvidenceOmittedRunStopped, clipRunEnded)
 		e.active = nil
 	}
 	a.lastStop(context.Background())

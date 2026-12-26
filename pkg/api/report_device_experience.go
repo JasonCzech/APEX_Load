@@ -234,7 +234,8 @@ func buildDeviceExperienceView(report *RunArchiveReport) deviceExperienceView {
 		view.Absent = "No device session was recorded for this run."
 		return view
 	}
-	experience := report.DeviceExperience
+	// A report leaves the run's page: it gives APEX's own reasons only.
+	experience := plainDeviceExperience(report.DeviceExperience)
 	location := reportTimeLocation(report)
 	zone := reportZoneName(location)
 	view.Intro = "Each device observer's session: the device, what it ran, how fast its screens settled (UI time, from the command being sent to the screen settling; a launch step's is its launch time) and what the app cost the device. Percentiles cover successful runs."

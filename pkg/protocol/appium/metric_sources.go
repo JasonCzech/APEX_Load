@@ -97,7 +97,7 @@ var (
 			}
 			if info.Level == nil || *info.Level < 0 {
 				// A simulator, or a device without a battery, answers -1.
-				return nil, fmt.Errorf("the device reports no battery level")
+				return nil, fmt.Errorf(ownNoBatteryLevel)
 			}
 			level := *info.Level
 			if level <= 1 {
@@ -336,7 +336,7 @@ func parseMeminfoTotalPss(out, pid, app string) (float64, error) {
 	}
 	header := "** MEMINFO in pid " + pid + " "
 	if !strings.Contains(out, header) {
-		return 0, fmt.Errorf("dumpsys meminfo %s answered no section for pid %s (%s)", pid, pid, app)
+		return 0, fmt.Errorf(ownNoMeminfoSection, pid, pid, app)
 	}
 	figure := func(text string) (float64, bool) {
 		fields := strings.Fields(text)
@@ -369,7 +369,7 @@ func parseMeminfoTotalPss(out, pid, app string) (float64, error) {
 	if rowFound {
 		return row, nil
 	}
-	return 0, fmt.Errorf("dumpsys meminfo %s answered no TOTAL PSS for %s", pid, app)
+	return 0, fmt.Errorf(ownNoTotalPSS, pid, app)
 }
 
 // cpuInfoFoundNoRow reports getPerformanceData cpuinfo finding no row for
@@ -408,7 +408,7 @@ func (a *Appium) performanceData(ctx context.Context, app, dataType string) (per
 
 func parsePerfTable(raw [][]any, dataType string) (perfTable, error) {
 	if len(raw) < 2 {
-		return perfTable{}, fmt.Errorf("getPerformanceData %s answered no data", dataType)
+		return perfTable{}, fmt.Errorf(ownNoPerfData, dataType)
 	}
 	cell := func(value any) string {
 		switch typed := value.(type) {
@@ -448,11 +448,11 @@ func (t perfTable) column(names ...string) int {
 func (t perfTable) number(name string) (float64, error) {
 	index := t.column(name)
 	if index < 0 || index >= len(t.rows[0]) {
-		return 0, fmt.Errorf("getPerformanceData answered no %s", name)
+		return 0, fmt.Errorf(ownNoPerfColumn, name)
 	}
 	value, err := strconv.ParseFloat(t.rows[0][index], 64)
 	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
-		return 0, fmt.Errorf("getPerformanceData answered %s %q, not a number", name, t.rows[0][index])
+		return 0, fmt.Errorf(ownPerfNoNumber, name, t.rows[0][index])
 	}
 	return value, nil
 }
@@ -465,7 +465,7 @@ func networkTotals(table perfTable) (map[string]float64, error) {
 	rx := table.column("rb", "rxBytes")
 	tx := table.column("tb", "txBytes")
 	if start < 0 || rx < 0 || tx < 0 {
-		return nil, fmt.Errorf("getPerformanceData networkinfo has no bucket start, rb or tb column")
+		return nil, fmt.Errorf(ownNoNetworkColumns)
 	}
 	var received, sent float64
 	buckets := 0
@@ -525,7 +525,7 @@ func parseAndroidTop(out, app string) (float64, error) {
 				}
 				columns = len(fields)
 				if cpuColumn < 0 || argsColumn != columns-1 {
-					return 0, fmt.Errorf("top's header has no %%CPU column or does not end with the command")
+					return 0, fmt.Errorf(ownNoTopColumns)
 				}
 			}
 			continue
@@ -540,15 +540,15 @@ func parseAndroidTop(out, app string) (float64, error) {
 		}
 		pct, err := strconv.ParseFloat(fields[cpuColumn], 64)
 		if err != nil {
-			return 0, fmt.Errorf("top shows %%CPU %q for %s", fields[cpuColumn], app)
+			return 0, fmt.Errorf(ownTopNoNumber, fields[cpuColumn], app)
 		}
 		if cores <= 0 {
-			return 0, fmt.Errorf("top's header names no CPU total")
+			return 0, fmt.Errorf(ownNoTopTotal)
 		}
 		return pct / cores, nil
 	}
 	if cpuColumn < 0 {
-		return 0, fmt.Errorf("top answered no process table")
+		return 0, fmt.Errorf(ownNoTopTable)
 	}
 	return 0, errNoAppProcess
 }
@@ -606,7 +606,7 @@ func parseGfxinfo(out, app string) (gfxStats, error) {
 		return gfxStats{}, errNoAppProcess
 	}
 	if !sawFrames || (stats.frames > 0 && (!sawJanky || !sawP90)) {
-		return gfxStats{}, fmt.Errorf("dumpsys gfxinfo has no frame statistics for %s", app)
+		return gfxStats{}, fmt.Errorf(ownNoFrameStats, app)
 	}
 	return stats, nil
 }
@@ -648,5 +648,5 @@ func parseThermalService(out string) (float64, error) {
 	if cached != nil {
 		return *cached, nil
 	}
-	return 0, fmt.Errorf("dumpsys thermalservice reports no battery temperature")
+	return 0, fmt.Errorf(ownNoBatteryTemperature)
 }

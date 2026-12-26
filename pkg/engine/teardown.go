@@ -78,10 +78,14 @@ func runProtocolTeardown(p interface {
 		return callProtocolTeardown(ctx, p, currentRedactionConfig(providers...))
 	}()
 	if err != nil {
-		slog.Warn("protocol teardown failed", "error", err)
+		slog.Warn("protocol teardown failed", "error", protocolTeardownLogError(err))
 	}
 	collectDeviceVideos(p)
 	return err
+}
+
+func protocolTeardownPanic(p, recovered any, config *RedactionConfig) error {
+	return fromAdapterPanic(deviceAdapter(p), "protocol teardown", fmt.Errorf("protocol teardown panicked: %s", recoveredPanicLogTextWithConfig(recovered, config)))
 }
 
 func callProtocolTeardown(ctx context.Context, p interface {
@@ -105,8 +109,8 @@ func abandonDeviceArtifacts(p any) {
 		return
 	}
 	defer func() {
-		if recovered := recover(); recovered != nil {
-			slog.Warn("device evidence could not be abandoned", "panic", recovered)
+		if recover() != nil {
+			slog.Warn("device evidence could not be abandoned", devicePanicLogAttrs()...)
 		}
 	}()
 	abandoner.AbandonDeviceArtifacts()
@@ -118,7 +122,7 @@ func callProtocolTeardownWithMode(ctx context.Context, p interface {
 	defer func() {
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				resultErr = errors.Join(resultErr, fmt.Errorf("protocol teardown panicked: %s", recoveredPanicLogTextWithConfig(recovered, config)))
+				resultErr = errors.Join(resultErr, protocolTeardownPanic(p, recovered, config))
 			}
 		}()
 		if provider, ok := p.(protocol.BrowserSourceLeaseProvider); ok {
@@ -152,7 +156,7 @@ func callProtocolTeardownWithMode(ctx context.Context, p interface {
 		var err error
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				err = fmt.Errorf("protocol teardown panicked: %s", recoveredPanicLogTextWithConfig(recovered, config))
+				err = protocolTeardownPanic(p, recovered, config)
 			}
 			<-slots
 			result <- err
@@ -163,7 +167,7 @@ func callProtocolTeardownWithMode(ctx context.Context, p interface {
 				// wrapped detail may contain resolved runtime configuration.
 				err = protocol.ErrContainmentUnproven
 			} else {
-				err = scrubSensitiveError(teardownErr, config)
+				err = fromAdapter(deviceAdapter(p), scrubSensitiveError(teardownErr, config))
 			}
 		}
 	}()
@@ -182,7 +186,7 @@ func callProtocolTeardownStrict(ctx context.Context, p interface {
 	defer func() {
 		<-slots
 		if recovered := recover(); recovered != nil {
-			err = fmt.Errorf("protocol teardown panicked: %s", recoveredPanicLogTextWithConfig(recovered, config))
+			err = protocolTeardownPanic(p, recovered, config)
 		}
 	}()
 	if teardownErr := p.Teardown(ctx); teardownErr != nil {
@@ -194,7 +198,7 @@ func callProtocolTeardownStrict(ctx context.Context, p interface {
 			slog.Error("protocol teardown could not prove child-process containment; retaining generator execution barrier", "event", "protocol_containment_unproven")
 			select {}
 		}
-		return scrubSensitiveError(teardownErr, config)
+		return fromAdapter(deviceAdapter(p), scrubSensitiveError(teardownErr, config))
 	}
 	return nil
 }

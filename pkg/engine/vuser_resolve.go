@@ -2100,7 +2100,7 @@ func (vu *VUser) recordSessionRenewalError(err error) {
 	if !strings.HasPrefix(message, protocol.SessionLostPrefix) {
 		message = protocol.SessionLostPrefix + " " + message
 	}
-	vu.makeLogger(vu.Script.Config.Log).Error("session renewal failed", "error", message)
+	vu.makeLogger(vu.Script.Config.Log).Error("session renewal failed", "error", vu.stepLogText(message))
 	if vu.Metrics != nil {
 		prevAuthored := vu.currentAuthoredAction
 		prevActionIndex := vu.debugActionIndex

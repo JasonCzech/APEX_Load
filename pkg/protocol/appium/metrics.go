@@ -314,7 +314,7 @@ func (a *Appium) safeRound(ctx context.Context) (ok bool) {
 	defer a.noteCanSample()
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			a.sampler.halt(fmt.Sprintf("the sampler stopped: %v", recovered))
+			a.sampler.halt(fmt.Sprintf(ownSamplerStopped, recovered))
 			ok = false
 		}
 	}()
@@ -476,7 +476,7 @@ type probeOutcome struct {
 }
 
 // errProbeOutOfTime is the reason of a source not asked in time.
-var errProbeOutOfTime = errors.New("not probed: the probe ran out of time; tried again after the next step")
+var errProbeOutOfTime = errors.New(ownNotProbed)
 
 // probeMetrics tries each metric's sources once, in order, and keeps the
 // first that works; the record says which, or why none did. The probe's
@@ -491,7 +491,7 @@ func (a *Appium) probeMetrics(ctx context.Context, record *deviceprovider.Sessio
 		func() {
 			defer func() {
 				if recovered := recover(); recovered != nil {
-					s.halt(fmt.Sprintf("the sampler stopped: %v", recovered))
+					s.halt(fmt.Sprintf(ownSamplerStopped, recovered))
 				}
 			}()
 			a.probeSources(ctx)
@@ -553,7 +553,7 @@ func (a *Appium) findApp(ctx context.Context, platform string) {
 	// getCurrentPackage was given up on: the server may still be on it.
 	s.stalled = true
 	if time.Since(started) >= s.roundCap()/2 {
-		s.appMissing = fmt.Sprintf("no app package: mobile: getCurrentPackage did not answer within the %d ms a probe may take (set appium:appPackage)", s.roundCap().Milliseconds())
+		s.appMissing = fmt.Sprintf(ownNoPackageAnswer, s.roundCap().Milliseconds())
 		return
 	}
 	s.appCut = true
@@ -601,7 +601,7 @@ func (a *Appium) findSources(ctx context.Context, platform string, metrics []str
 				break
 			}
 			if source.shell && !s.shell {
-				reasons = append(reasons, source.id+": this device provider is not asked for adb shell")
+				reasons = append(reasons, source.id+": "+ownNoAdbShell)
 				continue
 			}
 			if reason, ok := s.rejected[source.id]; ok {
@@ -616,7 +616,7 @@ func (a *Appium) findSources(ctx context.Context, platform string, metrics []str
 				case s.appMissing != "":
 					reasons = append(reasons, source.id+": "+s.appMissing)
 				default:
-					reasons = append(reasons, source.id+": no app package (set appium:appPackage, or have the app in front when the session opens)")
+					reasons = append(reasons, source.id+": "+ownNoPackage)
 				}
 				continue
 			}
@@ -641,14 +641,14 @@ func (a *Appium) findSources(ctx context.Context, platform string, metrics []str
 			// lack one (no frames drawn); only the provider's API may not
 			// supply a metric at all.
 			if _, has := outcome.values[metric]; !has && outcome.err == nil && source.partial {
-				reasons = append(reasons, source.id+": answered no "+metric)
+				reasons = append(reasons, source.id+": "+ownAnsweredNo+metric)
 				continue
 			}
 			if source.vagueAbsence && errors.Is(outcome.err, errNoAppProcess) {
 				if fallback == nil {
 					fallback = source
 				}
-				reasons = append(reasons, source.id+": no row for the app")
+				reasons = append(reasons, source.id+": "+ownNoRow)
 				continue
 			}
 			choose(source, outcome)
@@ -665,9 +665,9 @@ func (a *Appium) findSources(ctx context.Context, platform string, metrics []str
 			s.reprobe = append(s.reprobe, metric)
 		}
 		if len(reasons) == 0 && platform == "ios" {
-			reasons = append(reasons, "APEX has no source for it on iOS (checked on a simulated iPad, never on a real one)")
+			reasons = append(reasons, ownNoSourceOnIOS)
 		} else if len(reasons) == 0 {
-			reasons = append(reasons, fmt.Sprintf("no source for %s on %s", metric, platformName(platform)))
+			reasons = append(reasons, fmt.Sprintf(ownNoSource, metric, platformName(platform)))
 		}
 		entry := deviceprovider.MetricSource{Unavailable: boundReason(strings.Join(reasons, "; "))}
 		if lost := s.unavailable[metric]; lost.Source != "" {
@@ -773,7 +773,7 @@ func (a *Appium) sampleRound(parent context.Context) {
 			if cost >= s.roundCap()/2 {
 				state.failures++
 				if state.source.optional || state.failures >= maxSourceFailures {
-					state.disabled = fmt.Sprintf("did not answer within the %d ms a sample round may take", s.roundCap().Milliseconds())
+					state.disabled = fmt.Sprintf(ownNoAnswerInRound, s.roundCap().Milliseconds())
 					// Its metrics are re-probed once the stall clears.
 					a.giveUp(state)
 				}
@@ -790,7 +790,7 @@ func (a *Appium) sampleRound(parent context.Context) {
 		if err != nil && !errors.Is(err, errNoAppProcess) {
 			state.failures++
 			if state.failures >= maxSourceFailures {
-				state.disabled = fmt.Sprintf("failed %d samples in a row: %s", state.failures, s.failureReason(err))
+				state.disabled = fmt.Sprintf(ownFailedSamples, state.failures, s.failureReason(err))
 				a.giveUp(state)
 			}
 			continue
@@ -1025,7 +1025,7 @@ func (s *deviceSampler) enforceBudget(costs map[*sourceState]time.Duration, rtt 
 	if s.overRounds < maxSourceFailures {
 		return
 	}
-	slowest.disabled = fmt.Sprintf("dropped: %d sample rounds in a row went over the %d ms budget (the last took %d ms), and this was the last one's slowest optional source (%d ms)",
+	slowest.disabled = fmt.Sprintf(ownDropped,
 		s.overRounds, s.budget.Milliseconds(), total.Milliseconds(), judge(slowest).Milliseconds())
 	s.overRounds = 0
 	s.disable(slowest)
@@ -1198,7 +1198,7 @@ func (a *Appium) resolveApp(ctx context.Context, platform string) (string, strin
 // that refuses shell commands.
 func (s *deviceSampler) failureReason(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Sprintf("did not answer within the %d ms a sample round may take", s.roundCap().Milliseconds())
+		return fmt.Sprintf(ownNoAnswerInRound, s.roundCap().Milliseconds())
 	}
 	if shellRefused(err) {
 		return shellOffReason

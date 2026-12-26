@@ -2398,7 +2398,7 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 			(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 			return groupLifecycleBlockOutcome{}
 		}
-		groupLogger(group).Error("failed to init lifecycle protocol", "group", group.Name, "phase", phase, "err", err)
+		groupLogger(group).Error("failed to init lifecycle protocol", "group", group.Name, "phase", phase, "err", protocolInitLogError(group.Script, group.LogHandler, err))
 		return groupLifecycleBlockOutcome{err: err}
 	}
 	detachInitAdmission()
@@ -2689,7 +2689,7 @@ func (mge *MultiGroupEngine) prepareVUser(identity vuserIdentity, group GroupCon
 	}
 	if err != nil {
 		safeErr := scrubSensitiveError(err, group.RedactionConfig)
-		groupLogger(group).Error("failed to bind observer identity", "group", group.Name, "vuser", prepared.runtimeID, "err", safeErr)
+		groupLogger(group).Error("failed to bind observer identity", "group", group.Name, "vuser", prepared.runtimeID, "err", protocolInitLogError(group.Script, group.LogHandler, safeErr))
 		if vuCtx.Err() == nil && (mge.launchCtx == nil || mge.launchCtx.Err() == nil) {
 			if group.IterationSink != nil {
 				group.IterationSink.OnVUserInitFailed(prepared.runtimeID, safeErr)
@@ -2736,7 +2736,7 @@ func (mge *MultiGroupEngine) prepareVUser(identity vuserIdentity, group GroupCon
 		launchCancellation := (vuCtx.Err() != nil || (mge.launchCtx != nil && mge.launchCtx.Err() != nil)) &&
 			(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
 		if !launchCancellation {
-			groupLogger(group).Error("failed to init protocol", "group", group.Name, "vuser", prepared.runtimeID, "err", safeErr)
+			groupLogger(group).Error("failed to init protocol", "group", group.Name, "vuser", prepared.runtimeID, "err", protocolInitLogError(group.Script, group.LogHandler, safeErr))
 			if group.IterationSink != nil {
 				group.IterationSink.OnVUserInitFailed(prepared.runtimeID, safeErr)
 			}
@@ -3434,7 +3434,7 @@ func (mge *MultiGroupEngine) spawnOpenWorker(identity vuserIdentity, group Group
 		launchCancellation := (vuCtx.Err() != nil || (mge.launchCtx != nil && mge.launchCtx.Err() != nil)) &&
 			(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
 		if !launchCancellation {
-			groupLogger(group).Error("failed to init protocol for open workload worker", "group", group.Name, "worker", runtimeVUserID, "err", safeErr)
+			groupLogger(group).Error("failed to init protocol for open workload worker", "group", group.Name, "worker", runtimeVUserID, "err", protocolInitLogError(group.Script, group.LogHandler, safeErr))
 			if group.IterationSink != nil {
 				group.IterationSink.OnVUserInitFailed(runtimeVUserID, safeErr)
 			}

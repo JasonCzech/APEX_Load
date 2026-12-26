@@ -473,7 +473,7 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 	defer releaseMockNamespace()
 	if !strings.EqualFold(strings.TrimSpace(e.script.Protocol), "java_vuser") {
 		if err := callProtocolHealthCheck(ctx, proto, e.redaction); err != nil {
-			slog.Warn("health check failed, proceeding anyway", "err", err)
+			slog.Warn("health check failed, proceeding anyway", "err", protocolHealthLogError(err))
 		}
 	} else if _, ok := proto.(protocol.RuntimeHealthChecker); !ok {
 		// Defensive fallback for a future java_vuser implementation that exposes
@@ -600,7 +600,7 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 				break
 			}
 			safeErr := err
-			slog.Error("failed to init protocol for vuser", "vuser", vuserID, "err", safeErr)
+			slog.Error("failed to init protocol for vuser", "vuser", vuserID, "err", protocolInitLogError(e.script, nil, safeErr))
 			runProtocolTeardownWithMessagingProgress(vuProto, progress, func() *RedactionConfig { return e.redaction })
 			wg.Done()
 			startupErr = safeErr
@@ -956,7 +956,7 @@ func (e *Engine) runOpenWorkload(
 					return
 				}
 				safeErr := err
-				slog.Error("failed to init protocol for arrival worker", "arrival", workerID, "err", safeErr)
+				slog.Error("failed to init protocol for arrival worker", "arrival", workerID, "err", protocolInitLogError(e.script, nil, safeErr))
 				finishInitFailure(safeErr)
 				runProtocolTeardownWithMessagingProgress(vuProto, progress, redaction)
 				return

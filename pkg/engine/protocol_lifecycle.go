@@ -59,7 +59,7 @@ func callProtocolInit(ctx context.Context, p interface {
 			if len(unredactedDebug) > 0 && unredactedDebug[0] {
 				err = fmt.Errorf("protocol init panicked: %s", cloneBoundedResultString(fmt.Sprintf("%v", recovered), maxRecoveredPanicLogBytes))
 			} else {
-				err = fmt.Errorf("protocol init panicked: %s", recoveredPanicLogTextWithConfig(recovered, redaction))
+				err = fromAdapterPanic(deviceAdapter(p), "protocol init", fmt.Errorf("protocol init panicked: %s", recoveredPanicLogTextWithConfig(recovered, redaction)))
 			}
 		}
 	}()
@@ -92,7 +92,7 @@ func callProtocolInit(ctx context.Context, p interface {
 				return errors.New(message)
 			}
 		}
-		return scrubProtocolLifecycleError(err, redaction)
+		return fromAdapter(deviceAdapter(p), scrubProtocolLifecycleError(err, redaction))
 	}
 	return nil
 }
@@ -108,11 +108,11 @@ func callProtocolHealthCheck(ctx context.Context, p interface {
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			err = fmt.Errorf("protocol health check panicked: %s", recoveredPanicLogTextWithConfig(recovered, redaction))
+			err = fromAdapterPanic(deviceAdapter(p), "protocol health check", fmt.Errorf("protocol health check panicked: %s", recoveredPanicLogTextWithConfig(recovered, redaction)))
 		}
 	}()
 	if err := p.HealthCheck(ctx); err != nil {
-		return scrubProtocolLifecycleError(err, redaction)
+		return fromAdapter(deviceAdapter(p), scrubProtocolLifecycleError(err, redaction))
 	}
 	return nil
 }

@@ -10,7 +10,6 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/scrub"
 )
@@ -2058,7 +2057,7 @@ func (a *archiveTimeAnatomyAccumulator) mergeInstance(tx *TransactionEvent, ordi
 		instance.traceID = timeAnatomyBoundedID(tx.TraceID)
 	}
 	if !tx.Success {
-		instance.errorClass = engine.ClassifyError(tx.StatusCode, tx.ErrorMessage, tx.Success)
+		instance.errorClass = rowErrorClass(tx)
 	}
 	var pending []timeAnatomyPendingRequest
 	if state != nil {

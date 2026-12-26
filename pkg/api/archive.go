@@ -516,6 +516,7 @@ type TransactionEvent struct {
 	StatusCode            int                           `json:"status_code,omitempty"`
 	Success               bool                          `json:"success"`
 	ErrorMessage          string                        `json:"error_message,omitempty"`
+	ErrorClass            string                        `json:"error_class,omitempty"` // only on an exported (so also an imported) device row: the class of the full error that ErrorMessage stands for (rowErrorClass)
 	Extractions           map[string]string             `json:"extractions,omitempty"`
 	PageURL               string                        `json:"page_url,omitempty"`
 	PageTitle             string                        `json:"page_title,omitempty"`

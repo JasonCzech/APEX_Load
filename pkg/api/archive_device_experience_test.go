@@ -121,7 +121,7 @@ func TestDeviceExperienceAccumulator(t *testing.T) {
 	sessions := []DeviceSession{{Group: "Mobile", VUserID: 0, Provider: "local", DeviceLabel: label, Model: "Pixel 8", Manufacturer: "Google", Platform: "Android", PlatformVersion: "15", DashboardURL: "javascript:alert(1)",
 		MetricSources: map[string]deviceprovider.MetricSource{
 			protocol.DeviceMetricCPUPct:         {Source: "top", Scope: deviceprovider.MetricScopeApp},
-			protocol.DeviceMetricJankyFramesPct: {Unavailable: "gfxinfo did not answer within 5000 ms"},
+			protocol.DeviceMetricJankyFramesPct: {Unavailable: "mobile: shell dumpsys gfxinfo: did not answer within the 5000 ms a sample round may take"},
 		}}}
 	unopened := []DeviceSessionUnopened{{Group: "Mobile", VUserID: 1, FailureReason: "could not create the appium session", Steps: 1, FailedSteps: 1}}
 	timeline := []RunArchiveSummaryPoint{{Timestamp: at, ActiveVUsers: 5}, {Timestamp: at.Add(15 * time.Second), ActiveVUsers: 10}, {Timestamp: at.Add(30 * time.Second), ActiveVUsers: 10}}
@@ -317,7 +317,7 @@ func TestDeviceSectionShowsUnavailableWithReason(t *testing.T) {
 				{Name: "Mobile, VUser 1", Group: "Mobile", VUserID: 1, FailureReason: "start the appium session: no device available", Steps: 1, FailedSteps: 1, AppBuildUnavailable: deviceAppBuildUnavailable, CrashesUnavailable: "the session never started", Evidence: DeviceExperienceEvidence{Unavailable: "the session never started"}},
 			},
 			Timings:   []DeviceExperienceTiming{{Device: "Pixel 8", Step: "Type user", Count: 4, NoUITime: 4, UIUnavailable: "no run settled on a screen (a command-only step)", TargetUnavailable: "no response-time target applies"}},
-			Resources: []DeviceExperienceResource{{Device: "Pixel 8", DeviceLabel: "Pixel 8", Samples: 3, CPUAvg: DeviceExperienceValue{Unavailable: "top did not answer"}, CPUMax: DeviceExperienceValue{Unavailable: "top did not answer"}, MemoryMax: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}, MemoryGrow: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}, BatteryDrop: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}, JankyPct: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}}},
+			Resources: []DeviceExperienceResource{{Device: "Pixel 8", DeviceLabel: "Pixel 8", Samples: 3, CPUAvg: DeviceExperienceValue{Unavailable: "mobile: shell top: did not answer within the 5000 ms a sample round may take"}, CPUMax: DeviceExperienceValue{Unavailable: "mobile: shell top: did not answer within the 5000 ms a sample round may take"}, MemoryMax: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}, MemoryGrow: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}, BatteryDrop: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}, JankyPct: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}}},
 		},
 	}
 	data := buildRunArchiveReportRenderData(report, RunArchiveReportProfile{ID: "engineer"}, nil, nil)
@@ -330,7 +330,7 @@ func TestDeviceSectionShowsUnavailableWithReason(t *testing.T) {
 	}
 	text := strings.ReplaceAll(string(html), "<wbr>", "")
 	for _, want := range []string{
-		"not available: app build not recorded", "not available: crash detection was off", "not available: top did not answer",
+		"not available: app build not recorded", "not available: crash detection was off", "not available: mobile: shell top: did not answer within the 5000 ms a sample round may take",
 		"not available: no run settled on a screen (a command-only step)", "not available: no response-time target applies",
 		"Never started: no device was free", `href="https://provider.example/session/1"`, "Active (UTC)", "not available: the run kept no device evidence",
 	} {
@@ -919,7 +919,7 @@ func TestDeviceTablesFitThePrintedPage(t *testing.T) {
 			// with a reason.
 			{Device: long, Step: "Open", Count: 2, TimedOut: 1, CommandP50Ms: floatPtr(123456), CommandP90Ms: floatPtr(123456), UIP50Ms: floatPtr(100), UIP90Ms: floatPtr(100), UIP95Ms: floatPtr(100), WithinTargetPct: floatPtr(50), TargetUnavailable: "the target varied (2,000–3,000 ms)"},
 		},
-		Resources: []DeviceExperienceResource{{Device: long, CPUAvg: DeviceExperienceValue{Unavailable: "top did not answer"}, CPUMax: DeviceExperienceValue{Unavailable: "top did not answer"}, MemoryMax: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}, MemoryGrow: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}, BatteryDrop: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}, JankyPct: DeviceExperienceValue{Unavailable: "gfxinfo did not answer within 5000 ms"}}},
+		Resources: []DeviceExperienceResource{{Device: long, CPUAvg: DeviceExperienceValue{Unavailable: "mobile: shell top: did not answer within the 5000 ms a sample round may take"}, CPUMax: DeviceExperienceValue{Unavailable: "mobile: shell top: did not answer within the 5000 ms a sample round may take"}, MemoryMax: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}, MemoryGrow: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}, BatteryDrop: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}, JankyPct: DeviceExperienceValue{Unavailable: "mobile: shell dumpsys gfxinfo: did not answer within the 5000 ms a sample round may take"}}},
 	}}
 	view := buildDeviceExperienceView(report)
 	// The longest run of a text without a break opportunity (a space or an
@@ -967,7 +967,7 @@ func TestDeviceTablesFitThePrintedPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`<td class="num span" colspan="3">not available: no run settled on a screen (a command-only step)</td>`, `<td class="num span" colspan="2">not available: no run was judged`, `<td class="num span">not available: the target varied (2,000–3,000 ms)</td>`, `<td class="num span" colspan="2">not available: top did not answer</td>`, `<td class="num span" colspan="3">not available: no sample of it was recorded</td>`, `<td class="num span">not available: gfxinfo did not answer within 5000 ms</td>`, `<th class="num">Times run</th>`, `<td class="loose">not available: app build not recorded</td>`, `Active (America/<wbr>Argentina/<wbr>Buenos_<wbr>Aires)</th>`, `<td>Verify<wbr>Dashboard<wbr>`} {
+	for _, want := range []string{`<td class="num span" colspan="3">not available: no run settled on a screen (a command-only step)</td>`, `<td class="num span" colspan="2">not available: no run was judged`, `<td class="num span">not available: the target varied (2,000–3,000 ms)</td>`, `<td class="num span" colspan="2">not available: mobile: shell top: did not answer within the 5000 ms a sample round may take</td>`, `<td class="num span" colspan="3">not available: no sample of it was recorded</td>`, `<td class="num span">not available: mobile: shell dumpsys gfxinfo: did not answer within the 5000 ms a sample round may take</td>`, `<th class="num">Times run</th>`, `<td class="loose">not available: app build not recorded</td>`, `Active (America/<wbr>Argentina/<wbr>Buenos_<wbr>Aires)</th>`, `<td>Verify<wbr>Dashboard<wbr>`} {
 		if !strings.Contains(string(page), want) {
 			t.Errorf("the section lacks %s", want)
 		}

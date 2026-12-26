@@ -5,7 +5,6 @@ package api
 // via ListLiveErrorEvidence. Extracted from metrics.go.
 
 import (
-	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -143,14 +142,7 @@ func liveErrorPatternSource(action string, tx *TxMetrics) string {
 	if tx == nil {
 		return "transaction failed"
 	}
-	row := TransactionEvent{ActionName: cmp.Or(strings.TrimSpace(tx.Name), action), ErrorMessage: tx.LastErrorMessage, DependencyType: tx.LastErrorDependencyType, DurationMs: tx.P99Ms}
-	if row.ActionName == metricSLADeviceSessionAction && tx.P99Ms == 0 && tx.AvgMs == 0 && tx.NotTimed == 0 {
-		// The engine's own row of a session that never opened: it has no
-		// duration, which a script's step of that name has unless it was
-		// not timed.
-		row.Phase, row.DurationMs = "init", 0
-	}
-	if reason, ok := plainDeviceRowError(row); ok {
+	if reason, ok := plainDeviceTxError(action, tx); ok {
 		return reason
 	}
 	return liveErrorPatternSourceFromValues(tx.LastErrorMessage, tx.LastStatusCode)

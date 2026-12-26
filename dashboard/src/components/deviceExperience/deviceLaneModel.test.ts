@@ -265,11 +265,16 @@ describe('device events', () => {
       row('anr', 0, { success: false, has_crash: true, error: 'app_not_responding: com.example.shop stopped responding' }),
       row('crash', 1000, { success: false, has_crash: true, error: 'app_crash: com.example.shop crashed' }),
       row('behind', 2000, { background_crash: 'app_not_responding' }),
+      // An imported run has APEX's short reasons in place of the full errors.
+      row('anr2', 3000, { success: false, has_crash: true, error: 'the app stopped responding' }),
+      row('crash2', 4000, { success: false, has_crash: true, error: 'the app crashed or stopped' }),
     ])
     expect(deviceEventMarks(bare).map(mark => [mark.kind, mark.label])).toEqual([
       ['not_responding', 'App not responding · Step anr'],
       ['crash', 'App crash · Step crash'],
       ['not_responding', 'App not responding (background app) · Step behind'],
+      ['not_responding', 'App not responding · Step anr2'],
+      ['crash', 'App crash · Step crash2'],
     ])
   })
 

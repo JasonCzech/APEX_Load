@@ -167,8 +167,8 @@ func collectDeviceVideos(p any) {
 	}
 	collect := func(ctx context.Context) {
 		defer func() {
-			if recovered := recover(); recovered != nil {
-				slog.Warn("device cloud videos could not be collected", "panic", recovered)
+			if recover() != nil {
+				slog.Warn("device cloud videos could not be collected", devicePanicLogAttrs()...)
 			}
 		}()
 		collector.CollectDeviceVideos(ctx)

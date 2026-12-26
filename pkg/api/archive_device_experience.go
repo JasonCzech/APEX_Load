@@ -812,7 +812,7 @@ func (s *deviceExperienceSessionAcc) hold(step string, timedOut bool) {
 // error breakdown classes it: a lost session or a crashed app is not one,
 // whatever its text says.
 func deviceStepTimedOut(tx *TransactionEvent) bool {
-	return !tx.Success && engine.ClassifyError(tx.StatusCode, tx.ErrorMessage, false) == engine.ErrorClassTimeout
+	return rowErrorClass(tx) == engine.ErrorClassTimeout
 }
 
 // deviceExperienceRowCrashEvents counts the crash and not-responding events
@@ -1535,7 +1535,7 @@ func (a *archiveDeviceExperienceAccumulator) resourceRows(metrics *protocol.Devi
 				return nil, "no device sample was archived"
 			}
 		}
-		return nil, "device metrics were off"
+		return nil, deviceMetricsOff
 	}
 	labels := make([]string, 0, len(metrics.Devices))
 	for label := range metrics.Devices {
@@ -1573,9 +1573,9 @@ func (a *archiveDeviceExperienceAccumulator) resourceRows(metrics *protocol.Devi
 				return nil, strings.TrimSpace(source.Unavailable)
 			}
 			if summary.SampleCount == 0 && deviceExperienceMetricsOff(label, sessions) {
-				return nil, "device metrics were off"
+				return nil, deviceMetricsOff
 			}
-			return nil, "no sample of it was recorded"
+			return nil, deviceMetricNoSample
 		}
 		value := func(v float64) DeviceExperienceValue { return DeviceExperienceValue{Value: &v} }
 		missing := func(reason string) DeviceExperienceValue { return DeviceExperienceValue{Unavailable: reason} }
@@ -1586,11 +1586,11 @@ func (a *archiveDeviceExperienceAccumulator) resourceRows(metrics *protocol.Devi
 		}
 		change := func(name string, m *protocol.DeviceMetricSummary, delta func(first, last float64) float64) DeviceExperienceValue {
 			if label == protocol.DeviceSummaryOtherLabel {
-				return missing("several devices are merged in this row")
+				return missing(deviceMetricMerged)
 			}
 			first, ok := a.first[label][name]
 			if !ok {
-				return missing("the first sample is not in the archived steps")
+				return missing(deviceMetricFirstGone)
 			}
 			return value(delta(first.value, m.Last))
 		}
@@ -1628,7 +1628,7 @@ func (a *archiveDeviceExperienceAccumulator) resourceRows(metrics *protocol.Devi
 				if _, reason := metric(item.name); reason != "" {
 					entry.Unavailable = reason
 				} else {
-					entry.Unavailable = "the source was not recorded"
+					entry.Unavailable = deviceMetricSourceGone
 				}
 			}
 			row.Sources = append(row.Sources, entry)

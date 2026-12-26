@@ -587,7 +587,7 @@ func (a *Appium) appFroze(ctx context.Context, action *protocol.Action, err erro
 		return nil
 	}
 	event := crashEvent{kind: crashKindNotResponding, app: s.name, at: time.Now().UTC(), source: crashSourceAppState, repeated: a.frozen(),
-		reason: fmt.Sprintf("it did not become idle for a look at its screen within %s s (frozen, or busy without a pause)", strconv.FormatFloat(a.driver.looks.limit.Seconds(), 'f', -1, 64))}
+		reason: fmt.Sprintf(ownNotIdle, strconv.FormatFloat(a.driver.looks.limit.Seconds(), 'f', -1, 64))}
 	if !event.repeated {
 		s.frozenAt = time.Now()
 	}
