@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"math"
@@ -77,6 +78,22 @@ func checkRCANarrationAs(bundle RCABundle, narrative string, version int) RCANar
 	first := checkRCANarration(bundle, narrative)
 	first.Advisories = second.Issues
 	return first
+}
+
+// narrationCheckSlots bound how many narratives are checked at once: a check reads its
+// whole bundle, and anyone who may view a run may ask for one.
+var narrationCheckSlots = make(chan struct{}, 4)
+
+// checkRCANarrationFor is checkRCANarrationAs once a slot is free, and false when the
+// request ended first.
+func checkRCANarrationFor(ctx context.Context, bundle RCABundle, narrative string, version int) (RCANarrationCheck, bool) {
+	select {
+	case narrationCheckSlots <- struct{}{}:
+		defer func() { <-narrationCheckSlots }()
+		return checkRCANarrationAs(bundle, narrative, version), true
+	case <-ctx.Done():
+		return RCANarrationCheck{}, false
+	}
 }
 
 // validNarrationCheckVersion refuses a version a request may not ask for.
@@ -178,20 +195,28 @@ func parseNarrationNumber(raw string) (float64, int, bool) {
 // narrationNumberSupported accepts a number that some bundle number, in its
 // own unit or a common conversion (ns to ms, s or min, ms to s, fraction to
 // percent), rounds to. Integers up to ten count things and pass.
+// numbers are narrationMagnitudes', so a narrative of many numbers does not go
+// through a whole bundle for each.
 func narrationNumberSupported(value float64, decimals int, numbers []float64) bool {
 	if decimals == 0 && value >= 0 && value <= 10 {
 		return true
 	}
 	tolerance := 0.5*math.Pow(10, -float64(decimals)) + 1e-9
 	magnitude := math.Abs(value)
+	i, _ := slices.BinarySearch(numbers, magnitude-tolerance)
+	return i < len(numbers) && numbers[i] <= magnitude+tolerance
+}
+
+// narrationMagnitudes are the numbers' magnitudes in every unit a narrative may give
+// them in, in order.
+func narrationMagnitudes(numbers []float64) []float64 {
+	out := make([]float64, 0, 6*len(numbers))
 	for _, x := range numbers {
-		for _, candidate := range [...]float64{x, x / 1e6, x / 1e9, x / 60e9, x / 1000, x * 100} {
-			if math.Abs(math.Abs(candidate)-magnitude) <= tolerance {
-				return true
-			}
-		}
+		x = math.Abs(x)
+		out = append(out, x, x/1e6, x/1e9, x/60e9, x/1000, x*100)
 	}
-	return false
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func narrationTimestampSupported(raw string, times []time.Time) bool {
@@ -248,7 +273,7 @@ func narrationClockSupported(raw string, times []time.Time) bool {
 	return false
 }
 
-// rcaBundleFacts lists a bundle's reference IDs, numbers and times.
+// rcaBundleFacts lists a bundle's reference IDs, narrationMagnitudes and times.
 func rcaBundleFacts(bundle RCABundle) (map[string]bool, []float64, []time.Time) {
 	ids := map[string]bool{bundle.AnalysisID: true}
 	a := bundle.Assessment
@@ -336,7 +361,7 @@ func rcaBundleFacts(bundle RCABundle) (map[string]bool, []float64, []time.Time) 
 		}
 		walk(tree)
 	}
-	return ids, numbers, times
+	return ids, narrationMagnitudes(numbers), times
 }
 
 type rcaNarrationRequest struct {
@@ -365,7 +390,9 @@ func (s *Server) handleCheckRCANarration(w http.ResponseWriter, r *http.Request)
 	if !validNarrationCheckVersion(w, request.CheckVersion) {
 		return
 	}
-	writeJSON(w, http.StatusOK, checkRCANarrationAs(bundle, request.Narrative, request.CheckVersion))
+	if check, ok := checkRCANarrationFor(r.Context(), bundle, request.Narrative, request.CheckVersion); ok {
+		writeJSON(w, http.StatusOK, check)
+	}
 }
 
 // Critique authors.
@@ -449,7 +476,10 @@ func (s *Server) handleCreateRCACritique(w http.ResponseWriter, r *http.Request)
 	if !validNarrationCheckVersion(w, request.CheckVersion) {
 		return
 	}
-	check := checkRCANarrationAs(bundle, request.Narrative, request.CheckVersion)
+	check, ok := checkRCANarrationFor(r.Context(), bundle, request.Narrative, request.CheckVersion)
+	if !ok {
+		return
+	}
 	if !check.OK {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "the narrative is not supported by the analysis's bundle", "check": check})
 		return

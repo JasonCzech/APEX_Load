@@ -365,7 +365,7 @@ func TestNarrationClaimsKnownLimits(t *testing.T) {
 		for _, text := range []string{
 			cited("Checkout p95 latency rose by 300 ms when the database crashed", narrationSlowed),
 			cited("Checkout p95 latency rose by 300 ms once the new release went live", narrationSlowed),
-			cited("The new release strangled Checkout p95 latency", narrationSlowed),
+			cited("The new release smothered Checkout p95 latency", narrationSlowed),
 			cited("Checkout p95 latency rose by 300 ms", narrationSlowed) + " The database fell over.",
 			cited("Checkout p95 latency rose by 300 ms", narrationSlowed) + " Look no further than resource pressure.",
 		} {
