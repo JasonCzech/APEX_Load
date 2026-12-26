@@ -224,7 +224,8 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   if (truncated > 0) notes.push(truncationNote(REPORT_LIMITS.tableRows, truncated))
   const gaps = assessment.coverage.filter(item => item.status !== 'complete' && item.status !== 'not_used')
   if (gaps.length) notes.push(`Evidence coverage gaps: ${gaps.map(item => `${rcaStatusLabel(item.evidence)} (${rcaStatusLabel(item.status)})`).join(', ')}.`)
-  const tables = [hypotheses.table, told.table, causes.table, targets.table, loads.table, changes.table, contributions.table, attributions.table, failures.table, anomalies.table].filter(table => table !== undefined)
+  // What was found comes before what explains it: a rich analysis has more tables than a block holds.
+  const tables = [hypotheses.table, told.table, causes.table, anomalies.table, targets.table, loads.table, changes.table, contributions.table, attributions.table, failures.table].filter(table => table !== undefined)
   const dropped = tables.slice(REPORT_LIMITS.tablesPerBlock)
   if (dropped.length) notes.push(`On the page only: ${dropped.map(table => (table.caption || '').toLowerCase()).join('; ')}, left out.`)
   return finishSnapshot({

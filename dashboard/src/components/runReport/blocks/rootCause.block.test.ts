@@ -121,7 +121,8 @@ describe('root cause block', () => {
     presented.response.view = rcaTestReportView({ changes: ['Build changed'] })
     const snapshot = await snapshotRootCause(context({}, { rootCause: presented }))
     expect(snapshot.tables).toHaveLength(6)
-    expect(snapshot.notes?.[0]).toBe('On the page only: results behind each change; anomalies, left out.')
+    expect(snapshot.notes?.[0]).toBe('On the page only: steps behind each change; results behind each change, left out.')
+    expect(snapshot.tables!.map(t => t.caption)).toContain('Anomalies')
   })
 
   it('says what follows from what', async () => {
