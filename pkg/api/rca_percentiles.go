@@ -166,7 +166,7 @@ func joinedHistogram(cells []*latencyHistogram) latencyHistogram {
 	}
 	out := make(latencyHistogram, 0, len(counts))
 	for _, bucket := range slices.Sorted(maps.Keys(counts)) {
-		out = append(out, packLatency(bucket, counts[bucket]))
+		out = out.appendLatency(bucket, counts[bucket])
 	}
 	return out
 }
@@ -211,7 +211,11 @@ func (s *percentileStats) merged(in []bool) rca.Distribution {
 	}
 	joined := joinedHistogram(marked)
 	out := make(rca.Distribution, 0, len(joined))
-	for _, b := range joined {
+	for i, b := range joined {
+		if i > 0 && b.bucket() == joined[i-1].bucket() {
+			out[len(out)-1].Count += b.count()
+			continue
+		}
 		out = append(out, rca.DistributionBin{Value: b.value(), Count: b.count()})
 	}
 	return out
@@ -224,6 +228,15 @@ var percentileMeasures = [...]struct {
 	quantile float64
 	need     int
 }{{"p50_ms", .5, rca.P50MinSamples}, {"p99_ms", .99, rca.P99MinSamples}}
+
+// rowName is the name its rows have.
+func (s *percentileStats) rowName() string {
+	name := s.key[len(s.node)+1:]
+	if s.node == rca.NodeAction {
+		name, _ = streamedAction(name)
+	}
+	return name
+}
 
 func (s *percentileStats) first() int {
 	return max(slices.IndexFunc(s.cells, func(h *latencyHistogram) bool { return h != nil }), 0)
@@ -260,7 +273,7 @@ func (c *percentileCollector) measure(s *percentileStats, series rca.Series, qua
 		cells = joinHistograms(cells, to)
 	}
 	series.Bucket, series.Widths, series.Native = grid.widest, c.rows.levelWidths(grid), 0
-	series.Evidence = rca.EvidenceRef{Kind: "archive_row", Locator: c.file + "#" + s.node + "=" + s.key[len(s.node)+1:]}
+	series.Evidence = rca.EvidenceRef{Kind: "archive_row", Locator: c.file + "#" + s.node + "=" + s.rowName()}
 	if s.stored {
 		series.Evidence = rca.EvidenceRef{Kind: "interval", Locator: intervalDistributionsArchiveFileName + "#" + s.node + "=" + s.key[len(s.node)+1:]}
 	}
@@ -293,6 +306,46 @@ func (c *percentileCollector) long(key string, maxPoints int) bool {
 	return len(c.rows.of)-at > maxPoints
 }
 
+// streamedAction is the action a streamed protocol's series is of: the engine
+// files those results under child:<action> or aggregate:<action>
+// (metricActionDimension), while their rows say <action>.
+func streamedAction(name string) (string, bool) {
+	for _, prefix := range []string{"child:", "aggregate:"} {
+		if action, ok := strings.CutPrefix(name, prefix); ok {
+			return action, true
+		}
+	}
+	return name, false
+}
+
+// nameStreamed gives the entries of streamed actions the names of their
+// series, here and in the run this one is compared with. Rows that two of the
+// series could be of say nothing of either.
+func (c *percentileCollector) nameStreamed(series []rca.Series) {
+	named := map[string][]string{}
+	for _, s := range series {
+		key, found := strings.CutSuffix(s.ID, "/p95_ms")
+		if name, isAction := strings.CutPrefix(key, rca.NodeAction+"/"); found && isAction {
+			action, _ := streamedAction(name)
+			named[rca.NodeAction+"/"+action] = append(named[rca.NodeAction+"/"+action], key)
+		}
+	}
+	for row, keys := range named {
+		if len(keys) != 1 || keys[0] == row {
+			continue
+		}
+		for _, collector := range []*percentileCollector{c, c.peer} {
+			if collector == nil || collector.entries[row] == nil || collector.entries[keys[0]] != nil {
+				continue
+			}
+			s := collector.entries[row]
+			delete(collector.entries, row)
+			s.key = keys[0]
+			collector.entries[s.key] = s
+		}
+	}
+}
+
 // percentileSeries refines the run's latency series with its rows and adds the
 // p50 and p99 of each transaction as detail. A p95's thin intervals become
 // gaps, or stay when most are thin (rca.GapThinWindows): its onset is then
@@ -306,6 +359,7 @@ func (c *percentileCollector) percentileSeries(series []rca.Series, detail [][]r
 	if c.peer != nil {
 		c.peer.finish()
 	}
+	c.nameStreamed(series)
 	rowPoints := rowSeriesPoints(len(percentileMeasures) * len(c.entries))
 	gaps, gapped, kept, doubted, sparse, unknown := 0, 0, 0, 0, 0, 0
 	var out []rca.Series
@@ -376,7 +430,7 @@ func (c *percentileCollector) percentileSeries(series []rca.Series, detail [][]r
 			parts = append(parts, fmt.Sprintf("%d of those would on wider windows too, or their results are not all in the archive's rows, so the confidence in what explains them is at most medium", doubted))
 		}
 		if sparse > 0 {
-			parts = append(parts, fmt.Sprintf("%d transactions' p50 (%d results in a window) or p99 (%d) could not be read in any", sparse, rca.P50MinSamples, rca.P99MinSamples))
+			parts = append(parts, fmt.Sprintf("%d series of a p50 (%d results in a window) or p99 (%d) could not be read in any window", sparse, rca.P50MinSamples, rca.P99MinSamples))
 		}
 		limitations = append(limitations, rca.Limitation{Code: rca.LimitationThinBuckets, Detail: strings.Join(parts, "; ")})
 	}

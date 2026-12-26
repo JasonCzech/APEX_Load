@@ -310,7 +310,9 @@ evidence.
   (`broker_snapshot_stale`). A partition whose lag was seldom known is left out
   of its group's (`messaging_evidence_incomplete`). An entity belongs to a
   dependency only when its queue or topic has exactly the dependency's name and
-  a compatible type, and no other broker has one of that name; otherwise its
+  a compatible type, and no other broker has one of that name (a Service Bus
+  subscription by its path, `<topic>/subscriptions/<subscription>`, before its
+  topic's name); otherwise its
   series is `broker/<source>/<entity>/<measure>`, connected to nothing
   (`broker_entity_unmatched`). At most 128 entities are read, the run's own
   first, and series the budget had no room for are counted
@@ -743,7 +745,8 @@ evidence.
   on long runs. At most 200 series (error logs giving way first) and 5,000
   problems, alerts and changes are kept, and 200,000 counts of error logs
   (`provider_events_cut`). `provider_event_sampled` names sources that recorded
-  only part of their events (a truncated query or polling gaps): their counts
+  only part of their events (a truncated query, polling gaps, evidence dropped
+  at the retention cap, or a Kubernetes namespace not read in full): their counts
   are lower bounds. The `provider_events` coverage row says how many
   diagnostics were used. An anomaly cites up to three of its events, each with
   its `source`, a scrubbed `title` of at most 160 characters and the provider's
@@ -2435,6 +2438,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   Only sources the controller queries directly can be asked: Dynatrace answers
   with problems, events and classic topology, within the source's selectors, and
   a Kubernetes source with the events its cluster still holds of its namespaces.
+  Problems or events that a Dynatrace source did not collect during the run are asked
+  about from fifteen minutes before each time, which tells a routine one from a new one.
   A collector's source is `enrichment_provider_unavailable`, as is one whose
   connection was changed, disabled or removed since the run, or that refused. One
   that answers only some of what it is asked is `enrichment_partial` and is
@@ -2499,6 +2504,10 @@ summary's view lists its own findings the same way, with no hypothesis.
     chose none while an earlier run could not be read failed too.
   - When the chosen run is gone or its evidence changed, another is selected.
     When it only cannot be read just now, a request fails and can be repeated.
+  - The chosen run's archive has half of what the run's own leaves of the
+    evidence read time. Past that the analysis goes on without it and says so
+    (`stage_skipped`), and an identical request is analyzed again. A baseline
+    the request named has all of it, and the analysis fails past it.
   - A run of the rolling baseline that could not be read whole, or in time, is
     left out of it (`rolling_baseline_cut`); the analysis goes on.
   - With no qualified run, no saved scenario, or a selection that failed or

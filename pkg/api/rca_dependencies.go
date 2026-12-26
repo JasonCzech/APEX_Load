@@ -52,7 +52,8 @@ var networkPhases = [...]struct {
 
 // latencyHistogram counts millisecond values on buckets 1% apart, so a
 // quantile is within 0.5% of the value at its rank. It holds only the buckets
-// used, in order, each packed into four bytes: the bucket above its count.
+// used, in order, each packed into four bytes: the bucket above its count. A
+// bucket with more than an entry counts has several.
 // Bucket 0 is zero; the last holds everything from about two hours up.
 type latencyHistogram []latencyBucket
 
@@ -70,6 +71,16 @@ const (
 
 func packLatency(bucket, count int) latencyBucket {
 	return latencyBucket(bucket<<latencyCountBits | min(count, latencyMaxCount))
+}
+
+// appendLatency appends a bucket's count, over as many entries as it takes.
+func (h latencyHistogram) appendLatency(bucket, count int) latencyHistogram {
+	full := max(count-1, 0) / latencyMaxCount
+	h = append(h, packLatency(bucket, count-full*latencyMaxCount))
+	for range full {
+		h = append(h, packLatency(bucket, latencyMaxCount))
+	}
+	return h
 }
 
 func (b latencyBucket) bucket() int { return int(b >> latencyCountBits) }
@@ -94,10 +105,17 @@ func (h *latencyHistogram) addCount(ms float64, n int) int {
 	}
 	i, found := slices.BinarySearchFunc(*h, bucket, func(b latencyBucket, target int) int { return cmp.Compare(b.bucket(), target) })
 	if found {
-		(*h)[i] = packLatency(bucket, (*h)[i].count()+n)
-		return 0
+		if n += (*h)[i].count(); n <= latencyMaxCount {
+			(*h)[i] = packLatency(bucket, n)
+			return 0
+		}
+		(*h)[i] = packLatency(bucket, latencyMaxCount)
+		n -= latencyMaxCount
 	}
 	before := cap(*h)
+	for ; n > latencyMaxCount; n -= latencyMaxCount {
+		*h = slices.Insert(*h, i, packLatency(bucket, latencyMaxCount))
+	}
 	*h = slices.Insert(*h, i, packLatency(bucket, n))
 	return (cap(*h) - before) * latencyBucketMem
 }
@@ -121,7 +139,7 @@ func (h latencyHistogram) joined(other latencyHistogram) latencyHistogram {
 			out = append(out, other[j])
 			j++
 		default:
-			out = append(out, packLatency(h[i].bucket(), h[i].count()+other[j].count()))
+			out = out.appendLatency(h[i].bucket(), h[i].count()+other[j].count())
 			i, j = i+1, j+1
 		}
 	}
