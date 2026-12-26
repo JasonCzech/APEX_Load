@@ -67,7 +67,7 @@ func (d *detector) pattern(kind string, at indexSpan, quiet int, sign, from, eff
 	}
 	d.o.anomalies = append(d.o.anomalies, a)
 	d.o.refer(a, d.before, d.beforeBucket)
-	d.patternP = lesser(d.patternP, chance)
+	d.showed(chance)
 }
 
 // patternReason limits the confidence of what rests on a change that is no step.
@@ -90,6 +90,13 @@ func lesser(a, b float64) float64 {
 		return b
 	}
 	return a
+}
+
+// showed notes a pattern by the chance of one as clear in a series without any. Of a
+// clear one among many results that is too small a number to hold, and 0 stands for
+// no pattern.
+func (t *levelTest) showed(chance float64) {
+	t.patternP = lesser(t.patternP, math.Max(chance, minChance))
 }
 
 // bursts finds excursions to one side that came more often than the
@@ -120,7 +127,7 @@ func (d *detector) bursts() {
 			span := indexSpan{burst[0].from, burst[len(burst)-1].to}
 			first = next
 			if d.covered(span) {
-				d.patternP = lesser(d.patternP, chance)
+				d.showed(chance)
 				continue
 			}
 			var values []float64
@@ -211,7 +218,7 @@ func (d *detector) erratic() {
 	for _, s := range d.steps {
 		usually := pointValues(d.before(d.points[s.from].At))
 		if chance := brownForsythe(usually, pointValues(d.points[s.from:s.to])) * float64(d.tested); chance < d.o.params.PatternP {
-			d.patternP = lesser(d.patternP, chance)
+			d.showed(chance)
 		}
 	}
 }
@@ -372,7 +379,7 @@ func (o *detectOutput) slowerTail(in tailInput) {
 				// Whatever tells of it, that it slowed is no chance.
 				for i := range o.tests {
 					if t := &o.tests[i]; t.series == s.ID && t.scope == scope {
-						t.patternP = lesser(t.patternP, chance)
+						t.showed(chance)
 						break
 					}
 				}

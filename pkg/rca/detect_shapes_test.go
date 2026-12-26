@@ -477,3 +477,29 @@ func TestATailIsNotTestedAtALoadTheBaselineLacks(t *testing.T) {
 		}
 	}
 }
+
+// The clearest of them, among millions of results, has a chance too small
+// for a number to hold, which is not the same as no chance found.
+func TestATailOfVeryManyResultsIsNoChance(t *testing.T) {
+	const times = 200
+	series, few := tailRun(1, 200, .01, 5)
+	many := *few
+	many.Series = []PercentileSeries{{ID: few.Series[0].ID, Merged: func(in []bool) Distribution {
+		out := few.Series[0].Merged(in)
+		for i := range out {
+			out[i].Count *= times
+		}
+		return out
+	}}}
+	for i := range series.Points {
+		series.Points[i].Count *= times
+	}
+	run, rng := []Series{series}, rand.New(rand.NewSource(1))
+	for k := range 200 {
+		run = append(run, detectSeries(fmt.Sprintf("transaction/h%03d/p95_ms", k), noisy(rng, 180, 200, 10)))
+	}
+	anomalies, _, _ := detect(t, DetectionInput{Levels: oneLevel(180), Series: run, percentiles: &many})
+	if !slices.ContainsFunc(anomalies, func(a Anomaly) bool { return a.Series == series.ID && a.Pattern == PatternTail && !a.FDRRejected }) {
+		t.Fatalf("%+v", anomalies)
+	}
+}
