@@ -142,7 +142,7 @@ describe('RcaMappings', () => {
     mocks.api.candidates.mockResolvedValueOnce(all).mockResolvedValueOnce({ ...all, candidates: all.candidates.slice(1) }).mockResolvedValue({ ...all, candidates: [] })
     await render()
     await click(named(`Reject: ${CART}`)[0])
-    expect((document.activeElement as HTMLElement).dataset.mappingFocus).toBe('mapping-cart-old')
+    expect((document.activeElement as HTMLElement).dataset.listFocus).toBe('mapping-cart-old')
     await click(document.activeElement!.querySelector('button')!)
     expect(document.activeElement!.textContent).toBe('Undecided (0)')
   })
@@ -286,7 +286,7 @@ describe('RcaMappings', () => {
     const [cartOffer] = rcaTestMappingCandidates().candidates
     await render({ linked: { ...cartOffer, id: 'mapping-from-before' } })
     expect(container.querySelectorAll('.rca-mapping-candidate')).toHaveLength(3)
-    expect((document.activeElement as HTMLElement).dataset.mappingFocus).toBe('mapping-cart')
+    expect((document.activeElement as HTMLElement).dataset.listFocus).toBe('mapping-cart')
     expect(container.textContent).not.toContain('do not cover')
     expect(container.textContent).not.toContain('no longer awaits a decision')
   })

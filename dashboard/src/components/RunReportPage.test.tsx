@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
+import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from 'vitest'
 
@@ -27,6 +27,8 @@ vi.mock('../hooks/apiClient', async (importOriginal) => ({
 
 const mocks = vi.hoisted(() => ({
   outcomeProps: {} as Record<string, unknown>,
+  /** The baseline comparison's request for an analysis against a baseline. */
+  analyzeRootCause: undefined as undefined | ((baselineId: string) => Promise<string>),
   /** The lazy report builder's props, as the page last passed them. */
   builderProps: null as null | { onAnnotationsSaved?: (annotations: Record<string, unknown>, profile: string) => void; onClose: () => void; commentaryLens?: string },
   /** The Performance timeline's history and count basis, as the page last drew it. */
@@ -180,6 +182,10 @@ vi.mock('./RunOutcomeSummary', () => ({
   default: (props: Record<string, unknown>) => { mocks.outcomeProps = props; return <section data-testid="outcome" /> },
   RunMetricPopulations: () => <div data-testid="metric-populations" />,
 }))
+vi.mock('./baselineComparison/BaselineComparisonWorkspace', async importOriginal => {
+  const { default: Workspace } = await importOriginal<typeof import('./baselineComparison/BaselineComparisonWorkspace')>()
+  return { default: (props: ComponentProps<typeof Workspace>) => { mocks.analyzeRootCause = props.onAnalyzeRootCause; return <Workspace {...props} /> } }
+})
 vi.mock('./runReport/RunReportKpiScorecard', () => ({ default: () => <section data-testid="kpis" /> }))
 // The timeline shows the view state it was given, and reports a zoom window or a graph choice.
 vi.mock('./runReport/SynchronizedTimeline', () => ({
@@ -877,6 +883,37 @@ describe('RunReportPage', () => {
     expect(mocks.api.getRootCauseAnalysis).toHaveBeenCalledWith('run-1', 'rca-1', expect.anything())
     expect(mocks.api.getRootCauseAssessment).not.toHaveBeenCalled()
     expect(container.querySelector('.rca-investigation')?.getAttribute('aria-label')).toBe('Investigation: Resource pressure')
+  })
+
+  it('keeps what is typed about an analysis when a hypothesis of it is opened', async () => {
+    mocks.polling.test = buildTest('COMPLETE')
+    mocks.archiveModel.archiveReport = { manifest: {}, overview: {} } as unknown as RunArchiveReport
+    mocks.api.getRootCauseAssessment.mockResolvedValue(rcaTestResponse())
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.rca-hypothesis button')).find(b => b.textContent!.startsWith('Investigate'))!.click())
+    expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ analysis: 'rca-1' }), { retainedGuardIds: expect.arrayContaining(['rca-draft-verdict']) })
+  })
+
+  it('does not open an analysis against a baseline that starts after the page moved to another run', async () => {
+    mocks.polling.test = buildTest('COMPLETE')
+    mocks.archiveModel.hasArchive = true
+    mocks.archiveModel.archiveReport = { manifest: {}, overview: {} } as unknown as RunArchiveReport
+    mocks.api.getRootCauseAssessment.mockResolvedValue(rcaTestResponse())
+    let start!: (response: unknown) => void
+    mocks.api.requestRootCauseAnalysis.mockImplementation(() => new Promise(resolve => { start = resolve }))
+    const page = (testId: string) => <RunReportPage testId={testId} initialSection="comparison" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
+    await act(async () => root.render(page('run-1')))
+    for (const moved of [true, false]) {
+      await act(async () => root.render(page('run-1')))
+      let reply!: Promise<string>
+      await act(async () => { reply = mocks.analyzeRootCause!('base-1') })
+      if (moved) await act(async () => root.render(page('run-2')))
+      onNavigateReport.mockClear()
+      await act(async () => start({ ...rcaTestResponse(), analysis_id: 'rca-9', state: 'queued', assessment: undefined }))
+      await reply
+      const opened = onNavigateReport.mock.calls.filter(([next]) => (next as { analysis?: string }).analysis === 'rca-9')
+      expect(opened).toHaveLength(moved ? 0 : 1)
+    }
   })
 
   it('offers recovery instead of pending findings after the archive request fails', async () => {

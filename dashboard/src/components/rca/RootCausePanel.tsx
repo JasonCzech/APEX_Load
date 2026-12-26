@@ -362,7 +362,9 @@ export default function RootCausePanel({ testId, model, report, history, history
   const api = useApi()
   const [enrich, setEnrich] = useState(false)
   const [browserSymptoms, setBrowserSymptoms] = useState(false)
-  const [metricKindsOpen, setMetricKindsOpen] = useState(false)
+  // The metric decisions are read when first opened, and stay: closing them loses
+  // nothing of what is typed there.
+  const [metricKindsOpened, setMetricKindsOpened] = useState(false)
   const [mappings, setMappings] = useState<{ open: boolean; linked?: RcaMappingCandidate }>({ open: false })
   // What a cancel here came to; it takes the focus the removed button had.
   const [cancelNotice, setCancelNotice] = useState<{ testId: string; id: string; route?: string; text: string } | null>(null)
@@ -538,9 +540,9 @@ export default function RootCausePanel({ testId, model, report, history, history
             <Suspense fallback={<LoadingState what="mappings" inline />}><RcaMappings key={projectId} projectId={projectId} canEdit={canAnalyze} linked={mappings.linked} /></Suspense>
           </LazyLoadBoundary>}
         </details>}
-        {projectId && analysisEnabled && <details open={metricKindsOpen} onToggle={event => setMetricKindsOpen(event.currentTarget.open)}>
+        {projectId && analysisEnabled && <details onToggle={event => { if (event.currentTarget.open) setMetricKindsOpened(true) }}>
           <summary>What metrics measure</summary>
-          {metricKindsOpen && <LazyLoadBoundary title="The metric decisions could not be loaded.">
+          {metricKindsOpened && <LazyLoadBoundary title="The metric decisions could not be loaded.">
             <Suspense fallback={<LoadingState what="metric decisions" inline />}><RcaMetricKinds key={projectId} projectId={projectId} canEdit={canAnalyze} /></Suspense>
           </LazyLoadBoundary>}
         </details>}
@@ -616,7 +618,7 @@ export default function RootCausePanel({ testId, model, report, history, history
           <ul>{assessment.capacity!.map((c, i) => <li key={i}>{rcaSeriesLabel(assessment, c.series)}: {c.knee !== undefined ? `latency bends at about ${formatNumber(c.knee, 1)} ${c.load_unit}` : c.reason || 'no knee found'}</li>)}</ul>
         </details>}
         {response?.analysis_id && <RcaHistory testId={testId} analysisId={response.analysis_id} projectId={projectId} scenarioId={scenarioId} />}
-        {response?.analysis_id && <RcaVerdicts key={response.analysis_id} testId={testId} analysisId={response.analysis_id} hypotheses={assessment.hypotheses.map(h => ({ id: h.id, label: `#${h.rank} ${rcaSignatureLabel(h.signature)}` }))} model={verdicts} canGive={canAnalyze} />}
+        {response?.analysis_id && <RcaVerdicts testId={testId} analysisId={response.analysis_id} hypotheses={assessment.hypotheses.map(h => ({ id: h.id, label: `#${h.rank} ${rcaSignatureLabel(h.signature)}` }))} model={verdicts} canGive={canAnalyze} />}
         {projectId && <RcaAcceptedCauses key={projectId} projectId={projectId} canAccept={canAcceptCauses} accepted={(view?.hypotheses || []).map(h => h.accepted ? `${h.cause_key} ${h.accepted.text}` : '').join('\n')} onChange={model.reload} />}
         {response?.analysis_id && <RcaCritiques testId={testId} analysisId={response.analysis_id} />}
         <p className="rca-provenance run-report-muted">Engine {assessment.inputs.engine} · evidence revision {assessment.inputs.evidence_revision}{assessment.inputs.baseline ? ' · with baseline' : ''}{assessment.inputs.browser_selection ? ` · browser selection receipt …${assessment.inputs.browser_selection.slice(-8)}` : ''}</p>

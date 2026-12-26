@@ -71,3 +71,5 @@
   align-items: center;
   gap: 4px 12px;
 }
+
+.rca-mappings .btn[aria-disabled="true"] { cursor: not-allowed; opacity: 0.55; box-shadow: none; transform: none; }

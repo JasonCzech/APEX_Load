@@ -12,13 +12,11 @@ import Notice from '../ux/Notice'
 import { confirmAction } from '../ux/confirmAction'
 import { rcaCandidateDecided, rcaCandidateGroups, rcaDecisionFor, rcaDecisionOverridden, rcaMappingDefinition, rcaMappingName, rcaMappingPair } from './rcaMappingsModel'
 import { rcaMappingImpactText, rcaMappingTargetText } from './rcaModel'
+import { fromEntry, useListFocus } from './useListFocus'
 
 type Verdict = RcaMappingDefinition['decision']
 
 const VERB: Record<Verdict, string> = { approved: 'Approve', rejected: 'Reject' }
-
-// entryNamed is the entry of a list, or its heading, that takes the focus for an ID.
-const entryNamed = (root: HTMLElement | null, id: string) => Array.from(root?.querySelectorAll<HTMLElement>('[data-mapping-focus]') || []).find(el => el.dataset.mappingFocus === id)
 
 // The runs whose newest analysis the controller looks at (Go rcaMappingCandidateRuns).
 const CANDIDATE_RUNS = 50
@@ -53,7 +51,7 @@ function Candidate({ candidate, linked, canEdit, busy, onDecide }: {
   const affected = candidate.runs.filter(run => run.impact?.length)
   const cut = candidate.run_count > candidate.runs.length ? `, among the ${candidate.runs.length} of ${candidate.run_count} runs it would help most` : ''
   const target = rcaMappingTargetText(candidate)
-  return <li tabIndex={-1} data-mapping-focus={candidate.id} className={`rca-mapping-candidate${linked ? ' rca-mapping-focused' : ''}`} aria-label={`${candidate.dependency} is ${target}`}>
+  return <li tabIndex={-1} data-list-focus={candidate.id} className={`rca-mapping-candidate${linked ? ' rca-mapping-focused' : ''}`} aria-label={`${candidate.dependency} is ${target}`}>
     <div className="rca-mapping-candidate-text">
       <strong>{target}</strong>
       <p>{candidateEffect(candidate)}</p>
@@ -94,25 +92,8 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
   // affects is what the lists read after it say.
   const [notice, setNotice] = useState<{ tone: 'success' | 'warning' | 'error'; title: string; text?: string } | null>(null)
   const [reruns, setReruns] = useState<Rerun[]>([])
-  const rootRef = useRef<HTMLDivElement>(null)
-  // focusNext is what takes the focus once the lists are read again after a
-  // decision: the first of these still listed, or else the section's heading.
-  const focusNext = useRef<string[] | null>(null)
-  const focusFirst = (ids: string[]) => {
-    // Only the focus a disabled or removed button of these lists left behind, not
-    // that of somebody who moved on while the decision was saved.
-    const active = document.activeElement
-    if (active && active !== document.body && !(rootRef.current?.contains(active) && active.closest('[data-mapping-focus]'))) return
-    for (const id of ids) {
-      const target = entryNamed(rootRef.current, id)
-      if (target) return target.focus()
-    }
-  }
-  useEffect(() => {
-    const ids = focusNext.current
-    focusNext.current = null
-    if (ids) focusFirst(ids)
-  }, [candidates])
+  // What is decided next takes the focus once the lists are read again.
+  const { rootRef, entry, focus: focusFirst, next: focusNext } = useListFocus<HTMLDivElement>(candidates)
 
   useEffect(() => {
     if (!projectId) return
@@ -183,7 +164,7 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
   const save = async (focus: string[], ...change: Parameters<typeof write>) => {
     setWriting(true)
     setNotice(null)
-    focusNext.current = focus
+    focusNext(focus)
     let came: Awaited<ReturnType<typeof write>> = 'kept'
     try {
       came = await write(...change)
@@ -192,17 +173,14 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
     } finally {
       setWriting(false)
       // Nothing that was refused leaves its list, but its button was disabled.
-      if (came === 'kept') focusNext.current = null
+      if (came === 'kept') focusNext(null)
       if (came !== 'saved') focusFirst(focus)
     }
   }
-  // after names the entries of a list from one on, and then the list's heading.
-  const after = (ids: string[], id: string, heading: string) => [...ids.slice(ids.indexOf(id)), heading]
-
   const decide = (candidate: RcaMappingCandidate, decision: Verdict) => {
     const definition = rcaMappingDefinition(candidate, decision)
     const current = rcaDecisionFor(decisions || [], definition)
-    return save(after(groups.flatMap(group => group.candidates.map(c => c.id)), candidate.id, 'undecided'), definition, current, `Mapping ${decision}`, async () => {
+    return save(fromEntry(groups.flatMap(group => group.candidates.map(c => c.id)), candidate.id, 'undecided'), definition, current, `Mapping ${decision}`, async () => {
       await (current
         ? rcaMappingsApi.update(projectId, current, definition)
         : rcaMappingsApi.create(projectId, rcaMappingName(definition), definition))
@@ -215,7 +193,7 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
   }
   const remove = async (current: RcaMappingDecision) => {
     const accepted = await confirmAction(`Delete the decision that ${current.definition.dependency} ${current.definition.decision === 'approved' ? 'is' : 'is not'} ${rcaMappingTargetText(current.definition)}? It becomes undecided again.`, { title: 'Delete mapping decision', confirmLabel: 'Delete decision', destructive: true })
-    if (accepted) await save(after((decisions || []).map(d => d.id), current.id, 'decided'), current.definition, current, 'Decision deleted', () => rcaMappingsApi.remove(projectId, current), false)
+    if (accepted) await save(fromEntry((decisions || []).map(d => d.id), current.id, 'decided'), current.definition, current, 'Decision deleted', () => rcaMappingsApi.remove(projectId, current), false)
   }
 
   const analyzeAgain = async (targets: Rerun[]) => {
@@ -252,8 +230,8 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
   useEffect(() => {
     if (!loaded || stale || linkFollowed.current === linked) return
     linkFollowed.current = linked
-    if (linkedId) entryNamed(rootRef.current, linkedId)?.focus()
-  }, [linked, linkedId, loaded, stale])
+    if (linkedId) entry(linkedId)?.focus()
+  }, [entry, linked, linkedId, loaded, stale])
   const savedText = `It counts once a run is analyzed again.${stale
     ? loadError ? ' The lists below could not be read again and do not show it yet.' : ''
     : waiting.length > 0 ? ' Recent runs analyzed with other decisions are listed below.' : requesting ? '' : ' No recent run has to be analyzed again for it.'}`
@@ -283,7 +261,7 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
 
     {loaded && <>
       <section aria-label="Undecided mappings">
-        <h4 tabIndex={-1} data-mapping-focus="undecided">Undecided ({candidates.candidates.length}{candidates.truncated ? '+' : ''})</h4>
+        <h4 tabIndex={-1} data-list-focus="undecided">Undecided ({candidates.candidates.length}{candidates.truncated ? '+' : ''})</h4>
         {linkedOpen && <p className="analysis-policy-note" role="note">The linked mapping is of a run the recent analyses below do not cover.</p>}
         {gone && <p className="analysis-policy-note" role="note">The linked mapping no longer awaits a decision.</p>}
         {(candidates.analyses_unjudged || 0) > 0 && <p className="analysis-policy-note" role="note">{candidates.analyses_unjudged} of {candidates.analyses_read} recent analyses have undecided mappings but do not say what approving them would do. Analyze those runs again to list them.</p>}
@@ -298,7 +276,7 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
       </section>
 
       <section aria-label="Mapping decisions">
-        <h4 tabIndex={-1} data-mapping-focus="decided">Decided ({decisions.length})</h4>
+        <h4 tabIndex={-1} data-list-focus="decided">Decided ({decisions.length})</h4>
         {decisions.length === 0 ? <EmptyState compact title="No mapping has been decided." /> : (
           <div className="analysis-policy-table-wrap" tabIndex={0} role="region" aria-label="Mapping decisions table">
             <table className="analysis-policy-table" aria-label="Mapping decisions">
@@ -307,7 +285,7 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
                 const overridden = rcaDecisionOverridden(decisions, row)
                 const other: Verdict = row.definition.decision === 'approved' ? 'rejected' : 'approved'
                 const pair = rcaMappingPair(row.definition)
-                return <tr key={row.id} tabIndex={-1} data-mapping-focus={row.id}>
+                return <tr key={row.id} tabIndex={-1} data-list-focus={row.id}>
                   <td>{row.definition.dependency}</td>
                   <td>{rcaMappingTargetText(row.definition)}</td>
                   <td>{row.definition.decision === 'approved' ? 'Approved' : 'Rejected'}{overridden && <p className="analysis-policy-note">Has no effect: another decision approves this pair.</p>}</td>
