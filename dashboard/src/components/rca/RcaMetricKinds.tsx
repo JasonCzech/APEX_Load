@@ -237,7 +237,7 @@ export default function RcaMetricKinds({ projectId, canEdit }: { projectId: stri
       {sourceNote && <p className="analysis-policy-note" role="note" id={`${listId}-source-note`}>{sourceNote}</p>}
       {sourcesError && <p className="analysis-policy-note" role="note">The project&apos;s monitor sources could not be read, so what you type is not checked against them: {sourcesError}</p>}
       <label className="settings-field">Metric (for Prometheus, the query&apos;s metric name) <input className="settings-input" required maxLength={512} readOnly={Boolean(editing)} list={`${listId}-metrics`} {...field('metric')} {...noted('metric-note', metricNote)} /></label>
-      <datalist id={`${listId}-metrics`}>{metrics.names.map(name => <option key={name} value={name} />)}</datalist>
+      <datalist id={`${listId}-metrics`}>{metrics.names.map(name => <option key={name} value={name}>{name}</option>)}</datalist>
       {metricNote && <p className="analysis-policy-note" role="note" id={`${listId}-metric-note`}>{metricNote}</p>}
       <p className="sr-only" role="status">{said}</p>
       <label className="settings-field">Measures <select ref={kindRef} className="settings-select" required {...field('kind')}>
