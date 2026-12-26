@@ -981,8 +981,8 @@ func rcaBaselineMissing(a *rca.Assessment) bool {
 }
 
 // comparedRCAAnalysis is the newest completed analysis of these inputs that has
-// its baseline and is an answer, or nil: a request that named the baseline may have
-// had it read after the automatic analyses gave it up.
+// its baseline, or nil: a request that named the baseline may have had it read after
+// the automatic analyses gave it up. One that nothing else was cut from comes first.
 func comparedRCAAnalysis(store storage.RCAStore, project, testID string, inputs rca.InputDigests) *storage.RCAAnalysis {
 	reader, ok := store.(completedRCAAnalysesReader)
 	if !ok {
@@ -992,12 +992,18 @@ func comparedRCAAnalysis(store storage.RCAStore, project, testID string, inputs 
 	if err != nil {
 		return nil
 	}
+	var cut *storage.RCAAnalysis
 	for _, analysis := range completed {
-		if payload := rcaAnalysisPayloadOf(analysis); payload.Inputs == inputs && payload.Assessment != nil && !rcaBaselineMissing(payload.Assessment) && !rca.CutByBudget(payload.Assessment.Limitations) {
+		payload := rcaAnalysisPayloadOf(analysis)
+		switch {
+		case payload.Inputs != inputs || payload.Assessment == nil || rcaBaselineMissing(payload.Assessment):
+		case !rca.CutByBudget(payload.Assessment.Limitations):
 			return analysis
+		case cut == nil:
+			cut = analysis
 		}
 	}
-	return nil
+	return cut
 }
 
 // lookupRunArchive is a run's archive record, false without one. An error says
