@@ -137,13 +137,13 @@ func pptxFindingRows(findings []pptxFinding, w, h float64) (columns int, heights
 }
 
 // pptxFindingsPerSlide is how many of the next findings one slide holds: two rows
-// when their texts fit, else one.
+// when their texts fit, else one, else as many wider cards as fit.
 func pptxFindingsPerSlide(findings []pptxFinding, w float64) int {
 	const h = pptxContentBotPt - pptxContentTopPt
 	columns := pptxFindingColumns(w)
 	two := min(2*columns, len(findings))
 	if two <= columns {
-		return two
+		return pptxFindingsPerRow(findings, two, w, h)
 	}
 	// Judged with no limit, so that nothing is squeezed.
 	total := pptxStackGap
@@ -155,9 +155,20 @@ func pptxFindingsPerSlide(findings []pptxFinding, w float64) int {
 		total += height
 	}
 	if total > h {
-		return columns
+		return pptxFindingsPerRow(findings, columns, w, h)
 	}
 	return two
+}
+
+// pptxFindingsPerRow is how many of the first most findings one row holds without
+// cutting any of their texts; at least one.
+func pptxFindingsPerRow(findings []pptxFinding, most int, w, h float64) int {
+	for ; most > 1; most-- {
+		if _, heights := pptxFindingRows(findings[:most], w, 1e6); heights[0] <= h {
+			break
+		}
+	}
+	return most
 }
 
 // findingCards lays findings out as cards: a tone bar, a severity chip and

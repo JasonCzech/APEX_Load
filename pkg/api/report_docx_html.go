@@ -250,7 +250,15 @@ func (c *docxConverter) collectRuns(n *html.Node, props docxRunProps, preserve b
 				next.bold = true
 				next.color, next.shade = pillColors(ch)
 			}
+			label := hasClass(ch, "metric-label")
+			if label {
+				next.bold = true
+			}
 			c.collectRuns(ch, next, preserve, nextLink, runs)
+			if label {
+				// A page puts the label on a line of its own.
+				*runs = append(*runs, docxRun{text: ": ", props: next})
+			}
 		}
 	}
 }

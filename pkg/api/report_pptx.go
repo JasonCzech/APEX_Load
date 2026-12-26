@@ -734,15 +734,20 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 	}
 	start := 0
 	if len(slides) == 1 && slides[0].Figure == nil && len(block.Findings) > 0 {
-		// One row of findings fits under one row of stat cards (a figure
+		// One row of short findings fits under one row of stat cards (a figure
 		// slide has no room for them).
 		width := contentWidth()
 		if panel {
 			width = pptxMainW
 		}
 		if len(slides[0].Facts) <= pptxStatColumns(len(slides[0].Facts), width) {
-			start = min(len(block.Findings), pptxFindingColumns(width))
-			addFindings(&slides[0], block.Findings[:start])
+			row := block.Findings[:min(len(block.Findings), pptxFindingColumns(width))]
+			room := pptxContentBotPt - pptxContentTopPt - pptxSlideCardsHeight(slides[0], width) - pptxStackGap
+			// Texts that need more room get slides of their own.
+			if _, needed := pptxFindingRows(row, width, 1e6); needed[0] <= room {
+				start = len(row)
+				addFindings(&slides[0], row)
+			}
 		}
 	}
 	for start < len(block.Findings) {
