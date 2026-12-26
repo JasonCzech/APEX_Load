@@ -622,6 +622,7 @@ Messages are JSON and include a `type` field such as `metrics_update`, `test_cre
 - `GET /api/v1/tests/{id}/archive/manifest` — Archive manifest
 - `GET /api/v1/tests/{id}/archive/verify` — Verify archive artifact integrity; also states the digest of the evidence a root-cause analysis reads (`evidence_digest`)
 - `GET /api/v1/tests/{id}/archive/comparison` — Baseline comparison
+- `/api/v1/tests/{id}/archive/root-cause/…` — Root-cause analyses: request one, follow it, and read its result, charts, ticket, bundle, history and verdicts. The routes are listed under [Root-cause analysis service](ROOT_CAUSE_ANALYSIS.md#root-cause-analysis-service)
 - `GET /api/v1/tests/{id}/archive/files/{name}` — Download one archive artifact
 
 The archive report's `overview`, `by_action` and `by_group` count every retained

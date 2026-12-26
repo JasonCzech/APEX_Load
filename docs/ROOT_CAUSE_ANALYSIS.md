@@ -39,7 +39,7 @@ load generators and telemetry could carry the load the run reports. It is one
 of `valid`, `suspect`, `invalid` or `unknown`, with the rules behind it, the
 intervals that were not valid and any limitations.
 
-| Verdict | Rule (first values, recalibrated by the evaluation corpus) |
+| Verdict | Rule (starting values chosen by judgement, not yet calibrated) |
 | --- | --- |
 | `suspect` | A generator held CPU at or above 85%, lost 10% or more of its CPU to other machines on its host (steal), was throttled in 10% or more of its CFS periods, used 90% of its container's memory limit or 80% of its ephemeral ports, or was paused for garbage collection for 10% of the time, for three consecutive intervals; or live table capacity rejected operations, or left operations with unknown outcomes; or a mobile device's session did not open, a device was lost, or over 10% of the devices' samples are missing |
 | `invalid` | A generator container was OOM-killed, more than 0.1% of an interval's results were dropped, planned arrivals of an open model were dropped as no VUser was free (shed), test data ran out, at least half of the device sessions did not open, or every device was lost |
@@ -159,8 +159,9 @@ approving each undecided mapping would do (all below). Each
 stage starts only within the wall-time and heap budget; a skipped stage is
 listed as `stage_skipped`.
 
-Baselines (Apple M4 Pro, Go 1.26.12, darwin/arm64, 2026-12-25, four runs at a load
-average of 3 to 6, detector `detect.v8`).
+Baselines (Apple M4 Pro, Go 1.26.12, darwin/arm64, 2026-12-26, four runs at a load
+average of about 10, with other work on the machine, detector `detect.v9`; a later
+detector has not been measured unless this line names it).
 `BenchmarkRCAAnalyze` measures acceptance and validity, where a row is one
 generator resource sample from ten generators at one steady level;
 `BenchmarkRCADetect` measures onset detection over six hours of 10-second
@@ -168,10 +169,10 @@ buckets at one level, a quarter of the series stepping halfway:
 
 | Benchmark | Time per analysis | Allocated | Allocations |
 | --- | --- | --- | --- |
-| Analyze, 10,000 rows | 1.4–1.5 ms | 1.0 MB | 134 |
-| Analyze, 1,000,000 rows | 107–112 ms | 99 MB | 2,540 |
-| Detect, 48 series × 2,160 buckets | 47–48 ms | 8.3 MB | 2,160 |
-| Detect, 384 series × 2,160 buckets | 382–390 ms | 67 MB | 17,800 |
+| Analyze, 10,000 rows | 1.1 ms | 1.0 MB | 135 |
+| Analyze, 1,000,000 rows | 116–120 ms | 99 MB | 2,540 |
+| Detect, 48 series × 2,160 buckets | 53–56 ms | 8.3 MB | 2,170 |
+| Detect, 384 series × 2,160 buckets | 428–442 ms | 67 MB | 17,800 |
 
 Allocation does not vary with load.
 
@@ -607,7 +608,7 @@ evidence.
   limitation "app_crash partly cut in the symptom's window", and a
   signature lacking the kind for that reason says "app_crash partly cut",
   not "not measured". The device summary and the report hold only these
-  per-interval counts; running totals (for MP7.2's crash SLA) are derived
+  per-interval counts; running totals (for the crash SLA) are derived
   from them.
   Device crash series rank with dependencies under the anomaly cap, ahead of
   joint slices; ones the budget leaves out are `detection_evidence_cut`.
@@ -1270,7 +1271,9 @@ decisions frozen into the evidence revision.
   analysis again as they were asked before; so does deleting it. **Review mapping** on a run too old
   for the candidates offers the mapping from that run's own analysis (an
   analysis response carries its `request`). `apexctl rca mappings` and the MCP
-  `rca_mapping_*` tools do the same.
+  `rca_mapping_*` tools decide in the same way and name the outdated runs, but do not
+  analyze them again. `apexctl rca analyze` does, when it is given what the run was
+  asked for before: `--enrich`, `--baseline-id` and `--browser-symptoms`.
 - **Freezing.** An evidence revision freezes the project's decisions and
   their digest, which is the analysis's `mapping` input. A decision changed
   after the latest revision makes the next POST capture a new one, so the
@@ -2344,12 +2347,14 @@ changed. It also checks the release bars (top-1
 ≥ 80%, top-3 ≥ 90%, no unsupported high-confidence conclusion, false
 attribution ≤ 5%) and the corpus minimums (8 fault classes × 20 trials, 100
 controls, a place for every expected cause and a symptom it is seen by). `--replay` first re-analyzes each trial's frozen archive with the
-controller's current engine, and fails when a run is gone, its archive no longer
+controller's current engine (of field trials only with `--field`, and then of them
+alone), and fails when a run is gone, its archive no longer
 matches its own hashes, or its evidence digest is not the one the trial pins. With or
 without it, an assessment that read other evidence than its trial pins is not scored,
 and one that lost hypotheses to a size limit leaves the corpus not ready; `--require-bars`, held-out split only, fails
 unless the corpus is ready and every bar is met. Without held-out trials it fails
-with `no corpus`. Each bar states its count and Wilson 95% interval. Every scoring of held-out trials is
+with `no corpus`, as `--gate` does until a corpus that never judged an engine meets its
+minimums. Each bar states its count and Wilson 95% interval. Every scoring of held-out trials is
 logged in the corpus's `ledger.json`, once for each engine version: a second,
 different result is refused, and so is spending it on a corpus short of its minimums,
 without `--unfinished`. `--gate` judges the committed assessments without
@@ -2438,7 +2443,7 @@ summary's view lists its own findings the same way, with no hypothesis.
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}` | Viewer | State (`queued`, `running`, `completed`, `failed`, `cancelled`), inputs and, once completed, the `apexload.root_cause.v2` assessment |
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/cancel` | Editor | The cancelled analysis; 409 when it already ended |
 | `GET /api/v1/tests/{id}/archive/root-cause/v2` | Viewer | The latest completed analysis, or `{"state":"none"}` |
-| `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/bundle` | Viewer | `apexload.rca_bundle.v2`: the assessment (with its coverage and limitations), the evidence excerpts its reference IDs name and the evidence revision's inventory, at most 256 KiB (`truncated` when something was cut) |
+| `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/bundle` | Viewer | `apexload.rca_bundle.v2`: the assessment (with its coverage and limitations), the evidence excerpts its reference IDs name and the evidence revision's inventory, at most 256 KiB, or `max_bytes`, from 32,768 to 262,144, where a client needs it smaller (`truncated` when something was cut) |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/charts?hypothesis=` | Viewer | `{analysis_id, charts[]}`: the charts of the leading hypotheses, or of the one named (see Evidence charts); no chart when that one has none, 404 when the analysis has no such hypothesis, 409 until the analysis completes |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/handoff?hypothesis=&format=markdown\|json` | Viewer | One hypothesis (the leading one unless named) as a ticket, in Markdown or as `apexload.rca_handoff.v1` JSON (see Tickets below); 404 without such a hypothesis, 409 until the analysis completes |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/diff?against=` | Viewer | `apexload.rca_revision_diff.v1`: what differs from another analysis of the run, by default the one completed before it (see History below), and `revisions`, the others it can be compared with; 404 for an unknown `against`, 409 until both have completed |
@@ -2796,7 +2801,10 @@ summary's view lists its own findings the same way, with no hypothesis.
   of device (never one serial), a dependency or other infrastructure. Without a place
   it is the series, without its source and labels. A cause that names what changed
   since the baseline is keyed by the changes themselves, each with what it was before
-  and after: another build is another cause, and accepting one accepts no other.
+  and after: another build is another cause, and accepting one accepts no other. A change that is
+  recorded without its values (pacing, runtime settings, traffic profile, goal, load
+  stages, placement and data rows) is keyed by where it is alone: accepting it accepts
+  every later change of the same setting in the same place, until the acceptance ends.
   `pkg/api/rca_history.go` compares each run, by its latest completed analysis, with
   the newest earlier run whose workload the baseline qualification does not refuse.
   A cause in both is `recurring`. One in only one of them is `new` or `resolved`
@@ -2930,8 +2938,7 @@ summary's view lists its own findings the same way, with no hypothesis.
   panel marks each that passed only version 1, with how many things version 2 rejects.
   One that version 1 decided with no `advisories` passed both, and has no mark; one
   stored before there were two versions was read by version 1 alone, and has it.
-  Version 2 reads the narrative one sentence or list item at a time. One of more than
-  2 KiB, without the IDs it cites, is not checked and fails (`unchecked_wording`):
+  Version 2 reads the narrative one sentence or list item at a time:
   - A claim with a number, a time, a series' name or a causal word cites the IDs it
     rests on, in the same claim (`missing_citation`).
   - Its numbers, times, directions and names are of what it cites, in the right
@@ -2943,7 +2950,8 @@ summary's view lists its own findings the same way, with no hypothesis.
     its digits where it has a unit or counts what an analysis lists or a run has
     (hypotheses, series, devices, hosts and the like); other amounts in words are
     rejected. A list's own numbering is not checked. Times are UTC. A sentence or list
-    item is read up to 400 words; a longer one is refused (`unchecked_wording`), as are
+    item is read up to 400 words, where each number, name and punctuation mark counts
+    as one; a longer one is refused (`unchecked_wording`), as are
     letters of a form that looks like others.
   - What the analysis decided (that it supports a cause, which hypothesis leads,
     whether the run is valid) is cited and held against it.
@@ -3038,7 +3046,7 @@ summary's view lists its own findings the same way, with no hypothesis.
   follow only once the narration check accepted no false claim of an adversarial
   corpus, and it does accept some (see Known limits above), so the narrative of an
   analysis is always the one told from its data.
-- **Clients.** `apexctl rca analyze --id RUN [--enrich] [--baseline-id RUN]`,
+- **Clients.** `apexctl rca analyze --id RUN [--enrich] [--baseline-id RUN] [--browser-symptoms]`,
   `apexctl rca status --id RUN --analysis-id ID`, `apexctl rca show --id RUN`
   (`--format table` or `markdown` writes the response's `view` for people, with
   what the devices logged and showed; `json`, the default, is the response)

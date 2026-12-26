@@ -1730,7 +1730,10 @@ unanswered, which device SLAs read).
   name **App crash on device** as a hypothesis when crashes happened in the
   failures' window, and **App CPU pressure on device**, **App memory growth
   on device**, **Hot device** or **Late frames on device** when a device's
-  samples rose before its steps slowed or failed. It also treats slower app
+  samples rose before its steps slowed or failed. Those last four are for Android
+  only: an iPad or iPhone gives none of these samples, so their absence there does
+  not say that the device was healthy, and a crash shows only when a step fails with
+  the app gone. It also treats slower app
   launches and screens as symptoms of their own, and names **Slow device hub**
   when the time to reach the devices grew and the app's screens did not. Keep
   the hub correction on for that: without it the hub's round trip is not
@@ -2813,7 +2816,7 @@ Reports compute percentiles from every observation up to their exact limits (20,
 
 For baseline comparisons, hold target environment, release context, script version, data, load shape, runtime settings and measurement windows constant where possible. Explain intentional differences. Separate warm-up/ramp behavior from steady state, and inspect generator saturation before blaming the target.
 
-The run's validity verdict does that check: `suspect` when a load generator stayed saturated at a steady load, `invalid` when results were lost (an OOM-killed generator, dropped results, planned arrivals dropped because no VUser was free), and `unknown` when generator statistics are missing. In a mobile run, device sessions that did not open, lost devices and over 10% missing device samples make it `suspect`, and half of the sessions unopened or every device lost makes it `invalid`; these name the device hub, not the app. A closed-model run whose throughput falls while latency rises stays valid; that is the system under test, reported as an anomaly. See [run validity](ROOT_CAUSE_ANALYSIS.md#run-validity) for the rules.
+The run's validity verdict does that check: `suspect` when a load generator stayed saturated at a steady load, `invalid` when results were lost (an OOM-killed generator, dropped results, planned arrivals dropped because no VUser was free), and `unknown` when generator statistics are missing. In a mobile run, device sessions that did not open, lost devices and, on Android, over 10% missing device samples make it `suspect`, and half of the sessions unopened or every device lost makes it `invalid`; these name the device hub, not the app. A closed-model run whose throughput falls while latency rises stays valid; that is the system under test, reported as an anomaly. See [run validity](ROOT_CAUSE_ANALYSIS.md#run-validity) for the rules.
 
 When a generator is lost mid-run, the run fails, and its error names the generator, its region, its groups and how far into the run it was lost. The report still keeps what the other generators collected: **Archive evidence needs review** lists every generator with its region and groups, marks the lost one "Not collected", and says which groups the surviving measurements cover. If the run used live tables, leases the lost generator still held may be redelivered once they expire, and pops it had in flight may have unknown outcomes.
 
@@ -2930,8 +2933,10 @@ can also turn these on for a project; the settings page marks those flags.
 **Which baseline is used.** An analysis you request uses the comparison baseline open in
 the report. An automatic analysis chooses one itself: the newest earlier run of the same
 scenario that is valid, had a comparable load and met its acceptance criteria. Up to four
-more such runs show how much the scenario usually varies. An analysis you request later
-without a baseline keeps the one chosen before. The panel names the run and why it was
+more such runs show how much the scenario usually varies. Where none
+met any, the newest such run that had no acceptance criteria is used. An analysis you request later
+without a baseline keeps the one chosen before. The first analysis of a run that you
+request with no comparison open has no baseline, unless a browser test's policy names one. The panel names the run and why it was
 chosen, or says that none qualified. To use another, open it as the comparison baseline
 and choose **Re-analyze**.
 
@@ -2964,6 +2969,11 @@ keeps the decisions it was made with. If someone else changed the decision
 first, yours is not saved and the current one is shown. Viewers can read
 mappings; editors decide them. Project administrators also find the whole
 project's list under [Settings → Root-cause mappings](#/settings?setting=rca-mappings).
+
+**What the run's own requests can show.** Without monitoring of a dependency, an
+analysis can still see in the run's requests that time went there. That says where to
+look, not why, so it is worded as a place and never earns high confidence. No mapping
+changes that: what is missing is monitoring of that dependency.
 
 **Saying what a metric measures.** An analysis reads a metric by what its source declares
 or, failing that, by its name. Where that is wrong or missing, an editor can open **What

@@ -542,8 +542,8 @@ a live system by this project unless its qualification record says so.
 - **Source.** The run archive's `monitor_management` file. Nothing is collected
   again and no broker is contacted; the monitor points that repeat a snapshot
   are skipped so that a measure is not judged twice.
-- **Series.** `depth`, `lag`, `dead_letter` and `transfer_dead_letter`, one per
-  entity, connected to a dependency only by its exact name. A failed or stale
+- **Series.** `depth`, `lag`, `dead_letter`, `transfer_dead_letter` and
+  `oldest_age_ms` (IBM MQ, where queue monitoring is on), one per entity, connected to a dependency only by its exact name. A failed or stale
   poll is a gap, never a zero.
 - **Not series.** Sizes in bytes, scheduled and transfer counts, and raw offsets
   stay in the snapshot: none says by itself that messages wait or are lost.
