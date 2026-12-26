@@ -351,15 +351,26 @@ candidate lead margin of 10 minutes sees no event earlier than that, and neither
 the engine that adopts it. The trials need `symptom` and `cause` targets, or
 the test fails: missed onsets could not be judged.
 
-An alarm threshold needs a table of what chance gives at it
-(`pkg/rca/fdr_null.json` is the default's), or no change is set aside as chance.
-Make those for 5 and 6 first:
+Each pair of an alarm threshold and a relative floor needs a table of what chance gives
+with it, or no change is set aside as chance. `pkg/rca/fdr_null.json` is the default
+pair's, 8 and 0.05. As any of the three floors may be tried with any threshold, there are
+eight more to make first. Each took under five minutes on a laptop with 10 cores:
 
 ```bash
-APEXLOAD_RCA_NULL_TABLE=write APEXLOAD_RCA_NULL_TABLE_H=6 \
-APEXLOAD_RCA_NULL_TABLE_OUT=/lab/null-tables/fdr_null_h6.json \
-go test ./pkg/rca -run TestNullTable -timeout 60m
+for h in 5 6 8; do for floor in 0.025 0.05 0.1; do
+  [ "$h $floor" = "8 0.05" ] && continue
+  APEXLOAD_RCA_NULL_TABLE=write APEXLOAD_RCA_NULL_TABLE_H=$h APEXLOAD_RCA_NULL_TABLE_FLOOR=$floor \
+  APEXLOAD_RCA_NULL_TABLE_OUT=/lab/null-tables/fdr_null_h${h}_floor$floor.json \
+  go test ./pkg/rca -run TestNullTable -timeout 60m
+done; done
 ```
+
+The test names every table that is missing before it compares anything. Make them again after
+any change of the detector: a table made for other parameters is refused, but one made by
+an older detector with the same parameters is not noticed.
+
+`TestRCACalibrationCompletesOnASmallCorpus` goes through all of this with two generated runs
+in seconds. It shows that calibration finishes, and nothing about which values are good.
 
 The result is a report, and no parameter changes. With few trials the best of many
 candidates is partly luck, so weigh its interval before adopting it. To adopt

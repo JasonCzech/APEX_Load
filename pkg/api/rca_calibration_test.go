@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/internal/rcafixture"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -410,21 +412,49 @@ func scoreRCACalibration(manifest rca.EvalManifest, evidence map[string]*rcaAnal
 	return rca.ScoreEvaluation(manifest, assessments, rca.SplitCalibration)
 }
 
-// rcaNullTables gives a candidate the null table for its alarm threshold, from
-// the directory's fdr_null_h<threshold>.json. A candidate judged without one
-// would set nothing aside as chance and could not be compared.
+// rcaNullTableName is the file of the null table for a candidate's alarm threshold
+// and relative floor, the two its simulation reads that calibration changes.
+func rcaNullTableName(p rca.Params) string {
+	return fmt.Sprintf("fdr_null_h%g_floor%g.json", p.Detect.H, p.Detect.RelativeFloor)
+}
+
+// rcaNullTables gives a candidate its null table (rcaNullTableName), from the
+// directory. A candidate judged without one would set nothing aside as chance and
+// could not be compared.
 func rcaNullTables(dir string) func(rca.Params) (rca.Params, error) {
 	return func(p rca.Params) (rca.Params, error) {
 		if p.ChanceKnown() {
 			return p, nil
 		}
-		name := fmt.Sprintf("fdr_null_h%g.json", p.Detect.H)
+		name := rcaNullTableName(p)
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		if dir == "" || err != nil {
-			return p, fmt.Errorf("no null table for the alarm threshold %g; write %s with APEXLOAD_RCA_NULL_TABLE=write APEXLOAD_RCA_NULL_TABLE_H=%g APEXLOAD_RCA_NULL_TABLE_OUT=$PWD/%s go test ./pkg/rca -run TestNullTable -timeout 60m, and name its directory in %s", p.Detect.H, name, p.Detect.H, name, envRCACalibrationNullTables)
+			return p, fmt.Errorf("no null table for the alarm threshold %g and the relative floor %g; write %s with APEXLOAD_RCA_NULL_TABLE=write APEXLOAD_RCA_NULL_TABLE_H=%g APEXLOAD_RCA_NULL_TABLE_FLOOR=%g APEXLOAD_RCA_NULL_TABLE_OUT=$PWD/%s go test ./pkg/rca -run TestNullTable -timeout 60m, and name its directory in %s", p.Detect.H, p.Detect.RelativeFloor, name, p.Detect.H, p.Detect.RelativeFloor, name, envRCACalibrationNullTables)
 		}
 		return p.WithNullTable(data)
 	}
+}
+
+// checkRCANullTables fails when a table is missing that any stage may ask for,
+// whatever those before it choose: before hours of comparison and not after them.
+func checkRCANullTables(stages []rcaCalibrationStage, prepare func(rca.Params) (rca.Params, error)) error {
+	from := map[string]rca.Params{rcaNullTableName(rca.DefaultParams): rca.DefaultParams}
+	var missing []error
+	for _, stage := range stages {
+		for _, p := range slices.Collect(maps.Values(from)) {
+			for _, c := range stage.candidates(p) {
+				name := rcaNullTableName(c.Params)
+				if _, known := from[name]; known {
+					continue
+				}
+				from[name] = c.Params
+				if _, err := prepare(c.Params); err != nil {
+					missing = append(missing, err)
+				}
+			}
+		}
+	}
+	return errors.Join(missing...)
 }
 
 func readRCACalibrationManifest(corpus string) (manifest rca.EvalManifest, err error) {
@@ -488,7 +518,11 @@ func TestRCACalibration(t *testing.T) {
 			t.Fatalf("trial %s: %v", trial.ID, err)
 		}
 	}
-	report, err := calibrateRCA(rcaCalibrationStages(), rcaNullTables(tables), func(p rca.Params) (rca.EvalScores, error) {
+	stages := rcaCalibrationStages()
+	if err := checkRCANullTables(stages, rcaNullTables(tables)); err != nil {
+		t.Fatal(err)
+	}
+	report, err := calibrateRCA(stages, rcaNullTables(tables), func(p rca.Params) (rca.EvalScores, error) {
 		return scoreRCACalibration(manifest, evidence, p)
 	})
 	if err != nil {
@@ -731,5 +765,126 @@ func TestRCACalibrationReadsAnArchiveAsTheControllerDoes(t *testing.T) {
 	}
 	if _, err := readRCACalibrationTrial(ctx, copied, trial, nil); err == nil || !strings.Contains(err.Error(), "tampered") {
 		t.Errorf("a changed archive: %v", err)
+	}
+}
+
+// Calibration goes through every stage and writes its report, over a small corpus of
+// generated runs and as an operator starts it. APEXLOAD_RCA_CALIBRATION_NULL_TABLES may
+// name simulated tables; the test makes some of the default's numbers otherwise,
+// which say nothing true of another threshold but are asked for by the same names.
+func TestRCACalibrationCompletesOnASmallCorpus(t *testing.T) {
+	tables := os.Getenv(envRCACalibrationNullTables)
+	if tables == "" {
+		tables = t.TempDir()
+		data, err := os.ReadFile(filepath.Join("..", "rca", "fdr_null.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := rca.DefaultDetectParams
+		for _, h := range []float64{5, 6, 8} {
+			for _, times := range []float64{0.5, 1, 2} {
+				p := rca.DefaultParams
+				p.Detect.H, p.Detect.RelativeFloor = h, d.RelativeFloor*times
+				body := bytes.Replace(data, fmt.Appendf(nil, " h=%g ", d.H), fmt.Appendf(nil, " h=%g ", p.Detect.H), 1)
+				body = bytes.Replace(body, fmt.Appendf(nil, " floor=%g ", d.RelativeFloor), fmt.Appendf(nil, " floor=%g ", p.Detect.RelativeFloor), 1)
+				if err := os.WriteFile(filepath.Join(tables, rcaNullTableName(p)), body, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+
+	enableSyntheticRCA(t)
+	server, store := syntheticRCAServer(t)
+	manifest := rca.EvalManifest{Schema: rca.EvalManifestSchema}
+	for _, shape := range []rcafixture.Shape{rcafixture.ShapeStep, rcafixture.ShapeHealthy} {
+		run := syntheticArchive(t, server, store, shape, 1, nil)
+		record, _ := store.GetRunArchive(run.id)
+		archived, err := loadRunArchiveManifestFromRecord(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Every file has its digest once a run is finished.
+		archived.Artifacts = nil
+		files, err := os.ReadDir(record.ArchivePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range files {
+			if file.Name() == filepath.Base(record.ManifestPath) {
+				continue
+			}
+			sum, err := sha256File(filepath.Join(record.ArchivePath, file.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			archived.Artifacts = append(archived.Artifacts, RunArchiveArtifact{Name: file.Name(), SHA256: sum})
+		}
+		data, _ := json.Marshal(archived)
+		if err := os.WriteFile(record.ManifestPath, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		digest, err := rcaEvidenceDigest(archived)
+		if err != nil {
+			t.Fatal(err)
+		}
+		trial := rca.EvalTrial{ID: string(shape), Seed: string(shape), Class: string(shape), RunID: run.id, EvidenceDigest: digest, Assessment: string(shape) + ".json"}
+		for rca.EvalSplit(trial.Seed) != rca.SplitCalibration {
+			trial.Seed += "+"
+		}
+		if run.Truth.Control() {
+			trial.Class = rca.HealthyClass
+		} else {
+			want := run.Truth.ExpectedSignatures[0]
+			trial.FaultStart, trial.ExpectedSignature, trial.TargetEntity = &want.FaultStart, want.Signature, want.TargetEntity
+			trial.Targets = []rca.EvalTarget{{Entity: run.Truth.Targets[0].Transaction, Role: rca.RoleSymptom}, {Entity: want.TargetEntity, Role: rca.RoleCause}}
+		}
+		manifest.Trials = append(manifest.Trials, trial)
+	}
+	corpus := t.TempDir()
+	data, _ := json.Marshal(manifest)
+	if err := os.WriteFile(filepath.Join(corpus, "manifest.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, _, _ := strings.Cut(strings.TrimPrefix(store.BackendInfo().DSN, "file:"), "?")
+	out := filepath.Join(t.TempDir(), "calibration.json")
+	for name, value := range map[string]string{envRCACalibration: corpus, envRCACalibrationDB: db, envRCACalibrationNullTables: tables, envRCACalibrationOut: out} {
+		t.Setenv(name, value)
+	}
+	TestRCACalibration(t)
+
+	var report rcaCalibrationReport
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Trials) != 2 || len(report.Steps) != len(rcaCalibrationStages()) {
+		t.Fatalf("%v, %d stages", report.Trials, len(report.Steps))
+	}
+	for _, step := range report.Steps {
+		if len(step.Candidates) < 2 {
+			t.Errorf("%s tried %d candidates", step.Stage, len(step.Candidates))
+		}
+	}
+}
+
+// A missing table is said before anything is compared, whichever stage needs it.
+func TestRCACalibrationNamesEveryMissingNullTable(t *testing.T) {
+	err := checkRCANullTables(rcaCalibrationStages(), rcaNullTables(t.TempDir()))
+	if err == nil {
+		t.Fatal("none is missing")
+	}
+	d := rca.DefaultDetectParams
+	for _, h := range []float64{5, 6, 8} {
+		for _, times := range []float64{0.5, 1, 2} {
+			p := rca.DefaultParams
+			p.Detect.H, p.Detect.RelativeFloor = h, d.RelativeFloor*times
+			if strings.Contains(err.Error(), "write "+rcaNullTableName(p)+" with") == p.ChanceKnown() {
+				t.Errorf("%s: %v", rcaNullTableName(p), err)
+			}
+		}
 	}
 }
