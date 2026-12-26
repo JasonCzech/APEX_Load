@@ -168,6 +168,22 @@ func Metric(namespace, name string, part Part) (Entry, bool) {
 	return Lookup(namespace, name)
 }
 
+// memoryBound reports whether the name of a memory metric says how much there may be,
+// not how much is in use.
+func memoryBound(name string) bool {
+	says := func(words []string) bool {
+		return slices.ContainsFunc(words, func(word string) bool { return strings.Contains(name, word) })
+	}
+	return says(boundWords) && !says(useWords)
+}
+
+// boundWords name how much memory there may be, and useWords what is in use, also
+// where a name has one of the others ("max_usage").
+var (
+	boundWords = []string{"limit", "request", "capacity", "allocatable", "quota", "reservation", "total", "max"}
+	useWords   = []string{"usage", "used", "in_use", "working_set", "rss"}
+)
+
 // CountsPageCache reports whether an expression that reads these Prometheus metrics
 // takes the page cache for memory in use: all it reads of memory is the cache, or counts
 // it in with nothing beside that could take it out again.
@@ -185,7 +201,7 @@ func CountsPageCache(reads []string) bool {
 				return false
 			}
 			cache = true
-		case !known && strings.Contains(name, "memory"):
+		case !known && strings.Contains(name, "memory") && !memoryBound(name):
 			unknown = true
 		}
 	}
@@ -331,7 +347,7 @@ func RoleOf(kind string) string {
 func Fingerprint() string { return fingerprint(table) }
 
 func fingerprint(entries []Entry) string {
-	body, _ := json.Marshal([]any{entries, kinds})
+	body, _ := json.Marshal([]any{entries, kinds, pageCache, cacheWithin, boundWords, useWords})
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:6])
 }
