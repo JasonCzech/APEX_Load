@@ -127,6 +127,9 @@ func statusCmd() {
 		fmt.Printf("Test:   %s\n", report.TestID)
 		fmt.Printf("Status: %s\n", report.Status)
 		fmt.Printf("SLA:    %s\n", statusSLALabel(report))
+		for _, note := range report.DeviceNotes {
+			fmt.Printf("  - %s\n", cliSafeText(note, 512))
+		}
 		for _, d := range report.Details {
 			fmt.Printf("  - %s\n", d)
 		}
@@ -134,7 +137,7 @@ func statusCmd() {
 			fmt.Printf("  - %s / %s: %s\n", result.Rule.Transaction, ruleMetricLabel(result.Rule.Phase, result.Rule.Metric), result.Status)
 		}
 		for _, row := range report.TransactionResponseTimeSLAResults {
-			fmt.Printf("  - %s / %s: <= %.0f ms (>= %.1f%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, row.Status)
+			fmt.Printf("  - %s / %s: <= %.0f ms (>= %.1f%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, responseTimeSLAStatus(row))
 		}
 		if lines := metricSLAResultLines(report.MetricSLAResults); len(lines) > 0 && report.MetricSLAProvisional != nil {
 			fmt.Println("Metric SLAs so far (provisional; the verdict is given when the run ends):")
@@ -216,6 +219,9 @@ func waitCmd() {
 			out["sla_evaluated"] = sla.Evaluated
 			out["sla_breached"] = sla.Breached
 			out["sla_incomplete"] = sla.Incomplete
+			if len(sla.DeviceNotes) > 0 {
+				out["device_notes"] = sla.DeviceNotes
+			}
 			if len(sla.Details) > 0 {
 				out["sla_details"] = sla.Details
 			}
@@ -250,6 +256,11 @@ func waitCmd() {
 		for _, line := range httpVersionSummaryLines(result.FinalSnapshot.HTTPVersions) {
 			fmt.Println(line)
 		}
+		if sla != nil {
+			for _, note := range sla.DeviceNotes {
+				fmt.Printf("  Devices:      %s\n", cliSafeText(note, 512))
+			}
+		}
 		if sla != nil && (sla.Evaluated || sla.Breached || sla.Incomplete || len(sla.TransactionResponseTimeSLAResults) > 0 || len(metricSLAResultLines(sla.MetricSLAResults)) > 0) {
 			status := "not evaluated"
 			if sla.Evaluated || slaSummaryJudgedMetricSLA(sla) {
@@ -269,7 +280,7 @@ func waitCmd() {
 				fmt.Printf("    - %s / %s: %s\n", rule.Rule.Transaction, ruleMetricLabel(rule.Rule.Phase, rule.Rule.Metric), rule.Status)
 			}
 			for _, row := range sla.TransactionResponseTimeSLAResults {
-				fmt.Printf("    - %s / %s: <= %.0f ms (>= %.1f%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, row.Status)
+				fmt.Printf("    - %s / %s: <= %.0f ms (>= %.1f%%) [%s]\n", row.Group, firstNonEmptyCLI(row.Transaction, "All transactions"), row.ThresholdMs, row.RequiredMetPct, responseTimeSLAStatus(row))
 			}
 			for _, line := range metricSLAResultLines(sla.MetricSLAResults) {
 				fmt.Printf("    - %s\n", line)
@@ -374,6 +385,9 @@ func statusJSONOutput(report *runcontract.SLABreachReport, failed bool) map[stri
 		"sla_breached":   report.SLABreached,
 		"sla_incomplete": report.SLAIncomplete,
 		"failed":         failed,
+	}
+	if len(report.DeviceNotes) > 0 {
+		out["device_notes"] = report.DeviceNotes
 	}
 	if len(report.Details) > 0 {
 		out["sla_details"] = report.Details

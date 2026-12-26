@@ -142,7 +142,7 @@ func reportKPIStatsFor(report *RunArchiveReport, key string) reportKPIStats {
 			Transactions: ov.Transactions, Errors: ov.Errors, ErrorPct: ov.ErrorPct,
 			AvgResponseMs: ov.AvgResponseMs, MinResponseMs: ov.MinResponseMs, MaxResponseMs: ov.MaxResponseMs,
 			PeakTPS: ov.PeakTPS, P50Ms: ov.P50Ms, P90Ms: ov.P90Ms, P95Ms: ov.P95Ms, P99Ms: ov.P99Ms,
-			PercentileQuality: ov.PercentileQuality,
+			PercentileQuality: ov.PercentileQuality, NotTimed: ov.NotTimed,
 		}
 		return out
 	}
@@ -229,8 +229,14 @@ func buildReportKPISet(report *RunArchiveReport, key string) ReportKPISet {
 		}
 		return reportKPIFloat(v)
 	}
+	responseTime := func(v float64) *float64 {
+		if stats.noResponseTime() {
+			return nil
+		}
+		return value(v)
+	}
 	percentile := func(id string, v float64) ReportKPI {
-		kpi := reportVocabularyKPI(id, value(v))
+		kpi := reportVocabularyKPI(id, responseTime(v))
 		if measured {
 			kpi.PercentileSource = reportCSVPercentileQuality(stats.PercentileQuality)
 			kpi.Approximate = reportPercentileQualityDescription(stats.PercentileQuality) != ""
@@ -239,7 +245,7 @@ func buildReportKPISet(report *RunArchiveReport, key string) ReportKPISet {
 	}
 	set := ReportKPISet{Population: source.Population, Label: source.Label, Count: stats.Transactions, Errors: stats.Errors}
 	set.KPIs = append(set.KPIs,
-		reportVocabularyKPI(reportKPIAvgResponseTime, value(stats.AvgResponseMs)),
+		reportVocabularyKPI(reportKPIAvgResponseTime, responseTime(stats.AvgResponseMs)),
 		percentile(reportKPIP95, stats.P95Ms),
 		percentile(reportKPIP99, stats.P99Ms),
 		reportVocabularyKPI(reportKPIErrorRate, value(stats.ErrorPct)),
@@ -489,6 +495,7 @@ type reportKPIBreakdownRow struct {
 	P95Ms             float64
 	P99Ms             float64
 	PercentileQuality string
+	NotTimed          int64
 	Throughput        *float64
 	PeakVUsers        *int64
 }
@@ -588,6 +595,7 @@ func reportKPIBreakdownForMode(report *RunArchiveReport, mode string) *reportKPI
 				P95Ms:             group.Totals.P95Ms,
 				P99Ms:             group.Totals.P99Ms,
 				PercentileQuality: group.Totals.PercentileQuality,
+				NotTimed:          group.Totals.NotTimed,
 				Throughput:        throughput,
 				PeakVUsers:        peakVUsers,
 			})
@@ -628,6 +636,7 @@ func reportKPIBreakdownForMode(report *RunArchiveReport, mode string) *reportKPI
 			P95Ms:             stats.P95Ms,
 			P99Ms:             stats.P99Ms,
 			PercentileQuality: stats.PercentileQuality,
+			NotTimed:          stats.NotTimed,
 			Throughput:        throughput,
 		})
 	}

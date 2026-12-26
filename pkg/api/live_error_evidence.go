@@ -38,7 +38,7 @@ func updateLiveErrorPatterns(existing map[string]*LiveErrorPattern, live *LiveMe
 	sort.Strings(actions)
 	for _, action := range actions {
 		tx := live.Transactions[action]
-		source := liveErrorPatternSource(tx)
+		source := liveErrorPatternSource(action, tx)
 		// Live windows keep only each action's last error and status, so live
 		// patterns cannot be split by status code the way archive records are.
 		signature := normalizeArchiveErrorSignature(source)
@@ -131,9 +131,19 @@ func trimLiveErrorPatternsLocked(patterns map[string]*LiveErrorPattern) {
 	applyLiveErrorPatternShares(patterns)
 }
 
-func liveErrorPatternSource(tx *TxMetrics) string {
+// liveErrorPatternSource is the text a live pattern is grouped by and shows.
+// A failed row of a device script gives APEX's own short reason, as a report
+// does (plainDeviceRowError): the pattern leaves the run's page for the
+// support bundle and the incident journal, and a driver's words can name the
+// device. The row itself keeps the full error for the Device tab. Groups of
+// other protocols can have rows of the same name in the window, so only the
+// failed row's own dependency says whose error it is.
+func liveErrorPatternSource(action string, tx *TxMetrics) string {
 	if tx == nil {
 		return "transaction failed"
+	}
+	if reason, ok := plainDeviceTxError(action, tx); ok {
+		return reason
 	}
 	return liveErrorPatternSourceFromValues(tx.LastErrorMessage, tx.LastStatusCode)
 }

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"sync"
 	"testing"
 	"time"
@@ -189,8 +190,15 @@ func (s *serialTestReloadStore) ListTests(string, *string) ([]*storage.TestRecor
 	return nil, nil
 }
 
-func (s *reloadRaceStore) SaveTest(*storage.TestRecord) error          { return nil }
-func (s *reloadRaceStore) GetTest(string) (*storage.TestRecord, error) { return nil, nil }
+func (s *reloadRaceStore) SaveTest(*storage.TestRecord) error { return nil }
+func (s *reloadRaceStore) GetTest(id string) (*storage.TestRecord, error) {
+	for _, record := range s.records {
+		if record.ID == id {
+			return record, nil
+		}
+	}
+	return nil, sql.ErrNoRows
+}
 func (s *reloadRaceStore) ListTests(string, *string) ([]*storage.TestRecord, error) {
 	return s.records, nil
 }

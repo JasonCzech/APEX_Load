@@ -47,6 +47,7 @@ func writeArchiveTransactionsCSV(items []TransactionEvent, writer io.Writer) err
 		return err
 	}
 	for _, item := range items {
+		plainDeviceExportRow(&item)
 		if err := csvWriter.Write([]string{
 			item.EventID,
 			formatArchiveCSVTime(item.Timestamp),
@@ -224,10 +225,14 @@ func writeArchiveSummariesCSV(items []IntervalSummaryRecord, writer io.Writer) e
 		"browser_by_device_json",
 		"telemetry_json",
 		"telemetry_status_json",
+		"device_json",
 	}); err != nil {
 		return err
 	}
 	for _, item := range items {
+		// A session record can hold the driver's words. The item keeps them:
+		// the route's JSON answer is for the run's own page.
+		device, _ := plainDeviceSummary(item.Device)
 		if err := csvWriter.Write([]string{
 			formatArchiveCSVTime(item.Timestamp),
 			item.TestID,
@@ -237,14 +242,14 @@ func writeArchiveSummariesCSV(items []IntervalSummaryRecord, writer io.Writer) e
 			formatCSVFloat(item.TargetTPS),
 			formatCSVFloat(item.ThroughputGapPct),
 			strconv.FormatBool(item.ThroughputTargetMissed),
-			formatCSVFloat(item.AvgResponseMs),
+			csvResponseTime(item, item.AvgResponseMs),
 			formatCSVFloat(item.ErrorPct),
 			formatCSVInt(item.TotalTx),
 			formatCSVInt(item.TotalErrors),
-			formatCSVFloat(item.P50Ms),
-			formatCSVFloat(item.P90Ms),
-			formatCSVFloat(item.P95Ms),
-			formatCSVFloat(item.P99Ms),
+			csvResponseTime(item, item.P50Ms),
+			csvResponseTime(item, item.P90Ms),
+			csvResponseTime(item, item.P95Ms),
+			csvResponseTime(item, item.P99Ms),
 			item.PercentileQuality,
 			formatArchiveCSVJSON(item.Groups),
 			formatArchiveCSVJSON(item.Transactions),
@@ -252,6 +257,7 @@ func writeArchiveSummariesCSV(items []IntervalSummaryRecord, writer io.Writer) e
 			formatArchiveCSVJSON(item.BrowserByDevice),
 			formatArchiveCSVJSON(item.Telemetry),
 			formatArchiveCSVJSON(item.TelemetryStatus),
+			formatArchiveCSVJSON(device),
 		}); err != nil {
 			return err
 		}

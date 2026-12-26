@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
 // reportCSVWriteFunc writes a single section/key/metric/value CSV row.
@@ -393,13 +395,13 @@ func csvSLARows(write reportCSVWriteFunc, section string, rows []SLAComplianceRo
 		}
 		entries := [][2]string{
 			{"volume", formatCSVInt(row.Volume)},
-			{"min_ms", formatCSVFloat(row.MinMs)},
-			{"p50_ms", formatCSVFloat(row.P50Ms)},
-			{"p90_ms", formatCSVFloat(row.P90Ms)},
-			{"p95_ms", formatCSVFloat(row.P95Ms)},
-			{"p99_ms", formatCSVFloat(row.P99Ms)},
+			{"min_ms", csvResponseTime(row, row.MinMs)},
+			{"p50_ms", csvResponseTime(row, row.P50Ms)},
+			{"p90_ms", csvResponseTime(row, row.P90Ms)},
+			{"p95_ms", csvResponseTime(row, row.P95Ms)},
+			{"p99_ms", csvResponseTime(row, row.P99Ms)},
 			{"percentile_quality", reportCSVPercentileQuality(row.PercentileQuality)},
-			{"max_ms", formatCSVFloat(row.MaxMs)},
+			{"max_ms", csvResponseTime(row, row.MaxMs)},
 			{"sla_ms", sla},
 			{"error_pct", formatCSVFloat(row.ErrorPct)},
 			{"result", row.Result},
@@ -428,6 +430,9 @@ func csvTransactionResponseTimeSLARows(write reportCSVWriteFunc, section string,
 			{"transaction_response_time_met_pct", formatCSVFloat(row.MetPct)},
 			{"transaction_response_time_required_met_pct", formatCSVFloat(row.RequiredMetPct)},
 			{"transaction_response_time_status", row.Status},
+		}
+		if responseTimeSLAOnlyNotTimed(row) {
+			entries = append(entries, [2]string{"transaction_response_time_reason", dsl.TransactionSLANotTimedReason})
 		}
 		for _, entry := range entries {
 			if err := write(section, key, entry[0], entry[1]); err != nil {
@@ -495,8 +500,9 @@ func pdfSLALines(lines *[]string, rows []SLAComplianceRow) {
 		if row.HasSLA {
 			sla = fmt.Sprintf("%.0f ms", row.SLAMs)
 		}
-		*lines = append(*lines, fmt.Sprintf("- %s: %s tx, p95 %.0f ms%s, SLA %s, %s errors - %s",
-			row.Name, formatPDFInt(row.Volume), row.P95Ms, reportPercentileQualitySuffix(row.PercentileQuality), sla, formatReportPercentage(row.ErrorPct), row.Result))
+		p95 := reportResponseTime(row, row.P95Ms, func(value float64) string { return fmt.Sprintf("%.0f ms", value) })
+		*lines = append(*lines, fmt.Sprintf("- %s: %s tx, p95 %s%s, SLA %s, %s errors - %s",
+			row.Name, formatPDFInt(row.Volume), p95, reportPercentileQualitySuffix(row.PercentileQuality), sla, formatReportPercentage(row.ErrorPct), row.Result))
 	}
 }
 
@@ -508,7 +514,7 @@ func pdfTransactionResponseTimeSLALines(lines *[]string, rows []TransactionRespo
 	for _, row := range rows {
 		transaction := firstNonEmptyReportText(row.Transaction, "No named transaction observed")
 		*lines = append(*lines, fmt.Sprintf("- %s / %s: %d total, %d eligible, %d excluded errors, %d missed (%.2f%%); %.2f%% met, %.2f%% required; threshold %.0f ms - %s",
-			row.Group, transaction, row.TotalCount, row.EligibleSuccessCount, row.ExcludedErrorCount, row.MissedCount, row.MissedPct, row.MetPct, row.RequiredMetPct, row.ThresholdMs, row.Status))
+			row.Group, transaction, row.TotalCount, row.EligibleSuccessCount, row.ExcludedErrorCount, row.MissedCount, row.MissedPct, row.MetPct, row.RequiredMetPct, row.ThresholdMs, responseTimeSLAStatusText(row)))
 	}
 }
 
@@ -524,7 +530,7 @@ func pdfTransactionSLARuleLines(lines *[]string, results []TransactionSLARuleRes
 		}
 		*lines = append(*lines, fmt.Sprintf("- %s / %s: observed %s, expected %s %.6g [%s] - %s",
 			result.Rule.Transaction+transactionSLAScope(result.Rule), transactionSLAMetricLabel(result.Rule), observed, result.Rule.Comparator, result.Rule.Threshold,
-			firstNonEmptyReportText(result.Rule.Severity, "fail"), result.Status))
+			firstNonEmptyReportText(result.Rule.Severity, "fail"), transactionRuleStatusText(result)))
 	}
 }
 
@@ -585,6 +591,7 @@ var reportSectionLabels = map[string]string{
 	"artifact_integrity":   "Artifact integrity",
 	"report_authorship":    "Report authorship",
 	"llm_performance":      "LLM inference performance",
+	"device_experience":    "Device experience",
 	"protocol_diagnostics": "Protocol diagnostics",
 	"insights":             "Insights",
 	"scalability":          "Scalability",
@@ -653,6 +660,7 @@ var reportSectionApplies = map[string]func(d *runArchiveHTMLReportData) bool{
 	"llm_performance": func(d *runArchiveHTMLReportData) bool {
 		return d.Report != nil && d.Report.LLM != nil && d.Report.LLM.TotalRequests > 0
 	},
+	reportSectionDeviceExperience: deviceExperienceApplies,
 	"protocol_diagnostics": func(d *runArchiveHTMLReportData) bool {
 		return !slices.Contains(protocolReportLines(d.Report), protocolReportNoSamples)
 	},
@@ -744,7 +752,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			}
 			for _, key := range []string{"action", "transaction", "unknown"} {
 				if population, ok := report.MetricPopulations[key]; ok && population.Transactions > 0 {
-					*lines = append(*lines, fmt.Sprintf("%s: %d records, %d errors, p95 %.1f ms%s, average %s/s", reportPopulationLabel(key), population.Transactions, population.Errors, population.P95Ms, reportPercentileQualitySuffix(population.PercentileQuality), reportPopulationRate(population.AverageRate)))
+					*lines = append(*lines, fmt.Sprintf("%s: %d records, %d errors, p95 %s%s, average %s/s", reportPopulationLabel(key), population.Transactions, population.Errors, reportResponseTime(population, population.P95Ms, func(value float64) string { return fmt.Sprintf("%.1f ms", value) }), reportPercentileQualitySuffix(population.PercentileQuality), reportPopulationRate(population.AverageRate)))
 				}
 			}
 			// The page's KPI tiles, from the report's one KPI list (EX5.1).
@@ -765,7 +773,9 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 				}
 				*lines = append(*lines, fmt.Sprintf("%s: %s%s", tile.Label, tile.Value, reportPercentileQualitySuffix(tile.Quality)))
 			}
-			if headline.Transactions > 0 {
+			if headline.noResponseTime() {
+				*lines = append(*lines, "Response range: "+reportNotTimedText)
+			} else if headline.Transactions > 0 {
 				*lines = append(*lines, fmt.Sprintf("Response range: %.1f ms to %.1f ms", headline.MinResponseMs, headline.MaxResponseMs))
 			}
 			if report.Overview.PeakTargetTPS > 0 {
@@ -786,6 +796,9 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 						vusersPart = fmt.Sprintf(", peak VUsers %s", formatPDFInt(*row.PeakVUsers))
 					}
 					pdfMs := func(value float64, quality string) string {
+						if row.noResponseTime() {
+							return reportNotTimedText
+						}
 						if math.IsNaN(value) || math.IsInf(value, 0) {
 							return reportMissingValue
 						}
@@ -815,7 +828,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			}
 			for _, key := range []string{"action", "transaction", "unknown"} {
 				if population, ok := report.MetricPopulations[key]; ok {
-					for _, item := range [][2]string{{"count", formatCSVInt(population.Transactions)}, {"errors", formatCSVInt(population.Errors)}, {"error_pct", formatCSVFloat(population.ErrorPct)}, {"p95_ms", formatCSVFloat(population.P95Ms)}, {"percentile_quality", reportCSVPercentileQuality(population.PercentileQuality)}, {"peak_tps", reportPopulationPeakTPS(population)}, {"average_rate_per_second", reportPopulationRate(population.AverageRate)}} {
+					for _, item := range [][2]string{{"count", formatCSVInt(population.Transactions)}, {"errors", formatCSVInt(population.Errors)}, {"error_pct", formatCSVFloat(population.ErrorPct)}, {"p95_ms", csvResponseTime(population, population.P95Ms)}, {"percentile_quality", reportCSVPercentileQuality(population.PercentileQuality)}, {"peak_tps", reportPopulationPeakTPS(population)}, {"average_rate_per_second", reportPopulationRate(population.AverageRate)}} {
 						if err := write("metric_populations", key, item[0], item[1]); err != nil {
 							return err
 						}
@@ -827,9 +840,9 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 				{"transactions", formatCSVInt(report.Overview.Transactions)},
 				{"errors", formatCSVInt(report.Overview.Errors)},
 				{"error_pct", formatCSVFloat(report.Overview.ErrorPct)},
-				{"avg_response_ms", formatCSVFloat(report.Overview.AvgResponseMs)},
-				{"min_response_ms", formatCSVFloat(report.Overview.MinResponseMs)},
-				{"max_response_ms", formatCSVFloat(report.Overview.MaxResponseMs)},
+				{"avg_response_ms", csvResponseTime(report.Overview, report.Overview.AvgResponseMs)},
+				{"min_response_ms", csvResponseTime(report.Overview, report.Overview.MinResponseMs)},
+				{"max_response_ms", csvResponseTime(report.Overview, report.Overview.MaxResponseMs)},
 				{"peak_tps", formatCSVFloat(report.Overview.PeakTPS)},
 				{"peak_active_vusers", formatCSVInt(report.Overview.PeakActiveVUsers)},
 				{"completeness_score_pct", formatCSVFloat(report.Completeness.ScorePct)},
@@ -859,13 +872,19 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 						}
 						return formatCSVFloat(value)
 					}
+					csvTime := func(value float64) string {
+						if row.noResponseTime() {
+							return ""
+						}
+						return csvFloat(value)
+					}
 					items := [][2]string{
 						{"count", formatCSVInt(row.Count)},
 						{"errors", formatCSVInt(row.Errors)},
 						{"error_pct", csvFloat(row.ErrorPct)},
-						{"avg_response_ms", csvFloat(row.AvgMs)},
-						{"p95_ms", csvFloat(row.P95Ms)},
-						{"p99_ms", csvFloat(row.P99Ms)},
+						{"avg_response_ms", csvTime(row.AvgMs)},
+						{"p95_ms", csvTime(row.P95Ms)},
+						{"p99_ms", csvTime(row.P99Ms)},
 						{"percentile_quality", reportCSVPercentileQuality(row.PercentileQuality)},
 						{"throughput_per_s", rateText},
 					}
@@ -1043,6 +1062,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			} else {
 				*lines = append(*lines, "Runtime overrides: none")
 			}
+			*lines = append(*lines, runContextDeviceConditions(d)...)
 			*lines = append(*lines, "")
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {
@@ -1051,6 +1071,11 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			}
 			if err := write("run_context", "", "completeness_status", d.Report.Completeness.Status); err != nil {
 				return err
+			}
+			for _, note := range runContextDeviceConditions(d) {
+				if err := write("run_context", "", "device_condition", note); err != nil {
+					return err
+				}
 			}
 			return writeChangeAttributionCSVRows(write, d.Report.ChangeAttribution, d.Report.IdentityNames.Scenario)
 		}})
@@ -1329,6 +1354,12 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 		CSV: csvLLMPerformanceRows,
 	})
 
+	// --- Device experience (MP7.1) -----------------------------------------
+	add(reportSectionRenderer{ID: reportSectionDeviceExperience, Label: "Device experience",
+		PDF: pdfDeviceExperienceLines,
+		CSV: csvDeviceExperienceRows,
+	})
+
 	// --- Time anatomy ------------------------------------------------------
 	add(reportSectionRenderer{ID: "time_anatomy", PDF: timeAnatomyPDF, CSV: timeAnatomyCSV})
 
@@ -1413,7 +1444,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 				return
 			}
 			for _, pattern := range d.Report.ErrorPatterns {
-				*lines = append(*lines, fmt.Sprintf("- %s (%s)", pattern.Sample, reportCountNoun(pattern.Count, "occurrence", "occurrences")))
+				*lines = append(*lines, fmt.Sprintf("- %s (%s%s)", pattern.Sample, reportCountNoun(pattern.Count, "occurrence", "occurrences"), deviceErrorPatternActions(pattern)))
 			}
 			*lines = append(*lines, "")
 		},

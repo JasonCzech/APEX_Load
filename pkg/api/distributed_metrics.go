@@ -113,6 +113,12 @@ func aggregateDistributedMetricsBatches(testID string, batches map[string]genera
 	for _, target := range targets {
 		batch := batches[target]
 		protocol.MergeBrowserDocumentSummaries(&combined.BrowserDocuments, browserDocumentsForLive(batch.BrowserDocuments, batch.Browser != nil || len(batch.BrowserByDevice) > 0))
+		// Devices merge by label: counts add, averages weigh by sample
+		// count, the latest value wins and the maximum is the larger. The
+		// controller's stored batches carry none: a distributed point takes
+		// the windows accepted since the last one when it is installed
+		// (takePendingRemoteDeviceSummariesLocked).
+		protocol.MergeDeviceSummaries(&combined.Device, batch.Device)
 		// Transport identity, rather than a producer-controlled label, separates
 		// cumulative partition rows emitted by different generator executions.
 		if batch.MessagingProgress != nil {
@@ -763,20 +769,34 @@ func (a *rawMetricAccumulator) add(tx generatorrpc.TransactionMetric) {
 	}
 	mergeStableTxMetadata(&a.metric.DependencyType, tx.DependencyType)
 	mergeStableTxMetadata(&a.metric.DependencyTarget, tx.DependencyTarget)
+	a.metric.BytesSent += tx.BytesSent
+	a.metric.BytesReceived += tx.BytesReceived
+	if a.metric.PhaseObserved == nil {
+		a.metric.PhaseObserved = &engine.PhaseObservations{}
+	}
+	if tx.NotTimed {
+		countNotTimed(&a.metric.NotTimed, &a.metric.NotTimedErrors, a.metric.PhaseObserved, tx.Success)
+		return
+	}
 	a.metric.AvgMs += tx.DurationMs
 	a.metric.AvgDNSMs += tx.DNSMs
 	a.metric.AvgConnectMs += tx.ConnectMs
 	a.metric.AvgTLSMs += tx.TLSMs
 	a.metric.AvgTTFBMs += tx.TTFBMs
-	if a.metric.PhaseObserved == nil {
-		a.metric.PhaseObserved = &engine.PhaseObservations{}
-	}
 	a.metric.PhaseObserved.ObserveMs(tx.DNSMs, tx.ConnectMs, tx.TLSMs, tx.TTFBMs, tx.DurationMs)
-	a.metric.BytesSent += tx.BytesSent
-	a.metric.BytesReceived += tx.BytesReceived
 	a.durations = append(a.durations, tx.DurationMs)
 	a.digest.Add(tx.DurationMs * float64(time.Millisecond))
 	a.sketch.Add(tx.DurationMs * float64(time.Millisecond))
+}
+
+// countNotTimed counts one row without a response time.
+func countNotTimed(notTimed, notTimedErrors *int64, phases *engine.PhaseObservations, success bool) {
+	*notTimed++
+	phases.NotTimed++
+	if !success {
+		*notTimedErrors++
+		phases.NotTimedErrors++
+	}
 }
 
 func (a *rawMetricAccumulator) finalize(windowSec float64) *generatorrpc.MetricAggregate {
@@ -784,13 +804,17 @@ func (a *rawMetricAccumulator) finalize(windowSec float64) *generatorrpc.MetricA
 		return nil
 	}
 	metric := a.metric
-	count := float64(metric.Count)
+	metric.TPS = float64(successfulMetricCount(metric.Count, metric.Errors)) / windowSec
+	if noResponseTime(metric.Count, metric.NotTimed) {
+		metric.PercentileQuality = archivePercentileQualityUnavailable
+		return &metric
+	}
+	count := float64(engine.TimedCount(metric.Count, metric.NotTimed))
 	metric.AvgMs /= count
 	metric.AvgDNSMs /= count
 	metric.AvgConnectMs /= count
 	metric.AvgTLSMs /= count
 	metric.AvgTTFBMs /= count
-	metric.TPS = float64(successfulMetricCount(metric.Count, metric.Errors)) / windowSec
 	sort.Float64s(a.durations)
 	metric.P50Ms, metric.P90Ms, metric.P95Ms, metric.P99Ms = percentilesFromSorted(a.durations)
 	digestSnapshot, sketchSnapshot := a.digest.Snapshot(), a.sketch.Snapshot()
@@ -897,7 +921,9 @@ func summarizeGeneratorBatchTransactions(transactions []generatorrpc.Transaction
 	errors := 0
 	successes := 0
 	for _, tx := range transactions {
-		durations = append(durations, tx.DurationMs)
+		if !tx.NotTimed {
+			durations = append(durations, tx.DurationMs)
+		}
 		if !tx.Success {
 			errors++
 		} else {
@@ -918,6 +944,7 @@ func buildLiveMetricsFromDistributedBatch(test *ManagedTest, batch generatorrpc.
 
 	live := &LiveMetrics{
 		BrowserDocuments:           browserDocumentsForLive(batch.BrowserDocuments, batch.Browser != nil || len(batch.BrowserByDevice) > 0),
+		Device:                     batch.Device.Clone(),
 		MessagingProgress:          batch.MessagingProgress.Clone(),
 		TransactionResponseTimeSLA: remoteTransactionResponseTimeSLAResults(test),
 		HTTPVersions:               buildRunArchiveHTTPVersionMix(remoteHTTPVersionMix(test), nil),
@@ -1019,19 +1046,23 @@ func buildLiveMetricsFromDistributedBatch(test *ManagedTest, batch generatorrpc.
 		} else {
 			live.TotalTx++
 		}
-		live.AvgResponseMs += tx.DurationMs
-		totalDNSMs += tx.DNSMs
-		totalConnectMs += tx.ConnectMs
-		totalTLSMs += tx.TLSMs
-		totalTTFBMs += tx.TTFBMs
-		phaseObserved.ObserveMs(tx.DNSMs, tx.ConnectMs, tx.TLSMs, tx.TTFBMs, tx.DurationMs)
-		// Download only exists for a sample that got a first byte.
-		if tx.TTFBMs > 0 {
-			if wait := tx.DurationMs - tx.TTFBMs; wait > 0 {
-				totalWaitMs += wait
+		if tx.NotTimed {
+			countNotTimed(&live.NotTimed, &live.NotTimedErrors, &phaseObserved, tx.Success)
+		} else {
+			live.AvgResponseMs += tx.DurationMs
+			totalDNSMs += tx.DNSMs
+			totalConnectMs += tx.ConnectMs
+			totalTLSMs += tx.TLSMs
+			totalTTFBMs += tx.TTFBMs
+			phaseObserved.ObserveMs(tx.DNSMs, tx.ConnectMs, tx.TLSMs, tx.TTFBMs, tx.DurationMs)
+			// Download only exists for a sample that got a first byte.
+			if tx.TTFBMs > 0 {
+				if wait := tx.DurationMs - tx.TTFBMs; wait > 0 {
+					totalWaitMs += wait
+				}
 			}
 		}
-		durationsByName[tx.Name] = append(durationsByName[tx.Name], tx.DurationMs)
+		durationsByName[tx.Name] = appendTimedDuration(durationsByName[tx.Name], tx)
 		if tx.Snapshot != nil {
 			evidence := liveErrorEvidenceFromTransaction(tx)
 			if evidence.Signature != "" {
@@ -1053,8 +1084,15 @@ func buildLiveMetricsFromDistributedBatch(test *ManagedTest, batch generatorrpc.
 			} else {
 				groupMetrics.Transactions++
 			}
-			groupMetrics.AvgResponseMs += tx.DurationMs
-			durationsByGroup[groupName] = append(durationsByGroup[groupName], tx.DurationMs)
+			if tx.NotTimed {
+				groupMetrics.NotTimed++
+				if !tx.Success {
+					groupMetrics.NotTimedErrors++
+				}
+			} else {
+				groupMetrics.AvgResponseMs += tx.DurationMs
+			}
+			durationsByGroup[groupName] = appendTimedDuration(durationsByGroup[groupName], tx)
 		}
 		metrics := live.Transactions[tx.Name]
 		if metrics == nil {
@@ -1064,7 +1102,7 @@ func buildLiveMetricsFromDistributedBatch(test *ManagedTest, batch generatorrpc.
 		mergeDistributedTransactionMetrics(metrics, tx)
 
 		if dependencyTarget := strings.TrimSpace(tx.DependencyTarget); dependencyTarget != "" {
-			durationsByDependencyTarget[dependencyTarget] = append(durationsByDependencyTarget[dependencyTarget], tx.DurationMs)
+			durationsByDependencyTarget[dependencyTarget] = appendTimedDuration(durationsByDependencyTarget[dependencyTarget], tx)
 			dependencyMetrics := live.DependencyHealth[dependencyTarget]
 			if dependencyMetrics == nil {
 				dependencyMetrics = &TxMetrics{Name: dependencyTarget}
@@ -1079,22 +1117,25 @@ func buildLiveMetricsFromDistributedBatch(test *ManagedTest, batch generatorrpc.
 				soapMetrics = &TxMetrics{Name: operation}
 				live.SOAPOperations[operation] = soapMetrics
 			}
-			durationsBySOAPOperation[operation] = append(durationsBySOAPOperation[operation], tx.DurationMs)
+			durationsBySOAPOperation[operation] = appendTimedDuration(durationsBySOAPOperation[operation], tx)
 			mergeDistributedTransactionMetrics(soapMetrics, tx)
 		}
 	}
 
 	if transactionAttempts > 0 {
-		attempts := float64(transactionAttempts)
-		live.ErrorPct = float64(live.TotalErrors) / attempts * 100
+		live.ErrorPct = float64(live.TotalErrors) / float64(transactionAttempts) * 100
+		live.PhaseObserved = &phaseObserved
+		live.PercentileQuality = notTimedQuality("", transactionAttempts, live.NotTimed)
+	}
+	if timed := engine.TimedCount(transactionAttempts, live.NotTimed); timed > 0 {
+		attempts := float64(timed)
 		live.AvgResponseMs /= attempts
 		live.AvgDNSMs = totalDNSMs / attempts
 		live.AvgConnectMs = totalConnectMs / attempts
 		live.AvgTLSMs = totalTLSMs / attempts
 		live.AvgTTFBMs = totalTTFBMs / attempts
 		live.AvgWaitMs = totalWaitMs / attempts
-		live.PhaseObserved = &phaseObserved
-		applyLivePhaseSplit(live, transactionAttempts)
+		applyLivePhaseSplit(live, timed)
 	}
 	live.ErrorBreakdown = copyErrorClassCounts(errorBreakdown)
 	// TPS is a true per-second rate summed across generators (see
@@ -1146,10 +1187,14 @@ func buildLiveMetricsFromDistributedBatch(test *ManagedTest, batch generatorrpc.
 			continue
 		}
 		attempts := metrics.Transactions + metrics.Errors
-		if attempts > 0 {
-			metrics.AvgResponseMs /= float64(attempts)
-		}
 		metrics.TPS = resolvedGroupTPS[groupName]
+		if noResponseTime(attempts, metrics.NotTimed) {
+			metrics.PercentileQuality = archivePercentileQualityUnavailable
+			continue
+		}
+		if timed := engine.TimedCount(attempts, metrics.NotTimed); timed > 0 {
+			metrics.AvgResponseMs /= float64(timed)
+		}
 		metrics.P50Ms, metrics.P90Ms, metrics.P95Ms, metrics.P99Ms = percentilesFromSorted(durations)
 		digest, sketch := engine.NewTDigest(200), engine.NewDurationSketch()
 		for _, duration := range durations {
@@ -1200,6 +1245,10 @@ func buildLiveMetricsFromDistributedBatch(test *ManagedTest, batch generatorrpc.
 			P90Ms:         live.P90Ms,
 			P95Ms:         live.P95Ms,
 			P99Ms:         live.P99Ms,
+
+			NotTimed:          live.NotTimed,
+			NotTimedErrors:    live.NotTimedErrors,
+			PercentileQuality: notTimedQuality("", live.TotalTx+live.TotalErrors, live.NotTimed),
 		}
 	}
 
@@ -1251,14 +1300,15 @@ func applyDistributedAggregateMetrics(test *ManagedTest, live *LiveMetrics, batc
 	live.P90Ms = fleet.P90Ms
 	live.P95Ms = fleet.P95Ms
 	live.P99Ms = fleet.P99Ms
-	live.PercentileQuality = fleet.PercentileQuality
+	live.NotTimed, live.NotTimedErrors = fleet.NotTimed, fleet.NotTimedErrors
+	live.PercentileQuality = notTimedQuality(fleet.PercentileQuality, fleet.Count, fleet.NotTimed)
 	live.AvgDNSMs = fleet.AvgDNSMs
 	live.AvgConnectMs = fleet.AvgConnectMs
 	live.AvgTLSMs = fleet.AvgTLSMs
 	live.AvgTTFBMs = fleet.AvgTTFBMs
 	live.PhaseObserved = fleet.PhaseObserved.Clone()
 	live.PhasePercentiles = fleet.PhaseSketches.Percentiles()
-	if download, ok := applyLivePhaseSplit(live, fleet.Count); ok {
+	if download, ok := applyLivePhaseSplit(live, engine.TimedCount(fleet.Count, fleet.NotTimed)); ok {
 		// Download over the samples that got a first byte.
 		live.AvgWaitMs = download
 	} else if wait := fleet.AvgMs - fleet.AvgTTFBMs; wait > 0 {
@@ -1361,6 +1411,8 @@ func applyDistributedAggregateMetrics(test *ManagedTest, live *LiveMetrics, batc
 			groupLive.P99Ms = group.Metrics.P99Ms
 			groupLive.DurationDigest = group.Metrics.DurationDigest
 			groupLive.DurationSketch = group.Metrics.DurationSketch
+			groupLive.NotTimed, groupLive.NotTimedErrors = group.Metrics.NotTimed, group.Metrics.NotTimedErrors
+			groupLive.PercentileQuality = notTimedQuality("", group.Metrics.Count, group.Metrics.NotTimed)
 		}
 		live.GroupMetrics[group.Name] = groupLive
 	}
@@ -1379,6 +1431,10 @@ func applyDistributedAggregateMetrics(test *ManagedTest, live *LiveMetrics, batc
 			P99Ms:          live.P99Ms,
 			DurationDigest: fleet.DurationDigest,
 			DurationSketch: fleet.DurationSketch,
+
+			NotTimed:          live.NotTimed,
+			NotTimedErrors:    live.NotTimedErrors,
+			PercentileQuality: notTimedQuality("", fleet.Count, fleet.NotTimed),
 		}
 	}
 
@@ -1433,6 +1489,7 @@ func mergeDistributedAggregateTransactionDetails(metrics *TxMetrics, tx generato
 	}
 	if !tx.Success {
 		metrics.LastErrorMessage = tx.ErrorMessage
+		metrics.LastErrorDependencyType = tx.DependencyType
 		metrics.LastStatusCode = int(tx.StatusCode)
 		if tx.StartTimeUnixMs > 0 {
 			metrics.LastErrorAt = time.UnixMilli(tx.StartTimeUnixMs)
@@ -1451,7 +1508,9 @@ func txMetricsFromAggregate(aggregate generatorrpc.MetricAggregate) *TxMetrics {
 	metrics := &TxMetrics{
 		DurationDigest:     engine.CloneTDigestSnapshot(aggregate.DurationDigest),
 		DurationSketch:     engine.CloneDurationSketchSnapshot(aggregate.DurationSketch),
-		PercentileQuality:  aggregate.PercentileQuality,
+		NotTimed:           aggregate.NotTimed,
+		NotTimedErrors:     aggregate.NotTimedErrors,
+		PercentileQuality:  notTimedQuality(aggregate.PercentileQuality, aggregate.Count, aggregate.NotTimed),
 		messagingAggregate: aggregate.MessagingVersion == 1 || aggregate.MessagingVersion == 2 || aggregate.Messaging != nil,
 		ServerTelemetry:    apiAggregateProtocolSummary(aggregate),
 		Name:               aggregate.Name,
@@ -1535,6 +1594,7 @@ func mergeDistributedTransactionMetrics(metrics *TxMetrics, tx generatorrpc.Tran
 	if !tx.Success {
 		metrics.Errors++
 		metrics.LastErrorMessage = tx.ErrorMessage
+		metrics.LastErrorDependencyType = tx.DependencyType
 		metrics.LastStatusCode = int(tx.StatusCode)
 		if tx.StartTimeUnixMs > 0 {
 			metrics.LastErrorAt = time.UnixMilli(tx.StartTimeUnixMs)
@@ -1544,13 +1604,17 @@ func mergeDistributedTransactionMetrics(metrics *TxMetrics, tx generatorrpc.Tran
 	}
 	mergeTransactionMetricMetadata(metrics, tx.DependencyType, tx.DependencyTarget, tx.CorrelationID)
 	mergeDistributedServerTelemetry(metrics, tx.ServerTelemetry, tx.Group)
+	if metrics.PhaseObserved == nil {
+		metrics.PhaseObserved = &engine.PhaseObservations{}
+	}
+	if tx.NotTimed {
+		countNotTimed(&metrics.NotTimed, &metrics.NotTimedErrors, metrics.PhaseObserved, tx.Success)
+		return
+	}
 	metrics.AvgDNSMs += tx.DNSMs
 	metrics.AvgConnectMs += tx.ConnectMs
 	metrics.AvgTLSMs += tx.TLSMs
 	metrics.AvgTTFBMs += tx.TTFBMs
-	if metrics.PhaseObserved == nil {
-		metrics.PhaseObserved = &engine.PhaseObservations{}
-	}
 	metrics.PhaseObserved.ObserveMs(tx.DNSMs, tx.ConnectMs, tx.TLSMs, tx.TTFBMs, tx.DurationMs)
 	metrics.AvgMs += tx.DurationMs
 }
@@ -1866,18 +1930,32 @@ func percentilesFromSorted(sorted []float64) (p50, p90, p95, p99 float64) {
 	return percentileValue(sorted, 0.50), percentileValue(sorted, 0.90), percentileValue(sorted, 0.95), percentileValue(sorted, 0.99)
 }
 
-// finalizeDistributedTxMetrics averages the per-attempt accumulators by Count,
+// appendTimedDuration adds a row's duration to a series, unless the row was not
+// timed. A series without a timed row stays in its map, empty.
+func appendTimedDuration(durations []float64, tx generatorrpc.TransactionMetric) []float64 {
+	if tx.NotTimed {
+		return durations
+	}
+	return append(durations, tx.DurationMs)
+}
+
+// finalizeDistributedTxMetrics averages the accumulators over the timed attempts,
 // finalizes the server-telemetry summary, and assigns percentiles from the
 // already-sorted durations. Shared by the per-transaction, per-dependency-target
 // and per-SOAP-operation finalize loops.
 func finalizeDistributedTxMetrics(metrics *TxMetrics, sortedDurations []float64) {
-	metrics.AvgDNSMs /= float64(metrics.Count)
-	metrics.AvgConnectMs /= float64(metrics.Count)
-	metrics.AvgTLSMs /= float64(metrics.Count)
-	metrics.AvgTTFBMs /= float64(metrics.Count)
-	metrics.AvgMs /= float64(metrics.Count)
-	applyTxPhaseSplit(metrics)
 	finalizeAPIServerTelemetrySummary(metrics.ServerTelemetry)
+	if noResponseTime(metrics.Count, metrics.NotTimed) {
+		metrics.PercentileQuality = archivePercentileQualityUnavailable
+		return
+	}
+	timed := float64(engine.TimedCount(metrics.Count, metrics.NotTimed))
+	metrics.AvgDNSMs /= timed
+	metrics.AvgConnectMs /= timed
+	metrics.AvgTLSMs /= timed
+	metrics.AvgTTFBMs /= timed
+	metrics.AvgMs /= timed
+	applyTxPhaseSplit(metrics)
 	metrics.P50Ms, metrics.P90Ms, metrics.P95Ms, metrics.P99Ms = percentilesFromSorted(sortedDurations)
 }
 
@@ -1958,6 +2036,7 @@ func mergeGeneratorMetricAggregates(values []generatorrpc.MetricAggregate) *gene
 			// its t-digest.
 			copy.PercentileQuality = percentileQualityTDigest
 		}
+		copy.PercentileQuality = notTimedQuality(copy.PercentileQuality, copy.Count, copy.NotTimed)
 		return &copy
 	}
 	out := generatorrpc.MetricAggregate{}
@@ -1993,9 +2072,12 @@ func mergeGeneratorMetricAggregates(values []generatorrpc.MetricAggregate) *gene
 		}
 		mergeStableTxMetadata(&out.DependencyType, value.DependencyType)
 		mergeStableTxMetadata(&out.DependencyTarget, value.DependencyTarget)
-		count := float64(value.Count)
+		timed := engine.TimedCount(value.Count, value.NotTimed)
+		count := float64(timed)
 		out.Count += value.Count
 		out.Errors += value.Errors
+		out.NotTimed += value.NotTimed
+		out.NotTimedErrors += value.NotTimedErrors
 		engine.MergeLLMSummary(&out.LLM, value.LLM)
 		protocol.MergeJavaHTTPSummary(&out.JavaHTTP, value.JavaHTTP.RetainedForPopulation(value.Count))
 		protocol.MergeMessagingSummary(&out.Messaging, value.Messaging)
@@ -2004,8 +2086,8 @@ func mergeGeneratorMetricAggregates(values []generatorrpc.MetricAggregate) *gene
 		connectSum += value.AvgConnectMs * count
 		tlsSum += value.AvgTLSMs * count
 		ttfbSum += value.AvgTTFBMs * count
-		phaseObserved.Add(value.PhaseObserved, value.Count)
-		phaseSketches.Add(value.PhaseSketches, value.Count)
+		phaseObserved.Add(value.PhaseObserved, timed)
+		phaseSketches.Add(value.PhaseSketches, timed)
 		out.BytesSent += value.BytesSent
 		out.BytesReceived += value.BytesReceived
 		if hasByteEvidence {
@@ -2013,7 +2095,9 @@ func mergeGeneratorMetricAggregates(values []generatorrpc.MetricAggregate) *gene
 		}
 		out.TPS += value.TPS
 		out.Exemplars = engine.MergeTraceExemplars(out.Exemplars, value.Exemplars)
-		durations.Add(value.Count, value.DurationDigest, value.DurationSketch)
+		if timed > 0 {
+			durations.Add(timed, value.DurationDigest, value.DurationSketch)
+		}
 	}
 	if out.Count == 0 {
 		return nil
@@ -2041,17 +2125,28 @@ func mergeGeneratorMetricAggregates(values []generatorrpc.MetricAggregate) *gene
 	if out.Messaging != nil {
 		out.MessagingVersion = out.Messaging.EvidenceVersion()
 	}
-	divisor := float64(out.Count)
-	out.AvgMs = avgMsSum / divisor
-	out.AvgDNSMs = dnsSum / divisor
-	out.AvgConnectMs = connectSum / divisor
-	out.AvgTLSMs = tlsSum / divisor
-	out.AvgTTFBMs = ttfbSum / divisor
-	out.PhaseObserved = phaseObserved.Result()
-	out.PhaseSketches = phaseSketches.Result()
+	timed := engine.TimedCount(out.Count, out.NotTimed)
+	if timed > 0 {
+		divisor := float64(timed)
+		out.AvgMs = avgMsSum / divisor
+		out.AvgDNSMs = dnsSum / divisor
+		out.AvgConnectMs = connectSum / divisor
+		out.AvgTLSMs = tlsSum / divisor
+		out.AvgTTFBMs = ttfbSum / divisor
+		out.PhaseObserved = phaseObserved.Result()
+		out.PhaseSketches = phaseSketches.Result()
+	} else {
+		out.PhaseObserved = &engine.PhaseObservations{}
+	}
+	if out.PhaseObserved != nil {
+		// A source without a timed row was not merged above.
+		out.PhaseObserved.NotTimed, out.PhaseObserved.NotTimedErrors = out.NotTimed, out.NotTimedErrors
+	}
 	// Sketches merge exactly and are preferred; t-digests serve older
 	// generators.
-	if kind := durations.Kind(); kind != "" && durations.Count() == out.Count {
+	if timed == 0 {
+		out.PercentileQuality = archivePercentileQualityUnavailable
+	} else if kind := durations.Kind(); kind != "" && durations.Count() == timed {
 		out.DurationDigest, out.DurationSketch = durations.Snapshots()
 		out.P50Ms = durations.Quantile(0.50) / float64(time.Millisecond)
 		out.P90Ms = durations.Quantile(0.90) / float64(time.Millisecond)
@@ -2076,7 +2171,7 @@ func mergeGeneratorMetricAggregates(values []generatorrpc.MetricAggregate) *gene
 func weightedAggregatePercentiles(values []generatorrpc.MetricAggregate) (float64, float64, float64, float64) {
 	total := int64(0)
 	for _, value := range values {
-		total += value.Count
+		total += engine.TimedCount(value.Count, value.NotTimed)
 	}
 	if total == 0 {
 		return 0, 0, 0, 0
@@ -2084,7 +2179,7 @@ func weightedAggregatePercentiles(values []generatorrpc.MetricAggregate) (float6
 	weighted := func(pick func(generatorrpc.MetricAggregate) float64) float64 {
 		sum := 0.0
 		for _, value := range values {
-			sum += pick(value) * float64(value.Count)
+			sum += pick(value) * float64(engine.TimedCount(value.Count, value.NotTimed))
 		}
 		return sum / float64(total)
 	}

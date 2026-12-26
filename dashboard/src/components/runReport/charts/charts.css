@@ -19,7 +19,7 @@
 .rr-chart-kind-fail { fill: var(--danger); }
 .rr-chart-kind-warn { fill: var(--warning); }
 .rr-chart-kind-pass { fill: var(--success); }
-.rr-chart-kind-not_observed, .rr-chart-kind-no_sla { fill: var(--text-muted); }
+.rr-chart-kind-not_timed, .rr-chart-kind-not_observed, .rr-chart-kind-no_sla { fill: var(--text-muted); }
 .rr-chart-kind-text-fail { color: var(--danger-text); }
 .rr-chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--text-secondary); }
 .rr-chart-legend li { display: inline-flex; align-items: center; gap: 6px; }

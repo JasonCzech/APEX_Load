@@ -60,6 +60,28 @@ describe('settingsHelpCatalog', () => {
     expect(SETTINGS_DESTINATION_HELP.retention.implications).toMatch(/only when someone runs Apply Retention/)
   })
 
+  it('says that device evidence past its window is no longer served and deleted', () => {
+    const entry = SETTINGS_FIELD_HELP['archive_retention.device_evidence_retention_days']
+    expect(entry.whatItDoes).toContain('device logs')
+    expect(entry.implications).toContain('APEX deletes the files from the run archive')
+    expect(entry.implications).toContain('cannot be brought back')
+    expect(entry.implications).toContain('compliance class')
+    expect(entry.implications).toContain('audit log')
+    expect(entry.implications).toContain('a later start waits only for the rest of that hour, and at least 5 minutes')
+    expect(entry.bounds).toContain('-1')
+  })
+
+  it('says beside the retention switch that device files are deleted while it is off', () => {
+    for (const text of [
+      SETTINGS_DESTINATION_HELP.retention.implications,
+      SETTINGS_FIELD_HELP['archive_retention.enabled'].implications,
+      SETTINGS_FIELD_HELP['archive_retention.device_evidence_retention_days'].implications,
+    ]) {
+      expect(text).toMatch(/even when (it|Retention Enabled) is off/)
+      expect(text).not.toContain('Pruning is not scheduled')
+    }
+  })
+
   it('falls back cleanly for unknown destination IDs', () => {
     const fallback = getDestinationHelp('unknown-panel-id')
     expect(fallback.id).toBe('unknown-panel-id')

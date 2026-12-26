@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jasonczech/apexload/pkg/fileasset"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -1144,6 +1145,9 @@ const (
 	// streaming cap runs.
 	defaultJavaClasspathUploadMaxBytes int64 = 256 << 20
 	javaClasspathUploadMaxBodyBytes    int64 = defaultJavaClasspathUploadMaxBytes + (32 << 20)
+	// deviceAppUploadMaxBodyBytes is the largest app file a script may name
+	// for its device cloud, plus multipart framing.
+	deviceAppUploadMaxBodyBytes int64 = fileasset.MaxAppBytes + (32 << 20)
 	// Bruno authorization resolves project scope from the query string without
 	// pre-reading the upload. Keep the transport ceiling aligned with the
 	// default compressed upload quota plus JSON/multipart framing.
@@ -1270,6 +1274,9 @@ func securityHeadersMiddleware(next http.Handler) http.Handler {
 		"script-src 'self' " + LightDashboardScriptCSPSource() + "; " +
 		"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
 		"img-src 'self' data: blob:; " +
+		// Device video is played from a blob: address when the page has to
+		// fetch the clip itself (the desktop workspace opened in a browser).
+		"media-src 'self' blob:; " +
 		"font-src 'self' data: https://fonts.gstatic.com; " +
 		"connect-src 'self' ws: wss: http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; " +
 		"worker-src 'self' blob:; " +

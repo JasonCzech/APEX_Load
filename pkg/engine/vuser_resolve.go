@@ -296,6 +296,7 @@ func (vu *VUser) bindRuntimeTextRedactor() {
 	}
 	vu.runtimeRedaction.Store(vu.resultPublicationRedactionConfig())
 	bindProtocolRuntimeRedaction(vu.Proto, vu.runtimeRedaction.Load, vu.runtimeRedaction.snapshot)
+	vu.bindDeviceEvidence()
 	vu.bindPlatformValueProbe()
 	vu.Metrics.bindBrowserDocumentRedaction(vu.Proto, func() *RedactionConfig { return vu.runtimeRedaction.Load() })
 }
@@ -333,6 +334,12 @@ func bindProtocolRuntimeRedaction(proto protocol.Protocol, provider func() *Reda
 	if setter, ok := proto.(protocol.RuntimeSecretActivitySetter); ok {
 		setter.SetRuntimeSecretActivity(func() bool {
 			return currentRedactionConfig(provider).HasRuntimeSecretMaterial()
+		})
+	}
+	if setter, ok := proto.(protocol.RuntimeDeviceSecretProbeSetter); ok {
+		variants := newDeviceSecretVariantCache()
+		setter.SetRuntimeDeviceSecretProbe(func(value string) bool {
+			return currentRedactionConfig(provider).containsPlatformSecretValue(value, variants)
 		})
 	}
 	if setter, ok := proto.(protocol.RuntimeSecretRegistrarSetter); ok {
@@ -2093,7 +2100,7 @@ func (vu *VUser) recordSessionRenewalError(err error) {
 	if !strings.HasPrefix(message, protocol.SessionLostPrefix) {
 		message = protocol.SessionLostPrefix + " " + message
 	}
-	vu.makeLogger(vu.Script.Config.Log).Error("session renewal failed", "error", message)
+	vu.makeLogger(vu.Script.Config.Log).Error("session renewal failed", "error", vu.stepLogText(message))
 	if vu.Metrics != nil {
 		prevAuthored := vu.currentAuthoredAction
 		prevActionIndex := vu.debugActionIndex

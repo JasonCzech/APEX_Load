@@ -184,9 +184,16 @@ function CatalogField({ field, action, required, count, context, onChange }: Fie
   const id = useId()
   const value = fieldValue(action, field.name)
   const label = catalogFieldLabel(field)
-  const hint = field.doc ? <small id={`${id}-doc`}>{field.doc}</small> : null
-  const describedBy = field.doc ? `${id}-doc` : undefined
-  const caption = <span>{label}{required ? <span className="catalog-required"> (required)</span> : null}</span>
+  // Without this element an iPad tap ends at any change on the screen.
+  const prompt = context?.ipadTaps && action.type === 'appium_tap' && field.name === 'params.ready' && !value && fieldValue(action, 'params.settle') !== 'none'
+  const hint = <>
+    {prompt && <small id={`${id}-prompt`}><strong>Name the next screen's element for a tap that waits for the server.</strong> Without it the step ends at any change on the screen, such as a spinner label or a highlighted button. For a tap that changes nothing, set When the step ends to Do not time a screen.</small>}
+    {field.doc ? <small id={`${id}-doc`}>{field.doc}</small> : null}
+  </>
+  const describedBy = [prompt ? `${id}-prompt` : '', field.doc ? `${id}-doc` : ''].filter(Boolean).join(' ') || undefined
+  // The hint stands inside the <label>: the control is named by its caption alone.
+  const captionId = `${id}-caption`
+  const caption = <span id={captionId}>{label}{required ? <span className="catalog-required"> (required)</span> : null}</span>
   const widget = field.widget || ''
   const alias = typeof fieldValue(action, 'params.alias') === 'string' ? String(fieldValue(action, 'params.alias')) : ''
 
@@ -202,27 +209,27 @@ function CatalogField({ field, action, required, count, context, onChange }: Fie
   }
   if (field.kind === 'enum') {
     return <label><span>{caption}</span>
-      <select value={typeof value === 'string' ? value : ''} aria-describedby={describedBy} onChange={event => onChange(event.target.value || undefined)}>
+      <select value={typeof value === 'string' ? value : ''} aria-labelledby={captionId} aria-describedby={describedBy} onChange={event => onChange(event.target.value || undefined)}>
         {!required && <option value="">Default</option>}
         {value !== undefined && typeof value === 'string' && !(field.enum || []).includes(value) && <option value={value}>{value}</option>}
         {(field.enum || []).map(option => <option key={option} value={option}>{field.enum_labels?.[option] || option}</option>)}
       </select>{hint}</label>
   }
   if (field.kind === 'bool') {
-    return <label className="checkbox-label full-width"><input type="checkbox" checked={value === true} aria-describedby={describedBy} onChange={event => onChange(event.target.checked ? true : undefined)} /><span>{label}</span>{hint}</label>
+    return <label className="checkbox-label full-width"><input type="checkbox" checked={value === true} aria-labelledby={captionId} aria-describedby={describedBy} onChange={event => onChange(event.target.checked ? true : undefined)} /><span id={captionId}>{label}</span>{hint}</label>
   }
-  if (widget === 'int64' || field.kind === 'int64') return <Int64Field field={field.name} caption={caption} hint={hint} describedBy={describedBy} value={value} onChange={onChange} />
+  if (widget === 'int64' || field.kind === 'int64') return <Int64Field field={field.name} labelledBy={captionId} caption={caption} hint={hint} describedBy={describedBy} value={value} onChange={onChange} />
   if (field.kind === 'int' || field.kind === 'float') {
     const unit = widget === 'duration-ms' ? 'ms' : ''
     return <label><span>{caption}</span>
       <span className="catalog-number">
-        <input type="number" inputMode={field.kind === 'int' ? 'numeric' : 'decimal'} step={field.kind === 'int' ? 1 : 'any'} max={field.maximum || undefined} value={typeof value === 'number' ? value : ''} placeholder={field.placeholder} aria-describedby={describedBy}
+        <input type="number" inputMode={field.kind === 'int' ? 'numeric' : 'decimal'} step={field.kind === 'int' ? 1 : 'any'} max={field.maximum || undefined} value={typeof value === 'number' ? value : ''} placeholder={field.placeholder} aria-labelledby={captionId} aria-describedby={describedBy}
           onChange={event => onChange(event.target.value === '' ? undefined : field.kind === 'int' ? Math.trunc(Number(event.target.value)) : Number(event.target.value))} />
         {unit && <span className="catalog-unit">{unit}</span>}
       </span>
       {field.maximum ? <small>At most {field.maximum.toLocaleString()}{unit ? ` ${unit}` : ''}.</small> : null}{hint}</label>
   }
-  if (field.kind === 'object' || field.kind === 'array' || field.kind === 'any') return <JsonField field={field.name} caption={caption} hint={hint} describedBy={describedBy} value={value} kind={field.kind} onChange={onChange} />
+  if (field.kind === 'object' || field.kind === 'array' || field.kind === 'any') return <JsonField field={field.name} labelledBy={captionId} caption={caption} hint={hint} describedBy={describedBy} value={value} kind={field.kind} onChange={onChange} />
   const suggestions = widget === 'alias' ? context?.aliases || [] : widget === 'output-ref' ? context?.outputs[(field.output_kind || '') as keyof LiveTableFormContext['outputs']] || [] : []
   const text = typeof value === 'string' ? value : value === undefined ? '' : String(value)
   // A top-level field (target, value) stays a string when cleared; a nested one goes.
@@ -245,19 +252,19 @@ function isStringRecord(value: unknown): value is Record<string, string> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && Object.values(value).every(item => typeof item === 'string')
 }
 
-function Int64Field({ field, caption, hint, describedBy, value, onChange }: { field: string; caption: ReactNode; hint: ReactNode; describedBy?: string; value: unknown; onChange: (value: unknown) => void }) {
+function Int64Field({ field, labelledBy, caption, hint, describedBy, value, onChange }: { field: string; labelledBy: string; caption: ReactNode; hint: ReactNode; describedBy?: string; value: unknown; onChange: (value: unknown) => void }) {
   const id = useId()
   const stored = typeof value === 'string' ? value : typeof value === 'number' ? String(value) : ''
   const { draft, change, disabled } = useCatalogFieldDraft(field, value)
   const text = draft?.text ?? stored
   const problem = text === '' ? '' : int64Problem(text)
   return <label><span>{caption}</span>
-    <input type="text" inputMode="numeric" disabled={disabled} value={text} aria-invalid={Boolean(problem)} aria-describedby={[problem ? `${id}-problem` : '', describedBy || ''].filter(Boolean).join(' ') || undefined}
+    <input type="text" inputMode="numeric" disabled={disabled} value={text} aria-labelledby={labelledBy} aria-invalid={Boolean(problem)} aria-describedby={[problem ? `${id}-problem` : '', describedBy || ''].filter(Boolean).join(' ') || undefined}
       onChange={event => { if (disabled) return; const next = event.target.value.trim(); const error = next === '' ? '' : int64Problem(next); change(error ? { text: next, error } : null); if (!error) onChange(next === '' ? undefined : next) }} />
     {problem && <small id={`${id}-problem`} role="alert">{problem}</small>}{hint}</label>
 }
 
-function JsonField({ field, caption, hint, describedBy, value, kind, onChange }: { field: string; caption: ReactNode; hint: ReactNode; describedBy?: string; value: unknown; kind: string; onChange: (value: unknown) => void }) {
+function JsonField({ field, labelledBy, caption, hint, describedBy, value, kind, onChange }: { field: string; labelledBy: string; caption: ReactNode; hint: ReactNode; describedBy?: string; value: unknown; kind: string; onChange: (value: unknown) => void }) {
   const id = useId()
   const stored = value === undefined ? '' : JSON.stringify(value, null, 2)
   const { draft, change, disabled } = useCatalogFieldDraft(field, value)
@@ -281,7 +288,7 @@ function JsonField({ field, caption, hint, describedBy, value, kind, onChange }:
     change(null)
   }
   return <label className="full-width"><span>{caption}</span>
-    <textarea rows={3} spellCheck={false} disabled={disabled} value={text} aria-invalid={Boolean(problem)} aria-describedby={[problem ? `${id}-problem` : '', describedBy || ''].filter(Boolean).join(' ') || undefined} onChange={event => edit(event.target.value)} onBlur={commit} />
+    <textarea rows={3} spellCheck={false} disabled={disabled} value={text} aria-labelledby={labelledBy} aria-invalid={Boolean(problem)} aria-describedby={[problem ? `${id}-problem` : '', describedBy || ''].filter(Boolean).join(' ') || undefined} onChange={event => edit(event.target.value)} onBlur={commit} />
     {problem && <small id={`${id}-problem`} role="alert">{problem}</small>}{hint}</label>
 }
 

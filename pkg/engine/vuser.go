@@ -84,6 +84,11 @@ type VUser struct {
 	// callbacks, which may run on a driver/event goroutine while the VUser adds
 	// newly extracted credentials on its execution goroutine.
 	runtimeRedaction runtimeRedactionPublisher
+	// deviceShare is the virtual user's device evidence share
+	// (deviceEvidenceShare); deviceArtifactTarget, on a parallel branch,
+	// is the parent's device artifact sink.
+	deviceShare          atomic.Pointer[protocol.DeviceEvidenceShare]
+	deviceArtifactTarget DeviceArtifactSink
 	// importedCredentialInspection is the result of the retained-credential
 	// locator walk for this VUser's script, and the marker that the walk already
 	// ran. Standard execution paths run the walk once for the whole run
@@ -119,6 +124,12 @@ type VUser struct {
 	// of being lost when another VUser trips the goal-exhaustion cancel.
 	// When nil, the context passed to Run governs everything.
 	HardStopCtx context.Context
+	// RunHardStopCtx, when set, is cancelled only by an explicit hard stop
+	// or abort of the whole run: never by a duration end, a ramp-down or a
+	// scale-down (which cancel HardStopCtx for the virtual users they
+	// shed). Device evidence keys on it, so a shed virtual user still pulls
+	// its last segment and deletes its sessions.
+	RunHardStopCtx context.Context
 	// ActionBoundaryCtx is cancelled by explicit graceful stop, per-VUser scale
 	// down, and hard stop, but not by shared execution-goal exhaustion. The
 	// current action continues under HardStopCtx, while pause gates, think time,
@@ -127,6 +138,8 @@ type VUser struct {
 	ActionBoundaryCtx context.Context
 	SkipInit          bool
 	SkipTeardown      bool
+	// teardownStepsBegun is set by beginTeardownSteps.
+	teardownStepsBegun bool
 	// rng, when set, makes random template builtins ({{fn.random}}, {{fake.*}})
 	// deterministic. Set by the replay path; nil in load runs (time-seeded).
 	rng *rand.Rand
@@ -141,6 +154,10 @@ type VUser struct {
 	abandoning bool
 	// lifetime identifies this VUser's lifetime (see protocol.Result).
 	lifetime uint64
+	// deviceSampler names this VUser's protocol instance within its
+	// lifetime for device sampler counts (protocol.DeviceMetrics.Sampler):
+	// 0 for the VUser, a fresh value for each parallel branch run.
+	deviceSampler uint64
 	// transactionSpanStart, while set, is the real start of the transaction
 	// being recorded (see recordTransactionSpan).
 	transactionSpanStart time.Time
@@ -220,6 +237,15 @@ type VUser struct {
 	// endingIteration marks the transactions recorded because the iteration
 	// ended on its own (Result.EndsIteration).
 	endingIteration bool
+	// iterationIdleWait says that a device step of the current iteration may
+	// include the driver's idle wait (protocol.Result.DeviceIdleWait).
+	iterationIdleWait bool
+	// iterationNotTimed says that a device step of the current iteration was
+	// not timed (protocol.Result.DeviceNotTimed): the iteration's time leaves
+	// that screen out too. markIterationNotTimed is set while the iteration's
+	// own row is recorded, which then says so.
+	iterationNotTimed     bool
+	markIterationNotTimed bool
 	// iterationTemperature is the running iteration's browser temperature
 	// (protocol.IterationTemperatureReporter), "" outside iterations.
 	iterationTemperature string
@@ -261,8 +287,10 @@ type VUser struct {
 	QuotaPacer             *QuotaPacer
 	llmConversationVars    map[string]struct{}
 	llmConversationHistory map[string][]LLMConversationMessage
-	// llmQuotaWait is the time the current action queued for quota; it is
-	// excluded from transaction times like think time (takeLLMQuotaWait).
+	// llmQuotaWait is the time the current action queued for quota, plus
+	// any time its protocol reported as excluded (protocol.Result.ExcludedTime,
+	// noteProtocolTiming); it is excluded from transaction times like think
+	// time (takeLLMQuotaWait).
 	llmQuotaWait time.Duration
 	// A concurrent child's executor and a parallel branch record when they
 	// queued, so their parent can tell when none of them was busy.
@@ -494,6 +522,11 @@ func (vu *VUser) runLifecycleActionsInternal(actionCtx, boundaryCtx context.Cont
 	previousPhase := vu.resultPhase
 	vu.resultPhase = strings.ToLower(strings.TrimSpace(phase))
 	defer func() { vu.resultPhase = previousPhase }()
+	if vu.resultPhase == "teardown" && len(actions) > 0 {
+		// For the own session of an at-once block or a parallel branch;
+		// runTeardown did it before the steps' own time began.
+		vu.beginTeardownSteps()
+	}
 	lc := &lifecycleRun{
 		vu:                       vu,
 		actionCtx:                actionCtx,
@@ -790,7 +823,7 @@ func (lc *lifecycleRun) runLeaf(step *dsl.Action) (actionFlow, bool) {
 				}
 				vu.recordTransaction(action.Name, result.Duration, false, result)
 			}
-			logger.Error(phase+" action failed", "action", action.Name, "err", scrubSensitiveError(err, vu.RedactionConfig))
+			logger.Error(phase+" action failed", "action", action.Name, "err", vu.stepLogError(err))
 			if !ignoreErrors {
 				return flowTeardown, false
 			}
@@ -881,7 +914,7 @@ func (lc *lifecycleRun) runLeaf(step *dsl.Action) (actionFlow, bool) {
 		execElapsed := max(0, time.Since(execStart)-quotaWait)
 		vu.emitDebugActionFailure(action.Name, action.Type, execStart, execElapsed, err, vu.newDebugActionMeta(step, resolved, "", nil, 0))
 		vu.noteSourceTransactionResult(action, false)
-		logger.Error(phase+" action failed", "action", action.Name, "err", scrubSensitiveError(err, vu.RedactionConfig))
+		logger.Error(phase+" action failed", "action", action.Name, "err", vu.stepLogError(err))
 		if !ignoreErrors {
 			return flowTeardown, false
 		}
@@ -904,9 +937,9 @@ func (lc *lifecycleRun) runLeaf(step *dsl.Action) (actionFlow, bool) {
 	}
 	if result != nil && !result.Success {
 		if lc.logCfg.OnErrorOnly || lc.logCfg.Level == logLevelExtended {
-			logger.Error(phase+" action unsuccessful", "action", action.Name, "status", result.StatusCode, "error", result.ErrorMessage)
+			logger.Error(phase+" action unsuccessful", "action", action.Name, "status", result.StatusCode, "error", vu.stepLogText(result.ErrorMessage))
 		} else {
-			logger.Warn(phase+" action unsuccessful", "action", action.Name, "error", result.ErrorMessage)
+			logger.Warn(phase+" action unsuccessful", "action", action.Name, "error", vu.stepLogText(result.ErrorMessage))
 		}
 		if !ignoreErrors {
 			return flowTeardown, false
@@ -961,6 +994,13 @@ func (vu *VUser) resetProtocolForIteration(ctx context.Context) error {
 	if vu == nil || vu.Proto == nil || vu.Script == nil {
 		return nil
 	}
+	// Device evidence is finished while its session is open, under its own
+	// deadline; the teardown gets a fresh one.
+	func() {
+		evidenceCtx, cancelEvidence := vu.deviceEvidenceContext(teardownTimeout())
+		defer cancelEvidence()
+		vu.finishDeviceArtifacts(evidenceCtx)
+	}()
 	tctx, tcancel := teardownContext()
 	defer tcancel()
 	if err := callProtocolTeardown(tctx, vu.Proto, vu.resultPublicationRedactionConfig()); err != nil {

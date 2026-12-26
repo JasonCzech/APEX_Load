@@ -51,6 +51,8 @@ func buildRunArchiveBrowserDiagnosticsContext(ctx context.Context, record *stora
 			return nil
 		}
 		bundle.TotalEvents++
+		// A device step can have a browser step's name.
+		plainDeviceExportRow(tx)
 		event := BrowserDiagnosticsEvent{
 			Index:         int(bundle.TotalEvents),
 			Timestamp:     tx.Timestamp,
@@ -62,7 +64,7 @@ func buildRunArchiveBrowserDiagnosticsContext(ctx context.Context, record *stora
 			ErrorMessage:  tx.ErrorMessage,
 			ClientMetrics: cloneBrowserDiagnosticClientMetrics(tx.ClientMetrics),
 		}
-		if tx.ClientMetrics != nil {
+		if tx.ClientMetrics.HasBrowserMetrics() {
 			bundle.Overview.ClientMetricSamples++
 		}
 		if !tx.Success {
@@ -143,6 +145,12 @@ func cloneBrowserDiagnosticClientMetrics(metrics *protocol.ClientMetrics) *proto
 	copy := *metrics
 	copy.RuntimeAvailability = metrics.RuntimeAvailability.Clone()
 	copy.DocumentEvidence = metrics.DocumentEvidence.Clone()
+	// Device samples are not browser diagnostics: the bundle neither
+	// carries nor counts them (its payload bound never sees them).
+	copy.Device = nil
+	if copy == (protocol.ClientMetrics{}) {
+		return nil
+	}
 	return &copy
 }
 
@@ -255,7 +263,8 @@ func browserDiagnosticEventPayloadBytes(event *BrowserDiagnosticsEvent) int {
 }
 
 func archiveTransactionHasBrowserDiagnostics(tx TransactionEvent) bool {
-	if tx.ClientMetrics != nil {
+	// A device observer's samples are not browser diagnostics.
+	if tx.ClientMetrics.HasBrowserMetrics() {
 		return true
 	}
 	if strings.HasPrefix(strings.ToLower(tx.ActionName), "browser_") {

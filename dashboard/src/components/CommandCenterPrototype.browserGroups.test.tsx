@@ -212,4 +212,15 @@ describe('CommandCenterPrototype browser groups', () => {
     expect(groupsTable.textContent).not.toContain('Journeys/min')
     expect(groupsTable.textContent).toContain('Show all 15 metrics')
   })
+
+  // A device session can take minutes to open, and until then the group has
+  // nothing to show: the page says so.
+  it('says why a running device group shows nothing yet', async () => {
+    const run = liveRun([
+      { name: 'API', protocol: 'http', script_id: 'api', script_name: 'API', vusers: 3 },
+      { name: 'iPad', protocol: 'appium', role: 'observer', script_id: 'ipad', script_name: 'iPad', vusers: 1 },
+    ])
+    await act(async () => root.render(<CommandCenterPrototype testId={run.id} initialTest={run} history={[]} />))
+    expect(container.querySelector('[aria-label="Device session opening"]')?.textContent).toContain('No step yet from iPad.')
+  })
 })

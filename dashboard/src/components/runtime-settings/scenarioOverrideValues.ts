@@ -1,3 +1,4 @@
+import { describeDeviceList } from '../deviceListModel'
 import { RUNTIME_VALUE_PROVENANCE_LABELS, type RuntimeValueProvenance } from './canonicalRuntimeTaxonomy'
 
 // Value helpers behind the scenario and group override field controls.
@@ -49,6 +50,7 @@ export function formatOverrideValue(value: unknown): string {
  */
 export function formatOverrideEntryValue(path: string, value: unknown): string {
   if (!path.includes('.') && path !== 'env' && value !== null && typeof value === 'object' && !Array.isArray(value)) return 'Whole section replaced'
+  if (path === 'appium.devices') return describeDeviceList(value)
   const leaf = path.slice(path.lastIndexOf('.') + 1)
   if (SECRET_LEAF_PATTERN.test(leaf) && typeof value === 'string' && value !== '' && value !== REDACTED_SECRET) return 'Set (hidden)'
   return formatOverrideValue(value)

@@ -1,4 +1,5 @@
 import type { MetricsHistoryPoint } from '../../types'
+import { deviceSeriesPrefix, type DeviceHistoryMetric } from '../deviceHistorySeries'
 import { transactionChartSeriesKey, type TransactionChartMetric } from '../transactionChartSeries'
 import { countBasisLabel, metricLabel, metricUnit, type TimelineCountBasis } from './metricVocabulary'
 
@@ -11,6 +12,12 @@ export interface TimelineSeries {
   color?: string
   transactionMetric?: TransactionChartMetric
   baselineKey?: string
+  /**
+   * A device graph's metric: the series is one line per device label, read
+   * from the history point's device keys (deviceHistorySeries); `key` is
+   * then the metric's key prefix.
+   */
+  deviceMetric?: DeviceHistoryMetric
 }
 
 /** A report section that opens with a graph by default (PT2.10): `time` is Where time goes. */
@@ -19,7 +26,7 @@ export type TimelineGraphSection = 'time'
 export interface TimelineGraph {
   id: string
   title: string
-  group: 'Performance' | 'Resources' | 'Diagnostics'
+  group: 'Performance' | 'Resources' | 'Diagnostics' | 'Device'
   unit: string
   series: TimelineSeries[]
   /** Drawn as stacked areas in series order; an interval with no value in any series is a gap, not zero. */
@@ -229,8 +236,36 @@ export const TIMELINE_GRAPHS: TimelineGraph[] = [
       { key: 'errAssertion', name: 'Assertion' },
       { key: 'errResourceLimit', name: 'Generator resource limit' },
       { key: 'errSessionLost', name: 'Observer session lost' },
-      { key: 'errOther', name: 'Other' },
+      // Past the eight chart slots: the live chart's mixed shades, and
+      // Other on its slot, so no two classes share a colour.
+      { key: 'errAppCrash', name: 'App crash', color: 'color-mix(in srgb, var(--chart-4) 55%, var(--text-primary))' },
+      { key: 'errAppNotResponding', name: 'App not responding', color: 'color-mix(in srgb, var(--chart-3) 55%, var(--text-primary))' },
+      { key: 'errOther', name: 'Other', color: 'var(--chart-8)' },
     ],
+  },
+  // Device observers (MP4.2): one line per device. UI time is the device
+  // steps' perceived time, which the Device area adds to the points from the
+  // session steps; CPU and memory are the observers' window averages.
+  {
+    id: 'deviceUiTime',
+    title: 'Device UI time (mean per interval)',
+    group: 'Device',
+    unit: 'ms',
+    series: [{ key: deviceSeriesPrefix('ui_ms'), name: 'UI time', deviceMetric: 'ui_ms' }],
+  },
+  {
+    id: 'deviceCpu',
+    title: 'Device CPU',
+    group: 'Device',
+    unit: '%',
+    series: [{ key: deviceSeriesPrefix('cpu_pct'), name: 'CPU', deviceMetric: 'cpu_pct' }],
+  },
+  {
+    id: 'deviceMemory',
+    title: 'Device memory',
+    group: 'Device',
+    unit: 'MB',
+    series: [{ key: deviceSeriesPrefix('mem_pss_mb'), name: 'Memory (PSS)', deviceMetric: 'mem_pss_mb' }],
   },
   {
     id: 'messaging',
@@ -260,7 +295,7 @@ export function timelineSeriesName(series: Pick<TimelineSeries, 'key' | 'name'>,
 export const DEFAULT_TIMELINE_GRAPHS = ['vusers', 'throughput', 'latency', 'errors']
 
 /** The report tab a timeline's graph picker belongs to. */
-export type TimelinePickerSection = 'performance' | 'errors' | 'time' | 'infrastructure'
+export type TimelinePickerSection = 'performance' | 'errors' | 'time' | 'infrastructure' | 'device'
 
 /** The graphs each tab's picker offers (graph ids from TIMELINE_GRAPHS). */
 const PICKER_GRAPHS: Record<TimelinePickerSection, readonly string[]> = {
@@ -268,6 +303,25 @@ const PICKER_GRAPHS: Record<TimelinePickerSection, readonly string[]> = {
   errors: ['errors', 'errorTypes', 'slaMisses'],
   time: ['networkPhases', 'latency', 'p95'],
   infrastructure: ['cpu', 'memory', 'network', 'disk', 'cpuPressure', 'containerCPU', 'containerMemory', 'diskBusy', 'gc', 'networkHealth', 'throttling', 'oom'],
+  device: ['vusers', 'throughput', 'latency', 'errors', 'p95', 'deviceUiTime', 'deviceCpu', 'deviceMemory'],
+}
+
+/** The load curves the Device area's timeline opens with, above the device lanes, and the devices' UI time under them. */
+export const DEVICE_AREA_TIMELINE_GRAPHS = ['vusers', 'latency', 'errors', 'deviceUiTime']
+
+/** The device labels a device series has values for among the keys. */
+export function deviceGraphLabels(keys: Iterable<string>, metric: DeviceHistoryMetric): string[] {
+  const prefix = deviceSeriesPrefix(metric)
+  const labels: string[] = []
+  for (const key of keys) {
+    if (!key.startsWith(prefix)) continue
+    try {
+      labels.push(decodeURIComponent(key.slice(prefix.length)))
+    } catch {
+      // A key that does not decode names no device.
+    }
+  }
+  return labels.sort((a, b) => a.localeCompare(b))
 }
 
 /**
@@ -335,6 +389,9 @@ export function graphHasData(
   transactions?: readonly string[],
   groups?: readonly string[],
 ): boolean {
+  if (graph.series.some(series => series.deviceMetric)) {
+    return graph.series.some(series => series.deviceMetric !== undefined && deviceGraphLabels(keys, series.deviceMetric).length > 0)
+  }
   if (groups !== undefined) {
     if (graph.id === 'vusers') {
       return groups.some((group) => keys.has(groupTimelineSeriesKey(group, 'vusers'))) || keys.has('vusers')

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ScenarioDraft, StoredScenario, TestSummary } from '../types'
-import { buildEmptyRunDefaultOverrides, buildGroupsForRunPayload, buildRunLoadProfilePreview, buildRuntimeSettingsForRun } from './newTestRunModel'
+import { buildEffectiveScenarioGroups, buildEmptyRunDefaultOverrides, buildGroupsForRunPayload, buildRunLoadProfilePreview, buildRuntimeSettingsForRun, groupOverrideKey } from './newTestRunModel'
 import {
-  moveScenarioDraftGroup, scenarioCreatePayload, scenarioDraftFromForm, scenarioDraftFromStoredScenario, scenarioEstimateRequest, scenarioLoadPreview,
-  scenarioTimelineGroups, scenarioUpsertPayload,
+  draftAsRun, formGroupsAsRun, moveScenarioDraftGroup, scenarioCreatePayload, scenarioDraftFromForm, scenarioDraftFromStoredScenario, scenarioEstimateRequest,
+  scenarioLoadPreview, scenarioTimelineGroups, scenarioUpsertPayload, storedScenarioAsRun, type ScriptLookup,
 } from './scenarioAssembly'
 import { assertDraftHasNoInlineCredentials } from './scenarioAuthoringDraft'
 import { scenarioFormStateFromStoredScenario } from './scenarioFormModel'
@@ -321,5 +321,119 @@ describe('scenario assembly', () => {
       { name: 'Browse', script_id: 'script-a', start_offset: '0s', ramp_up: '1m', ramp_down: '30s', vusers: 20 },
       { name: 'Watch', script_id: 'script-b', vusers: 2, stages: draft.groups[1].stages, role: 'observer' },
     ])
+  })
+})
+
+describe('device groups', () => {
+  const script = (protocol: string, appium?: object) => ({ protocol, script: { config: { base_url: '', ...(appium ? { appium } : {}) } } }) as unknown as ReturnType<ScriptLookup>
+  const library: Record<string, ReturnType<ScriptLookup>> = {
+    http: script('http'),
+    phones: script('appium', { devices: [{ name: 'Pixel 8' }, { name: 'Pixel 7' }, { name: 'Galaxy S24' }] }),
+    phone: script('appium', {}),
+  }
+  const scriptOf: ScriptLookup = id => library[id]
+  const stages = [{ type: 'hold', duration: '5m', target_vusers: 4 }]
+  const stored = (scripts: Partial<StoredScenario['scripts'][number]>[], patch: Partial<StoredScenario> = {}) => ({
+    id: 's', name: 'Mobile', duration: '5m', scenario_mode: 'vuser_driven', created_at: '', updated_at: '', script_count: scripts.length,
+    scripts: scripts.map((item, order) => ({ order, name: `Group ${order + 1}`, ...item })), ...patch,
+  }) as StoredScenario
+
+  it('sizes the form by the list and saves a count of 0, without a load shape\'s stages', () => {
+    const form = scenarioFormStateFromStoredScenario(stored([
+      { script_id: 'http', vusers: 20, stages },
+      { script_id: 'phones', role: 'observer', vusers: 4, stages },
+    ]), '')
+    const groups = formGroupsAsRun(form, scriptOf, 'stepped-ramp')
+    expect(groups[0]).toBe(form.groups[0])
+    expect(groups[1]).toMatchObject({ role: 'observer', deviceCount: 3, stages: [] })
+    const saved = scenarioUpsertPayload(scenarioDraftFromForm({ ...form, groups }))
+    expect(saved.groups[1]).toMatchObject({ role: 'observer', vusers: 0 })
+    expect(saved.groups[1].stages ?? []).toEqual([])
+    expect(saved.groups[0]).toEqual(scenarioUpsertPayload(scenarioDraftFromForm(form)).groups[0])
+    // The page's own preview and estimate see the real count.
+    const draft = scenarioDraftFromForm({ ...form, groups })
+    expect(scenarioTimelineGroups(draft.groups)[1]).toMatchObject({ vusers: 3, device_count: 3 })
+  })
+
+  it('says load for a load-role device group, whose controller default is observer', () => {
+    const form = scenarioFormStateFromStoredScenario(stored([{ script_id: 'phones', role: 'load', vusers: 4 }]), '')
+    const saved = scenarioUpsertPayload(scenarioDraftFromForm({ ...form, groups: formGroupsAsRun(form, scriptOf) }))
+    expect(saved.groups[0]).toMatchObject({ role: 'load', vusers: 0 })
+  })
+
+  it('leaves a scenario without a device list as it was, object and payload', () => {
+    const scenario = stored([{ script_id: 'http', vusers: 20 }, { script_id: 'phone', role: 'observer', vusers: 2 }])
+    const form = scenarioFormStateFromStoredScenario(scenario, '')
+    expect(formGroupsAsRun(form, scriptOf, 'stepped-ramp')).toBe(form.groups)
+    const draft = scenarioDraftFromForm(form)
+    expect(draftAsRun(draft, scriptOf)).toBe(draft)
+    expect(storedScenarioAsRun(scenario, scriptOf)).toBe(scenario)
+    expect(JSON.stringify(scenarioUpsertPayload(draft))).not.toContain('device')
+  })
+
+  it('sizes a stored count of 0 by the script\'s list, and by the default once the list is gone', () => {
+    const phones = { script_id: 'phones', role: 'observer' as const, vusers: 0 }
+    expect(storedScenarioAsRun(stored([phones]), scriptOf).scripts[0]).toMatchObject({ vusers: 3, device_count: 3 })
+    expect(storedScenarioAsRun(stored([{ ...phones, script_id: 'phone' }]), scriptOf).scripts[0]).toMatchObject({ vusers: 2 })
+    // The script is not loaded: nothing is known.
+    const unknown = stored([{ ...phones, script_id: 'elsewhere', protocol: 'appium' }])
+    expect(storedScenarioAsRun(unknown, scriptOf)).toBe(unknown)
+  })
+
+  it('sends a load shape\'s stages of a one-device observer at its own size, and ignores a run\'s ramps for it', () => {
+    const shaped = { ...stored([{ script_id: 'phone', role: 'observer', vusers: 1, stages: [{ type: 'hold', duration: '5m', target_vusers: 40 }] }]), workload_shape_id: 'stepped-ramp' } as StoredScenario
+    const forRun = storedScenarioAsRun(shaped, scriptOf)
+    const sent = buildGroupsForRunPayload(forRun, { [groupOverrideKey(forRun.scripts[0])]: { vusers: 3, ramp_up: '30s' } })?.[0]
+    expect(sent).toMatchObject({ vusers: 1, stages: [{ target_vusers: 1 }] })
+    expect(sent?.ramp_up).toBeUndefined()
+  })
+
+  it('sends a run a count of 0 for a device group, whatever this run typed, and its own device list decides the size', () => {
+    const scenario = stored([{ script_id: 'phones', role: 'observer', vusers: 0 }, { script_id: 'http', vusers: 5 }])
+    const two = { override_fields: ['appium.devices'], appium: { devices: [{ name: 'A' }, { name: 'B' }] } } as unknown as StoredScenario['runtime_settings']
+    const forRun = storedScenarioAsRun(scenario, scriptOf, { group: ref => ref.script_id === 'phones' ? two : undefined })
+    expect(forRun.scripts[0]).toMatchObject({ vusers: 2, device_count: 2 })
+    const typed = { [groupOverrideKey(forRun.scripts[0])]: { vusers: 9 } }
+    expect(buildEffectiveScenarioGroups(forRun, typed)[0].vusers).toBe(2)
+    const payload = buildGroupsForRunPayload(forRun, typed)
+    expect(payload?.map(group => group.vusers)).toEqual([0, 5])
+  })
+
+  it('sizes a queued run\'s copy by the count the run reported, not by the script as it is now', () => {
+    const test = {
+      id: 'run', name: 'Mobile', duration: '5m', status: 'QUEUED', created_at: '', total_vusers: 4,
+      groups: [{ name: 'Phones', script_id: 'phones', script_name: '', protocol: 'appium', role: 'observer', vusers: 4, device_count: 4 }],
+    } as unknown as TestSummary
+    const draft = draftAsRun(buildScenarioDraftFromTest(test), scriptOf)
+    expect(draft.groups[0]).toMatchObject({ vusers: 4, deviceCount: 4 })
+    expect(scenarioCreatePayload(draft).groups?.[0]).toMatchObject({ role: 'observer', vusers: 0 })
+    // Another script chosen for the group is sized by its own list.
+    const changed = draftAsRun(scenarioDraftReducer(draft, { type: 'updateGroup', index: 0, patch: { scriptId: 'phone' } }), scriptOf)
+    expect(changed.groups[0].deviceCount).toBeUndefined()
+    // Also before that script's config is loaded: the old run's count is not the new script's.
+    const elsewhere = draftAsRun(
+      scenarioDraftReducer(draft, { type: 'updateGroup', index: 0, patch: { scriptId: 'elsewhere' } }),
+      () => ({ id: 'elsewhere', name: 'Elsewhere', protocol: 'appium', created_at: '' }) as never,
+    )
+    expect(elsewhere.groups[0].deviceCount).toBeUndefined()
+  })
+
+  it.each(['group', 'scenario'] as const)('asks for the count of a queued run\'s copy once its %s device list is reset', layer => {
+    const two = { override_fields: ['appium.devices'], appium: { devices: [{ name: 'A' }, { name: 'B' }] } }
+    const test = {
+      id: 'run', name: 'Mobile', duration: '5m', status: 'QUEUED', created_at: '', total_vusers: 2,
+      ...(layer === 'scenario' ? { runtime_settings: two } : {}),
+      groups: [{ name: 'Phones', script_id: 'phones', script_name: '', protocol: 'appium', role: 'observer', vusers: 2, device_count: 2, ...(layer === 'group' ? { runtime_settings: two } : {}) }],
+    } as unknown as TestSummary
+    const authored = buildScenarioDraftFromTest(test)
+    expect(draftAsRun(authored, scriptOf).groups[0]).toMatchObject({ vusers: 2, deviceCount: 2 })
+    const reset = layer === 'group'
+      ? scenarioDraftReducer(authored, { type: 'updateGroup', index: 0, patch: { runtimeSettings: undefined } })
+      : { ...authored, runtimeSettings: { ...authored.runtimeSettings, appium: undefined, override_fields: [] } }
+    const draft = draftAsRun(reset, scriptOf)
+    expect(draft.groups[0]).toMatchObject({ vusers: 2, deviceCountUnknown: true })
+    expect(draft.groups[0].deviceCount).toBeUndefined()
+    // A count the controller can compare with the run's script, not a silent default.
+    expect(scenarioCreatePayload(draft).groups?.[0].vusers).toBe(2)
   })
 })

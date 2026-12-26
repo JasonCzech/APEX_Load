@@ -17,7 +17,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/jasonczech/apexload/pkg/deeplink"
-	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -646,6 +645,7 @@ type archiveWaterfallLight struct {
 	StatusCode          int       `json:"status_code,omitempty"`
 	Success             bool      `json:"success"`
 	ErrorMessage        string    `json:"error_message,omitempty"`
+	ErrorClass          string    `json:"error_class,omitempty"`
 	ServerTelemetry     *struct {
 		ConnectionReused bool `json:"connection_reused"`
 	} `json:"server_telemetry,omitempty"`
@@ -689,7 +689,7 @@ func decodeArchiveWaterfallLine(line []byte, ordinal int64) (TransactionEvent, e
 		TraceID: light.TraceID, TraceSent: light.TraceSent, DependencyType: light.DependencyType,
 		DependencyTarget: light.DependencyTarget, DurationMs: light.DurationMs, DNSMs: light.DNSMs, ConnectMs: light.ConnectMs,
 		TLSMs: light.TLSMs, TTFBMs: light.TTFBMs, StatusCode: light.StatusCode, Success: light.Success,
-		ErrorMessage: light.ErrorMessage, SourceStepID: light.SourceStepID, SourceStepIndex: light.SourceStepIndex,
+		ErrorMessage: light.ErrorMessage, ErrorClass: light.ErrorClass, SourceStepID: light.SourceStepID, SourceStepIndex: light.SourceStepIndex,
 		HTTPVersion: light.HTTPVersion, AttemptCount: light.AttemptCount, RetryWaitMs: light.RetryWaitMs,
 		EndsIteration: light.EndsIteration, Phase: light.Phase,
 	}
@@ -1237,7 +1237,8 @@ func archiveWaterfallRowOf(tx *TransactionEvent, ordinal int64, population strin
 		row.OffsetMs = max(float64(tx.Timestamp.UnixNano()-windowStartNs)/1e6, 0)
 	}
 	if !tx.Success {
-		row.ErrorClass = engine.ClassifyError(tx.StatusCode, tx.ErrorMessage, tx.Success)
+		row.ErrorClass = rowErrorClass(tx)
+		row.ErrorReason, _ = plainDeviceRowError(*tx)
 	}
 	if tx.TraceSent != nil && *tx.TraceSent {
 		row.TraceID = tx.TraceID

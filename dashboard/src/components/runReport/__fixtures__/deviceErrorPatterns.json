@@ -1,0 +1,108 @@
+[
+  {
+    "signature": "the device session did not open: the appium server did not find the device",
+    "sample": "the device session did not open: the Appium server did not find the device",
+    "count": 1,
+    "counts_by_population": {
+      "action": 1
+    },
+    "first_seen": "2026-12-22T10:00:01Z",
+    "latest_seen": "2026-12-22T10:00:01Z",
+    "actions": [
+      "Device session"
+    ]
+  },
+  {
+    "signature": "no element matched within 15s",
+    "sample": "no element matched within 15s",
+    "count": 1,
+    "counts_by_population": {
+      "action": 1
+    },
+    "first_seen": "2026-12-22T10:00:02Z",
+    "latest_seen": "2026-12-22T10:00:02Z",
+    "actions": [
+      "Open order"
+    ]
+  },
+  {
+    "signature": "the appium server reported an error on the step: unknown error",
+    "sample": "the Appium server reported an error on the step: unknown error",
+    "count": 1,
+    "counts_by_population": {
+      "action": 1,
+      "transaction": 1
+    },
+    "first_seen": "2026-12-22T10:00:03Z",
+    "latest_seen": "2026-12-22T10:00:03Z",
+    "actions": [
+      "Order",
+      "Search"
+    ]
+  },
+  {
+    "signature": "the device session ended",
+    "sample": "the device session ended",
+    "count": 1,
+    "counts_by_population": {
+      "action": 1
+    },
+    "first_seen": "2026-12-22T10:00:04Z",
+    "latest_seen": "2026-12-22T10:00:04Z",
+    "actions": [
+      "Pay"
+    ]
+  },
+  {
+    "signature": "the device session ended and could not be opened again: the appium server did not find the device",
+    "sample": "the device session ended and could not be opened again: the Appium server did not find the device",
+    "count": 1,
+    "counts_by_population": {
+      "action": 1
+    },
+    "first_seen": "2026-12-22T10:00:05Z",
+    "latest_seen": "2026-12-22T10:00:05Z",
+    "actions": [
+      "session renewal"
+    ]
+  },
+  {
+    "signature": "the appium server did not answer the step in time",
+    "sample": "the Appium server did not answer the step in time",
+    "count": 1,
+    "counts_by_population": {
+      "action": 1
+    },
+    "first_seen": "2026-12-22T10:00:06Z",
+    "latest_seen": "2026-12-22T10:00:06Z",
+    "actions": [
+      "Type"
+    ]
+  },
+  {
+    "signature": "the device step failed",
+    "sample": "the device step failed",
+    "count": 1,
+    "counts_by_population": {
+      "action": 1
+    },
+    "first_seen": "2026-12-22T10:00:07Z",
+    "latest_seen": "2026-12-22T10:00:07Z",
+    "actions": [
+      "Swipe"
+    ]
+  },
+  {
+    "signature": "get \"http://shop.test/cart\": start the appium session: appium unknown error: got # · http 503",
+    "sample": "Get \"http://shop.test/cart\": start the appium session: appium unknown error: got 503",
+    "count": 1,
+    "counts_by_population": {
+      "action": 1
+    },
+    "first_seen": "2026-12-22T10:00:08Z",
+    "latest_seen": "2026-12-22T10:00:08Z",
+    "actions": [
+      "Cart"
+    ]
+  }
+]

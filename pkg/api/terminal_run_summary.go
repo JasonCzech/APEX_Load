@@ -89,7 +89,7 @@ func (b *terminalRunSummaryBreakdown) withoutEntryDetail() *terminalRunSummaryBr
 			copied.Exemplars, copied.Groups, copied.ByGroup = nil, nil, nil
 			copied.ServerTelemetry, copied.CorrelationIDs = nil, nil
 			copied.PhaseObserved, copied.PhasePercentiles = nil, nil
-			copied.LastErrorMessage = ""
+			copied.LastErrorMessage, copied.LastErrorDependencyType = "", ""
 			out[key] = &copied
 		}
 		return out
@@ -223,6 +223,14 @@ func terminalRunSummaryOf(test *ManagedTest) terminalRunSummary {
 	}
 	summary.LiveMetrics = newTerminalRunSummaryPoint(live)
 	if tail != nil && tail != live {
+		// The device summary (up to 65 labels) rides the live point only: a
+		// second copy on the tail could push the summary past its limit and
+		// cost the live point its browser and group collections.
+		if tail.Device != nil {
+			withoutDevice := *tail
+			withoutDevice.Device = nil
+			tail = &withoutDevice
+		}
 		summary.HistoryTail = newTerminalRunSummaryPoint(tail)
 	}
 	return summary
@@ -230,7 +238,9 @@ func terminalRunSummaryOf(test *ManagedTest) terminalRunSummary {
 
 // encodeTerminalRunSummary encodes summary within maxTerminalRunSummaryBytes.
 // An over-limit summary is trimmed in stages, re-encoding after each: the
-// history tail and the live point's collections first; then the comparison
+// history tail first, with the live point's device summary when it has
+// one; then (when still over, or at once without a device summary) the
+// live point's collections; then the comparison
 // breakdown's per-entry detail (exemplars, group shares, server telemetry,
 // phase detail); then its lowest-volume entries, halving; then the
 // breakdown; then the sparkline. It is empty only when encoding fails; the
@@ -244,7 +254,20 @@ func encodeTerminalRunSummary(testID string, summary terminalRunSummary) string 
 			return err == nil && len(encoded) > maxTerminalRunSummaryBytes
 		}
 		summary.HistoryTail = nil
-		summary.LiveMetrics = summary.LiveMetrics.scalarOnly()
+		// A large device summary goes before the live point's other
+		// collections: the archive and the history keep it.
+		if live := summary.LiveMetrics; live != nil && live.Metrics != nil && live.Metrics.Device != nil {
+			withoutDevice := *live.Metrics
+			withoutDevice.Device = nil
+			trimmed := *live
+			trimmed.Metrics = &withoutDevice
+			summary.LiveMetrics = &trimmed
+			if over() {
+				summary.LiveMetrics = summary.LiveMetrics.scalarOnly()
+			}
+		} else {
+			summary.LiveMetrics = summary.LiveMetrics.scalarOnly()
+		}
 		if over() && summary.ComparisonBreakdown != nil {
 			summary.ComparisonBreakdown = summary.ComparisonBreakdown.withoutEntryDetail()
 			for limit := summary.ComparisonBreakdown.entries() / 2; over() && limit >= 1; limit /= 2 {

@@ -329,6 +329,10 @@ type ArchiveWaterfallRow struct {
 	VUserID       int            `json:"vuser_id,omitempty"`
 	VUserLifetime uint64         `json:"vuser_lifetime,string,omitempty"`
 	Iteration     int64          `json:"iteration,omitempty"`
+	// ErrorReason is APEX's own short reason for a failed row of a device
+	// script (plainDeviceRowError), for a file built from the rows: the full
+	// error is for the run's page only. No other row has it.
+	ErrorReason string `json:"error_reason,omitempty"`
 }
 
 // ArchiveWaterfallRef names a transaction that encloses a request root.

@@ -151,7 +151,14 @@ export interface StoredScenario {
     script_name?: string
     protocol?: string
     role?: 'load' | 'observer'
+    /** 0 for a group with a device list: the list sizes it (storedScenarioAsRun). */
     vusers: number
+    /** Set by storedScenarioAsRun, never stored: how many devices the group's list names. */
+    device_count?: number
+    /** Set by storedScenarioAsRun: an Appium group of one VUser and no device list. */
+    single_device?: boolean
+    /** Set by storedScenarioAsRun beside single_device: the group's own load stages, which its one device does not run. */
+    single_device_stages?: LoadStageDraft[]
     ramp_up?: string
 		ramp_down?: string
 		start_offset?: string

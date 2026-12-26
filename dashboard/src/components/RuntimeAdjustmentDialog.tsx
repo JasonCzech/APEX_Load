@@ -15,6 +15,7 @@ import { CommandTargetIndicator } from './CommandTargetIndicator'
 import { maxVisibleVuserLoad } from './commandTargetIndicatorModel'
 import { isBrowserGroup, type CommandGroup } from './commandCenterScenarioRows'
 import { formatGapToTarget } from './goalThroughputModel'
+import { DEVICE_GROUP_FIXED_COUNT_NOTE } from './deviceGroupModel'
 import { maxVUsersForRole } from './observerGroupModel'
 import { proportionalVUserTargets } from './runtimeAdjustmentModel'
 import './RuntimeAdjustmentDialog.css'
@@ -46,6 +47,9 @@ interface GroupDraft {
   name: string
   selected: boolean
   role?: 'load' | 'observer'
+  protocol?: string
+  /** The group runs one VUser per listed device: only its duration can change. */
+  fixedCount: boolean
   stageDriven: boolean
   duration: string
   vusers: number | ''
@@ -89,9 +93,11 @@ function initialDrafts(
       name: group.name,
       selected: true,
       role: group.role,
+      protocol: group.protocol,
+      fixedCount: Boolean(group.device_count),
       stageDriven: Boolean(group.stages?.length),
       duration: group.target_duration || test.duration,
-      vusers: !goalMode && typeof staged === 'number' && Number.isFinite(staged) ? staged : committedVusers,
+      vusers: !goalMode && !group.device_count && typeof staged === 'number' && Number.isFinite(staged) ? staged : committedVusers,
       targetTps: goalMode && typeof staged === 'number' && Number.isFinite(staged) ? staged : committedTps,
     }
   })
@@ -251,7 +257,7 @@ export default function RuntimeAdjustmentDialog({
     groups: groups.filter(group => group.selected).map(group => ({
       name: group.name,
       ...(durationPinned ? {} : { target_duration: group.duration }),
-      ...(goalMode
+      ...(group.fixedCount ? {} : goalMode
         ? (typeof group.targetTps === 'number' ? { target_tps: group.targetTps } : {})
         : (typeof group.vusers === 'number' ? { target_vusers: group.vusers } : {})),
     })),
@@ -266,12 +272,16 @@ export default function RuntimeAdjustmentDialog({
 
   const requestValid = request.groups.length > 0
     && (durationPinned || request.groups.every(group => isValidDurationInput(group.target_duration || '')))
-    && request.groups.every(group => goalMode
-      ? typeof group.target_tps === 'number' && Number.isFinite(group.target_tps) && group.target_tps > 0
-      : typeof group.target_vusers === 'number'
-        && Number.isInteger(group.target_vusers)
-        && group.target_vusers >= 0
-        && group.target_vusers <= maxVUsersForRole(groups.find(candidate => candidate.name === group.name)?.role))
+    && request.groups.every(group => {
+      const draft = groups.find(candidate => candidate.name === group.name)
+      if (draft?.fixedCount) return true
+      return goalMode
+        ? typeof group.target_tps === 'number' && Number.isFinite(group.target_tps) && group.target_tps > 0
+        : typeof group.target_vusers === 'number'
+          && Number.isInteger(group.target_vusers)
+          && group.target_vusers >= 0
+          && group.target_vusers <= maxVUsersForRole(draft?.role, draft?.protocol)
+    })
     && (goalMode || transition === 'immediate' || isValidDurationInput(rampDuration))
 
   const durationDeltaError = durationPinned
@@ -291,9 +301,9 @@ export default function RuntimeAdjustmentDialog({
       : ''
   const groupFieldInvalid = (group: GroupDraft) => group.selected && (
     (!durationPinned && !isValidDurationInput(group.duration))
-    || (goalMode
+    || (!group.fixedCount && (goalMode
       ? !(typeof group.targetTps === 'number' && Number.isFinite(group.targetTps) && group.targetTps > 0)
-      : !(typeof group.vusers === 'number' && Number.isInteger(group.vusers) && group.vusers >= 0 && group.vusers <= maxVUsersForRole(group.role)))
+      : !(typeof group.vusers === 'number' && Number.isInteger(group.vusers) && group.vusers >= 0 && group.vusers <= maxVUsersForRole(group.role, group.protocol))))
   )
   const planUnchanged = groups.every(group => {
     const original = initialGroups.find(candidate => candidate.name === group.name)
@@ -354,9 +364,9 @@ export default function RuntimeAdjustmentDialog({
         numericOrFallback(initialGroups.find(candidate => candidate.name === group.name)?.vusers, 0),
       ),
     }))
-    const vuserTargets = goalMode ? null : proportionalVUserTargets(normalizedGroups, factor)
+    const vuserTargets = goalMode ? null : proportionalVUserTargets(normalizedGroups.filter(group => !group.fixedCount), factor)
     setGroups(current => current.map(group => {
-      if (!group.selected || group.role === 'observer') return group
+      if (!group.selected || group.role === 'observer' || group.fixedCount) return group
       if (goalMode) {
         const baselineTps = numericOrFallback(
           group.targetTps,
@@ -476,7 +486,9 @@ export default function RuntimeAdjustmentDialog({
     const nextTransition: 'immediate' | 'gradual' = goalMode ? 'immediate' : (safe.transition || transition)
     const nextRampDuration = safe.ramp_duration || rampDuration
     const safeRequest: RuntimeAdjustmentRequest = {
-      groups: safe.groups,
+      groups: safe.groups.map(group => groups.find(candidate => candidate.name === group.name)?.fixedCount
+        ? { name: group.name, target_duration: group.target_duration }
+        : group),
       transition: nextTransition,
       ...(!goalMode && nextTransition === 'gradual' ? { ramp_duration: nextRampDuration } : {}),
     }
@@ -631,7 +643,7 @@ export default function RuntimeAdjustmentDialog({
               const activeRamp = test.vuser_ramps?.[group.name] ?? liveGroup?.activeVuserRamp
               const indicatorMax = goalMode
                 ? Math.max(100, Math.ceil(Math.max(targetValue, currentValue, committedValue) * 2))
-                : Math.min(maxVUsersForRole(group.role), sharedVuserIndicatorMax)
+                : Math.min(maxVUsersForRole(group.role, group.protocol), sharedVuserIndicatorMax)
               const suggested = goalMode && liveGroup?.suggestedVusers !== undefined
                 ? `suggested ${liveGroup.suggestedVusers.toLocaleString()} VU`
                 : ''
@@ -686,7 +698,8 @@ export default function RuntimeAdjustmentDialog({
                   ) : (
                     <strong>{group.name}</strong>
                   )}
-                  {group.role === 'observer' && <small>Observer · max {maxVUsersForRole(group.role)} VUs</small>}
+                  {group.role === 'observer' && <small>Observer · max {maxVUsersForRole(group.role, group.protocol)} VUs</small>}
+                  {group.fixedCount && <small>{DEVICE_GROUP_FIXED_COUNT_NOTE}{durationPinned ? '' : ' Shorten its duration to end it early.'}</small>}
                   {group.stageDriven && <small>Future stages may replace a manual load target.</small>}
                 </td>
                 <td className="numeric">{liveGroup ? liveGroup.current.toLocaleString() : '—'}</td>
@@ -715,11 +728,11 @@ export default function RuntimeAdjustmentDialog({
                   <input
                     type="number"
                     min={goalMode ? 0.1 : 0}
-                    max={goalMode ? 100000 : maxVUsersForRole(group.role)}
+                    max={goalMode ? 100000 : maxVUsersForRole(group.role, group.protocol)}
                     step={goalMode ? 0.1 : 1}
                     aria-label={`${group.name} ${goalMode ? 'target TPS' : 'target VUsers'}`}
                     value={goalMode ? (group.targetTps ?? '') : group.vusers}
-                    disabled={!group.selected || applying}
+                    disabled={!group.selected || applying || group.fixedCount}
                     aria-invalid={groupFieldInvalid(group) || undefined}
                     onChange={event => {
                       const raw = event.target.value
@@ -737,7 +750,7 @@ export default function RuntimeAdjustmentDialog({
                     committedValue={committedValue}
                     activeRamp={activeRamp}
                   />
-                  {!goalMode && (
+                  {!goalMode && !group.fixedCount && (
                     <button
                       type="button"
                       className="btn btn-sm btn-ghost runtime-adjustment-stop-group"

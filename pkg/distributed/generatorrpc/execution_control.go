@@ -750,6 +750,12 @@ func (coordinator *assignmentLifecycleCoordinator) planStopLocked(service *Servi
 		if !stopping || completion == nil {
 			return stopTransitionPlan{kind: stopTransitionAck, acknowledged: false}
 		}
+		// The load ended already: the stop ends what the archive waits for.
+		// A graceful one is acknowledged at once, as that of a running test.
+		service.deviceVideoWaits.stop(testID, stoppingGeneration, request.GetGraceful())
+		if finalizing, ok := service.finalizingRuns[testID]; ok && request.GetGraceful() && finalizing.generation == stoppingGeneration {
+			return stopTransitionPlan{kind: stopTransitionAck, acknowledged: true}
+		}
 		return stopTransitionPlan{kind: stopTransitionWait, wait: completion.done}
 	}
 
@@ -758,6 +764,9 @@ func (coordinator *assignmentLifecycleCoordinator) planStopLocked(service *Servi
 	// assignment still staged or one whose duration deadline already passed.
 	assignment.terminalCause = pb.RunTerminalCause_RUN_TERMINAL_CAUSE_CONTROLLER_STOP
 	service.assignments[testID] = assignment
+	// A group that ended earlier is in no execution below, yet its engine's
+	// recordings may still be waited for.
+	service.deviceVideoWaits.stop(testID, assignment.executionGeneration, request.GetGraceful())
 	persistentJavaDrainToken := service.reserveAssignmentJavaDrainLocked(assignment)
 	releaseAssignmentRuntimeResources(assignment)
 	service.clearTestExecutionLeaseLocked(testID)
@@ -1580,10 +1589,12 @@ func (service *Service) releaseScaleDrainAfterReap(plan *scaleTransitionPlan, ma
 	capacityDrainVUsers := plan.capacityDrainVUsers
 	plan.persistentJavaDrainToken = 0
 	plan.capacityDrainVUsers = 0
+	// Asked for before the next scale can take VUsers of its own.
+	waitForRetired := plan.engine.RetiredVUsersWait(plan.groupName, int(maxLive))
 	go func() {
 		reaped := make(chan struct{})
 		go func() {
-			_ = plan.engine.WaitForGroupVUsers(context.Background(), plan.groupName, int(maxLive))
+			_ = waitForRetired(context.Background())
 			close(reaped)
 		}()
 		if plan.executionDone == nil {

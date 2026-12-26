@@ -2190,8 +2190,15 @@ func (s *Server) buildSupportDiagnosticBundle(
 				ScriptID:  matchedDebugSession.ScriptID,
 				Protocol:  scrubBundleString(forcedRedactor, matchedDebugSession.Protocol, 48, false),
 				Status:    scrubBundleString(forcedRedactor, matchedDebugSession.Status, 48, false),
-				Error:     scrubBundleString(forcedRedactor, matchedDebugSession.Error, 400, false),
 			}
+			// A driver's words can name the device: a device script's session
+			// gives APEX's own reasons, as a run's error list does.
+			device := strings.EqualFold(strings.TrimSpace(matchedDebugSession.Protocol), "appium")
+			sessionError := matchedDebugSession.Error
+			if device {
+				sessionError = plainDeviceDebugError(sessionError)
+			}
+			diag.Error = scrubBundleString(forcedRedactor, sessionError, 400, false)
 			debugEvents := matchedDebugSession.Events
 			if len(debugEvents) == 0 && matchedDebugSession.FinalReport != nil {
 				debugEvents = matchedDebugSession.FinalReport.Events
@@ -2201,6 +2208,9 @@ func (s *Server) buildSupportDiagnosticBundle(
 					continue
 				}
 				errMsg := strings.TrimSpace(ev.ErrorMessage)
+				if device {
+					errMsg = plainDeviceDebugStepError(errMsg)
+				}
 				if errMsg == "" {
 					errMsg = fmt.Sprintf("HTTP %d", ev.StatusCode)
 				}

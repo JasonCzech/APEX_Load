@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import { LoadStageDraft, StoredScript, ScenarioDraftGroup, ScenarioMode, SystemInventoryGenerator } from '../types'
 import type { RuntimeSettingsOverride, ScenarioRuntimeSettingsDraft } from '../types/runtimeSettings'
@@ -32,17 +32,21 @@ import {
   leaveDeviceObserverRoleSnapshot,
   isObserverProtocol,
   maxVUsersForRole,
-  OBSERVER_MAX_VUSERS,
+  observerMaxVUsers,
   restoreObserverRoleSnapshot,
   sameStageTargetValues,
   scaleGroupStagesToPeak,
   stagePeakVUsers,
   type ObserverRoleClampSnapshot,
 } from './observerGroupModel'
+import { deviceCountText, groupInitUnavailableNote, SINGLE_DEVICE_RUN_STAGES_NOTE } from './deviceGroupModel'
 
 interface Props {
   scenarioMode: ScenarioMode
+  /** The groups as they run (draftAsRun): a device list sizes its group. */
   groups: ScenarioDraftGroup[]
+  /** The same groups as authored, whose counts a role or script change records and restores. */
+  authoredGroups?: ScenarioDraftGroup[]
   scripts: StoredScript[]
   onAddGroup: () => void
   onUpdateGroup: (index: number, patch: Partial<ScenarioDraftGroup>) => void
@@ -231,6 +235,7 @@ function GroupRuntimeSettingsDrawer({ groups, scripts, index, testRuntimeSetting
 export default function CreateTestGroupsEditor({
   scenarioMode,
   groups,
+  authoredGroups = groups,
   scripts,
   onAddGroup,
   onUpdateGroup,
@@ -242,6 +247,7 @@ export default function CreateTestGroupsEditor({
   legacyScenarioBlanketMs,
   draftScope,
 }: Props) {
+  const stagesNoteId = useId()
   const [runtimeGroupIndex, setRuntimeGroupIndex] = useState<number | null>(null)
   const [vuserDrafts, setVuserDrafts] = useState<Record<number, string>>({})
   // Preserves each staged group's pre-edit stage proportions while typing across
@@ -258,7 +264,7 @@ export default function CreateTestGroupsEditor({
   // and rewrites the interior of the schedule, not just its peak, so record
   // what it overwrote.
   function clampGroupIntoObserverRole(idx: number, group: ScenarioDraftGroup): Partial<ScenarioDraftGroup> {
-    const { patch, snapshot } = clampGroupIntoObserverRoleSnapshot(group)
+    const { patch, snapshot } = clampGroupIntoObserverRoleSnapshot(group, scriptProtocol(scripts, group.scriptId))
     if (snapshot) observerClampSnapshots.current.set(idx, snapshot)
     else observerClampSnapshots.current.delete(idx)
     return patch
@@ -302,6 +308,11 @@ export default function CreateTestGroupsEditor({
       const stagePeak = stagePeakVUsers(group.stages)
       const vusersOwnedByStages = stagePeak > 0 && group.vusers === stagePeak
       const rawVUsersDraft = vuserDrafts[idx]
+      const protocol = scriptProtocol(scripts, group.scriptId)
+      const authored = authoredGroups[idx] ?? group
+      // One device hides its group's stages; the draft holds them until the run is created.
+      const heldStages = Boolean(group.singleDevice && !group.stages?.length && authored.stages?.length)
+      const heldStagesNoteId = heldStages ? `${stagesNoteId}-${idx}` : undefined
       const parsedDraftVUsers = rawVUsersDraft !== undefined ? Number(rawVUsersDraft) : undefined
       const draftVUsersInvalid = rawVUsersDraft !== undefined && (
         rawVUsersDraft.trim() === ''
@@ -340,9 +351,9 @@ export default function CreateTestGroupsEditor({
                   onUpdateGroup(idx, {
                     scriptId,
                     ...(leavesObserver
-                      ? { role: 'load' as const, ...restoreObserverClamp(idx, group, previousProtocol ?? '') }
+                      ? { role: 'load' as const, ...restoreObserverClamp(idx, authored, previousProtocol ?? '') }
                       // Between Appium scripts a group keeps the role its author gave it.
-                      : nextProtocol === 'appium' && previousProtocol !== 'appium' ? enterDeviceObserverRole(idx, group) : {}),
+                      : nextProtocol === 'appium' && previousProtocol !== 'appium' ? enterDeviceObserverRole(idx, authored) : {}),
                   })
                 }}
                 required
@@ -355,7 +366,11 @@ export default function CreateTestGroupsEditor({
                 ))}
               </select>
             </label>
-            <label className="narrow">
+            {group.deviceCount ? <label className="narrow">
+              <span>VUsers</span>
+              <input type="text" value={deviceCountText(group.deviceCount)} readOnly />
+              <small>The device list sets this group’s VUsers: one per device.</small>
+            </label> : <label className="narrow">
               <span>
                 {scenarioMode === 'goal_oriented'
                   ? 'Seed VUsers'
@@ -365,20 +380,21 @@ export default function CreateTestGroupsEditor({
                 type="number"
                 value={rawVUsersDraft ?? String(group.vusers)}
                 aria-invalid={draftVUsersInvalid ? true : undefined}
+                aria-describedby={heldStagesNoteId}
                 onChange={(event) => {
                   const raw = event.target.value
                   setVuserDrafts(current => ({ ...current, [idx]: raw }))
                   if (raw.trim() === '') return
                   const parsed = Number(raw)
                   if (!Number.isFinite(parsed) || parsed < 1) return
-                  const nextVUsers = clampVUsersForRole(parsed, group.role, 1)
-                  if (stagePeak > 0 && group.stages?.length) {
-                    const baseline = stageScalingBaselines.current.get(idx) ?? group.stages
+                  const nextVUsers = clampVUsersForRole(parsed, group.role, protocol, 1)
+                  if (stagePeakVUsers(authored.stages) > 0 && authored.stages?.length) {
+                    const baseline = stageScalingBaselines.current.get(idx) ?? authored.stages
                     if (!stageScalingBaselines.current.has(idx)) {
-                      stageScalingBaselines.current.set(idx, group.stages)
+                      stageScalingBaselines.current.set(idx, authored.stages)
                     }
                     const scaledStages = scaleGroupStagesToPeak(baseline, nextVUsers)
-                    const stagesChanged = !sameStageTargetValues(scaledStages, group.stages)
+                    const stagesChanged = !sameStageTargetValues(scaledStages, authored.stages)
                     onUpdateGroup(idx, {
                       vusers: nextVUsers,
                       ...(stagesChanged ? { stages: scaledStages } : {}),
@@ -397,9 +413,10 @@ export default function CreateTestGroupsEditor({
                   })
                 }}
                 min={1}
-                max={maxVUsersForRole(group.role)}
+                max={maxVUsersForRole(group.role, protocol)}
                 required
               />
+              {group.deviceCountUnknown && <small>The run’s own script may list its devices, which this page cannot see. If it does, VUsers must equal their number.</small>}
               {stagePeak > 0 && (
                 <small>
                   {vusersOwnedByStages
@@ -407,11 +424,13 @@ export default function CreateTestGroupsEditor({
                     : `Staged group VUsers must match its peak stage target of ${stagePeak} VUsers; changing VUsers scales the stages proportionally.`}
                 </small>
               )}
-            </label>
+            </label>}
             <DurationField
               className="narrow"
               label="Ramp-up"
               value={group.rampUp}
+              disabled={heldStages}
+              describedBy={heldStagesNoteId}
               allowEmpty
               compact
               onChange={(value) => onUpdateGroup(idx, { rampUp: value })}
@@ -420,6 +439,8 @@ export default function CreateTestGroupsEditor({
               className="narrow"
               label="Ramp-down"
               value={group.rampDown}
+              disabled={heldStages}
+              describedBy={heldStagesNoteId}
               allowEmpty
               compact
               onChange={(value) => onUpdateGroup(idx, { rampDown: value })}
@@ -441,7 +462,7 @@ export default function CreateTestGroupsEditor({
                 onChange={(event) => onUpdateGroup(idx, { initialization: event.target.value as ScenarioDraftGroup['initialization'] })}
               >
                 <option value="at_runtime">At runtime</option>
-                <option value="at_once">At once</option>
+                <option value="at_once" disabled={Boolean(group.deviceCount || group.singleDevice)}>At once{groupInitUnavailableNote(group)}</option>
               </select>
             </label>
             <label className="medium">
@@ -460,8 +481,8 @@ export default function CreateTestGroupsEditor({
                   onUpdateGroup(idx, {
                     role,
                     ...(role === 'observer'
-                      ? clampGroupIntoObserverRole(idx, group)
-                      : restoreObserverClamp(idx, group)),
+                      ? clampGroupIntoObserverRole(idx, authored)
+                      : restoreObserverClamp(idx, authored)),
                   })
                 }}
                 title="Observer canaries are small groups that measure what a person sees (a real browser reporting Web Vitals, or a real device driven through Appium) and stay pinned during goal-based scaling."
@@ -471,8 +492,9 @@ export default function CreateTestGroupsEditor({
                   Observer canary{!isObserverScript(scripts, group.scriptId) ? ' (browser and Appium scripts only)' : ''}
                 </option>
               </select>
-              {group.role === 'observer' && <small>Observer canaries are capped at {OBSERVER_MAX_VUSERS} VUsers.</small>}
+              {group.role === 'observer' && !group.deviceCount && <small>Observer canaries are capped at {observerMaxVUsers(protocol)} VUsers.</small>}
             </label>
+            {heldStages && <p id={heldStagesNoteId} className="groups-note group-stages-note" role="note">{SINGLE_DEVICE_RUN_STAGES_NOTE}</p>}
             <div className="group-placement-row">
               <GroupPlacementEditor
                 assignment={group.assignment}

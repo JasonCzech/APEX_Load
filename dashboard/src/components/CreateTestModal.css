@@ -492,6 +492,11 @@
   min-width: 0;
 }
 
+.group-fields .group-stages-note {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
 .group-fields .group-runtime-settings-row {
   grid-column: 1 / -1;
   display: flex;

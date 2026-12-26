@@ -22,12 +22,13 @@ import { allocateTransactionSlaGroupKey, allocateTransactionSlaGroupKeys, resize
 import CreateTestRuntimeOverrides from './CreateTestRuntimeOverrides'
 import { getErrorMessage } from '../utils/errorUtils'
 import { buildDefaultScenarioGroup, buildInitialScenarioDraft, scenarioDraftReducer, ScenarioDraftField, ScenarioDraftState } from './scenarioDraftUtils'
-import { scenarioCreatePayload, scenarioEstimateRequest, scenarioLoadPreview } from './scenarioAssembly'
+import { draftAsRun, draftToSend, scenarioCreatePayload, scenarioEstimateRequest, scenarioLoadPreview } from './scenarioAssembly'
 import DurationField from './DurationField'
 import { NavigationGuardRegisterContext, useNavigationGuardRunner, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import { hasGoalModeConfiguration, validateGoalConfig, validateTransactionResponseTimeSLAOverrides } from './goalConfigValidation'
 import GroupPlacementEditor from './GroupPlacementEditor'
 import { effectiveGroupVUsers, validateAggregateVUserDemand, validateGroupExecutionEnvelope } from './observerGroupModel'
+import { deviceGroupsProblem } from './deviceGroupModel'
 import { validateGeneratorAssignment } from './generatorAssignmentValidation'
 import ConfiguredGeneratorChips from './ConfiguredGeneratorChips'
 import { formatEstimate } from './generatorNames'
@@ -35,7 +36,7 @@ import { isEffectiveOperationAllowed } from '../utils/authAccessUtils'
 import { confirmAction } from './ux/confirmAction'
 import TelemetryPolicySelect from './TelemetryPolicySelect'
 import { telemetryPolicySaveIssue } from './telemetryAcceptanceChoice'
-import { BROWSER_ITERATION_CATEGORY, describeJointEvidence, jointPropertyCategory, promotedPropertyCategories } from './jointEvidenceModel'
+import { describeJointEvidence, isEngineCategory, jointPropertyCategory, promotedPropertyCategories } from './jointEvidenceModel'
 import { AuthoringCreateNeedsNewIntent, authoringPayloadDigest, forgetAuthoringCreateIntent, nextAuthoringCreateIntent, sendUnderAuthoringCreateIntent, startingAuthoringCreateIntent, type AuthoringCreateIntent } from './authoringCreateIntent'
 
 interface Props {
@@ -72,10 +73,12 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
   const { runGuarded } = useNavigationGuardRunner()
   const registerGuard = useContext(NavigationGuardRegisterContext)
   const releaseOwnGuardRef = useRef<(() => void) | null>(null)
-  const [scenarioDraft, dispatchScenarioDraft] = useReducer(
+  const [authoredDraft, dispatchScenarioDraft] = useReducer(
     scenarioDraftReducer,
     buildInitialScenarioDraft(initialScenario, scripts),
   )
+  // The draft as it runs: a device list sizes its group.
+  const scenarioDraft = useMemo(() => draftAsRun(authoredDraft, id => scripts.find(script => script.id === id)), [authoredDraft, scripts])
   const submitDraftRef = useRef<() => Promise<boolean>>(async () => false)
   const submitOperationRef = useRef<Promise<boolean> | null>(null)
   const modalDirtyRef = useRef(false)
@@ -116,7 +119,7 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
       setAnalysisPolicySelections(undefined)
     }
   }, [selectionProject])
-  const authoringFingerprint = JSON.stringify([scenarioDraft, monitorBindings, elkConnectionId, dynatraceConnectionId, analysisPolicySelections])
+  const authoringFingerprint = JSON.stringify([authoredDraft, monitorBindings, elkConnectionId, dynatraceConnectionId, analysisPolicySelections])
   const latestAuthoringFingerprintRef = useRef(authoringFingerprint)
   latestAuthoringFingerprintRef.current = authoringFingerprint
   const baselineAuthoringFingerprintRef = useRef(authoringFingerprint)
@@ -148,7 +151,7 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
   // Unchanged groups keep the source run's script snapshots, which the
   // library cannot show, so only the edits are judged here, both sides
   // against the library's current scripts; the controller decides.
-  const revisionCategory = revisionContext?.jointEvidence?.dimensions.map(jointPropertyCategory).find((name): name is string => name !== null && name !== BROWSER_ITERATION_CATEGORY) ?? null
+  const revisionCategory = revisionContext?.jointEvidence?.dimensions.map(jointPropertyCategory).find((name): name is string => name !== null && !isEngineCategory(name)) ?? null
   const promotionSource = (draft: { groups: ReadonlyArray<{ scriptId: string; runtimeSettings?: ScenarioDraft['runtimeSettings'] }>; runtimeSettings?: ScenarioDraft['runtimeSettings'] }) => ({ groups: draft.groups.map(group => ({ script_id: group.scriptId, runtimeSettings: group.runtimeSettings })), runtime_settings: draft.runtimeSettings })
   const revisionCategoryNote = revisionCategory && initialScenario
     && promotedPropertyCategories(promotionSource(initialScenario), scripts).includes(revisionCategory)
@@ -261,7 +264,7 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
   // The chart draws the draft's load preview: the projection every scenario
   // editor shares (AUTH-3), so offsets, stages and baselines match.
   const loadPlan = scenarioLoadPreview(scenarioDraft)
-  const buildPayload = () => scenarioCreatePayload(scenarioDraft, { projectId, folderId, monitorBindings, elkConnectionId, dynatraceConnectionId, analysisPolicySelections })
+  const buildPayload = () => scenarioCreatePayload(draftToSend(scenarioDraft, authoredDraft), { projectId, folderId, monitorBindings, elkConnectionId, dynatraceConnectionId, analysisPolicySelections })
 
   const buildEstimatePayload = useCallback(
     () => scenarioEstimateRequest(scenarioDraft, { projectId, folderId, monitorBindings }),
@@ -378,6 +381,14 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
       }
       const aggregateError = validateAggregateVUserDemand(groups)
       if (aggregateError) throw new Error(aggregateError)
+      const deviceGroupError = deviceGroupsProblem(groups.map(group => ({ ...group, scriptName: scripts.find(script => script.id === group.scriptId)?.name })), {
+        scenarioMode,
+        targetTps: goalConfig.target_average_tps,
+        trafficProfile: scenarioDraft.trafficProfile,
+        capacitySweep: goalConfig.workload_shape_config?.capacity_sweep,
+        shaped: Boolean(goalConfig.workload_shape_config),
+      })
+      if (deviceGroupError) throw new Error(deviceGroupError)
       const transactionSLAError = validateGoalConfig(goalConfig) || validateTransactionResponseTimeSLAOverrides(groups)
       if (transactionSLAError) throw new Error(transactionSLAError)
       const selectionProblem = runPolicySelectionProblem(analysisPolicySelections)
@@ -681,6 +692,7 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
           <CreateTestGroupsEditor
             scenarioMode={scenarioMode}
             groups={groups}
+            authoredGroups={authoredDraft.groups}
             scripts={scripts}
             onAddGroup={addGroup}
             onUpdateGroup={updateGroup}

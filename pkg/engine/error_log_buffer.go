@@ -223,7 +223,7 @@ func (vu *VUser) logDiagnosticResult(message, name string, action *protocol.Acti
 		action, name = nil, "Concurrent request"
 	}
 	if !result.Success {
-		vu.makeLogger(cfg).Error(message+" failed", actionLogAttrs(name, action, result, cfg, true, vu.resultPublicationRedactionConfig())...)
+		vu.makeLogger(cfg).Error(message+" failed", vu.failedActionLogAttrs(name, action, result, cfg, vu.resultPublicationRedactionConfig())...)
 	} else if cfg.OnErrorOnly || cfg.Level == logLevelExtended {
 		vu.makeLogger(cfg).Info(message+" ok", actionLogAttrs(name, action, result, cfg, false, vu.resultPublicationRedactionConfig())...)
 	}

@@ -16,6 +16,7 @@ import { createLoadImpactBuckets, loadImpactBucketForVusers, type LoadImpactBuck
 import { transactionChartSeriesKey, transactionCountKey } from '../transactionChartSeries'
 import type { MetricPopulation } from './reportPresentation'
 import { shortAutomaticName } from './transactionCollapseModel'
+import { hasNoResponseTime, timedCount } from '../../utils/responseTime'
 
 /** Looks up `name` in `record` using an exact key match first, then a case-insensitive trimmed fallback. */
 export function lookupCaseInsensitive<T>(
@@ -325,6 +326,7 @@ function projectPointToSelectedItems(
     const errorPct = point[transactionChartSeriesKey(name, 'errorPct')]
     const attempts = point[transactionCountKey(name, 'attempts')]
     const errors = point[transactionCountKey(name, 'errors')]
+    const notTimed = point[transactionCountKey(name, 'notTimed')]
 
     if (finiteNumber(tps)) {
       tpsSum += tps
@@ -336,9 +338,10 @@ function projectPointToSelectedItems(
       exactErrors += finiteNumber(errors) ? errors : 0
       hasExactCounts = true
     }
-    if (finiteNumber(avgMs) && countWeight > 0) {
-      weightedAvgSum += avgMs * countWeight
-      avgWeightSum += countWeight
+    const timedWeight = finiteNumber(attempts) && finiteNumber(notTimed) ? timedCount(attempts, notTimed) : countWeight
+    if (finiteNumber(avgMs) && timedWeight > 0) {
+      weightedAvgSum += avgMs * timedWeight
+      avgWeightSum += timedWeight
     } else if (finiteNumber(avgMs) && selectedNames.length === 1) {
       weightedAvgSum += avgMs
       avgWeightSum += 1
@@ -349,8 +352,8 @@ function projectPointToSelectedItems(
     }
 
     const hadActivity =
-      (finiteNumber(attempts) && attempts > 0) ||
-      (finiteNumber(tps) && tps > 0) ||
+      timedWeight > 0 ||
+      (!finiteNumber(notTimed) && finiteNumber(tps) && tps > 0) ||
       finiteNumber(avgMs)
     if (hadActivity) {
       activeLatencyOwners.push(name)
@@ -756,6 +759,7 @@ function summarizeActionStatsSubset(
   }
   let transactions = 0
   let errors = 0
+  let notTimed = 0
   let weightedAvg = 0
   let weightedP50 = 0
   let weightedP90 = 0
@@ -769,20 +773,32 @@ function summarizeActionStatsSubset(
     const count = Math.max(0, item.transactions)
     transactions += count
     errors += Math.max(0, item.errors)
-    weightedAvg += item.avg_response_ms * count
-    weightedP50 += (item.p50_ms ?? item.avg_response_ms) * count
-    weightedP90 += (item.p90_ms ?? item.p95_ms ?? item.avg_response_ms) * count
-    weightedP95 += (item.p95_ms ?? item.avg_response_ms) * count
-    weightedP99 += (item.p99_ms ?? item.p95_ms ?? item.avg_response_ms) * count
+    notTimed += item.not_timed ?? 0
     peakTps += item.peak_tps ?? 0
+    // The times are over the timed attempts; an item without one has none.
+    if (hasNoResponseTime(item)) continue
+    const timed = timedCount(count, item.not_timed)
+    weightedAvg += item.avg_response_ms * timed
+    weightedP50 += (item.p50_ms ?? item.avg_response_ms) * timed
+    weightedP90 += (item.p90_ms ?? item.p95_ms ?? item.avg_response_ms) * timed
+    weightedP95 += (item.p95_ms ?? item.avg_response_ms) * timed
+    weightedP99 += (item.p99_ms ?? item.p95_ms ?? item.avg_response_ms) * timed
     if (count > 0 && item.min_response_ms < minMs) minMs = item.min_response_ms
     if (item.max_response_ms > maxMs) maxMs = item.max_response_ms
   }
 
-  let p50 = transactions > 0 ? weightedP50 / transactions : 0
-  let p90 = transactions > 0 ? weightedP90 / transactions : 0
-  let p95 = transactions > 0 ? weightedP95 / transactions : 0
-  let p99 = transactions > 0 ? weightedP99 / transactions : 0
+  const timed = timedCount(transactions, notTimed)
+  if (transactions > 0 && timed === 0) {
+    return {
+      transactions, errors, error_pct: (errors / transactions) * 100, peak_tps: peakTps, not_timed: notTimed, percentile_quality: 'unavailable',
+      avg_response_ms: Number.NaN, min_response_ms: Number.NaN, max_response_ms: Number.NaN,
+      p50_ms: Number.NaN, p90_ms: Number.NaN, p95_ms: Number.NaN, p99_ms: Number.NaN,
+    }
+  }
+  let p50 = timed > 0 ? weightedP50 / timed : 0
+  let p90 = timed > 0 ? weightedP90 / timed : 0
+  let p95 = timed > 0 ? weightedP95 / timed : 0
+  let p99 = timed > 0 ? weightedP99 / timed : 0
   let quality: string | undefined = transactions > 0 ? 'averaged' : undefined
 
   const curve = mergedDist?.percentile_curve
@@ -802,7 +818,7 @@ function summarizeActionStatsSubset(
     transactions,
     errors,
     error_pct: transactions > 0 ? (errors / transactions) * 100 : 0,
-    avg_response_ms: transactions > 0 ? weightedAvg / transactions : 0,
+    avg_response_ms: timed > 0 ? weightedAvg / timed : 0,
     min_response_ms: Number.isFinite(minMs) ? minMs : 0,
     max_response_ms: maxMs,
     p50_ms: p50,
@@ -811,6 +827,7 @@ function summarizeActionStatsSubset(
     p99_ms: p99,
     peak_tps: peakTps,
     percentile_quality: quality,
+    ...(notTimed > 0 ? { not_timed: notTimed } : {}),
   }
 }
 
@@ -823,16 +840,17 @@ function buildScopedKpiSet(
   goalTargetTps?: number,
   existingSet?: RunArchiveReportKpiSet,
 ): RunArchiveReportKpiSet {
+  const measured = stats.transactions > 0 && !hasNoResponseTime(stats)
   const percentileSource = stats.percentile_quality || (stats.transactions > 0 ? 'exact' : undefined)
   const approximate = Boolean(stats.percentile_quality && stats.percentile_quality !== 'exact')
   const valueForId = (id: string, fallbackValue: number | null): number | null => {
     switch (id) {
       case 'avgResponseTime':
-        return stats.transactions > 0 ? stats.avg_response_ms : null
+        return measured ? stats.avg_response_ms : null
       case 'p95':
-        return stats.transactions > 0 ? (stats.p95_ms ?? null) : null
+        return measured ? (stats.p95_ms ?? null) : null
       case 'p99':
-        return stats.transactions > 0 ? (stats.p99_ms ?? null) : null
+        return measured ? (stats.p99_ms ?? null) : null
       case 'errorRate':
         return stats.transactions > 0 ? stats.error_pct : null
       case 'throughputPeak':
@@ -1049,6 +1067,10 @@ export function scopeReportToSelectedItems(
           rollup.evaluated += 1
           rollup.failed += 1
           break
+        case 'not_timed':
+          rollup.na += 1
+          rollup.not_timed = (rollup.not_timed ?? 0) + 1
+          break
         default:
           rollup.na += 1
       }
@@ -1150,6 +1172,7 @@ export function scopeReportToSelectedItems(
       p95_ms: summary.p95_ms,
       p99_ms: summary.p99_ms,
       percentile_quality: summary.percentile_quality,
+      not_timed: summary.not_timed,
       peak_tps: summary.peak_tps || 0,
       peak_active_vusers: peakVUsers,
     },

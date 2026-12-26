@@ -105,7 +105,7 @@ function harEntry(row: ArchiveWaterfallRow, pageref: string) {
       redirectURL: '',
       headersSize: -1,
       bodySize: -1,
-      ...(row.success ? {} : { _error: row.error_message || row.error_class || 'failed' }),
+      ...(row.success ? {} : { _error: harError(row) }),
     },
     cache: {},
     timings,
@@ -155,4 +155,16 @@ export function representativeHarLog(instances: readonly RepresentativeHarInstan
 export function representativeHarFileName(title: string, eventId: string): string {
   const base = `${title}-${eventId.slice(-8)}`.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').toLowerCase()
   return `${base || 'representative'}.har`
+}
+
+// A device row's full error can name the device, so the file gives APEX's short
+// reason. An answer without one (an older controller during an upgrade) gives
+// the error class for a device row, never the driver's words. A session
+// renewal's row names no dependency and is known by how its error opens.
+function harError(row: ArchiveWaterfallRow): string {
+  if (row.error_reason) return row.error_reason
+  const deviceRow = (row.dependency_type ?? '').toLowerCase() === 'appium'
+    || /^session_lost: could not reopen the appium session/i.test(row.error_message ?? '')
+  if (deviceRow) return row.error_class || 'failed'
+  return row.error_message || row.error_class || 'failed'
 }

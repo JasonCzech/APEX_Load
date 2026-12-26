@@ -69,7 +69,8 @@ func comparisonWorkloadKey(r *baselineComparisonRun, mappings map[string]string,
 	key.Groups = named
 	// The runtime digest is keyed by group name, so it is taken under the
 	// comparison names; a renamed group with the same settings then matches.
-	key.RuntimeDigest = workloadRuntimeDigest(&provenance, comparisonName)
+	rows := maskRowsForComparison(provenance)
+	key.RuntimeDigest = workloadRuntimeDigest(&rows, comparisonName)
 	key.Population = population
 	return key
 }
@@ -217,6 +218,7 @@ type workloadRuntimeOverride struct {
 // paths do not change it. A row that no longer applies is compared as
 // stored, minus pacing and think time.
 func workloadRuntimeProjection(row *RuntimeSettingsOverride) any {
+	row = runtimeSettingsWithoutDeviceApp(row)
 	if row == nil {
 		return nil
 	}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -204,7 +205,7 @@ func (tr *TestRunner) processArchiveFinalizationJob(ctx context.Context, job *st
 		// ArchiveRecord back to the live run after this method returns.
 		*job = *current
 	}
-	return tr.processArchiveFinalizationJobUnderFence(ctx, job, nil)
+	return tr.abandonFailedDeviceRetentionPublication(job, tr.processArchiveFinalizationJobUnderFence(ctx, job, nil))
 }
 
 func (tr *TestRunner) processArchiveFinalizationJobUnderFence(ctx context.Context, job *storage.ArchiveFinalizationJob, test *ManagedTest) error {
@@ -310,6 +311,15 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 		// anchor and immutable object URI) is copied back to the live run.
 		*job = *current
 	}
+	// A refresh made only to delete expired device files changes nothing
+	// else: no adjunct is written again.
+	retentionOnly, err := tr.deviceRetentionOnlyRefresh(job.RefreshToken)
+	if err != nil {
+		return err
+	}
+	if retentionOnly {
+		job.PersistArtifacts = false
+	}
 
 	// The database is authoritative even if this replica still has a stale
 	// ManagedTest pointer. This check also lets a deletion transaction convert
@@ -319,7 +329,13 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 		var err error
 		durableTest, err = tr.testStore.GetTest(job.TestID)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && durableTest == nil) {
-			return tr.cancelArchiveFinalizationJob(job.TestID)
+			if err := tr.cancelArchiveFinalizationJob(job.TestID); err != nil {
+				return err
+			}
+			if retentionOnly {
+				tr.forgetDeviceRetentionOnlyRefresh(job.RefreshToken)
+			}
+			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("load test for archive finalization: %w", err)
@@ -367,6 +383,12 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 		return err
 	}
 
+	if retentionOnly {
+		if err := tr.admitDeviceRetentionPublication(ctx, job.TestID); err != nil {
+			return err
+		}
+	}
+
 	var finalizationIdentity *storage.ArchiveFinalizationRunIdentity
 	var finalManifest *RunArchiveManifest
 	snapshotCompletedAt := job.ArchiveRecord.CompletedAt
@@ -376,21 +398,26 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 			return err
 		}
 		finalizationIdentity = inspection.identity
+		finalizationIdentity.AnnounceNothing = retentionOnly
 		snapshotCompletedAt = inspection.executionCompletedAt
 		if err := tr.bindArchiveFinalizationLease(finalizationIdentity); err != nil {
 			return err
 		}
 	}
 	snapshotRetryNeeded := false
-	snapshotCtx, cancelSnapshot := context.WithTimeout(ctx, importedDashboardSnapshotTimeout)
-	snapshotErr := tr.captureImportedDashboardSnapshotAttempt(snapshotCtx, test, snapshotCompletedAt, strings.TrimSpace(job.RefreshToken) != "" && job.Attempts >= 2)
-	cancelSnapshot()
+	var snapshotErr error
+	if !retentionOnly {
+		snapshotCtx, cancelSnapshot := context.WithTimeout(ctx, importedDashboardSnapshotTimeout)
+		snapshotErr = tr.captureImportedDashboardSnapshotAttempt(snapshotCtx, test, snapshotCompletedAt, strings.TrimSpace(job.RefreshToken) != "" && job.Attempts >= 2)
+		cancelSnapshot()
+	}
 	if snapshotErr != nil {
 		if strings.TrimSpace(job.RefreshToken) != "" {
 			return fmt.Errorf("capture imported dashboard snapshot: %w", snapshotErr)
 		}
 		snapshotRetryNeeded = true
 		slog.Warn("archive finalization: imported dashboard snapshot deferred to durable backfill", "test", test.ID, "err", snapshotErr)
+	} else if retentionOnly {
 	} else if err := tr.applyImportedDashboardThresholdVerdict(test); err != nil {
 		return fmt.Errorf("apply imported dashboard threshold verdict: %w", err)
 	}
@@ -409,10 +436,11 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 	// retaining the same run ID. Never carry the prior publication's compact
 	// trend projection into the refreshed manifest; regenerate it after adjuncts
 	// have been persisted below.
-	if strings.TrimSpace(job.RefreshToken) != "" {
+	if strings.TrimSpace(job.RefreshToken) != "" && !retentionOnly {
 		record.TrendPointJSON = ""
 	}
 	var materializationLease *archiveMaterializationLease
+	var deviceDeletion *deviceEvidenceDeletion
 	// Refreshes always operate on a token-private copy. This is required for
 	// filesystem archives too: adjunct generation writes manifest/report files,
 	// and doing that in the currently catalogued directory would expose partial
@@ -427,7 +455,13 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 				}
 				materializationLease = lease
 				defer materializationLease.Release()
-				stagedRoot, stagedManifest, err := stageMaterializedArchiveForPublicationInRoot(ctx, tr.runnerArchiveRoot(), catalogRecord, job.IntentToken)
+				// Device files past their retention are not copied into
+				// the new version (archive_device_retention.go).
+				deletion, err := tr.deviceEvidenceToDelete(ctx, test, catalogRecord, retentionOnly)
+				if err != nil {
+					return fmt.Errorf("plan expired device evidence deletion: %w", err)
+				}
+				stagedRoot, stagedManifest, err := stageMaterializedArchiveForPublicationWithout(ctx, tr.runnerArchiveRoot(), catalogRecord, job.IntentToken, deletion)
 				// The private copy owns its files; enrichment must not pin a reader slot.
 				materializationLease.Release()
 				if err != nil {
@@ -441,6 +475,12 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 				// catalog manifest. Preserve the new intent's URI, but use the
 				// source's trust anchor until adjunct generation refreshes it.
 				record.ManifestSHA256 = catalogRecord.ManifestSHA256
+				deviceDeletion = deletion
+				if deletion != nil {
+					if err := refreshRunArchiveManifestTrust(record); err != nil {
+						return fmt.Errorf("anchor the manifest without expired device evidence: %w", err)
+					}
+				}
 			} else if catalogErr != nil && !errors.Is(catalogErr, sql.ErrNoRows) {
 				return fmt.Errorf("load archive catalog for adjunct refresh: %w", catalogErr)
 			}
@@ -509,6 +549,10 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 			return errNotExecutionLeader
 		}
 	}
+	if retentionOnly {
+		tr.forgetDeviceRetentionOnlyRefresh(job.RefreshToken)
+	}
+	tr.recordDeviceEvidenceDeletion(test, deviceDeletion)
 	if err := markPublishedArchiveSource(record); err != nil {
 		slog.Warn("confirmed archive source retained without cleanup receipt", "test_id", job.TestID, "error", err)
 	}
@@ -838,7 +882,7 @@ func (tr *TestRunner) processArchiveRefreshJob(ctx context.Context, snapshot *st
 	if durableTest != nil {
 		managed = managedTestFromRecord(durableTest)
 	}
-	err = tr.processArchiveFinalizationJobUnderFence(ctx, job, managed)
+	err = tr.abandonFailedDeviceRetentionPublication(job, tr.processArchiveFinalizationJobUnderFence(ctx, job, managed))
 	if err != nil {
 		// Refresh retries bind to a finalization intent but do not pass through the
 		// normal finalization worker. Annotate that intent here so bounded backfill
@@ -950,7 +994,9 @@ func (tr *TestRunner) attachFinalizedRunArchive(testID string, record *storage.R
 	releaseHeldJointPublicationsLocked(current)
 	releaseLiveBrowserIntelligenceLocked(current)
 	snapshot := buildRunLiveStateSnapshotLocked(current, time.Now().UTC())
-	tr.notifyArchiveAttached(testID)
+	if identity == nil || !identity.AnnounceNothing {
+		tr.notifyArchiveAttached(testID)
+	}
 	tr.mu.Unlock()
 
 	tr.cacheRunSnapshot(snapshot)
@@ -997,7 +1043,7 @@ func publishRunArchive(ctx context.Context, record *storage.RunArchiveRecord) er
 	if err != nil {
 		return err
 	}
-	bucket, err := backend.openBucket(ctx)
+	bucket, err := openArchiveObjectBucket(ctx, backend)
 	if err != nil {
 		return err
 	}
@@ -1032,6 +1078,23 @@ func archivePublicationArtifactNames(ctx context.Context, record *storage.RunArc
 	return append(dataNames, runArchiveManifestFileName), nil
 }
 
+// archivePublicationLazyArtifacts are the lazy device files of an
+// object-store source archive.
+func archivePublicationLazyArtifacts(ctx context.Context, record *storage.RunArchiveRecord) (map[string]RunArchiveArtifact, error) {
+	if archiveRecordBackend(record) == archiveBackendFilesystem {
+		return nil, nil
+	}
+	manifestData, err := readLocalFileLimitedContext(ctx, record.ManifestPath, maxArchiveManifestDownloadBytes)
+	if err != nil {
+		return nil, fmt.Errorf("read archive publication manifest: %w", err)
+	}
+	manifest, _, err := decodeMaterializationManifest(record, manifestData)
+	if err != nil {
+		return nil, fmt.Errorf("validate archive publication manifest: %w", err)
+	}
+	return lazyArchiveArtifacts(manifest), nil
+}
+
 // stageMaterializedArchiveForPublication makes a token-private writable copy of
 // a downloaded archive. Materialization cache entries are immutable and may
 // have concurrent readers; an adjunct refresh must never edit that shared cache
@@ -1041,6 +1104,13 @@ func stageMaterializedArchiveForPublication(ctx context.Context, source *storage
 }
 
 func stageMaterializedArchiveForPublicationInRoot(ctx context.Context, archiveRoot string, source *storage.RunArchiveRecord, intentToken string) (string, string, error) {
+	return stageMaterializedArchiveForPublicationWithout(ctx, archiveRoot, source, intentToken, nil)
+}
+
+// stageMaterializedArchiveForPublicationWithout is
+// stageMaterializedArchiveForPublicationInRoot that leaves out deletion's
+// device files and writes its manifest in place of the source's.
+func stageMaterializedArchiveForPublicationWithout(ctx context.Context, archiveRoot string, source *storage.RunArchiveRecord, intentToken string, deletion *deviceEvidenceDeletion) (string, string, error) {
 	if source == nil {
 		return "", "", fmt.Errorf("source archive record is required")
 	}
@@ -1106,9 +1176,28 @@ func stageMaterializedArchiveForPublicationInRoot(ctx context.Context, archiveRo
 	}
 	defer targetHandle.Remove(manifestTemp)
 
+	// An object-store source's device files are lazy in its reader cache:
+	// each is fetched (and verified) before it is copied, so the refreshed
+	// archive keeps its device evidence.
+	lazy, err := archivePublicationLazyArtifacts(ctx, source)
+	if err != nil {
+		return "", "", err
+	}
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return "", "", err
+		}
+		if deletion != nil && deletion.names[name] {
+			// An earlier attempt may have copied it already.
+			if err := targetHandle.Remove(name); err != nil && !os.IsNotExist(err) {
+				return "", "", fmt.Errorf("remove expired device evidence %s from the publication copy: %w", name, err)
+			}
+			continue
+		}
+		if descriptor, isLazy := lazy[name]; isLazy {
+			if err := ensureLazyArchiveArtifact(ctx, source, descriptor, nil); err != nil {
+				return "", "", fmt.Errorf("fetch source archive device artifact %s: %w", name, err)
+			}
 		}
 		sourceFile, _, err := openArchiveArtifactForRead(source.ArchivePath, name)
 		if err != nil {
@@ -1124,12 +1213,16 @@ func stageMaterializedArchiveForPublicationInRoot(ctx context.Context, archiveRo
 				return "", "", err
 			}
 		}
-		destination, err := replaceArchiveArtifactForWrite(targetRoot, destinationName, 0o644, true)
+		destination, err := replaceArchiveArtifactForWrite(targetRoot, destinationName, archiveArtifactCopyMode(name), true)
 		if err != nil {
 			_ = sourceFile.Close()
 			return "", "", fmt.Errorf("create private archive artifact %s: %w", name, err)
 		}
-		_, copyErr := copyArchiveArtifactContext(ctx, &archiveOutputFile{file: destination, budget: outputBudget}, sourceFile)
+		var content io.Reader = sourceFile
+		if deletion != nil && name == runArchiveManifestFileName {
+			content = bytes.NewReader(deletion.manifest)
+		}
+		_, copyErr := copyArchiveArtifactContext(ctx, &archiveOutputFile{file: destination, budget: outputBudget}, content)
 		sourceCloseErr := sourceFile.Close()
 		if copyErr == nil {
 			copyErr = destination.Sync()
@@ -1392,8 +1485,8 @@ func (s *Server) startArchiveFinalizationRetry() {
 		ticker := time.NewTicker(archiveFinalizationRetryInterval)
 		defer ticker.Stop()
 		runSweep := func() {
-			// Confirmed local sources can be retired on followers too. The file fence
-			// protects shared staging writers independently of execution leadership.
+			// Retires confirmed local sources. It does nothing on a standby: only a
+			// controller that holds an execution slot cleans its staging.
 			sourceCtx, sourceCancel := context.WithTimeout(ctx, 20*time.Second)
 			sourceErr := s.runner.retirePublishedArchiveSources(sourceCtx)
 			sourceCancel()

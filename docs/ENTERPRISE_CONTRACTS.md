@@ -461,7 +461,7 @@ Current audit coverage includes script, scenario, schedule, test lifecycle, serv
 | Schedule decisions | `scenario.schedule.occurrence.materialized`, `scenario.schedule.occurrence.skipped`, `scenario.schedule.occurrence.blocked`, `scenario.schedule.approval_required` |
 | Run promotion | `test.pending.promote`, `test.result.promote`, `test.result.reject`, `test.baseline.update` |
 | Analysis governance | `release.sla.waiver.create`, `external_result.import.create` |
-| Retention | `archive.retention.prune`, `archive.retention.hold`, `archive.retention.release` |
+| Retention | `archive.retention.prune`, `archive.retention.har_prune`, `archive.retention.device_evidence_delete` |
 
 Audit details should include the policy revision, evaluated project, actor, decision reason, and affected run or schedule ID.
 

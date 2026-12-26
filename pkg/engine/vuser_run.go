@@ -181,6 +181,12 @@ func (run *vuserRun) initialize() bool {
 		// and the explicit graceful-stop boundary.
 		initBoundaryCtx, cancelInitBoundary := context.WithCancel(run.ctx)
 		stopInitBoundaryLink := context.AfterFunc(run.entitledBoundaryCtx, cancelInitBoundary)
+		// A session lost while it waited to start is opened again first.
+		if renewer, renews := run.vu.Proto.(protocol.SessionRenewer); renews && renewer.SessionLost() {
+			if err := renewer.RenewSession(initBoundaryCtx); err != nil && initBoundaryCtx.Err() == nil {
+				run.vu.recordSessionRenewalError(err)
+			}
+		}
 		ok := run.vu.runLifecycleActionsWithContexts(run.iterCtx, initBoundaryCtx, run.vu.Script.Init, "init", false, run.logger, run.logCfg, run.cfg.ErrorHandling)
 		stopInitBoundaryLink()
 		cancelInitBoundary()
@@ -440,6 +446,9 @@ func (run *vuserRun) renewLostSession(renewer protocol.SessionRenewer) (ready, s
 			return false, true
 		}
 		run.renewalInitPending = true
+		// The replaced session's device log leaves now, scrubbed, rather
+		// than waiting in memory for the virtual user's end.
+		run.vu.handOffClosedDeviceLogs(run.vu.ResultSink)
 	}
 	if run.renewalInitPending && !run.vu.SkipInit && len(run.vu.Script.Init) > 0 &&
 		!run.vu.runLifecycleActionsWithContexts(run.iterCtx, run.iterationBoundaryCtx, run.vu.Script.Init, "init", false, run.logger, run.logCfg, run.cfg.ErrorHandling) {
@@ -559,7 +568,7 @@ func (run *vuserRun) prepareIteration() (ready, skipped bool) {
 	}
 	if controller, ok := run.vu.Proto.(protocol.IterationController); ok {
 		if err := controller.BeginIteration(run.iterationBoundaryCtx); err != nil {
-			run.logger.Error("iteration setup failed", "iteration", run.iteration+1, "err", scrubSensitiveError(err, run.vu.RedactionConfig))
+			run.logger.Error("iteration setup failed", "iteration", run.iteration+1, "err", run.vu.stepLogError(fromAdapter(deviceScript(run.vu.Script), err)))
 			return false, false
 		}
 	}
@@ -597,6 +606,8 @@ func (run *vuserRun) runIterationActions() bool {
 	// Track iteration-level transaction
 	run.iterTxStart = time.Now()
 	run.iterTxDuration = time.Duration(0)
+	run.vu.iterationIdleWait = false
+	run.vu.iterationNotTimed = false
 	run.vu.iterationThinkTime = 0
 	run.iterationStarted = true
 	if run.vu.iterationSink != nil {
@@ -733,6 +744,20 @@ func (run *vuserRun) finalize() {
 	run.vu.stopAllAsyncConversations(run.iterCtx, "virtual user end")
 	run.runTeardown()
 	run.vu.stopAllAsyncConversations(run.iterCtx, "virtual user end")
+	// Device samples taken after the last step ride on no step's result:
+	// hand them to the metrics before the protocol's teardown drops them.
+	run.vu.flushDeviceSamples()
+	// Device logs a protocol kept leave scrubbed.
+	run.vu.handOffDeviceLogs(run.vu.ResultSink)
+	// Device evidence (screen recording segments and screenshots) is
+	// finished while the session is still open: the recording is stopped
+	// and its last segment pulled; the protocol's teardown hands it off
+	// after the session was deleted.
+	func() {
+		ctx, cancel := run.vu.deviceEvidenceContext(teardownTimeout())
+		defer cancel()
+		run.vu.finishDeviceArtifacts(ctx)
+	}()
 	// A VUser that leaves because it was told to stop (the run, its
 	// group, a scale-down or a goal boundary) leaves its open
 	// transactions cut, not failed; one that ended on its own (its
@@ -749,6 +774,10 @@ func (run *vuserRun) runTeardown() {
 		return
 	}
 	run.teardownComplete = true
+	if len(run.vu.Script.Teardown) > 0 {
+		// Before the steps' own time starts.
+		run.vu.beginTeardownSteps()
+	}
 	tctx, tcancel := teardownContext()
 	if gate, present := protocol.RuntimePauseGateFromContext(run.iterCtx, run.vu.Script.Protocol); present {
 		tctx = bindRuntimePauseTeardown(tctx, run.vu.Script.Protocol, gate)
@@ -803,8 +832,10 @@ func (run *vuserRun) recordIterationTransaction(success bool) {
 	prevAuthoredAction := run.vu.currentAuthoredAction
 	run.vu.currentAuthoredAction = nil
 	run.vu.endingIteration = true
+	run.vu.markIterationNotTimed = run.vu.iterationNotTimed
 	defer func() {
 		run.vu.endingIteration = false
+		run.vu.markIterationNotTimed = false
 		run.vu.currentAuthoredAction = prevAuthoredAction
 	}()
 	duration := run.iterTxDuration
@@ -818,6 +849,13 @@ func (run *vuserRun) recordIterationTransaction(success bool) {
 	if !success && run.iterTransactionSource != nil {
 		copied := *run.iterTransactionSource
 		copied.AuthoredStep = nil
+		// An iteration is not a screen transition or an app launch,
+		// whatever step failed it.
+		copied.DeviceTransition = false
+		copied.DeviceTransitions = 0
+		copied.DeviceNotTimed = false
+		copied.DeviceLaunch = ""
+		copied.DeviceLaunches = 0
 		source = &copied
 	}
 	run.vu.recordTransactionSpan(run.vu.iterationTransactionName(), duration, success, source, run.iterTxStart)
@@ -1066,7 +1104,7 @@ func (run *vuserRun) runLeaf(actionRef *dsl.Action, depth int) (actionFlow, bool
 			if !markerOwned || requestTransactions {
 				run.restoreIterationBoundary()
 			}
-			run.logger.Error("action error", "action", action.Name, "err", scrubSensitiveError(err, run.vu.RedactionConfig))
+			run.logger.Error("action error", "action", action.Name, "err", run.vu.stepLogError(err))
 			run.iterSuccess = false
 			if !run.continueOnError {
 				run.failIteration()
@@ -1088,7 +1126,7 @@ func (run *vuserRun) runLeaf(actionRef *dsl.Action, depth int) (actionFlow, bool
 			run.iterSuccess = false
 			run.iterTransactionSource = result
 			if run.logCfg.OnErrorOnly || run.logCfg.Level == "extended" {
-				run.logger.Error("action failed", actionLogAttrs(action.Name, nil, result, run.logCfg, true, run.vu.RedactionConfig)...)
+				run.logger.Error("action failed", run.vu.failedActionLogAttrs(action.Name, nil, result, run.logCfg, run.vu.RedactionConfig)...)
 			}
 			if !run.continueOnError {
 				run.failIteration()
@@ -1175,7 +1213,7 @@ func (run *vuserRun) runLeaf(actionRef *dsl.Action, depth int) (actionFlow, bool
 		}
 		run.vu.emitDebugActionFailure(action.Name, action.Type, execStart, max(0, time.Since(execStart)-quotaWait), err, run.vu.newDebugActionMeta(actionRef, resolved, "", nil, 0))
 		run.vu.noteSourceTransactionResult(action, false)
-		run.logger.Error("action error", "action", action.Name, "err", scrubSensitiveError(err, run.vu.RedactionConfig))
+		run.logger.Error("action error", "action", action.Name, "err", run.vu.stepLogError(err))
 		run.iterSuccess = false
 		if run.actionTxMode {
 			run.vu.recordTransaction(action.Name, max(0, time.Since(actionTxStart)-quotaWait), false, nil)
@@ -1246,7 +1284,7 @@ func (run *vuserRun) runLeaf(actionRef *dsl.Action, depth int) (actionFlow, bool
 		run.iterSuccess = false
 		run.iterTransactionSource = result
 		if run.logCfg.OnErrorOnly || run.logCfg.Level == "extended" {
-			run.logger.Error("action failed", actionLogAttrs(action.Name, resolved, result, run.logCfg, true, run.vu.RedactionConfig)...)
+			run.logger.Error("action failed", run.vu.failedActionLogAttrs(action.Name, resolved, result, run.logCfg, run.vu.RedactionConfig)...)
 		}
 		if !run.continueOnError {
 			run.failIteration()

@@ -24,6 +24,10 @@ func TestDesktopAssetSecurityHeaders(t *testing.T) {
 	if got := resp.Header().Get("Content-Security-Policy"); !strings.Contains(got, "object-src 'none'") || !strings.Contains(got, "http://127.0.0.1:*") || !strings.Contains(got, "script-src 'self' "+api.LightDashboardScriptCSPSource()) {
 		t.Fatalf("unexpected CSP %q", got)
 	}
+	// A device's screen video plays from memory, so its blob: address must be allowed.
+	if got := resp.Header().Get("Content-Security-Policy"); !strings.Contains(got, "; media-src 'self' blob:; ") {
+		t.Fatalf("CSP refuses a video held in memory: %q", got)
+	}
 	for _, name := range []string{"X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy", "Permissions-Policy"} {
 		if resp.Header().Get(name) == "" {
 			t.Errorf("missing %s", name)

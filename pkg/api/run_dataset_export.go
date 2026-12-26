@@ -254,6 +254,7 @@ func (s *Server) buildRunDatasetEnvelope(ctx context.Context, test *ManagedTest,
 		exportedTest.TelemetryAcceptancePolicyID = ""
 		exportedTest.TelemetryBudgetPolicyID = ""
 		exportedTest.Activity = nil
+		exportedTest.LiveMetrics = plainDeviceLiveMetrics(exportedTest.LiveMetrics, test.Groups)
 		exportedTest.CreatedBySubject = ""
 		exportedTest.CreatedByDisplayName = ""
 		exportedTest.StartedBySubject = ""
@@ -435,7 +436,7 @@ func (s *Server) loadExportDatasetHistory(test *ManagedTest) []LiveMetrics {
 		points := make([]LiveMetrics, 0, len(test.History))
 		for _, pt := range test.History {
 			if pt != nil && !pt.Timestamp.IsZero() {
-				points = append(points, *pt)
+				points = append(points, *plainDeviceLiveMetrics(pt, test.Groups))
 			}
 		}
 		sort.SliceStable(points, func(i, j int) bool {
@@ -459,7 +460,7 @@ func (s *Server) loadExportDatasetHistory(test *ManagedTest) []LiveMetrics {
 		if point.Timestamp.IsZero() {
 			continue
 		}
-		points = append(points, point)
+		points = append(points, *plainDeviceLiveMetrics(&point, test.Groups))
 	}
 	sort.SliceStable(points, func(i, j int) bool {
 		return points[i].Timestamp.Before(points[j].Timestamp)

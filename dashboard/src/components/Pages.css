@@ -5453,6 +5453,11 @@
   color: var(--text-muted);
 }
 
+.new-test-default-editor-grid > .new-test-inline-note {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
 .new-test-table-wrap {
   padding: 0 18px 18px;
 }

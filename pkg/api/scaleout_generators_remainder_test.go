@@ -1717,6 +1717,11 @@ func TestR7UnverifiedRunEndCoversAGracefulRelinquish(t *testing.T) {
 		t.Fatalf("L6: generators stop %s + %s after the drain; the run end assumes %s + %s",
 			generatorrpc.RunSupervisionHardGrace, generatorrpc.SafetyExitDelay, runSupervisionHardStopContract, runSupervisionSafetyExitContract)
 	}
+	// The hard grace of a run that records an iPad's screen fits into what
+	// the external runners need anyway: it makes no fence longer.
+	if external := externalRunnerOwnerLeaseContract + externalRunnerCleanupExitContract; runSupervisionPostDrainContract != external {
+		t.Fatalf("the fence after the drain is %s, want the external runners' %s", runSupervisionPostDrainContract, external)
+	}
 	if externalRunnerOwnerLeaseContract < javasidecar.RunnerOwnerLeaseTTL || externalRunnerCleanupExitContract < javasidecar.RuntimeLeaseCleanupDeadline {
 		t.Fatalf("L6: external runners stop %s + %s after the drain; the run end assumes %s + %s",
 			javasidecar.RunnerOwnerLeaseTTL, javasidecar.RuntimeLeaseCleanupDeadline, externalRunnerOwnerLeaseContract, externalRunnerCleanupExitContract)

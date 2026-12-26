@@ -1,6 +1,9 @@
 import { type AuthoringComponent } from '../types'
 import { type ScriptDefinition } from '../types/scripts'
 
+// No draft sets auto_transactions: left out it means none, and choosing the
+// Appium protocol can still turn per-step transactions on. An explicit none
+// would count as the author's choice.
 function createBaseDraft(): ScriptDefinition {
   return {
     name: '',
@@ -10,7 +13,7 @@ function createBaseDraft(): ScriptDefinition {
       base_url: '',
       think_time: { type: 'fixed', mean_ms: 1000 },
       pacing: { type: 'none' },
-      run_logic: { iterations: 0, auto_transactions: 'none' },
+      run_logic: { iterations: 0 },
       error_handling: {},
       log: { level: 'standard' },
     },
@@ -101,7 +104,7 @@ export function createWebDraft(): ScriptDefinition {
       base_url: '',
       think_time: { type: 'fixed', mean_ms: 1000 },
       pacing: { type: 'none' },
-      run_logic: { iterations: 0, auto_transactions: 'none' },
+      run_logic: { iterations: 0 },
       error_handling: {},
       log: { level: 'standard' },
       browser: {
@@ -126,7 +129,7 @@ export function createJmsDraft(): ScriptDefinition {
       base_url: '',
       think_time: { type: 'fixed', mean_ms: 1000 },
       pacing: { type: 'none' },
-      run_logic: { iterations: 0, auto_transactions: 'none' },
+      run_logic: { iterations: 0 },
       error_handling: {},
       log: { level: 'standard' },
       jms: {
@@ -156,7 +159,7 @@ export function createIbmMqDraft(): ScriptDefinition {
       base_url: '',
       think_time: { type: 'fixed', mean_ms: 1000 },
       pacing: { type: 'none' },
-      run_logic: { iterations: 0, auto_transactions: 'none' },
+      run_logic: { iterations: 0 },
       error_handling: {},
       log: { level: 'standard' },
       jms: {
@@ -185,7 +188,7 @@ export function createServiceBusJmsDraft(): ScriptDefinition {
       base_url: '',
       think_time: { type: 'fixed', mean_ms: 1000 },
       pacing: { type: 'none' },
-      run_logic: { iterations: 0, auto_transactions: 'none' },
+      run_logic: { iterations: 0 },
       error_handling: {},
       log: { level: 'standard' },
       jms: {
@@ -215,7 +218,7 @@ export function createKafkaDraft(): ScriptDefinition {
       base_url: '',
       think_time: { type: 'fixed', mean_ms: 1000 },
       pacing: { type: 'none' },
-      run_logic: { iterations: 0, auto_transactions: 'none' },
+      run_logic: { iterations: 0 },
       error_handling: {},
       log: { level: 'standard' },
       kafka: {

@@ -82,6 +82,10 @@ export interface DashboardArchiveRetentionSettings {
   enabled: boolean
   default_retention_days: number
   har_retention_days?: number
+  // device_evidence_retention_days is how long device screen recordings,
+  // screenshots and device logs are kept after a run (7 when unset or 0, -1
+  // as long as the run archive). Then the controller deletes the files.
+  device_evidence_retention_days?: number
   har_artifact_dir?: string
   policies?: DashboardArchiveRetentionPolicy[]
 }

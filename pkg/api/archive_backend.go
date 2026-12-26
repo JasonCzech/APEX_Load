@@ -17,6 +17,7 @@ import (
 
 	cloudstorage "cloud.google.com/go/storage"
 	"github.com/google/uuid"
+	"github.com/jasonczech/apexload/pkg/archivecontract"
 	"github.com/jasonczech/apexload/pkg/config"
 	"github.com/jasonczech/apexload/pkg/internal/archivequota"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -30,8 +31,12 @@ import (
 )
 
 const (
-	maxArchiveManifestDownloadBytes         = 8 << 20
-	maxArchiveMaterializedArtifacts         = 256
+	maxArchiveManifestDownloadBytes = 8 << 20
+	// maxArchiveMaterializedArtifacts bounds the artifacts an archive
+	// declares: its own files, its native HARs, and its device evidence
+	// (the segments and screenshots, and the sessions sidecar). apexctl
+	// checks integrity reports against the same limit.
+	maxArchiveMaterializedArtifacts         = archivecontract.MaxRunArchiveArtifacts
 	defaultArchiveMaterializedBytes         = int64(64 << 30)
 	defaultArchiveMaterializeTimeout        = 30 * time.Minute
 	defaultArchiveMaterializationCacheBytes = int64(256 << 30)
@@ -700,7 +705,7 @@ func deleteArchiveBackendObjects(ctx context.Context, record *storage.RunArchive
 	if err != nil {
 		return err
 	}
-	bucket, err := backend.openBucket(ctx)
+	bucket, err := openArchiveObjectBucket(ctx, backend)
 	if err != nil {
 		return err
 	}
@@ -991,7 +996,20 @@ func acquireArchiveMaterialized(ctx context.Context, record *storage.RunArchiveR
 		cachedRecord := *record
 		cachedRecord.ArchivePath = localRoot
 		cachedRecord.ManifestPath = manifestPath
-		if err := validateAdmittedArchiveCache(boundedCtx, &cachedRecord, localRoot, manifestPath, maximumBytes); err == nil {
+		// A cache validated on an earlier hit, whose manifest is still the
+		// same file, is not hashed again.
+		// Its files are still checked for presence and size.
+		memoized := archiveCacheHits.valid(localRoot, record.ManifestSHA256, manifestPath, maximumBytes)
+		if memoized {
+			if _, err := statAdmittedArchiveCache(boundedCtx, &cachedRecord, localRoot, manifestPath, maximumBytes); err != nil {
+				memoized = false
+				archiveCacheHits.forget(localRoot)
+			}
+		}
+		if memoized || validateAdmittedArchiveCache(boundedCtx, &cachedRecord, localRoot, manifestPath, maximumBytes) == nil {
+			if !memoized {
+				archiveCacheHits.remember(localRoot, record.ManifestSHA256, manifestPath, maximumBytes)
+			}
 			setMaterializedArchiveRecordPaths(record, localRoot, manifestPath)
 			touchArchiveMaterializationCacheMarker(localRoot, archiveMaterializations.now().UTC())
 			lease := archiveMaterializations.promoteReservation(key, archiveMaterializationCacheScanRoot(backend.LocalRoot), localRoot, entry)
@@ -1007,7 +1025,8 @@ func acquireArchiveMaterialized(ctx context.Context, record *storage.RunArchiveR
 	if err := archiveMaterializations.waitForNoReaders(boundedCtx, entry); err != nil {
 		return nil, fmt.Errorf("wait for archive %q readers before materialization: %w", record.TestID, err)
 	}
-	bucket, err := backend.openBucket(boundedCtx)
+	archiveCacheHits.forget(localRoot)
+	bucket, err := openArchiveObjectBucket(boundedCtx, backend)
 	if err != nil {
 		// Opening depends on configuration and credentials (a missing
 		// credentials file wraps ENOENT), never on the archive.
@@ -1776,8 +1795,14 @@ func materializeArchiveFromBucketWithLimit(ctx context.Context, bucket *blob.Buc
 		// The limit is configuration: not marked permanent.
 		return fmt.Errorf("archive manifest exceeds materialization byte limit %d", maxBytes)
 	}
+	// Device evidence is lazy: the device artifact route fetches the one
+	// file it serves (ensureLazyArchiveArtifact).
+	lazy := lazyArchiveArtifacts(manifest)
 	for _, artifact := range artifacts {
 		if artifact == runArchiveManifestFileName {
+			continue
+		}
+		if _, isLazy := lazy[artifact]; isLazy {
 			continue
 		}
 		written, err := downloadArchiveObjectToFile(ctx, bucket, backend.objectKey(record.TestID, artifact), tempRoot, artifact, maxBytes-totalBytes)
@@ -1965,11 +1990,21 @@ func validateMaterializedArchiveWithManifestContext(ctx context.Context, record 
 		descriptor.Name = name
 		descriptors[name] = descriptor
 	}
+	lazy := archiveLazyArtifactsFor(record, manifest)
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if name == runArchiveManifestFileName {
+			continue
+		}
+		// A device file need not be local: its descriptor must be the
+		// manifest's device artifact, and its own digest is checked when
+		// it is fetched or served.
+		if descriptor, isLazy := lazy[name]; isLazy {
+			if err := checkLazyArchiveArtifact(manifest, descriptor); err != nil {
+				return err
+			}
 			continue
 		}
 		path, err := archiveArtifactPath(root, name)

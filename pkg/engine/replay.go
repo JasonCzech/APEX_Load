@@ -585,6 +585,10 @@ func replayScript(ctx context.Context, script *dsl.Script, opts ReplayOptions, d
 	if err != nil {
 		return nil, fmt.Errorf("browser session identity: %s", replayStartupErrorText(opts, err, redactionConfig))
 	}
+	// And on the first device of a device list.
+	if protoConfig, err = withDeviceConfig(protoConfig, script, 0); err != nil {
+		return nil, fmt.Errorf("device list: %s", replayStartupErrorText(opts, err, redactionConfig))
+	}
 	requiredFeatures := dsl.RequiredNativeRuntimeFeatures(script)
 	if protocol.RuntimeFeaturesSatisfy(requiredFeatures, protocol.FeatureNativeDataJavaV1) {
 		targets, err := runtimePreflightTargets(ctx, script, secretResolver)
@@ -2083,6 +2087,9 @@ func runReplayAction(
 		}
 		return nil
 	})
+	// The step's excluded time (a device step's settle overhead) leaves open
+	// transactions as in a load run, and does not pile up across the replay.
+	vu.takeLLMQuotaWait()
 	vu.acceptWebSocketCallback(action, result, err)
 	completedAt := time.Now()
 	debugEvidence, debugError := vu.debugRetryEvidence, vu.debugRetryError
@@ -2211,7 +2218,7 @@ func finishReplayProtocolAction(ctx context.Context, vu *VUser, action dsl.Actio
 	}
 	logger := vu.makeLogger(logCfg)
 	if !result.Success {
-		logger.Error("replay action failed", actionLogAttrs(logName, logAction, result, logCfg, true, vu.resultPublicationRedactionConfig())...)
+		logger.Error("replay action failed", vu.failedActionLogAttrs(logName, logAction, result, logCfg, vu.resultPublicationRedactionConfig())...)
 	} else if logCfg.OnErrorOnly || logCfg.Level == logLevelExtended {
 		logger.Info("replay action ok", actionLogAttrs(logName, logAction, result, logCfg, false, vu.resultPublicationRedactionConfig())...)
 	}

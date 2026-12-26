@@ -220,6 +220,30 @@ func (s *Server) handleDownloadRunArchiveArtifact(w http.ResponseWriter, r *http
 		http.ServeContent(w, r, filename, record.CompletedAt.UTC(), staged.File)
 		return
 	}
+	if parquetName := strings.TrimSpace(manifest.IntervalSummariesParquetFile); runHasDeviceObserver(manifest.Provenance.Groups) && (name == strings.TrimSpace(manifest.IntervalSummariesFile) || parquetName != "" && name == parquetName) {
+		var changed bool
+		staged, err := stageArchiveDownload(prepCtx, func(destination io.Writer) (err error) {
+			_, changed, err = writePlainDeviceSummaries(prepCtx, record, manifest, destination)
+			return err
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to prepare safe archive artifact: "+err.Error())
+			return
+		}
+		defer removeStagedArchiveDownload(staged)
+		if changed {
+			if name == parquetName {
+				writeError(w, http.StatusNotFound, "this run's interval summaries can hold device details in the parquet file: download the JSONL file")
+				return
+			}
+			filename := fmt.Sprintf("%s-%s-%s", sanitizeFilename(test.Name), id, name)
+			w.Header().Set("Content-Disposition", "attachment; filename=\""+filename+"\"")
+			w.Header().Set("Content-Type", artifactContentType(name))
+			clearArchiveWriteDeadline(w)
+			http.ServeContent(w, r, filename, record.CompletedAt.UTC(), staged.File)
+			return
+		}
+	}
 	if data, info, handled, err := s.archiveReadCaches().sanitizedRunArchiveArtifact(prepCtx, record, manifest, name); handled {
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -816,6 +840,7 @@ func (s *Server) handleGetRunArchiveReport(w http.ResponseWriter, r *http.Reques
 	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("download")), "true") {
 		testID := sanitizeFilename(r.PathValue("id"))
 		w.Header().Set("Content-Disposition", "attachment; filename=\"apexload-archive-report-"+testID+".json\"")
+		report = plainDeviceReport(report)
 	}
 	writeJSON(w, http.StatusOK, report)
 }

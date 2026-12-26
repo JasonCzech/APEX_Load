@@ -223,6 +223,15 @@ describe('settingsPageModel', () => {
     expect(capacityIssues.map(issue => issue.field)).toContain('archive_retention.har_retention_days')
   })
 
+  it('accepts -1 (keep the files) but no other value below 1 for device evidence retention', () => {
+    const field = 'archive_retention.device_evidence_retention_days'
+    const refused = (days: number) => validateSettingsDetailed({
+      ...DEFAULT_SETTINGS,
+      archive_retention: { ...DEFAULT_SETTINGS.archive_retention, device_evidence_retention_days: days },
+    }).some(issue => issue.field === field)
+    expect([-2, -1, 0, 1, 1.5].map(refused)).toEqual([true, false, true, false, true])
+  })
+
   it('validateSettings keeps the flat message list in sync with detailed issues', () => {
     const settings = {
       ...DEFAULT_SETTINGS,

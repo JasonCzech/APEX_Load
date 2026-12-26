@@ -1991,6 +1991,267 @@ describe('NewTestPage', () => {
     }))
   })
 
+  it('shows a device group by its list and sends the run a count of 0', async () => {
+    apiMock.listScripts.mockResolvedValue({ scripts: [{ id: 'script-phones', name: 'Phones script', protocol: 'appium', created_at: '', script: { config: { base_url: '', appium: { devices: [{ name: 'Pixel 8' }, { name: 'Pixel 7' }, { udid: '[REDACTED:a1b2c3]' }] } } } }] })
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [{
+        id: 'scenario-1', name: 'Phones Smoke', duration: '10m', scenario_mode: 'vuser_driven', script_count: 1, associated_releases: [],
+        scripts: [{ order: 1, name: 'Phones', script_id: 'script-phones', script_name: 'Phones script', protocol: 'appium', role: 'observer', vusers: 0 }],
+        created_at: '2026-05-12T20:00:00Z', updated_at: '2026-05-12T20:00:00Z',
+      }],
+    })
+    await act(async () => {
+      root.render(
+        <NewTestPage
+          activeApplication={{ id: 'app-1', name: 'ACC', created_at: '', updated_at: '' }}
+          activeRelease={{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }}
+          releases={[{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }]}
+          onSelectTest={vi.fn()}
+          onCreateRelease={vi.fn().mockResolvedValue(null)}
+        />,
+      )
+    })
+    await flushPromises()
+    await act(async () => {
+      container.querySelector('.new-test-scenario-table-row')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const row = Array.from(container.querySelectorAll('.new-test-script-row')).find(item => item.textContent?.includes('Phones'))
+    expect(row?.textContent).toContain('3 devices, 3 VUsers')
+    await act(async () => {
+      row?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const modal = document.querySelector('.run-group-modal') as HTMLElement
+    const count = findControlByLabel<HTMLInputElement>(modal, 'VUsers', 'input')
+    expect(count?.value).toBe('3 devices, 3 VUsers')
+    expect(count?.readOnly).toBe(true)
+    await act(async () => {
+      setInputValue(findControlByLabel<HTMLInputElement>(modal, 'Iterations', 'input')!, '4')
+    })
+    await act(async () => {
+      Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run')?.click()
+    })
+    await flushDebouncedPreflight()
+    await act(async () => {
+      Array.from(container.querySelectorAll('button')).find(element => element.textContent === 'Hold for manual start')?.click()
+    })
+    await flushPromises()
+    expect(apiMock.createTest).toHaveBeenCalledWith(expect.objectContaining({
+      groups: [expect.objectContaining({ name: 'Phones', role: 'observer', vusers: 0, runtime_settings: { iterations: 4 } })],
+    }))
+  })
+
+  it.each([true, false])('says that one device runs no load stages and sends them for the run to say so too (stages: %s)', async staged => {
+    const stages = [{ type: 'ramp_up', duration: '30s', target_vusers: 1 }, { type: 'hold', duration: '5m', target_vusers: 1 }]
+    apiMock.listScripts.mockResolvedValue({ scripts: [{ id: 'script-ipad', name: 'iPad script', protocol: 'appium', created_at: '', script: { config: { base_url: '', appium: {} } } }] })
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [{
+        id: 'scenario-1', name: 'iPad Smoke', duration: '10m', scenario_mode: 'vuser_driven', script_count: 1, associated_releases: [],
+        scripts: [{ order: 1, name: 'iPads', script_id: 'script-ipad', script_name: 'iPad script', protocol: 'appium', role: 'load', vusers: 1, initialization: 'at_once', ...(staged ? { stages } : {}) }],
+        created_at: '2026-05-12T20:00:00Z', updated_at: '2026-05-12T20:00:00Z',
+      }],
+    })
+    await act(async () => {
+      root.render(
+        <NewTestPage
+          activeApplication={{ id: 'app-1', name: 'ACC', created_at: '', updated_at: '' }}
+          activeRelease={{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }}
+          releases={[{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }]}
+          onSelectTest={vi.fn()}
+          onCreateRelease={vi.fn().mockResolvedValue(null)}
+        />,
+      )
+    })
+    await flushPromises()
+    await act(async () => {
+      container.querySelector('.new-test-scenario-table-row')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll('.new-test-script-row')).find(item => item.textContent?.includes('iPads'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const modal = document.querySelector('.run-group-modal') as HTMLElement
+    const vusers = modal.querySelector<HTMLInputElement>('input[type="number"][min="1"]')!
+    const atOnce = () => modal.querySelector<HTMLOptionElement>('option[value="at_once"]')!
+    expect(modal.textContent?.includes('This group runs one device, so load stages do not apply to it')).toBe(staged)
+    expect(vusers.disabled).toBe(staged)
+    expect(atOnce().disabled).toBe(true)
+    const initialization = atOnce().closest('select')!
+    expect(initialization.value).toBe('at_runtime')
+    const ramps = Array.from(modal.querySelectorAll<HTMLInputElement>('.duration-field-number')).slice(0, 2)
+    expect(ramps.map(input => input.disabled)).toEqual([staged, staged])
+    if (staged) {
+      // The note takes the full row of the dialog's two-column grid.
+      // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
+      const { readFileSync } = await import('node:fs')
+      const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
+      const style = document.createElement('style')
+      style.textContent = (readFileSync(`${cwd}/src/components/Pages.css`, 'utf8') as string).match(/^[^\n{}]*\.new-test-inline-note \{[^}]*\}/gm)!.join('\n')
+      document.head.appendChild(style)
+      expect(getComputedStyle(document.getElementById('new-test-group-stages-note')!).getPropertyValue('grid-column')).toBe('1 / -1')
+      style.remove()
+    }
+    for (const input of [vusers, ...ramps]) {
+      const note = document.getElementById(input.getAttribute('aria-describedby') || '')?.textContent
+      if (staged) expect(note).toContain('until they are removed, the ramps are off. VUsers is locked here too.')
+      else expect(note).toBeUndefined()
+    }
+    if (!staged) {
+      await act(async () => setInputValue(vusers, '3'))
+      expect(atOnce().disabled).toBe(false)
+      // The dialog shows the scenario's own choice, which three devices run with.
+      expect(initialization.value).toBe('at_once')
+    }
+    await act(async () => {
+      setInputValue(findControlByLabel<HTMLInputElement>(modal, 'Iterations', 'input')!, '4')
+    })
+    await act(async () => {
+      Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run')?.click()
+    })
+    await flushDebouncedPreflight()
+    await act(async () => {
+      Array.from(container.querySelectorAll('button')).find(element => element.textContent === 'Hold for manual start')?.click()
+    })
+    await flushPromises()
+    const group = apiMock.createTest.mock.calls[0][0].groups[0]
+    expect(group).toMatchObject({ vusers: staged ? 1 : 3, initialization: staged ? 'at_runtime' : 'at_once', runtime_settings: { iterations: 4 } })
+    expect(group.stages).toEqual(staged ? stages : undefined)
+  })
+
+  it('neither marks nor stores an initialization chosen for more devices once the group is back at one', async () => {
+    apiMock.listScripts.mockResolvedValue({ scripts: [{ id: 'script-ipad', name: 'iPad script', protocol: 'appium', created_at: '', script: { config: { base_url: '', appium: {} } } }] })
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [{
+        id: 'scenario-1', name: 'iPad Smoke', duration: '10m', scenario_mode: 'vuser_driven', script_count: 1, associated_releases: [],
+        scripts: [{ order: 1, name: 'iPads', script_id: 'script-ipad', script_name: 'iPad script', protocol: 'appium', role: 'load', vusers: 1, initialization: 'at_runtime' }],
+        created_at: '2026-05-12T20:00:00Z', updated_at: '2026-05-12T20:00:00Z',
+      }],
+    })
+    await act(async () => {
+      root.render(
+        <NewTestPage
+          activeApplication={{ id: 'app-1', name: 'ACC', created_at: '', updated_at: '' }}
+          activeRelease={{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }}
+          releases={[{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }]}
+          onSelectTest={vi.fn()}
+          onCreateRelease={vi.fn().mockResolvedValue(null)}
+        />,
+      )
+    })
+    await flushPromises()
+    await act(async () => {
+      container.querySelector('.new-test-scenario-table-row')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const open = async () => {
+      await act(async () => {
+        Array.from(container.querySelectorAll('.new-test-script-row')).find(item => item.textContent?.includes('iPads'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      return document.querySelector('.run-group-modal') as HTMLElement
+    }
+    const apply = (modal: HTMLElement) => act(async () => {
+      Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run')?.click()
+    })
+    const vusers = (modal: HTMLElement) => modal.querySelector<HTMLInputElement>('input[type="number"][min="1"]')!
+    const init = (modal: HTMLElement) => modal.querySelector<HTMLOptionElement>('option[value="at_once"]')!.closest('select')!
+    const badge = (modal: HTMLElement) => init(modal).closest('label')!.textContent?.includes('Changed')
+    const chooseAtOnce = async (modal: HTMLElement) => {
+      await act(async () => setInputValue(vusers(modal), '3'))
+      await act(async () => {
+        init(modal).value = 'at_once'
+        init(modal).dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      expect(badge(modal)).toBe(true)
+    }
+
+    // Typed back to one before Apply.
+    let modal = await open()
+    await chooseAtOnce(modal)
+    await act(async () => setInputValue(vusers(modal), '1'))
+    expect([init(modal).value, badge(modal)]).toEqual(['at_runtime', false])
+    await act(async () => setInputValue(findControlByLabel<HTMLInputElement>(modal, 'Iterations', 'input')!, '4'))
+    await apply(modal)
+    modal = await open()
+    await act(async () => setInputValue(vusers(modal), '3'))
+    expect([init(modal).value, badge(modal)]).toEqual(['at_runtime', false])
+
+    // Applied for three, then applied again for one.
+    await chooseAtOnce(modal)
+    await apply(modal)
+    modal = await open()
+    await act(async () => setInputValue(vusers(modal), '1'))
+    await apply(modal)
+    modal = await open()
+    await act(async () => setInputValue(vusers(modal), '3'))
+    expect(init(modal).value).toBe('at_runtime')
+  })
+
+  it.each([
+    ['loaded', '3 VUsers', '3 devices, 3 VUsers'],
+    ['not loaded', 'one VUser per listed device', 'One VUser per listed device'],
+  ])('never says a device group runs 0 VUsers, its script %s', async (state, total, row) => {
+    const phones = { id: 'script-phones', name: 'Phones script', protocol: 'appium', created_at: '', script: { config: { base_url: '', appium: { devices: [{ name: 'A' }, { name: 'B' }, { name: 'C' }] } } } }
+    apiMock.listScripts.mockResolvedValue({ scripts: state === 'loaded' ? [phones] : [] })
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [{
+        id: 'scenario-1', name: 'Phones Smoke', duration: '10m', scenario_mode: 'vuser_driven', script_count: 1, associated_releases: [],
+        scripts: [{ order: 1, name: 'Phones', script_id: 'script-phones', script_name: 'Phones script', protocol: 'appium', role: 'observer', vusers: 0 }],
+        created_at: '2026-05-12T20:00:00Z', updated_at: '2026-05-12T20:00:00Z',
+      }],
+    })
+    await act(async () => {
+      root.render(
+        <NewTestPage
+          activeApplication={{ id: 'app-1', name: 'ACC', created_at: '', updated_at: '' }}
+          activeRelease={{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }}
+          releases={[{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }]}
+          onSelectTest={vi.fn()}
+          onCreateRelease={vi.fn().mockResolvedValue(null)}
+        />,
+      )
+    })
+    await flushPromises()
+    await act(async () => {
+      container.querySelector('.new-test-scenario-table-row')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const group = Array.from(container.querySelectorAll('.new-test-script-row')).find(item => item.textContent?.includes('Phones'))
+    expect(group?.textContent).toContain(row)
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Schedules')?.click())
+    const picker = container.querySelector<HTMLSelectElement>('[aria-labelledby="schedule-scenario-label"]')
+    expect(Array.from(picker?.options ?? []).find(option => option.value === 'scenario-1')?.textContent).toMatch(new RegExp(` · ${total}$`))
+  })
+
+  it.each([
+    ['traffic profile', 'iPad Search: a traffic profile cannot drive a group with a device list'],
+    ['capacity sweep', 'iPad Search: a capacity sweep cannot change the VUsers of a group with a device list'],
+  ])('finds a %s set for the name an unnamed device group runs under', async (kind, problem) => {
+    apiMock.listScripts.mockResolvedValue({ scripts: [{ id: 'script-phones', name: 'iPad Search', protocol: 'appium', created_at: '', script: { config: { base_url: '', appium: { devices: [{ name: 'A' }] } } } }] })
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [{
+        id: 'scenario-1', name: 'Mapped devices', duration: '5m', scenario_mode: 'vuser_driven', script_count: 1, associated_releases: [],
+        ...(kind === 'capacity sweep' ? { goal_config: { workload_shape_config: { capacity_sweep: { group: 'iPad Search', levels: [2, 4], measure_duration: '1m' } } } } : {
+          traffic_profile: { version: 1, runtime_target: 'vusers', interpolation: 'step', value_semantics: 'vusers', source_duration: '5m0s', target_duration: '5m0s', source: { kind: 'file', file: { filename: 'traffic.csv', timestamp_column: 'timestamp', value_columns: ['a'] } }, mappings: [{ series_key: 'a', series_name: 'a', group_name: 'iPad Search', points: [{ offset_ms: 0, target: 2 }], peak_target: 2 }] },
+        }),
+        scripts: [{ order: 1, script_id: 'script-phones', script_name: 'iPad Search', protocol: 'appium', role: 'observer', vusers: 0 }],
+        created_at: '2026-05-12T20:00:00Z', updated_at: '2026-05-12T20:00:00Z',
+      }],
+    })
+    await act(async () => {
+      root.render(
+        <NewTestPage
+          activeApplication={{ id: 'app-1', name: 'ACC', created_at: '', updated_at: '' }}
+          activeRelease={{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }}
+          releases={[{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }]}
+          onSelectTest={vi.fn()}
+          onCreateRelease={vi.fn().mockResolvedValue(null)}
+        />,
+      )
+    })
+    await flushPromises()
+    await act(async () => {
+      container.querySelector('.new-test-scenario-table-row')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushPromises()
+    expect(container.textContent).toContain(problem)
+  })
+
   it('saves per-script runtime settings as run-only group overrides', async () => {
     apiMock.listScenarios.mockResolvedValue({
       scenarios: [

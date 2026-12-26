@@ -288,6 +288,7 @@
 }
 
 .run-report-sla-na,
+.run-report-sla-not_timed,
 .run-report-sla-not_observed {
   border: 1px solid var(--border);
   background: var(--bg-secondary);

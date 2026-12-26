@@ -3073,6 +3073,13 @@ func (o *sqliteStoreOverlay) DeleteSetting(a0 string) error {
 	return o.base().DeleteSetting(a0)
 }
 
+func (o *sqliteStoreOverlay) DeleteSettingsWithoutArchiveRefresh(a0 string) (int64, error) {
+	if fake, ok := o.fake.(interface{ DeleteSettingsWithoutArchiveRefresh(string) (int64, error) }); ok {
+		return fake.DeleteSettingsWithoutArchiveRefresh(a0)
+	}
+	return o.base().DeleteSettingsWithoutArchiveRefresh(a0)
+}
+
 func (o *sqliteStoreOverlay) DeleteTerminalExecutionPlanScheduleOccurrencesBefore(a0 time.Time, a1 int) (int64, error) {
 	if fake, ok := o.fake.(interface {
 		DeleteTerminalExecutionPlanScheduleOccurrencesBefore(time.Time, int) (int64, error)
@@ -6269,6 +6276,15 @@ func (o *sqliteStoreOverlay) ListRunChangesAfter(a0 int64, a1 int) ([]storage.Ru
 		return fake.ListRunChangesAfter(a0, a1)
 	}
 	return o.base().ListRunChangesAfter(a0, a1)
+}
+
+func (o *sqliteStoreOverlay) ListRunDeviceAfter(a0 context.Context, a1 string, a2 storage.RunLatencyCursor, a3 int) ([]storage.RunDeviceRow, error) {
+	if fake, ok := o.fake.(interface {
+		ListRunDeviceAfter(context.Context, string, storage.RunLatencyCursor, int) ([]storage.RunDeviceRow, error)
+	}); ok {
+		return fake.ListRunDeviceAfter(a0, a1, a2, a3)
+	}
+	return o.base().ListRunDeviceAfter(a0, a1, a2, a3)
 }
 
 func (o *sqliteStoreOverlay) ListRunEvidenceReceipts(a0 string) ([]storage.RunEvidenceReceipt, error) {

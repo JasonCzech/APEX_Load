@@ -53,6 +53,12 @@ export interface ScenarioFormGroup {
   script_id: string
   role?: 'load' | 'observer'
   vusers: number
+  /** How many devices the group's effective device list names (resolveDeviceGroup); absent without one. */
+  deviceCount?: number
+  /** An Appium group of one VUser and no device list (resolveDeviceGroup). */
+  singleDevice?: boolean
+  /** Why the stages of a group of one device are not finished, so they still show (resolveDeviceGroup). */
+  singleDeviceStagesProblem?: string
   ramp_up: string
 	ramp_down: string
 	start_offset?: string

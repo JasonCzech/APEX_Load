@@ -8,6 +8,7 @@ import {
   TestSummary,
 } from '../types'
 import { type PartialRuntimeSettingsOverride } from '../types/runtimeSettings'
+import { overridesSetDeviceList } from './deviceGroupModel'
 import { newGroupRoleForScript } from './observerGroupModel'
 import {
   isFieldOverridden,
@@ -258,6 +259,9 @@ function updateScenarioGroup(group: ScenarioDraftGroup, patch: Partial<ScenarioD
       ...patch,
       revisionSourceGroupIndex: undefined,
       revisionNewGroup: true,
+      deviceCount: undefined,
+      deviceCountFromOverride: undefined,
+      singleDeviceCount: undefined,
       // Masked credentials and canonical runtime fields belong to the old
       // source script identity. A replacement starts clean unless the same
       // action explicitly supplies a new profile.
@@ -352,9 +356,20 @@ export function buildInitialScenarioDraft(initialScenario: ScenarioDraft | undef
   }
 }
 
+/**
+ * The devices of a run's Appium group that has no device list. Not for one
+ * device that kept its stages or its shared initialization: the controller
+ * leaves those only to an open workload, which the summary does not say.
+ */
+function reportedSingleDevices(group: NonNullable<TestSummary['groups']>[number], scenarioMode: TestSummary['scenario_mode']): number | undefined {
+  const keptStages = Boolean(group.stages?.length) && (group.role === 'observer' || (scenarioMode || 'vuser_driven') === 'vuser_driven')
+  return group.single_device_count === 1 && (keptStages || group.initialization === 'at_once') ? undefined : group.single_device_count || undefined
+}
+
 export function buildScenarioDraftFromTest(test: TestSummary): ScenarioDraft {
   const groups = test.groups?.length
     ? test.groups.map((group, groupIndex) => {
+      const singleDeviceCount = reportedSingleDevices(group, test.scenario_mode)
       const runtimeSettings = group.runtime_settings ? buildRuntimeSettingsDraft(group.runtime_settings) : undefined
       const runtimeIteration = isPartialRuntimeDraft(runtimeSettings)
         ? (isFieldOverridden(runtimeSettings, 'run_logic.iterations')
@@ -375,6 +390,9 @@ export function buildScenarioDraftFromTest(test: TestSummary): ScenarioDraft {
         revisionSourceGroupIndex: groupIndex,
         ...(group.role ? { role: group.role } : {}),
         vusers: group.vusers,
+        ...(group.device_count ? { deviceCount: group.device_count } : {}),
+        ...(singleDeviceCount ? { singleDeviceCount } : {}),
+        ...(overridesSetDeviceList({ group: group.runtime_settings, scenario: test.runtime_settings }) ? { deviceCountFromOverride: true } : {}),
         rampUp: group.ramp_up || '',
 			rampDown: group.ramp_down || '',
 			startOffset: group.start_offset || '',

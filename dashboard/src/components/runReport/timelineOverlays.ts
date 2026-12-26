@@ -1,12 +1,13 @@
 import type { MetricsHistoryPoint } from '../../types'
 
 // TimelineOverlay is a span or instant from another analysis (root cause:
-// an anomaly, a span the run was not valid, a load step) drawn over the
-// run timeline. Times are epoch milliseconds; an overlay without end is an
-// instant.
+// an anomaly, a span the run was not valid, a load step; a device event: an
+// app crash, a not-responding event or an app launch on a device observer)
+// drawn over the run timeline. Times are epoch milliseconds; an overlay
+// without end is an instant.
 export interface TimelineOverlay {
   id: string
-  kind: 'anomaly' | 'validity' | 'phase'
+  kind: 'anomaly' | 'validity' | 'phase' | 'device_event'
   start: number
   end?: number
   label: string

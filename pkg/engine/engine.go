@@ -37,6 +37,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/livetable"
 	"github.com/jasonczech/apexload/pkg/protocol"
@@ -98,6 +99,10 @@ type Engine struct {
 	// javaVuserCapacityLimit is populated by the governed runtime validation
 	// immediately before Run acquires its process-wide persistent-session lease.
 	javaVuserCapacityLimit int64
+
+	// runHardStop cancels the run's explicit hard-stop context (Stop
+	// only; the duration's timeout does not).
+	runHardStop context.CancelFunc
 }
 
 // Config contains configuration for Engine creation.
@@ -145,6 +150,10 @@ type RunResult struct {
 	TotalTransactions int64           // Total completed transactions across all VUsers
 	TotalErrors       int64           // Total failed transactions
 	FinalSnapshot     MetricsSnapshot // Aggregated metrics at end of run
+	// NotTimedTransactions counts the TotalTransactions that held a device
+	// step whose screen was there before its command: no response-time goal
+	// judges their time.
+	NotTimedTransactions int64
 	// Warnings are operator-facing notes about how the run was executed that
 	// do not fail it, such as script-sourced run-evidence redaction dropped on a
 	// matcher bound. They never carry credential values.
@@ -211,7 +220,10 @@ func New(cfg Config) (*Engine, error) {
 		return nil, fmt.Errorf("initialize data sources: %s", scrubSensitiveTextWithConfig(err.Error(), cfg.RedactionConfig))
 	}
 	if HasAllocatedParameters(cfg.Script) && isOpenWorkload(cfg.Script) {
-		return nil, fmt.Errorf("unique parameter allocation and browser session identities require a closed workload")
+		return nil, fmt.Errorf("unique parameter allocation, browser session identities and a device list require a closed workload")
+	}
+	if err := checkDeviceRange(cfg.Script, 0, cfg.VUsers); err != nil {
+		return nil, err
 	}
 	if err := ValidateParameterAllocationTopology(cfg.Script); err != nil {
 		return nil, err
@@ -260,7 +272,7 @@ func New(cfg Config) (*Engine, error) {
 	metrics := NewMetricsCollector(10000)
 	metrics.timingObserver = cfg.TimingObserver
 	metrics.initializationObserver = cfg.InitializationObserver
-	if judge := dsl.NewTransactionSLAJudgeFromScriptConfig(cfg.Script.Config.TransactionSLA, 0); judge != nil {
+	if judge := dsl.NewTransactionSLAJudgeForScript(cfg.Script, 0); judge != nil {
 		metrics.SetTransactionResponseTimeSLAJudges(map[string]*dsl.TransactionSLAJudge{"": judge})
 	}
 	return &Engine{
@@ -380,6 +392,15 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 	// the drain. Explicit Stop stays immediate.
 	var durationEnd time.Time
 	drain := time.Duration(0)
+	// The explicit hard stop (Stop, or the caller aborting) is its own
+	// context: the duration's timeout below never cancels it.
+	// No archive is kept by a single-script engine, so nothing waits for a
+	// device cloud's recordings here.
+	runHardStopCtx, runHardStop := context.WithCancel(ctx)
+	defer runHardStop()
+	e.mu.Lock()
+	e.runHardStop = runHardStop
+	e.mu.Unlock()
 	if e.terminationMode == dsl.TerminationIterations {
 		ctx, cancel = context.WithCancel(ctx)
 	} else {
@@ -445,11 +466,14 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 	}
 	mockNamespace := newRuntimeMockNamespace()
 	applyRuntimeMockNamespace(protoConfig, mockNamespace)
+	if hasDeviceList(e.script) {
+		protoConfig[deviceprovider.ConfigOpenDevicesKey] = &deviceprovider.OpenDevices{}
+	}
 	releaseMockNamespace := protocol.AcquireRuntimeNamespace(mockNamespace)
 	defer releaseMockNamespace()
 	if !strings.EqualFold(strings.TrimSpace(e.script.Protocol), "java_vuser") {
 		if err := callProtocolHealthCheck(ctx, proto, e.redaction); err != nil {
-			slog.Warn("health check failed, proceeding anyway", "err", err)
+			slog.Warn("health check failed, proceeding anyway", "err", protocolHealthLogError(err))
 		}
 	} else if _, ok := proto.(protocol.RuntimeHealthChecker); !ok {
 		// Defensive fallback for a future java_vuser implementation that exposes
@@ -486,7 +510,7 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 			e.softStop = nil
 			e.mu.Unlock()
 		}()
-		result, err := e.runOpenWorkload(loopCtx, ctx, boundaryCtx, protoConfig)
+		result, err := e.runOpenWorkload(loopCtx, ctx, boundaryCtx, runHardStopCtx, protoConfig)
 		e.metrics.Stop()
 		if result != nil {
 			if snap, ok := e.metrics.LatestSnapshot(); ok {
@@ -564,7 +588,10 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 			break
 		}
 		bindProtocolRuntimeRedaction(vuProto, func() *RedactionConfig { return e.redaction })
-		initErr := callProtocolInit(loopCtx, vuProto, vuserProtoConfig(protoConfig, vuserID), e.redaction)
+		vuserConfig, initErr := withDeviceConfig(vuserProtoConfig(protoConfig, vuserID), e.script, vuserID)
+		if initErr == nil {
+			initErr = callProtocolInit(loopCtx, vuProto, vuserConfig, e.redaction)
+		}
 		progress := e.metrics.registerMessagingProgress(vuProto, "", e.runtimeResources)
 		if err := initErr; err != nil {
 			if loopCtx.Err() != nil {
@@ -573,7 +600,7 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 				break
 			}
 			safeErr := err
-			slog.Error("failed to init protocol for vuser", "vuser", vuserID, "err", safeErr)
+			slog.Error("failed to init protocol for vuser", "vuser", vuserID, "err", protocolInitLogError(e.script, nil, safeErr))
 			runProtocolTeardownWithMessagingProgress(vuProto, progress, func() *RedactionConfig { return e.redaction })
 			wg.Done()
 			startupErr = safeErr
@@ -650,6 +677,7 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 				Rendezvous:                   rendezvous,
 				ExecutionGoals:               executionGoals,
 				HardStopCtx:                  ctx,
+				RunHardStopCtx:               runHardStopCtx,
 				ActionBoundaryCtx:            userBoundary,
 				DataProvider:                 e.data,
 			}
@@ -667,14 +695,15 @@ func (e *Engine) Run(ctx context.Context) (runResult *RunResult, runErr error) {
 	e.metrics.Stop()
 
 	result := &RunResult{
-		JavaVMPlacements:    e.JavaVMPlacements(),
-		CompletedIterations: e.metrics.CompletedIterations(),
-		TeardownErrors:      teardownErrors.Load(),
-		DroppedResults:      e.metrics.current.droppedResults.Load(),
-		Duration:            elapsed,
-		TotalTransactions:   e.metrics.TotalTransactions(),
-		TotalErrors:         e.metrics.TotalErrors(),
-		Warnings:            e.redactionNotices.warnings(),
+		JavaVMPlacements:     e.JavaVMPlacements(),
+		CompletedIterations:  e.metrics.CompletedIterations(),
+		TeardownErrors:       teardownErrors.Load(),
+		DroppedResults:       e.metrics.current.droppedResults.Load(),
+		Duration:             elapsed,
+		TotalTransactions:    e.metrics.TotalTransactions(),
+		TotalErrors:          e.metrics.TotalErrors(),
+		NotTimedTransactions: e.metrics.NotTimedTransactions(),
+		Warnings:             e.redactionNotices.warnings(),
 	}
 	if snap, ok := e.metrics.LatestSnapshot(); ok {
 		result.FinalSnapshot = snap
@@ -769,8 +798,11 @@ func javaVuserActionsUsePhaseLifecycle(actions []dsl.Action) bool {
 func (e *Engine) Stop() {
 	e.runtimePause.beginTerminal(true)
 	e.mu.Lock()
-	cancel := e.cancel
+	cancel, hardStop := e.cancel, e.runHardStop
 	e.mu.Unlock()
+	if hardStop != nil {
+		hardStop()
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -803,6 +835,7 @@ func (e *Engine) runOpenWorkload(
 	schedulerCtx context.Context,
 	hardStopCtx context.Context,
 	actionBoundaryCtx context.Context,
+	runHardStopCtx context.Context,
 	protoConfig map[string]any,
 ) (*RunResult, error) {
 	start := time.Now()
@@ -923,7 +956,7 @@ func (e *Engine) runOpenWorkload(
 					return
 				}
 				safeErr := err
-				slog.Error("failed to init protocol for arrival worker", "arrival", workerID, "err", safeErr)
+				slog.Error("failed to init protocol for arrival worker", "arrival", workerID, "err", protocolInitLogError(e.script, nil, safeErr))
 				finishInitFailure(safeErr)
 				runProtocolTeardownWithMessagingProgress(vuProto, progress, redaction)
 				return
@@ -961,6 +994,7 @@ func (e *Engine) runOpenWorkload(
 				ExecutionGoals:               executionGoals,
 				QuotaPacer:                   quotaPacer,
 				HardStopCtx:                  hardStopCtx,
+				RunHardStopCtx:               runHardStopCtx,
 				ActionBoundaryCtx:            actionBoundaryCtx,
 				DataProvider:                 e.data,
 			}
@@ -988,10 +1022,11 @@ func (e *Engine) runOpenWorkload(
 	}
 	elapsed := time.Since(start)
 	result := &RunResult{
-		Duration:          elapsed,
-		TotalTransactions: e.metrics.TotalTransactions(),
-		TotalErrors:       e.metrics.TotalErrors(),
-		Warnings:          e.redactionNotices.warnings(),
+		Duration:             elapsed,
+		TotalTransactions:    e.metrics.TotalTransactions(),
+		TotalErrors:          e.metrics.TotalErrors(),
+		NotTimedTransactions: e.metrics.NotTimedTransactions(),
+		Warnings:             e.redactionNotices.warnings(),
 	}
 	if snap, ok := e.metrics.LatestSnapshot(); ok {
 		result.FinalSnapshot = snap

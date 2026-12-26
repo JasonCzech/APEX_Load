@@ -17,3 +17,8 @@ func TestPostgresListRunLatencySince(t *testing.T) {
 		runLatencySinceZoneExercise(t, store, "run-"+c.name, c.start, c.rows)
 	}
 }
+
+func TestPostgresListRunDeviceAfter(t *testing.T) {
+	store, _ := newPostgresScriptRevisionFixture(t)
+	runDeviceAfterExercise(t, store)
+}

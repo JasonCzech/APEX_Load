@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"cmp"
 	"container/heap"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -45,6 +47,11 @@ type GroupConfig struct {
 	// TransactionResponseTimeSLAMs is the already-resolved response-time SLA
 	// for every named business transaction in this group. Zero disables it.
 	TransactionResponseTimeSLAMs float64
+	// WithoutDeviceTransitionSLABuiltin builds the group's response-time SLA
+	// judge from its script's config alone, without the Appium device
+	// transition built-in: set by a generator whose controller did not ask
+	// for the built-in (an older controller, which archives none).
+	WithoutDeviceTransitionSLABuiltin bool
 	// StartOffset delays group activation from the common load epoch. It is
 	// measured in active test time, so Pause/Resume never consumes the delay.
 	StartOffset time.Duration
@@ -84,6 +91,13 @@ type GroupConfig struct {
 	IterationSink       IterationSink         `json:"-"`
 	LogHandler          slog.Handler          `json:"-"`
 	debugHARCapture     *protocol.ReplayHARCapture
+
+	// DeviceBaseOffset is where the group's own ordinals start in the
+	// population its script shares with other groups (0 when it shares no
+	// unique rows): a VUser takes the entry of config.appium.devices at
+	// ParameterAllocation.Offset - DeviceBaseOffset + its local index. Only a
+	// group with a device list reads it.
+	DeviceBaseOffset int
 
 	// ThroughputCapTPS, when ThroughputCapEnabled, holds the group's attempted
 	// (passed and failed) transactions to this rate from the first iteration on. Goal-driven
@@ -247,6 +261,21 @@ type MultiGroupEngine struct {
 	// (browser_session_preflight.go).
 	browserSessionPreflightOnce sync.Once
 	browserSessionPreflightErr  error
+
+	// runHardStopCtx is cancelled only by Stop (an explicit hard stop) or
+	// the caller aborting the run: never by the duration end, a ramp-down
+	// or a scale-down. Virtual users' device evidence keys on it.
+	runHardStopCtx context.Context
+	runHardStop    context.CancelFunc
+	// deviceSessions counts each device group's sessions (device_group.go).
+	deviceSessions map[string]*deviceSessionCounts
+	// deviceHubsAnswered is set once every device group's Appium server
+	// answered (device_hub_preflight.go).
+	deviceHubsAnswered bool
+	// deviceVideos holds the waits for device cloud recordings.
+	deviceVideos *deviceVideoCollections
+	// loadEnded is set once a run returned its result.
+	loadEnded bool
 }
 
 type GroupResult struct {
@@ -531,13 +560,17 @@ func NewMultiGroup(cfg MultiGroupConfig) (*MultiGroupEngine, error) {
 		}
 		if g.ParameterAllocation.Population == 0 {
 			g.ParameterAllocation = allocations[i]
+			g.DeviceBaseOffset = allocations[i].Offset
 			if g.ParameterAllocation.Population == 0 {
 				g.ParameterAllocation.Population = g.VUsers
 				g.ParameterAllocation.Iterations = g.Script.Config.RunLogic.Iterations
 			}
 		}
 		if HasAllocatedParameters(g.Script) && (isOpenWorkload(g.Script) || groupLifecycleAtOnce(g)) {
-			return nil, fmt.Errorf("unique parameter allocation and browser session identities require closed workload and per-VUser init")
+			return nil, fmt.Errorf("unique parameter allocation, browser session identities and a device list require closed workload and per-VUser init")
+		}
+		if err := checkDeviceRange(g.Script, groupDeviceIndex(g, 0), g.VUsers); err != nil {
+			return nil, fmt.Errorf("group %q: %w", cfg.Groups[i].Name, err)
 		}
 		if err := checkBrowserSessionPopulation(g.Script, g.ParameterAllocation.Population); err != nil {
 			return nil, fmt.Errorf("group %q: %w", g.Name, err)
@@ -546,6 +579,7 @@ func NewMultiGroup(cfg MultiGroupConfig) (*MultiGroupEngine, error) {
 			return nil, err
 		}
 		cfg.Groups[i].ParameterAllocation = g.ParameterAllocation
+		cfg.Groups[i].DeviceBaseOffset = g.DeviceBaseOffset
 		cfg.Groups[i].dataProvider = dataProvider
 		if g.DebugEvidence != nil {
 			harOpts := g.DebugEvidence.HAROptions
@@ -692,11 +726,7 @@ func NewMultiGroup(cfg MultiGroupConfig) (*MultiGroupEngine, error) {
 	mge.metrics.setGroupThroughputCapWaitProvider(mge.throughputCapWaitReadings)
 	slaJudges := make(map[string]*dsl.TransactionSLAJudge)
 	for _, group := range cfg.Groups {
-		var slaCfg *dsl.TransactionSLAConfig
-		if group.Script != nil {
-			slaCfg = group.Script.Config.TransactionSLA
-		}
-		if judge := dsl.NewTransactionSLAJudgeFromScriptConfig(slaCfg, group.TransactionResponseTimeSLAMs); judge != nil {
+		if judge := dsl.NewTransactionSLAJudgeForAssignedScript(group.Script, group.TransactionResponseTimeSLAMs, !group.WithoutDeviceTransitionSLABuiltin); judge != nil {
 			trimmedGroupName := strings.TrimSpace(group.Name)
 			if trimmedGroupName != "" {
 				slaJudges[trimmedGroupName] = judge
@@ -868,10 +898,14 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 	if err := mge.preflightRuntimeAtStart(ctx); err != nil {
 		return nil, err
 	}
-	// A coordinated start's lead is too short to open browsers: staging
-	// checked its observer sessions.
+	// A coordinated start's lead is too short to open browsers or to wait
+	// for an Appium server: staging checked its observer sessions and device
+	// hubs.
 	if !coordinatedStart {
 		if err := mge.PreflightBrowserSessions(ctx); err != nil {
+			return nil, err
+		}
+		if err := mge.PreflightDeviceHubs(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -922,6 +956,7 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 	mge.vuserGroups = make(map[int]string)
 	mge.vuserStopping = make(map[int]bool)
 	mge.resetVUserIDStateLocked()
+	mge.resetDeviceSessionsLocked()
 	mge.paused = mge.pauseRequested
 	startedPaused := mge.paused
 	if mge.paused {
@@ -954,6 +989,26 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 
 	// Create a base context for VUsers that only cancels on hard stop/abort
 	baseCtx, baseCancel := context.WithCancel(ctx)
+	// The explicit hard stop has its own context: the duration end cancels
+	// baseCtx after its ramp-down, this one never. It is left to the
+	// caller's context once Run returns (every virtual user is done then).
+	collectionsCtx, collections := withDeviceVideoCollections(ctx)
+	runHardStopCtx, runHardStop := context.WithCancel(collectionsCtx)
+	releaseCollections := collections.follow(runHardStopCtx)
+	defer func() {
+		if runResult == nil || runHardStopCtx.Err() != nil {
+			// Stopped hard, or a run with no result: nothing is worth
+			// waiting for.
+			collections.cancel()
+			return
+		}
+		// The run is over; its caller may cancel its context now without
+		// ending the waits (CollectDeviceVideos does).
+		releaseCollections()
+		mge.mu.Lock()
+		mge.loadEnded = true
+		mge.mu.Unlock()
+	}()
 	loopCtx, loopCancel := context.WithCancel(baseCtx)
 	launchCtx, launchCancel := context.WithCancel(loopCtx)
 	arrivalCtx, arrivalCancel := context.WithCancel(baseCtx)
@@ -976,6 +1031,8 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 	mge.arrivalStop = arrivalCancel
 	mge.gracefulCancel = gracefulCancel
 	mge.cancel = baseCancel
+	mge.runHardStopCtx, mge.runHardStop = runHardStopCtx, runHardStop
+	mge.deviceVideos = collections
 	mge.softStop = explicitGracefulStop
 	preRunHardStopRequested := mge.hardStopRequested
 	preRunGracefulStopRequested := mge.gracefulStopRequested && !preRunHardStopRequested
@@ -985,6 +1042,7 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 		arrivalCancel()
 		launchCancel()
 		loopCancel()
+		runHardStop()
 		baseCancel()
 	} else if preRunGracefulStopRequested {
 		// GracefulStop can race immediately after CommitWork marks an execution
@@ -1249,6 +1307,7 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 	var atOnceGroupsMu sync.Mutex
 	preparedGroups := make([]preparedClosedGroup, 0, len(runGroups))
 	deferredClosedGroups := make([]deferredClosedGroup, 0)
+	deviceGroups := make([]GroupConfig, 0)
 	openPlans := make([]openGroupStartupPlan, 0, len(runGroups))
 	atOnceTeardownComplete := false
 	runAtOnceTeardown := func() {
@@ -1263,6 +1322,7 @@ func (mge *MultiGroupEngine) RunAt(ctx context.Context, executionStart time.Time
 			protoConfig := buildGroupProtoConfig(group, "load")
 			protoConfig["group_name"] = group.Name
 			applyRuntimeMockNamespace(protoConfig, mge.mockNamespace)
+			mge.hideListedDevices(protoConfig, group)
 			tctx, tcancel := teardownContext()
 			_ = mge.runGroupLifecycleBlock(tctx, tctx, group, protoConfig, group.Script.Teardown, "teardown")
 			tcancel()
@@ -1314,6 +1374,7 @@ groupLoop:
 		protoConfig := buildGroupProtoConfig(group, "load")
 		protoConfig["group_name"] = group.Name
 		applyRuntimeMockNamespace(protoConfig, mge.mockNamespace)
+		mge.hideListedDevices(protoConfig, group)
 		if groupLifecycleAtOnce(group) {
 			// Per-VUser protocol instances are admitted in the global closed-group
 			// startup barrier below. The shared user init block runs at the load
@@ -1344,6 +1405,12 @@ groupLoop:
 		}
 
 		if group.VUsers == 0 {
+			continue
+		}
+		if opensDeviceSessions(group) {
+			// Opened after the barrier: a device session takes longer than a
+			// coordinated start's lead, and one that fails is not the run's.
+			deviceGroups = append(deviceGroups, group)
 			continue
 		}
 		if groupLifecycleAtOnce(group) {
@@ -1431,7 +1498,22 @@ groupLoop:
 		return nil, fmt.Errorf("coordinated startup preparation missed the execution barrier")
 	}
 
+	var reservedDevices [][]reservedDevice
 	if !startupStopped {
+		for _, group := range deviceGroups {
+			reserved, err := mge.reserveDeviceGroup(group, &wg)
+			reservedDevices = append(reservedDevices, reserved)
+			if err != nil {
+				markStartupFailed()
+				for _, device := range slices.Concat(reservedDevices...) {
+					mge.releaseReservedDevice(device, &wg)
+				}
+				abortPreparedGroups()
+				wg.Wait()
+				return nil, err
+			}
+		}
+
 		mge.mu.Lock()
 		loadEpochActive := mge.activeElapsedAtLocked(time.Now())
 		if preparedBeforeCoordinatedEpoch {
@@ -1475,6 +1557,7 @@ groupLoop:
 				protoConfig := buildGroupProtoConfig(group, "load")
 				protoConfig["group_name"] = group.Name
 				applyRuntimeMockNamespace(protoConfig, mge.mockNamespace)
+				mge.hideListedDevices(protoConfig, group)
 				outcome := mge.runGroupLifecycleBlock(mge.baseCtx, mge.launchCtx, group, protoConfig, group.Script.Init, "init")
 				if outcome.completed || outcome.userWorkStarted {
 					atOnceGroupsMu.Lock()
@@ -1567,6 +1650,7 @@ groupLoop:
 				protoConfig := buildGroupProtoConfig(group, "load")
 				protoConfig["group_name"] = group.Name
 				applyRuntimeMockNamespace(protoConfig, mge.mockNamespace)
+				mge.hideListedDevices(protoConfig, group)
 				for index := deferredGroup.startIndex; index < group.VUsers; index++ {
 					step := index - deferredGroup.startIndex
 					if deferredGroup.startIndex > 0 {
@@ -1594,6 +1678,10 @@ groupLoop:
 					}
 				}
 			}()
+		}
+
+		for index, group := range deviceGroups {
+			mge.launchDeviceGroup(group, reservedDevices[index], loadEpochActive, atOnceGates[group.Name], &wg)
 		}
 
 		for _, plan := range openPlans {
@@ -1761,12 +1849,12 @@ groupLoop:
 		TotalTransactions: mge.metrics.TotalTransactions(),
 		TotalErrors:       mge.metrics.TotalErrors(),
 		Groups:            groupResults,
-		Warnings:          mge.redactionNotices.warnings(),
+		Warnings:          append(mge.redactionNotices.warnings(), mge.deviceIterationWarnings()...),
 	}
 	if snap, ok := mge.metrics.LatestSnapshot(); ok {
 		result.FinalSnapshot = snap
 	}
-	if err := mge.incompleteIterationsError(mge.metrics.CompletedIterations()); err != nil {
+	if err := cmp.Or(mge.noObserverError(), mge.incompleteIterationsError(mge.metrics.CompletedIterations())); err != nil {
 		mge.mu.Lock()
 		mge.uncleanRunExit = true
 		mge.cleanRunExitReached = false
@@ -1793,9 +1881,12 @@ func (mge *MultiGroupEngine) incompleteIterationsError(completed int64) error {
 		return nil
 	}
 	var expected int64
+	mge.mu.Lock()
 	for _, g := range mge.groups {
-		expected += int64(g.VUsers) * int64(g.Script.Config.RunLogic.Iterations)
+		// A device that never opened owes no iterations (deviceIterationWarnings).
+		expected += int64(g.VUsers-len(mge.failedDevicesLocked(g))) * int64(g.Script.Config.RunLogic.Iterations)
 	}
+	mge.mu.Unlock()
 	if expected > 0 && completed != expected {
 		return fmt.Errorf("iteration work incomplete: completed %d of %d iterations", completed, expected)
 	}
@@ -2166,6 +2257,24 @@ func (mge *MultiGroupEngine) WaitForGroupVUsers(ctx context.Context, groupName s
 	}
 }
 
+// RetiredVUsersWait gives the wait for the VUsers that a scale-down to maxLive
+// has just taken from the group. Call it before the next scale. A group that
+// opens device sessions can have new VUsers while the old ones end, and further
+// scale-downs can take more, so its count would not tell: its wait is for the
+// VUsers that are ending now and that no earlier call waits for. Any other
+// group's wait is WaitForGroupVUsers.
+func (mge *MultiGroupEngine) RetiredVUsersWait(groupName string, maxLive int) func(context.Context) error {
+	if mge != nil {
+		mge.mu.Lock()
+		defer mge.mu.Unlock()
+		if mge.deviceSessions[groupName] != nil {
+			retired := mge.claimRetiringDevicesLocked(groupName)
+			return func(ctx context.Context) error { return mge.waitForRetiredDevices(ctx, groupName, retired) }
+		}
+	}
+	return func(ctx context.Context) error { return mge.WaitForGroupVUsers(ctx, groupName, maxLive) }
+}
+
 func (mge *MultiGroupEngine) holdScaleGuard(loopCtx context.Context, wg *sync.WaitGroup) {
 	<-loopCtx.Done()
 	mge.mu.Lock()
@@ -2249,6 +2358,10 @@ type groupLifecycleBlockOutcome struct {
 	err             error
 }
 
+// lifecycleVUserID is the VUser id on the rows of a group's shared init and
+// teardown, which no VUser of the group runs.
+const lifecycleVUserID = -1
+
 func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx context.Context, group GroupConfig, protoConfig map[string]any, actions []dsl.Action, phase string) (outcome groupLifecycleBlockOutcome) {
 	actionCtx = mge.runtimePause.bind(mge.runtimeResources.bind(actionCtx, group.Name), group.Name)
 	boundaryCtx = mge.runtimePause.bind(mge.runtimeResources.bind(boundaryCtx, group.Name), group.Name)
@@ -2275,21 +2388,37 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 		boundaryCtx,
 	)
 	lifecycleConfig := withDebugEvidenceProtoConfig(protoConfig, group, 0)
+	initStartedAt := time.Now()
 	initErr := callProtocolInit(initCtx, vuProto, lifecycleConfig, group.RedactionConfig)
 	progress := mge.metrics.registerMessagingProgressWithRedaction(vuProto, group.Name, mge.runtimeResources, func() *RedactionConfig { return group.RedactionConfig }, phase)
 	progress.publishBrowser(group.ResultSink, group.Region, func() *RedactionConfig { return group.RedactionConfig })
 	if err := initErr; err != nil {
 		detachInitAdmission()
+		// A shared teardown whose session does not open cost no measurement: it
+		// is a log line only.
+		cutOff := false
+		if phase == "init" {
+			if cutOff = mge.settleCutOffSharedInit(group, lifecycleConfig, initStartedAt, err); !cutOff && boundaryCtx.Err() == nil && actionCtx.Err() == nil {
+				mge.recordDeviceSessionInitFailure(group, lifecycleConfig, lifecycleVUserID, initStartedAt, err)
+			}
+		}
 		func() {
 			defer cancelInit()
 			defer recoverVUserGoroutine(-1, func() *RedactionConfig { return group.RedactionConfig })
 			runProtocolTeardownWithMessagingProgress(vuProto, progress, func() *RedactionConfig { return group.RedactionConfig })
 		}()
-		if boundaryCtx.Err() != nil &&
+		// A device group's teardown block has contexts of its own: they end by
+		// its time limit, which is a session that did not open.
+		if cutOff || boundaryCtx.Err() != nil && (phase != "teardown" || !deviceScript(group.Script)) &&
 			(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 			return groupLifecycleBlockOutcome{}
 		}
-		groupLogger(group).Error("failed to init lifecycle protocol", "group", group.Name, "phase", phase, "err", err)
+		// The limit reaches the session request as a cancel, which reads as the
+		// end of the run. A server's own refusal keeps its reason.
+		if phase == "teardown" && deviceScript(group.Script) && errors.Is(boundaryCtx.Err(), context.DeadlineExceeded) && errors.Is(err, context.Canceled) {
+			err = errDeviceTeardownNotInTime
+		}
+		groupLogger(group).Error("failed to init lifecycle protocol", "group", group.Name, "phase", phase, "err", protocolInitLogError(group.Script, group.LogHandler, err))
 		return groupLifecycleBlockOutcome{err: err}
 	}
 	detachInitAdmission()
@@ -2321,6 +2450,9 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 	// lifecycle boundary before creating any user-phase cleanup obligation.
 	if boundaryCtx.Err() != nil || actionCtx.Err() != nil {
 		blockSettled = true
+		if phase == "init" {
+			mge.settleCutOffSharedInit(group, lifecycleConfig, initStartedAt, nil)
+		}
 		return groupLifecycleBlockOutcome{}
 	}
 
@@ -2333,7 +2465,7 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 		browserInteractionVersion:    group.BrowserInteractionEvidenceVersion,
 		browserDocumentProofVersion:  group.BrowserDocumentProofVersion,
 		browserAuthoredDefinition:    group.BrowserAuthoredDefinition,
-		ID:                           -1,
+		ID:                           lifecycleVUserID,
 		TotalVUsers:                  group.VUsers,
 		ParameterAllocation:          groupParameterAllocation(group, 0),
 		Group:                        group.Name,
@@ -2354,6 +2486,7 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 		QuotaPacer:                   group.quotaPacer,
 		quotaPauseBypass:             phase == "teardown",
 		ActionBoundaryCtx:            entitledBoundaryCtx,
+		RunHardStopCtx:               mge.runHardStopCtx,
 		DataProvider:                 group.dataProvider,
 		LiveTableClient:              group.LiveTableClient,
 		LiveTableClientID:            group.LiveTableClientID,
@@ -2380,6 +2513,9 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 	}
 	if !completed && !stoppedByContext {
 		outcome.err = fmt.Errorf("%s lifecycle action failed", phase)
+	}
+	if phase == "init" && stoppedByContext {
+		mge.noteSharedInitCutOff(group)
 	}
 	blockSettled = true
 	return outcome
@@ -2520,12 +2656,24 @@ func (mge *MultiGroupEngine) prepareVUser(identity vuserIdentity, group GroupCon
 		mge.abortPreparedVUser(prepared)
 		return nil, nil //nolint:nilerr // a cancelled VUser or launch prepares nothing; only an initialization failure is an error
 	}
+	cancelReserved := mge.vuserCancels[identity.handle]
 	mge.vuserCancels[identity.handle] = cancelVUser
+	if cancelReserved != nil {
+		// openReservedDevice reads from its context that a scale-down took it.
+		mge.vuserCancels[identity.handle] = func() {
+			cancelReserved()
+			cancelVUser()
+		}
+	}
 	if mge.vuserRetires == nil {
 		mge.vuserRetires = make(map[int]context.CancelFunc)
 	}
 	mge.vuserRetires[identity.handle] = retireVUser
 	mge.vuserGroups[identity.handle] = group.Name
+	if mge.vuserStopping[identity.handle] {
+		// Its device group shrank below this reserved VUser just before.
+		cancelVUser()
+	}
 	mge.signalVUserChangeLocked()
 	mge.mu.Unlock()
 
@@ -2562,11 +2710,17 @@ func (mge *MultiGroupEngine) prepareVUser(identity vuserIdentity, group GroupCon
 			vuserConfig, err = withBrowserIdentityConfig(vuserConfig, binding, group.Script)
 		}
 	}
+	if err == nil {
+		vuserConfig, err = withDeviceConfig(vuserConfig, group.Script, groupDeviceIndex(group, identity.local))
+	}
 	if err != nil {
 		safeErr := scrubSensitiveError(err, group.RedactionConfig)
-		groupLogger(group).Error("failed to bind observer identity", "group", group.Name, "vuser", prepared.runtimeID, "err", safeErr)
-		if group.IterationSink != nil && vuCtx.Err() == nil && (mge.launchCtx == nil || mge.launchCtx.Err() == nil) {
-			group.IterationSink.OnVUserInitFailed(prepared.runtimeID, safeErr)
+		groupLogger(group).Error("failed to bind observer identity", "group", group.Name, "vuser", prepared.runtimeID, "err", protocolInitLogError(group.Script, group.LogHandler, safeErr))
+		if vuCtx.Err() == nil && (mge.launchCtx == nil || mge.launchCtx.Err() == nil) {
+			if group.IterationSink != nil {
+				group.IterationSink.OnVUserInitFailed(prepared.runtimeID, safeErr)
+			}
+			mge.recordDeviceSessionInitFailure(group, vuserConfig, prepared.runtimeID, time.Now(), safeErr)
 		}
 		mge.abortPreparedVUser(prepared)
 		return nil, safeErr
@@ -2580,18 +2734,40 @@ func (mge *MultiGroupEngine) prepareVUser(identity vuserIdentity, group GroupCon
 		mge.launchCtx,
 	)
 	prepared.cancelProtocol = cancelProtocol
+	if bound, ok := vuProto.(interface{ BindRunPause(func() bool) }); ok {
+		bound.BindRunPause(mge.runPaused)
+	}
+	initStartedAt := time.Now()
 	err = callProtocolInit(initCtx, vuProto, vuserConfig, group.RedactionConfig)
 	prepared.progress = mge.metrics.registerMessagingProgressWithRedaction(vuProto, group.Name, mge.runtimeResources, func() *RedactionConfig { return group.RedactionConfig })
 	prepared.progress.publishBrowser(group.ResultSink, group.Region, func() *RedactionConfig { return group.RedactionConfig })
 	detachInitAdmission()
+	if mge.deviceCutOff(group, identity.handle) {
+		// Its session may even have opened, but no step ran on it.
+		if err == nil || errors.Is(err, context.Canceled) {
+			err = errDeviceStillOpening
+		}
+		if group.IterationSink != nil {
+			group.IterationSink.OnVUserInitFailed(prepared.runtimeID, err)
+		}
+		mge.recordDeviceSessionInitFailure(group, vuserConfig, prepared.runtimeID, initStartedAt, err)
+		mge.abortPreparedVUser(prepared)
+		return nil, err
+	}
+	if err == nil {
+		mge.deviceSessionOpened(group)
+	}
 	if err != nil {
 		safeErr := err
 		launchCancellation := (vuCtx.Err() != nil || (mge.launchCtx != nil && mge.launchCtx.Err() != nil)) &&
 			(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
 		if !launchCancellation {
-			groupLogger(group).Error("failed to init protocol", "group", group.Name, "vuser", prepared.runtimeID, "err", safeErr)
+			groupLogger(group).Error("failed to init protocol", "group", group.Name, "vuser", prepared.runtimeID, "err", protocolInitLogError(group.Script, group.LogHandler, safeErr))
 			if group.IterationSink != nil {
 				group.IterationSink.OnVUserInitFailed(prepared.runtimeID, safeErr)
+			}
+			if vuCtx.Err() == nil && (mge.launchCtx == nil || mge.launchCtx.Err() == nil) {
+				mge.recordDeviceSessionInitFailure(group, vuserConfig, prepared.runtimeID, initStartedAt, safeErr)
 			}
 		}
 		mge.abortPreparedVUser(prepared)
@@ -2738,6 +2914,7 @@ func (mge *MultiGroupEngine) newPreparedVUser(prepared *preparedVUser) *VUser {
 		DistributedRendezvous:        prepared.group.distributedRendezvous,
 		ExecutionGoals:               prepared.group.executionGoals,
 		HardStopCtx:                  prepared.shedCtx,
+		RunHardStopCtx:               mge.runHardStopCtx,
 		ActionBoundaryCtx:            prepared.boundaryCtx,
 		DataProvider:                 prepared.group.dataProvider,
 		LiveTableClient:              prepared.group.LiveTableClient,
@@ -2892,11 +3069,13 @@ func (mge *MultiGroupEngine) rampDownVUsers() {
 	// Prepared-but-never-activated users are not part of the progressive
 	// ramp-down. Launch cancellation transfers their cleanup back to their
 	// launcher; wait for that cleanup before the hard stop so identities and
-	// protocol instances cannot survive Run.
+	// protocol instances cannot survive Run. A device whose session is still
+	// opening takes too long for that: it is not waited for here, where the
+	// load groups still run, but by the run's own end.
 	deadline := time.Now().Add(time.Second)
 	for {
 		mge.mu.Lock()
-		pendingPrepared := len(mge.vuserCancels) - len(mge.vuserRunning)
+		pendingPrepared := len(mge.vuserCancels) - len(mge.vuserRunning) - mge.openingDevicesLocked()
 		changed := mge.vuserChanged
 		mge.mu.Unlock()
 		if pendingPrepared <= 0 || time.Now().After(deadline) {
@@ -2994,6 +3173,16 @@ func (mge *MultiGroupEngine) runningVUserCount() int {
 	return len(mge.vuserRunning)
 }
 
+func (mge *MultiGroupEngine) runningGroupVUsersLocked(groupName string) int {
+	running := 0
+	for id := range mge.vuserRunning {
+		if mge.vuserGroups[id] == groupName {
+			running++
+		}
+	}
+	return running
+}
+
 func (mge *MultiGroupEngine) markVUserRunningLocked(id int) {
 	if mge.vuserRunning == nil {
 		mge.vuserRunning = make(map[int]struct{})
@@ -3039,7 +3228,17 @@ func (mge *MultiGroupEngine) allocateVUserIdentityLocked(groupName string) (vuse
 	if err != nil {
 		return vuserIdentity{}, err
 	}
+	local, err := mge.takeGroupPlaceLocked(groupName, pool, handle)
+	if err != nil {
+		mge.releaseVUserHandleLocked(handle)
+		return vuserIdentity{}, err
+	}
+	return vuserIdentity{handle: handle, local: local}, nil
+}
 
+// takeGroupPlaceLocked gives the VUser of handle the lowest free place in its
+// group.
+func (mge *MultiGroupEngine) takeGroupPlaceLocked(groupName string, pool *groupVUserIDPool, handle int) (int, error) {
 	local := 0
 	switch {
 	case len(pool.free) > 0:
@@ -3048,12 +3247,11 @@ func (mge *MultiGroupEngine) allocateVUserIdentityLocked(groupName string) (vuse
 		local = pool.next
 		pool.next++
 	default:
-		mge.releaseVUserHandleLocked(handle)
-		return vuserIdentity{}, fmt.Errorf("group %q vuser id namespace exhausted (%d)", groupName, pool.span)
+		return 0, fmt.Errorf("group %q vuser id namespace exhausted (%d)", groupName, pool.span)
 	}
 	pool.allocated++
 	mge.vuserIdentities[handle] = allocatedVUserIdentity{groupName: groupName, local: local}
-	return vuserIdentity{handle: handle, local: local}, nil
+	return local, nil
 }
 
 func (mge *MultiGroupEngine) availableVUserIdentitiesLocked(groupName string) (int, error) {
@@ -3063,27 +3261,42 @@ func (mge *MultiGroupEngine) availableVUserIdentitiesLocked(groupName string) (i
 	}
 	globalAvailable := mge.vuserIDSpan - len(mge.vuserIDsInUse)
 	groupAvailable := pool.span - pool.allocated
+	if mge.deviceSessions[groupName] != nil {
+		// The places of its ending VUsers count as free, because the added ones
+		// wait for them, and those of its waiting VUsers as taken.
+		groupAvailable = pool.span
+		for id, name := range mge.vuserGroups {
+			if name == groupName && !mge.vuserStopping[id] {
+				groupAvailable--
+			}
+		}
+	}
 	if pool.noReuse {
 		groupAvailable = pool.span - pool.next
 	}
 	return min(globalAvailable, groupAvailable), nil
 }
 
+// groupRetiringLocked reports a VUser of the group that was told to end and
+// has not finished its teardown.
+func (mge *MultiGroupEngine) groupRetiringLocked(groupName string) bool {
+	for id, isStopping := range mge.vuserStopping {
+		if isStopping && mge.vuserGroups[id] == groupName {
+			return true
+		}
+	}
+	return false
+}
+
 // waitForGroupRetirementsLocked keeps a scale-up from overtaking an earlier
 // asynchronous scale-down or rollback. The stopping VUsers still own their
 // group-local ordinals until teardown completes; allocating around them can
 // create sparse IDs that alias modulo-based unique data. The caller holds
-// mge.mu, and this helper returns with it held.
+// mge.mu, and this helper returns with it held. A group that opens device
+// sessions does not wait here: see awaitDevicePlace.
 func (mge *MultiGroupEngine) waitForGroupRetirementsLocked(groupName string) error {
 	for {
-		stopping := false
-		for id, isStopping := range mge.vuserStopping {
-			if isStopping && mge.vuserGroups[id] == groupName {
-				stopping = true
-				break
-			}
-		}
-		if !stopping {
+		if !mge.groupRetiringLocked(groupName) {
 			return nil
 		}
 		changed := mge.vuserChanged
@@ -3136,7 +3349,8 @@ func (mge *MultiGroupEngine) allocateVUserIDLocked() (int, error) {
 
 func (mge *MultiGroupEngine) releaseVUserIDLocked(id int) {
 	if identity, allocated := mge.vuserIdentities[id]; allocated {
-		if pool := mge.groupVUserIDPools[identity.groupName]; pool != nil {
+		// A VUser that ended before it had a place gives none back.
+		if pool := mge.groupVUserIDPools[identity.groupName]; pool != nil && identity.local != noDevicePlace {
 			if pool.allocated > 0 {
 				pool.allocated--
 			}
@@ -3236,6 +3450,7 @@ func (mge *MultiGroupEngine) spawnOpenWorker(identity vuserIdentity, group Group
 		runProtocolTeardownWithMessagingProgress(vuProto, progress, func() *RedactionConfig { return group.RedactionConfig })
 	}
 	openConfig := withDebugEvidenceProtoConfig(vuserProtoConfig(protoConfig, runtimeVUserID), group, identity.local)
+	initStartedAt := time.Now()
 	err = callProtocolInit(initCtx, vuProto, openConfig, group.RedactionConfig)
 	progress = mge.metrics.registerMessagingProgressWithRedaction(vuProto, group.Name, mge.runtimeResources, func() *RedactionConfig { return group.RedactionConfig })
 	progress.publishBrowser(group.ResultSink, group.Region, func() *RedactionConfig { return group.RedactionConfig })
@@ -3245,9 +3460,12 @@ func (mge *MultiGroupEngine) spawnOpenWorker(identity vuserIdentity, group Group
 		launchCancellation := (vuCtx.Err() != nil || (mge.launchCtx != nil && mge.launchCtx.Err() != nil)) &&
 			(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
 		if !launchCancellation {
-			groupLogger(group).Error("failed to init protocol for open workload worker", "group", group.Name, "worker", runtimeVUserID, "err", safeErr)
+			groupLogger(group).Error("failed to init protocol for open workload worker", "group", group.Name, "worker", runtimeVUserID, "err", protocolInitLogError(group.Script, group.LogHandler, safeErr))
 			if group.IterationSink != nil {
 				group.IterationSink.OnVUserInitFailed(runtimeVUserID, safeErr)
+			}
+			if vuCtx.Err() == nil && (mge.launchCtx == nil || mge.launchCtx.Err() == nil) {
+				mge.recordDeviceSessionInitFailure(group, openConfig, runtimeVUserID, initStartedAt, safeErr)
 			}
 		}
 		cancelVUser()
@@ -3353,6 +3571,7 @@ func (mge *MultiGroupEngine) spawnOpenWorker(identity vuserIdentity, group Group
 			ExecutionGoals:               group.executionGoals,
 			QuotaPacer:                   group.quotaPacer,
 			HardStopCtx:                  shedCtx,
+			RunHardStopCtx:               mge.runHardStopCtx,
 			ActionBoundaryCtx:            boundaryCtx,
 			DataProvider:                 group.dataProvider,
 			LiveTableClient:              group.LiveTableClient,
@@ -3453,7 +3672,8 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 		mge.mu.Unlock()
 		return fmt.Errorf("group not found: %s", groupName)
 	}
-	if mge.groups[groupIndex].distributedRendezvous != nil && targetVUsers != mge.groups[groupIndex].VUsers {
+	endsDeviceGroup := targetVUsers == 0 && hasDeviceList(mge.groups[groupIndex].Script)
+	if mge.groups[groupIndex].distributedRendezvous != nil && targetVUsers != mge.groups[groupIndex].VUsers && !endsDeviceGroup {
 		mge.mu.Unlock()
 		return fmt.Errorf("distributed rendezvous participant population is fixed; changing VUsers requires a new run")
 	}
@@ -3488,6 +3708,10 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 	if mge.wg == nil || !mge.scalingAdmissionOpenLocked() {
 		mge.mu.Unlock()
 		return fmt.Errorf("engine not running")
+	}
+	if hasDeviceList(mge.groups[groupIndex].Script) {
+		defer mge.mu.Unlock()
+		return mge.shrinkDeviceGroupLocked(&mge.groups[groupIndex], targetVUsers)
 	}
 	snapshotGroup := mge.groups[groupIndex]
 	if HasAllocatedParameters(snapshotGroup.Script) {
@@ -3587,9 +3811,13 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 		// A cancelled VUser remains the owner of its group-local runtime ID
 		// until its goroutine and protocol teardown finish. Do not allocate
 		// around that hole: doing so can expose sparse IDs (and duplicate
-		// modulo-selected unique data) on an immediate scale reversal.
-		if err := mge.waitForGroupRetirementsLocked(group.Name); err != nil {
-			return err
+		// modulo-selected unique data) on an immediate scale reversal. A
+		// device's VUser waits for that itself, on its own goroutine: the
+		// teardown of a session that is still opening takes tens of seconds.
+		if !opensDeviceSessions(*group) {
+			if err := mge.waitForGroupRetirementsLocked(group.Name); err != nil {
+				return err
+			}
 		}
 		if group.Name != groupName || group.VUsers != currentVUsers {
 			return fmt.Errorf("group changed while waiting for retiring vusers")
@@ -3624,15 +3852,33 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 		mge.browserProofDynamic = true
 	}
 	group.VUsers = targetVUsers
+	// Before any VUser is added: it must not be released early by a
+	// population that still counts without it.
+	mge.limitDeviceRendezvousLocked(group.Name)
 
 	if delta > 0 {
 		protoConfig := buildGroupProtoConfig(*group, "load")
 		protoConfig["group_name"] = group.Name
 		applyRuntimeMockNamespace(protoConfig, mge.mockNamespace)
+		mge.hideListedDevicesLocked(protoConfig, *group)
+
+		added := 0
+		if opensDeviceSessions(*group) {
+			if err := mge.addDevicesLocked(*group, protoConfig, delta); err != nil {
+				group.VUsers = currentVUsers
+				mge.limitDeviceRendezvousLocked(group.Name)
+				if resourceErr := mge.reconcileRuntimeResourceCapacityLocked(); resourceErr != nil {
+					slog.Error("failed to reconcile runtime resources after scale rollback", "err", resourceErr)
+				}
+				return err
+			}
+			added = delta
+		}
 
 		spawnedIDs := make([]int, 0, delta)
 		rollbackScaleUp := func() {
 			group.VUsers = currentVUsers
+			mge.limitDeviceRendezvousLocked(group.Name)
 			if err := mge.reconcileRuntimeResourceCapacityLocked(); err != nil {
 				slog.Error("failed to reconcile runtime resources after scale rollback", "err", err)
 			}
@@ -3646,7 +3892,7 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 				slog.Error("failed to reconcile java_vuser capacity after scale rollback", "group", groupName, "err", err)
 			}
 		}
-		for i := 0; i < delta; i++ {
+		for i := added; i < delta; i++ {
 			identity, err := mge.allocateVUserIdentityLocked(group.Name)
 			if err != nil {
 				rollbackScaleUp()
@@ -3680,16 +3926,30 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 			left, leftOK := mge.vuserIdentities[ids[i]]
 			right, rightOK := mge.vuserIdentities[ids[j]]
 			if leftOK && rightOK && left.local != right.local {
+				if left.local == noDevicePlace || right.local == noDevicePlace {
+					// It still waits for its place: it goes before one that runs.
+					return left.local == noDevicePlace
+				}
 				return left.local > right.local
 			}
 			return ids[i] > ids[j]
 		})
+		// Places whose device never opened are already empty: they go first.
+		counts, empty := mge.deviceSessions[group.Name], 0
+		if counts != nil && !hasDeviceList(group.Script) {
+			empty = min(len(counts.failed), toRemove)
+			toRemove -= empty
+		}
 		if len(ids) < toRemove {
 			group.VUsers = currentVUsers
 			if err := mge.reconcileJavaVuserCapacityLocked(); err != nil {
 				slog.Error("failed to reconcile java_vuser capacity after scale rollback", "group", groupName, "err", err)
 			}
 			return fmt.Errorf("group %q only has %d active vusers available to remove", groupName, len(ids))
+		}
+		if empty > 0 {
+			counts.failed = counts.failed[:len(counts.failed)-empty]
+			mge.limitDeviceRendezvousLocked(group.Name)
 		}
 		mge.browserSourcePhaseLocked(false)
 		mge.browserProofDynamic = true
@@ -3702,6 +3962,9 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 			go mge.holdScaleGuard(mge.loopCtx, mge.wg)
 		}
 		for _, id := range ids[:toRemove] {
+			if _, running := mge.vuserRunning[id]; counts != nil && !running && counts.reserved[id] != nil {
+				counts.reserved[id].taken = true
+			}
 			mge.vuserStopping[id] = true
 			mge.vuserCancels[id]()
 		}
@@ -3779,6 +4042,7 @@ func (mge *MultiGroupEngine) markDurationDeadlineLocked() {
 		return
 	}
 	mge.durationDeadline, mge.durationDeadlineReached = mge.baseTargetDuration, true
+	mge.placeCutOffDevicesLocked()
 }
 
 // GetBaseTargetDuration returns the operator-controlled duration without pause
@@ -3799,6 +4063,13 @@ func (mge *MultiGroupEngine) GetGroupVUsers() map[string]int {
 		result[g.Name] = g.VUsers
 	}
 	return result
+}
+
+// runPaused reports an operator's pause of the run.
+func (mge *MultiGroupEngine) runPaused() bool {
+	mge.mu.Lock()
+	defer mge.mu.Unlock()
+	return mge.paused
 }
 
 func (mge *MultiGroupEngine) Pause() error {
@@ -4032,14 +4303,19 @@ func (mge *MultiGroupEngine) tryFinishClosedInitialRampLocked() {
 	if !mge.initialRampInProgress || !mge.controlsReady {
 		return
 	}
-	total := 0
+	total, running := 0, mge.runningVUserCount()
 	for _, g := range mge.groups {
 		if isOpenWorkload(g.Script) {
 			return
 		}
+		if opensDeviceSessions(g) {
+			// Its sessions open outside the initial ramp.
+			running -= mge.runningGroupVUsersLocked(g.Name)
+			continue
+		}
 		total += g.VUsers
 	}
-	if total > 0 && mge.runningVUserCount() == total {
+	if total > 0 && running == total {
 		mge.finishInitialRampLocked()
 	}
 }
@@ -4148,13 +4424,21 @@ func (mge *MultiGroupEngine) stop(hard bool) {
 	mge.browserSourcePhaseLocked(false)
 	mge.controlsReady = false
 	mge.runtimePause.beginTerminal(hard)
+	var runHardStop context.CancelFunc
 	if hard {
 		mge.hardStopRequested = true
+		runHardStop = mge.runHardStop
+		if mge.deviceVideos != nil {
+			mge.deviceVideos.cancel()
+		}
 	}
 	mge.releaseQuotaPausesLocked()
 	cancel := mge.cancel
 	groups := append([]GroupConfig(nil), mge.groups...)
 	mge.mu.Unlock()
+	if runHardStop != nil {
+		runHardStop()
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -4222,10 +4506,36 @@ func (mge *MultiGroupEngine) LatestSnapshot() (MetricsSnapshot, bool) {
 	return mge.metrics.LatestSnapshot()
 }
 
+// LatestSnapshotTakingDevice is the latest snapshot with the device samples
+// of every window since the previous call (see
+// MetricsCollector.LatestSnapshotTakingDevice); only the run's metrics
+// publisher calls it.
+func (mge *MultiGroupEngine) LatestSnapshotTakingDevice() (MetricsSnapshot, bool) {
+	return mge.metrics.LatestSnapshotTakingDevice()
+}
+
+// TakeUnpublishedDevice takes the device samples the publisher has not
+// published yet (see MetricsCollector.TakeUnpublishedDevice).
+func (mge *MultiGroupEngine) TakeUnpublishedDevice() *protocol.DeviceSummary {
+	return mge.metrics.TakeUnpublishedDevice()
+}
+
 // CollectionTicked returns a channel closed after the engine's next metrics
 // collection tick (see MetricsCollector.CollectionTicked).
 func (mge *MultiGroupEngine) CollectionTicked() <-chan struct{} {
 	return mge.metrics.CollectionTicked()
+}
+
+// RecordsOwnIPad reports an engine with a group that records the screen of an
+// iPad on its own Appium server: after a hard stop such a virtual user still
+// stops the recording.
+func (mge *MultiGroupEngine) RecordsOwnIPad() bool {
+	for i := range mge.groups {
+		if dsl.RecordsOwnIPad(mge.groups[i].Script) {
+			return true
+		}
+	}
+	return false
 }
 
 func (mge *MultiGroupEngine) GroupNames() []string {

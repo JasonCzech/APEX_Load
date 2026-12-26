@@ -100,6 +100,7 @@ export const DEFAULT_SETTINGS: DashboardSystemSettings = {
     enabled: false,
     default_retention_days: 90,
     har_retention_days: 7,
+    device_evidence_retention_days: 7,
     har_artifact_dir: '',
     policies: [],
   },
@@ -626,6 +627,7 @@ const CAPACITY_DRAFT_FIELDS: Record<string, { label: string; section: SettingsSe
   'capacity_planning.availability.configured_available_generators': { label: 'Configured available generators', section: 'capacity', subsection: 'availability' },
   'archive_retention.default_retention_days': { label: 'Default retention days', section: 'capacity', subsection: 'retention' },
   'archive_retention.har_retention_days': { label: 'HAR retention days', section: 'capacity', subsection: 'retention' },
+  'archive_retention.device_evidence_retention_days': { label: 'Device evidence retention days', section: 'capacity', subsection: 'retention' },
   'prometheus.timeout_seconds': { label: 'Prometheus timeout (seconds)', section: 'integrations', subsection: 'prometheus' },
   'opensearch.timeout_seconds': { label: 'OpenSearch timeout (seconds)', section: 'integrations', subsection: 'opensearch' },
   'grafana.timeout_seconds': { label: 'Grafana timeout (seconds)', section: 'integrations', subsection: 'grafana' },
@@ -839,6 +841,10 @@ export function validateSettingsDetailed(settings: DashboardSystemSettings): Set
   if (settings.archive_retention.har_retention_days !== undefined &&
       (!Number.isInteger(settings.archive_retention.har_retention_days) || settings.archive_retention.har_retention_days < 1)) {
     push('capacity', 'retention', 'archive_retention.har_retention_days', 'HAR retention days must be an integer >= 1.')
+  }
+  if (settings.archive_retention.device_evidence_retention_days !== undefined &&
+      (!Number.isInteger(settings.archive_retention.device_evidence_retention_days) || (settings.archive_retention.device_evidence_retention_days < 1 && settings.archive_retention.device_evidence_retention_days !== -1))) {
+    push('capacity', 'retention', 'archive_retention.device_evidence_retention_days', 'Device evidence retention days must be an integer >= 1, or -1 to keep the files.')
   }
   const blackoutWindowError = validateScheduleWindowPair('Blackout', settings.schedule_defaults.blackout_start_time, settings.schedule_defaults.blackout_end_time)
   if (blackoutWindowError) push('general', 'governance', 'schedule_defaults.blackout', blackoutWindowError)

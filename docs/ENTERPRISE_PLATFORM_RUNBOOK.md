@@ -44,6 +44,8 @@ Use managed PostgreSQL point-in-time recovery where possible. At minimum:
 3. Test restore into an isolated database before each major release.
 4. Validate counts after restore for domains, repositories, categories, projects, releases, scripts, scenarios, tests, schedules, schedule occurrences, approvals, audit events, service accounts, usage snapshots, and archive metadata.
 
+A controller started on a restored database deletes no old device files in its first hour when the backup is from before the last hourly check that could delete: the database and the archive root (with object storage, the controller's local staging directory) then hold different IDs for the first check. A newer backup, or an archive root restored from the same moment as the database, counts as an ordinary restart, and the deletion can begin after 5 minutes. To keep the files for longer than that, set `APEXLOAD_ARCHIVE_DEVICE_EVIDENCE_RETENTION_DAYS=off` before you start it. Back up and restore the archive root or bucket together with the database: a restored database can name archive copies that were replaced and removed since.
+
 PostgreSQL is the only source of truth for scheduler leases and schedule occurrence reconciliation. Do not use Redis locks as a substitute for database leases.
 
 ### Object Archive Recovery
@@ -51,7 +53,7 @@ PostgreSQL is the only source of truth for scheduler leases and schedule occurre
 Run archives are immutable evidence. Configure bucket/container versioning and lifecycle rules outside APEX Load:
 
 - Keep `manifest.json`, transaction CSV/JSONL, resource samples, summaries, reports, browser evidence, and Parquet artifacts under the same run prefix.
-- Use retention apply events from APEX Load as the audit trail for prune/delete decisions.
+- Use the retention events in the audit log as the trail for prune and delete decisions: `archive.retention.prune` (Apply Retention, run archives), `archive.retention.har_prune` (HAR files) and `archive.retention.device_evidence_delete` (device videos, screenshots and device logs, which the controller deletes by itself; it gives the run, the number of files and bytes by kind, and the days in force).
 - For accidental object deletion, restore the complete run prefix before serving archive downloads.
 - If only local staging data is lost, APEX Load can materialize missing local files from object storage when archive metadata includes object URIs.
 
@@ -2106,6 +2108,19 @@ script credential values exceed the redaction matcher limit, although those
 values are still not redacted from that generator's evidence. Upgrade the
 generator fleet before relying on the note.
 
+Device lists (`config.appium.devices`) with mixed versions: a script with a list
+needs generators that advertise `device_matrix_v1`. An older generator is not
+chosen for it, and refuses it if asked, so with no newer generator free the
+run cannot be placed. Upgrade the generators that run Appium groups before using
+a list. An older controller is not protected in this way. It does not know the
+field, drops it when it reads the script, and runs the group without the list:
+every VUser then opens the device the capabilities name, and saving the script
+on that controller removes the list for good. No migration comes with the
+field, so no schema check stops it. Upgrade every controller replica before
+anyone adds a list. Before a rollback, and while replicas of mixed versions run,
+stop the runs that use one and turn off their schedules. No setting turns the
+feature off; to stop using it, empty the script's device list.
+
 Release note, execution plan entries: a stored plan entry row without
 `override_fields` (a v1 row) now layers over the scenario's runtime defaults.
 It replaces only the sections it carries, each section whole as before; the
@@ -2159,6 +2174,133 @@ version `116`, the last migration on it; an install already at `117` runs
 only `118`, `119` and `120`) to this one. Pick the case that
 matches the install. Each case takes a backup before the roll, because a
 backup is the only way back (see **Rolling back** below).
+
+**Old device files are deleted.** This release deletes device videos,
+screenshots and device logs from run archives once **Device evidence retention
+days** (Settings › Archive & HAR retention, 7 by default) have passed, for runs
+you already have too, and even when **Retention Enabled** is off. The files
+cannot be brought back.
+
+- **Before you upgrade,** either back up the archive root (or bucket) together
+  with the database, or switch the deletion off until you are sure you will not
+  roll back. A database backup alone is not enough: see **Rolling back** below.
+- **When it starts.** Nothing is deleted in the first hour after the primary
+  controller of a new version first starts. The controller stores that time under the
+  archive root, so a later start, or another replica on the same archive root that takes
+  over, waits only for the rest of the hour, and at least 5 minutes. At the start it logs
+  one line with the number of runs that have device files past their retention
+  (`runs`), when the deletion begins (`deletion_begins`) and how to change it. It
+  then checks every hour and takes at most 25 runs at a time, so a large backlog
+  takes hours. A controller that only runs for short sessions deletes too, once that
+  hour has passed and a session lasts longer than 5 minutes. If the archive root cannot be
+  written or is not kept over restarts, every start waits the full hour. If you roll back
+  and restore the database from before the upgrade, a later second upgrade waits the full
+  hour again, also with the same build. To have longer than an hour then, set the variable
+  below to `off` before that upgrade too.
+- **How to switch it off.** Before the first start, set
+  `APEXLOAD_ARCHIVE_DEVICE_EVIDENCE_RETENTION_DAYS=off` on every controller. A
+  whole number of days works too. The variable wins over the setting, and the
+  Settings page does not show that. `0`, a negative number or a value that is
+  not a whole number also keeps the files. After the start you can enter `-1` in
+  the setting instead (`0` means the default of 7 days, but only through the API: the
+  Settings page refuses it). The
+  previous release does not accept `-1`; there you can only raise the days.
+- **Where the variable goes on Kubernetes.** The Helm chart has no value for it. Its
+  controller reads every key of the Secret `dataPlatform.secretName` and of the ConfigMap
+  `dataPlatform.configMapName` (both `apexload-data-platform` by default) as environment
+  variables. If you manage the Secret yourself (`dataPlatform.createSecret=false`, the
+  default), add the key there before `helm upgrade`, or in the external store that fills
+  the Secret:
+
+  ```bash
+  kubectl -n <namespace> patch secret apexload-data-platform --type merge \
+    -p '{"stringData":{"APEXLOAD_ARCHIVE_DEVICE_EVIDENCE_RETENTION_DAYS":"off"}}'
+  ```
+
+  If the chart writes the Secret, patch the ConfigMap the same way, with `data` instead of
+  `stringData`. The chart does not know the key, so check after the upgrade that it is
+  still there (`helm upgrade --force` or a GitOps tool can remove it). A running pod does
+  not pick up a new key; the pods that the upgrade starts do. With the `onprem`, `aks` and
+  `eks` overlays, add the key to `configmap.yaml`; with the `local` overlay, add it to
+  `env` in `controller-deployment.yaml`. **If you cannot set the variable,** enter `-1` in
+  Settings within the first hour after the start.
+- **What is exempt.** Only a run whose retention policy has a compliance class
+  other than `standard` and keeps the run longer: its device files stay until
+  that policy ends. The policy counts even when **Retention Enabled** is off.
+  Pinned baselines, runs in saved comparisons and runs whose interval rows were
+  pruned are not exempt; everything but the device files stays in their
+  archives, and saved comparisons still work.
+- **Disk.** Each deletion writes a new copy of the run's archive without the
+  device files, and the old copy is removed about 35 minutes later (5 minutes
+  more than the archive materialization timeout). A pass stops when about 5 GiB
+  of such copies are waiting, counting the old copies from before the pass and the new ones it writes. It skips a run whose new copy does not fit in what is left of
+  the 5 GiB, and one for which less than three times the size of its new copy plus 1 GiB is
+  free. An archive whose new copy is larger than 5 GiB is rewritten only when no other copy
+  is waiting; until then the log gives, at each pass that meets such runs, how many it met
+  (at most 25, so there can be more) and the ID and size of one. A pass also stops once 25
+  runs did not fit, these large ones included, or once 10 runs failed because their archive
+  could not be read or rewritten. Runs without a device can be among them: the log then says
+  that APEX could not check the run. Later passes take most of the failed runs last, so they
+  do not keep the others waiting. With object storage the disk limits count the controller's
+  local disk only.
+- **Copies on another controller's disk.** With object storage and controllers that do not share
+  a staging directory, the controller that archived a run can keep its own local copy, with the
+  device files, after another controller deleted them from the bucket. APEX does not serve that
+  copy. It goes when that controller's staging volume is removed (for a pod without a persistent
+  volume, when the pod is replaced). To remove such copies on a schedule, set
+  `APEXLOAD_ARCHIVE_SOURCE_RETENTION_TTL` (for example `24h`; from `1m` to `720h`, off by default)
+  on every controller, once all of them run this release. **A controller cleans its own disk only
+  while it leads**, that is while it holds an execution slot. A standby removes nothing, so a
+  controller that archived runs and then lost its slot keeps its copies until it holds that slot
+  again. With scale-out it cleans only the folder of the slot it holds (slot 0 also cleans the
+  folders of slots that no controller holds, on its own disk), so a controller that changed its
+  slot can keep the earlier copies too. To remove such copies sooner, replace its pod or remove
+  its staging volume, as above. The
+  variable covers runs collected from generators and archived while it is set. It does not cover
+  runs the controller executed itself, and may not cover copies left from before it was set;
+  remove those by hand. See `docs/ARCHIVE_SOURCE_RETENTION.md`.
+- **Audit.** Each deletion writes the audit event
+  `archive.retention.device_evidence_delete` with the run, the number of files
+  and bytes by kind, and the days in force.
+- **No announcements.** Deleting old device files does not publish the run to Confluence, send a
+  webhook, start an automatic root-cause analysis or add an entry to the activity list. This also
+  holds when another controller finishes a deletion that was interrupted.
+
+**iPad scripts need new generators.** Upgrade the generators that run them together with
+the controller, before the next iPad run. This is about scripts for an iPad or iPhone on
+your own Appium server, not on a device cloud. The controller gives such a script only to a generator that advertises
+`device_ios_v2`. If there is none, the whole run ends `FAILED` before it starts, its load
+too, and the reason names each older generator: `<generator address> does not advertise
+required runtime feature device_ios_v2`.
+
+**Update all load generators with the controller.** An older one still waits for the
+device when load stages add devices to an Appium group during the run, which holds up the
+load's own ramp. It also does not send why a device did not open, so the run's error has no
+reason.
+
+**Logs give short reasons for device steps.** The generator's and the controller's logs give
+APEX's own short reason for a failed device step or session, because the Appium driver's
+words can name the device. They also leave out the selector and the name of a missing step
+setting. Read the full error of a failed step, or of a session that did not open, in the run's
+**Device** tab. The session of a shared teardown (**Init/teardown once per group**) that
+does not open is not in that tab: the log line is all there is. If it says that no session
+opened in time for the shared teardown, raise `APEXLOAD_TEARDOWN_TIMEOUT` (30 s unless set)
+on the generator. A session that did not
+close cleanly (`protocol teardown failed`) is not in that tab either: read the Appium
+server's own log. An error that APEX finds before it asks the
+device, such as a missing parameter or secret, is normally logged in full.
+
+**A device that does not open no longer fails a run with load.** This is about Appium
+groups without a device list, on Android too, except arrival-rate groups and groups of
+several devices that initialize **At once** (**Init/teardown once per group** in the
+scenario builder). Before, the run failed when such a group's
+device session did not open. Now the load goes on and the run ends `COMPLETE`, with a
+failed **Device session** row in its results. A pipeline that relied on that failure can
+now pass with nothing measured. A run whose groups are all device groups still ends
+`FAILED` when no device opens. To make the pipeline fail, add the
+[device gates](CICD_INTEGRATION.md#device-gates) to the scenario before its first run
+after the upgrade: a `minimum_count` rule for each device step finds 0 and fails the run, and the
+`no-app-crashes` SLA cannot be judged, which fails the build too.
 
 **What runs at the first start.** The first controller of this release that
 starts runs four migrations, `117`, `118`, `119` and `120`. Each runs in a
@@ -2279,8 +2421,9 @@ PostgreSQL, with `APEXLOAD_CONTROLLER_HA` unset.
    (`IfNotPresent`) takes that copy. In `kind` mode, push it to the local
    registry (`docker tag busybox:1.36 localhost:5001/busybox:1.36`, then
    `docker push localhost:5001/busybox:1.36`) and set
-   `image: localhost:5001/busybox:1.36`. Any other image with `sleep`,
-   `test`, `rm`, `ls` and `tar` (for `kubectl cp`) works too. Save this as
+   `image: localhost:5001/busybox:1.36`. Any other image with `sh`,
+   `sleep`, `test`, `ls`, `rm`, `mv`, `cp` and `tar` (`kubectl cp` needs `tar` too) works:
+   the rollback and the recovery below use the same pod. Save this as
    `apexload-db-copy.yaml`:
 
    ```yaml
@@ -2314,19 +2457,67 @@ PostgreSQL, with `APEXLOAD_CONTROLLER_HA` unset.
            claimName: apexload-controller-data
    ```
 
-   Then copy the files out:
+   Then copy the files out. The last copy is the archive root, which the local overlay
+   keeps on the same volume (`/var/lib/apexload/archives`). Leave it out only when device
+   file deletion is switched off (see **Old device files are deleted** above) or the
+   archives are in a bucket. The pod stops after an hour: for a large archive root, raise
+   the `3600` first. With PostgreSQL there is no database file on the volume: run only
+   the `mkdir`, `apply` and `wait` commands of the first part (in brackets), leave out the rest
+   of that part, and then run the last command, which copies the archives.
 
    ```bash
-   mkdir -p backup
-   kubectl -n apexload-local apply -f apexload-db-copy.yaml
-   kubectl -n apexload-local wait --for=condition=Ready pod/apexload-db-copy \
-     --timeout=120s
-   for f in apexload.db apexload.db-wal apexload.db-shm; do
-     kubectl -n apexload-local exec apexload-db-copy -- test -e /data/$f &&
-       kubectl -n apexload-local cp apexload-db-copy:/data/$f ./backup/$f
-   done
+   (
+     set -e
+     mkdir -p backup
+     kubectl -n apexload-local apply -f apexload-db-copy.yaml
+     kubectl -n apexload-local wait --for=condition=Ready pod/apexload-db-copy \
+       --timeout=120s
+     kubectl -n apexload-local exec apexload-db-copy -- sh -c \
+       'cd /data && tar -cf - apexload.db $(ls apexload.db-wal apexload.db-shm 2>/dev/null)' \
+       > ./backup/db.tar
+     tar -tf ./backup/db.tar > /dev/null
+     rm -f ./backup/apexload.db ./backup/apexload.db-wal ./backup/apexload.db-shm
+     tar -xf ./backup/db.tar -C ./backup
+     echo "database copy is complete"
+   )
+   kubectl -n apexload-local exec apexload-db-copy -- \
+     tar -cf - -C /data archives > ./backup/archives.tar &&
+     tar -tf ./backup/archives.tar > ./backup/archives.list &&
+     grep -q '/manifest\.json$' ./backup/archives.list &&
+     echo "archive copy is readable"
+   ```
+
+   Delete the pod only after this printed both `database copy is complete` and `archive copy is
+   readable`. With PostgreSQL only `archive copy is readable` counts. The first is missing when a
+   file of the database could not be copied. The second is
+   missing when the archive copy failed or holds no run archive (no `manifest.json`). Only an
+   install that has never archived a run has none:
+
+   ```bash
    kubectl -n apexload-local delete pod apexload-db-copy
    ```
+
+   On a host without Kubernetes, pack the controller's archive folder. It is the one that
+   `APEXLOAD_ARCHIVE_DIR` names in the controller's own environment, for example in its
+   service file. If it is not set there, the folder is `apexload/archives` in the cache
+   folder of the user who runs the controller: `~/.cache` on Linux (or `$XDG_CACHE_HOME`),
+   `~/Library/Caches` on a Mac. A service without a home folder uses the system's temporary
+   folder instead, such as `/tmp/apexload/archives`. Set the variable in your shell first.
+   Write the full path, such as `/home/<user>/.cache/apexload/archives`, without a slash at the
+   end. Do not write `~`: the shell does not replace it inside the quotes:
+
+   ```bash
+   APEXLOAD_ARCHIVE_DIR="<full path of the archive folder of the controller>"
+   mkdir -p backup
+   tar -cf backup/archives.tar \
+     -C "${APEXLOAD_ARCHIVE_DIR:?set it to the archive folder of the controller}" . &&
+     tar -tf backup/archives.tar > backup/archives.list &&
+     grep -q '/manifest\.json$' backup/archives.list &&
+     echo "archive copy is readable"
+   ```
+
+   Go on only when it printed `archive copy is readable`, as above.
+   With an archive bucket, copy the bucket or rely on its versioning instead.
 
 3. Start this release on the same database: apply this release's manifests
    or chart, and scale the Deployment back to one replica.
@@ -2343,6 +2534,12 @@ Peer TLS does not apply here: with scale-out off there is no peer hop.
    after this backup, and runs in flight at that moment come back in the
    state they had then. For a clean cut and no mixed window at all, scale
    the Deployment to zero first and accept a short outage.
+   Unless device file deletion is switched off (see **Old device files are
+   deleted** above), also back up the archives, right after the database: copy the archive
+   bucket (or rely on its versioning), or pack the archive root (`APEXLOAD_ARCHIVE_DIR`)
+   with the pod and the archive `tar` command of Case 1 (the one that writes `archives.tar`), with
+   your own namespace, volume claim and folder. To restore, use the `mv` and `tar` commands
+   under **Rolling back**.
 2. Roll the controller Deployment (`helm upgrade`, or render and apply the
    `*-ha` overlay):
    - The first new pod runs the migrations.
@@ -2434,6 +2631,12 @@ Steps:
    holds no worker-slot runs or slot state. With controllers at zero the
    backup is a clean cut; with one replica running, slot `0` keeps writing.
    A rollback loses everything written after this backup.
+   Unless device file deletion is switched off (see **Old device files are
+   deleted** above), also back up the archives, right after the database: copy the archive
+   bucket (or rely on its versioning), or pack the archive root (`APEXLOAD_ARCHIVE_DIR`)
+   with the pod and the archive `tar` command of Case 1 (the one that writes `archives.tar`), with
+   your own namespace, volume claim and folder. To restore, use the `mv` and `tar` commands
+   under **Rolling back**.
 5. Roll: run `helm upgrade`, or render and apply this release's `*-scaleout`
    overlay and scale back up. The on-prem render script refuses an
    `--output` that already exists, so use a new path, or delete the old
@@ -2461,7 +2664,24 @@ refuses the migrated database. To go back:
    refuses. Keep the pause until the previous release is deployed. Then
    scale the Deployment to zero and wait until no controller pod is left.
 2. Restore the backup. Everything written after the backup is lost; if that
-   is not acceptable, roll forward with a fix instead. For PostgreSQL:
+   is not acceptable, roll forward with a fix instead.
+
+   When you upgrade again later, the new release starts deleting old device files again, a
+   full hour after its first start on the restored database. To keep them, set
+   `APEXLOAD_ARCHIVE_DEVICE_EVIDENCE_RETENTION_DAYS=off` before that start.
+
+   Restore the archive root or bucket from the same moment too. If you restore
+   only the database, every run whose device files were deleted since the backup
+   loses its whole archive, not only its video: the restored database names the
+   old copy, which is gone, and the report and transactions answer `404`
+   "archive not found". The audit events in the database you are about to
+   replace list those runs, so save that list first:
+   `SELECT resource_id, created_at FROM audit_events WHERE action = 'archive.retention.device_evidence_delete';`
+   For SQLite, run it on a copy of the database, as shown below.
+   If you have no archive backup, see **Runs whose archive is missing after a
+   rollback** below.
+
+   For PostgreSQL:
    - Restore the dump into an empty database (`pg_restore`, or `psql` for a
      plain-SQL dump), or use point-in-time recovery to a moment before the
      first controller of this release started. Managed point-in-time
@@ -2480,8 +2700,43 @@ refuses the migrated database. To go back:
      `helm rollback`, which would put back the old URL.
    - Check the counts listed in
      [PostgreSQL Backup And Restore](#postgresql-backup-and-restore).
+   - If you packed the archive root, leave out the blocks below that save the list and copy the
+     SQLite database. On Kubernetes, create the pod with the block that ends in `ls -ln /data`,
+     follow the text about `archives.before-rollback` under it, and then run only the archives
+     block, in the folder that holds `backup`. Without Kubernetes, use the block for that
+     further below. Go on only when the block printed `archives are restored`.
 
-   For SQLite, delete the `-wal` and `-shm` files this release left next to the
+   For SQLite, first save the list of runs. The `busybox` pod has no
+   `sqlite3`, so copy the database out together with its `-wal` and `-shm` files, into a
+   folder of its own and not over your backup, and run `sqlite3` on your machine. On
+   Kubernetes, use the pod from Case 1 (it stops after an hour: if it is still listed but
+   no longer runs, delete it first):
+
+   ```bash
+   (
+     set -e
+     mkdir -p after-upgrade
+     kubectl -n apexload-local apply -f apexload-db-copy.yaml
+     kubectl -n apexload-local wait --for=condition=Ready pod/apexload-db-copy \
+       --timeout=120s
+     kubectl -n apexload-local exec apexload-db-copy -- sh -c \
+       'cd /data && tar -cf - apexload.db $(ls apexload.db-wal apexload.db-shm 2>/dev/null)' \
+       > ./after-upgrade/db.tar
+     tar -tf ./after-upgrade/db.tar > /dev/null
+     rm -f ./after-upgrade/apexload.db ./after-upgrade/apexload.db-wal ./after-upgrade/apexload.db-shm
+     tar -xf ./after-upgrade/db.tar -C ./after-upgrade
+     sqlite3 ./after-upgrade/apexload.db "SELECT resource_id, created_at FROM audit_events
+       WHERE action = 'archive.retention.device_evidence_delete';" > device-files-deleted.txt
+     echo "list is saved, lines in it: $(wc -l < device-files-deleted.txt)"
+   )
+   ```
+
+   Go on only when it printed `list is saved`: the next steps replace the database, and the
+   list cannot be made after that. `0` lines is right only when this release deleted no device
+   files, for example because deletion was switched off or the release ran for less than an
+   hour. Otherwise find out first why the list is empty.
+
+   Then delete the `-wal` and `-shm` files this release left next to the
    database file, then copy back the files the backup holds, all together.
    On Kubernetes, use the pod from Case 1, which writes the files as the
    controller's user, and check that `ls -ln` shows them owned by
@@ -2491,15 +2746,99 @@ refuses the migrated database. To go back:
    kubectl -n apexload-local apply -f apexload-db-copy.yaml
    kubectl -n apexload-local wait --for=condition=Ready pod/apexload-db-copy \
      --timeout=120s
-   kubectl -n apexload-local exec apexload-db-copy -- \
-     rm -f /data/apexload.db-wal /data/apexload.db-shm
-   for f in apexload.db apexload.db-wal apexload.db-shm; do
-     [ -e ./backup/$f ] &&
-       kubectl -n apexload-local cp ./backup/$f apexload-db-copy:/data/$f
-   done
    kubectl -n apexload-local exec apexload-db-copy -- ls -ln /data
+   ```
+
+   If this lists an `archives.before-rollback`, an earlier rollback left it. Rename it, for
+   example to `archives.earlier-rollback`, before you go on. Do not delete or replace
+   `/data/archives` because of it. Then copy the database back. The files first go to the
+   volume under new names, so a copy that breaks off changes nothing:
+
+   ```bash
+   (
+     set -e
+     kubectl -n apexload-local exec apexload-db-copy -- rm -f \
+       /data/apexload.db.new /data/apexload.db-wal.new /data/apexload.db-shm.new
+     kubectl -n apexload-local cp ./backup/apexload.db apexload-db-copy:/data/apexload.db.new
+     for f in apexload.db-wal apexload.db-shm; do
+       if [ -e ./backup/$f ]; then
+         kubectl -n apexload-local cp ./backup/$f apexload-db-copy:/data/$f.new
+       fi
+     done
+     kubectl -n apexload-local exec apexload-db-copy -- sh -c 'set -e
+       cd /data
+       rm -f apexload.db-wal apexload.db-shm apexload.db-wal.old
+       mv apexload.db.new apexload.db
+       for f in apexload.db-wal apexload.db-shm; do
+         if [ -e $f.new ]; then mv $f.new $f; fi
+       done'
+     echo "database is restored"
+   )
+   ```
+
+   If it did not print `database is restored`, run this block again before you go on. Then
+   restore the archives:
+
+   ```bash
+   if [ -e ./backup/archives.tar ]; then
+     tar -tf ./backup/archives.tar > /dev/null &&
+       kubectl -n apexload-local exec apexload-db-copy -- sh -c \
+         '[ ! -e /data/archives.before-rollback ] &&
+           mv /data/archives /data/archives.before-rollback' &&
+       kubectl -n apexload-local exec -i apexload-db-copy -- \
+         tar -xf - -C /data < ./backup/archives.tar &&
+       echo "archives are restored" ||
+       echo "THE ARCHIVES WERE NOT RESTORED"
+   else
+     echo "NO ./backup/archives.tar HERE: THE ARCHIVES WERE NOT RESTORED"
+   fi
+   kubectl -n apexload-local exec apexload-db-copy -- ls -ln /data /data/archives
+   ```
+
+   Go on only when it printed `archives are restored`. If it says `NO ./backup/archives.tar
+   HERE`, nothing was changed: go to the folder that holds your `backup` folder and run this
+   block again. Only if you made no archive backup, go on without it, and see **Runs whose
+   archive is missing after a rollback** below.
+
+   If it says only `THE ARCHIVES WERE NOT RESTORED`, look at `archives.before-rollback`. Only
+   if this rollback made that folder (it was not in the list before you first ran this
+   block), a try broke off while it unpacked: in the pod, delete the half-unpacked
+   `/data/archives`, if there is one, rename `/data/archives.before-rollback` back to
+   `/data/archives`, and run this archives block again. If there is no such folder, nothing was
+   changed: the backup could not be read, or the pod could not be reached. If the folder is from an earlier
+   rollback, `/data/archives` is your complete current archive root: do not delete it.
+   Rename the old folder as above and run this archives block again. When the archives are
+   restored, delete the pod:
+
+   ```bash
    kubectl -n apexload-local delete pod apexload-db-copy
    ```
+
+   The volume needs room for both archive folders. Delete `archives.before-rollback` once the
+   old runs open again. Without Kubernetes, do the same as the controller's user, in the
+   folder that holds `backup`, with `APEXLOAD_ARCHIVE_DIR` set in your shell as for the
+   backup. The first command checks that this user can read the whole backup, before anything
+   is moved:
+
+   ```bash
+   tar -tf backup/archives.tar > /dev/null &&
+     [ ! -e "${APEXLOAD_ARCHIVE_DIR:?set it to the archive folder of the controller}.before-rollback" ] &&
+     mv "$APEXLOAD_ARCHIVE_DIR" "$APEXLOAD_ARCHIVE_DIR.before-rollback" &&
+     mkdir "$APEXLOAD_ARCHIVE_DIR" &&
+     tar -xpf backup/archives.tar -C "$APEXLOAD_ARCHIVE_DIR" &&
+     echo "archives are restored" ||
+     echo "THE ARCHIVES WERE NOT RESTORED"
+   ```
+
+   Go on only when it printed `archives are restored`. If it says that the archives were not
+   restored, look for a folder with the archive folder's
+   name and `.before-rollback` at the end:
+   - There is none: nothing was moved. Correct what the error names and run the block again.
+   - This try made it: delete the new, half-unpacked archive folder, if there is one, rename
+     the `.before-rollback` folder back to the archive folder's name, and run the block again.
+   - It is from an earlier rollback: the archive folder is your complete current one, so do not
+     delete it. Rename the old `.before-rollback` folder, for example to
+     `archives.earlier-rollback`, and run the block again.
 
 3. Deploy the previous release on the restored database. With Helm, use
    `helm rollback <release> <revision>` to the revision before the upgrade.
@@ -2516,6 +2855,121 @@ refuses the migrated database. To go back:
    worker slots stay closed. Once every replica runs the previous release
    and is ready, restore `controller_scaling.max_slots`, and check that
    `GET /api/v1/system/controllers` shows the worker slots held again.
+
+**Runs whose archive is missing after a rollback.** First open the report of each run on the
+list you saved. Only a run that answers `404` "archive not found" needs the steps below: the
+old copy of a run whose device files were deleted in the last 35 minutes or so before you
+stopped the controller can still be there.
+
+The newer copy, without the device files, is still on disk under
+`<archive root>/_publication/<token>/<run id>/`. `<token>` is a random ID that APEX made
+for that copy, and it is in no list. This finds the folder:
+
+```bash
+ls -d <archive root>/_publication/*/<run id>
+```
+
+On Kubernetes, run it in the pod from Case 1. The rollback deleted that pod, so create it
+again first (it stops after an hour: if it is still listed but no longer runs, delete it
+before this):
+
+```bash
+kubectl -n apexload-local apply -f apexload-db-copy.yaml
+kubectl -n apexload-local wait --for=condition=Ready pod/apexload-db-copy --timeout=120s
+kubectl -n apexload-local exec apexload-db-copy -- \
+  sh -c 'ls -d /data/archives/_publication/*/<run id>'
+```
+
+A controller catalogs an archive again when the run has no row in `run_archives` and the archive lies in
+`<archive root>/<run id>/`. **This recovery has not been tried against the
+previous release.** A test of this release covers only that the run is picked
+up again. Try one run first, and check its report before you do the others. For each run:
+
+1. Stop every controller and back up the database.
+2. Copy the folder that `ls` printed to
+   `<archive root>/<run id>/`, with the same owner. If there are several copies,
+   take the one with the newest `manifest.json`. If `<archive root>/<run id>/`
+   exists already, move it out of the archive root first.
+3. Delete the run's catalog row:
+   `DELETE FROM run_archives WHERE test_id = '<run id>';`
+   On Kubernetes with SQLite, keep the controller stopped, copy the database out, edit the
+   copy and copy it back, with the pod from Case 1:
+
+   ```bash
+   (
+     set -e
+     mkdir -p edit
+     kubectl -n apexload-local apply -f apexload-db-copy.yaml
+     kubectl -n apexload-local wait --for=condition=Ready pod/apexload-db-copy \
+       --timeout=120s
+     kubectl -n apexload-local exec apexload-db-copy -- sh -c \
+       'if [ -e /data/apexload.db-wal.old ]; then
+         echo "STOPPED: an earlier edit broke off. Finish it by hand first." >&2; exit 1
+       fi'
+     kubectl -n apexload-local exec apexload-db-copy -- sh -c \
+       'cd /data && tar -cf - apexload.db $(ls apexload.db-wal apexload.db-shm 2>/dev/null)' \
+       > ./edit/db.tar
+     tar -tf ./edit/db.tar > /dev/null
+     rm -f ./edit/apexload.db ./edit/apexload.db-wal ./edit/apexload.db-shm
+     tar -xf ./edit/db.tar -C ./edit
+     sqlite3 ./edit/apexload.db "DELETE FROM run_archives WHERE test_id = '<run id>';
+       PRAGMA wal_checkpoint(TRUNCATE);"
+     kubectl -n apexload-local cp ./edit/apexload.db apexload-db-copy:/data/apexload.db.new
+     kubectl -n apexload-local exec apexload-db-copy -- sh -c 'set -e
+       cd /data
+       rm -f apexload.db-shm
+       if [ -e apexload.db-wal ]; then mv apexload.db-wal apexload.db-wal.old; fi
+       mv apexload.db.new apexload.db
+       rm -f apexload.db-wal.old'
+     echo "database is edited"
+   )
+   ```
+
+   Do not start the controller until it printed `database is edited`.
+
+   The checkpoint puts the change into `apexload.db` itself, so only that file goes back. It
+   replaces the database only once it is complete on the volume. If the block did not print
+   `database is edited`, correct what the error names and run it again.
+
+   If the block says `STOPPED: an earlier edit broke off`, an earlier try ended while it replaced
+   the database, and `apexload.db` on the volume can lack its last changes. Do not start the
+   controller and do not copy that database. If there is an `apexload.db.new`, it is the
+   complete, edited database of that try. Finish by hand:
+
+   ```bash
+   kubectl -n apexload-local exec apexload-db-copy -- sh -c 'set -e
+     cd /data
+     if [ -e apexload.db.new ]; then
+       if [ -e apexload.db-wal ] || [ apexload.db -nt apexload.db.new ]; then
+         echo "STOPPED: the database was used since. Do not replace it." >&2; exit 1
+       fi
+       mv apexload.db.new apexload.db
+       rm -f apexload.db-wal.old
+       echo "database is edited"
+     else
+       rm -f apexload.db-wal.old
+       echo "only a leftover file was removed"
+     fi'
+   ```
+
+   - `database is edited`: the edit of the earlier try is complete. Run the edit block again
+     only for another run.
+   - `only a leftover file was removed`: this does not show that the run's row is deleted. Run
+     the edit block again for the same run. That does no harm if the row is already gone.
+   - `STOPPED: the database was used since`: nothing was changed. A controller ran after the
+     earlier try, and what it wrote is only in `apexload.db`. The last changes from before that
+     try can be only in `apexload.db.new`. To go on with the current database, rename
+     `apexload.db.new` and `apexload.db-wal.old` in the pod, for example to
+     `earlier-edit.db` and `earlier-edit.wal`, so that both are kept, and run the edit block
+     again.
+
+   Delete the pod before you start the controller.
+4. Start the controller. It checks the files against the manifest and catalogs
+   the archive again. Then open the run's report.
+
+These steps are for archives on a filesystem. With object storage, restore the
+run's old prefix from bucket versioning or a bucket backup instead. The steps do
+not bring the device files back.
 
 #### Rolling upgrades and disabling scale-out
 

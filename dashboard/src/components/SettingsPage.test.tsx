@@ -6484,6 +6484,28 @@ describe('SettingsPage', () => {
     expect(marked.map(badge => badge.parentElement?.textContent?.replace(badge.textContent || '', ''))).toEqual(['Archive & HAR retention'])
   })
 
+  it('says beside both retention settings that device files are deleted with retention off, and takes -1', async () => {
+    await act(async () => {
+      renderWithSettingsTopbar(root, <SettingsPage theme="dark" onThemeChange={vi.fn()} destinationId="retention" onDestinationChange={vi.fn()} />)
+    })
+    await flushPromises()
+    const panel = container.querySelector('#settings-capacity-panel-retention')!
+    const description = (label: string) => document.getElementById(panel.querySelector(`[aria-label="${label}"]`)!.getAttribute('aria-describedby')!.split(' ')[0])!.textContent
+    expect(description('Retention Enabled')).toContain('deleted after Device evidence retention days even when it is off')
+    expect(description('Device evidence retention days')).toContain('even when Retention Enabled is off')
+    expect(description('Device evidence retention days')).toContain('compliance policy')
+    const daysInput = panel.querySelector<HTMLInputElement>('[aria-label="Device evidence retention days"]')!
+    // The numeric keypad of an iPhone or iPad has no minus sign.
+    expect(daysInput.inputMode || daysInput.getAttribute('inputmode')).toBe('text')
+    await setFieldValue(daysInput, '-1')
+    expect(container.querySelector('.settings-nav-issue-count')).toBeNull()
+    // The text keyboard also allows text that reads as a number, or as none.
+    for (const [text, refused] of [['-2', true], ['1e2', false], ['-0', true], [' 7 ', false], ['1.5', true], ['7 days', true]] as const) {
+      await setFieldValue(daysInput, text)
+      expect([text, container.querySelector('.settings-nav-issue-count') !== null]).toEqual([text, refused])
+    }
+  })
+
   it('retains system-settings across Review while still enforcing dirty conditional child guards', async () => {
     apiMock.getSystemSettings.mockResolvedValue({
       revision: `ss-${'b'.repeat(64)}`,

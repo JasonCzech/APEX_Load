@@ -10,13 +10,15 @@ import (
 )
 
 // Metric SLAs are pass/fail limits on metrics other than transaction response
-// time: route latency probes measured by the controller and series reported by
-// attached monitors (governed providers and collector packs). They are judged
-// when a run ends; they never alert and never stop a run.
+// time: route latency probes measured by the controller, series reported by
+// attached monitors (governed providers and collector packs) and the device
+// series of a run's device observers (Appium). They are judged when a run
+// ends; they never alert and never stop a run.
 
 const (
 	MetricSLAFamilyNetworkLatency = "network_latency"
 	MetricSLAFamilyMonitor        = "monitor"
+	MetricSLAFamilyDevice         = "device"
 
 	MetricSLAStatisticAvg = "avg"
 	MetricSLAStatisticMin = "min"
@@ -36,6 +38,10 @@ const (
 	MetricSLAStatusNotApplicable = "not_applicable"
 )
 
+// MetricSLANoDeviceObserverMessage is why a device SLA did not apply to a run
+// with no device observer: apexctl leaves those out of its output.
+const MetricSLANoDeviceObserverMessage = "the run has no device observer (Appium) group"
+
 // Limits shared by the API, the evaluator and the dashboard.
 const (
 	MaxMetricSLADefaults           = 64
@@ -46,6 +52,10 @@ const (
 	MaxMetricSLASeriesPerRun       = 2000
 	MaxMetricSLAReportedSeries     = 20
 	DefaultMetricSLAMinCoveragePct = 95.0
+	// DefaultDeviceMetricSLAMinCoveragePct is the default coverage of a
+	// device SLA: a device observer samples between steps and pauses during
+	// them, so its sampled series are sparser than a monitor's.
+	DefaultDeviceMetricSLAMinCoveragePct = 60.0
 
 	// MaxMetricSLAOffsetSeconds bounds window offsets (7 days) so offset
 	// arithmetic can never overflow a time.Duration.
@@ -172,6 +182,80 @@ func RouteLatencyMetric(metric string) (MetricSLACatalogEntry, bool) {
 	return MetricSLACatalogEntry{}, false
 }
 
+// DeviceMetricSLADimension is the one dimension of a device series: the
+// device label the observer reported (protocol.DeviceLabelSummary).
+const DeviceMetricSLADimension = "device_label"
+
+// MaxDeviceMetricSLALabelBytes bounds a device_label filter value: a device
+// summary keeps labels of up to 96 runes (protocol.DeviceSummaryLabel), so a
+// filter can name every label it keeps, more than other dimensions allow.
+const MaxDeviceMetricSLALabelBytes = 96 * 4
+
+// Device SLA metrics. The base series are the device observer's stored
+// series (protocol.DeviceMetric*, protocol.DeviceCounter*); growth and drop
+// are derived from them per device label so an existing statistic can judge
+// them.
+const (
+	// DeviceSLAMetricAppCrashes and DeviceSLAMetricAppNotResponding are the
+	// running totals of the crashes and not-responding events detected on a
+	// device since the SLA window opened: "max eq 0" means none at any point.
+	DeviceSLAMetricAppCrashes       = "app_crashes"
+	DeviceSLAMetricAppNotResponding = "app_not_responding"
+	// DeviceSLAMetricMemPSS is the app's proportional set size in MiB.
+	DeviceSLAMetricMemPSS = "mem_pss_mb"
+	// DeviceSLAMetricMemPSSGrowth is each reporting interval's memory minus
+	// the device label's lowest known level in its first interval in the
+	// window (that interval's average or last sample, whichever is lower),
+	// in MiB: a leak check reads its maximum. It is per label, not per
+	// session.
+	DeviceSLAMetricMemPSSGrowth = "mem_pss_growth_mb"
+	// DeviceSLAMetricCPU is the app's share of the whole device's CPU.
+	DeviceSLAMetricCPU = "cpu_pct"
+	// DeviceSLAMetricBatteryDrop is the device label's highest battery level
+	// in its first interval in the window minus each later level, in
+	// percentage points.
+	DeviceSLAMetricBatteryDrop = "battery_drop_pct"
+	// DeviceSLAMetricJankyFrames is the share of frames that missed their
+	// deadline.
+	DeviceSLAMetricJankyFrames = "janky_frames_pct"
+)
+
+// DeviceMetrics are the metrics a device SLA can name.
+var DeviceMetrics = []MetricSLACatalogEntry{
+	{Metric: DeviceSLAMetricAppCrashes, Unit: "count", DisplayName: "Device app crashes"},
+	{Metric: DeviceSLAMetricAppNotResponding, Unit: "count", DisplayName: "Device app not-responding events"},
+	{Metric: DeviceSLAMetricMemPSS, Unit: "MiB", DisplayName: "Device app memory (PSS)"},
+	{Metric: DeviceSLAMetricMemPSSGrowth, Unit: "MiB", DisplayName: "Device app memory growth"},
+	{Metric: DeviceSLAMetricCPU, Unit: "percent", DisplayName: "Device app CPU"},
+	{Metric: DeviceSLAMetricBatteryDrop, Unit: "percent", DisplayName: "Device battery drop"},
+	{Metric: DeviceSLAMetricJankyFrames, Unit: "percent", DisplayName: "Device janky frames"},
+}
+
+// DeviceMetric returns the catalogue entry for a device metric.
+func DeviceMetric(metric string) (MetricSLACatalogEntry, bool) {
+	for _, entry := range DeviceMetrics {
+		if entry.Metric == metric {
+			return entry, true
+		}
+	}
+	return MetricSLACatalogEntry{}, false
+}
+
+// IsDeviceCounterMetric reports a device metric that is a running total of
+// events rather than a sampled level.
+func IsDeviceCounterMetric(metric string) bool {
+	return metric == DeviceSLAMetricAppCrashes || metric == DeviceSLAMetricAppNotResponding
+}
+
+// MetricSLADefaultMinCoveragePct is the minimum coverage an SLA of a family
+// requires when it sets none.
+func MetricSLADefaultMinCoveragePct(family string) float64 {
+	if family == MetricSLAFamilyDevice {
+		return DefaultDeviceMetricSLAMinCoveragePct
+	}
+	return DefaultMetricSLAMinCoveragePct
+}
+
 // metricSLALocalPacks are the collector packs that are not governed providers.
 var metricSLALocalPacks = map[string]bool{
 	"linux-hosts": true, "go-runtime": true, "ssh-linux": true, "jmx": true, "jdbc": true,
@@ -230,8 +314,29 @@ func (s MetricSLA) Validate(scope MetricSLAScope) error {
 		if len(s.SourceID) > 256 {
 			return errors.New("source_id must be at most 256 bytes")
 		}
+	case MetricSLAFamilyDevice:
+		entry, ok := DeviceMetric(s.Metric)
+		if !ok {
+			return fmt.Errorf("metric %q is not a device metric", s.Metric)
+		}
+		if s.Unit != entry.Unit {
+			return fmt.Errorf("device metric %q is measured in %s", s.Metric, entry.Unit)
+		}
+		if s.SourceID != "" || s.Pack != "" {
+			return errors.New("device SLAs cannot name a monitor source or pack")
+		}
+		for k := range s.Dimensions {
+			if k != DeviceMetricSLADimension {
+				return fmt.Errorf("device SLAs filter only on %s", DeviceMetricSLADimension)
+			}
+		}
+		if s.Statistic == MetricSLAStatisticMin {
+			// The stored device series keep each reporting interval's
+			// average and maximum, not its minimum.
+			return errors.New("device SLAs judge avg or max: the stored device series keep no minimum")
+		}
 	default:
-		return errors.New("family must be network_latency or monitor")
+		return errors.New("family must be network_latency, monitor or device")
 	}
 	if scope == MetricSLAScopeSystemDefault && s.SourceID != "" {
 		return errors.New("system defaults cannot pin a monitor source")
@@ -240,6 +345,12 @@ func (s MetricSLA) Validate(scope MetricSLAScope) error {
 		return fmt.Errorf("at most %d dimensions", maxDimensions)
 	}
 	for k, v := range s.Dimensions {
+		if s.Family == MetricSLAFamilyDevice && k == DeviceMetricSLADimension {
+			if len(v) > MaxDeviceMetricSLALabelBytes {
+				return fmt.Errorf("a %s filter must be at most %d bytes", DeviceMetricSLADimension, MaxDeviceMetricSLALabelBytes)
+			}
+			continue
+		}
 		if k == "" || len(k) > maxDimensionBytes || len(v) > maxDimensionBytes {
 			return errors.New("dimension keys must be 1-128 bytes and values at most 128 bytes")
 		}

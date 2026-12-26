@@ -27,9 +27,15 @@ retry. Producer retries reuse the current durable intent instead of replacing it
 newer manifest hash with an older in-memory copy; an already committed catalog is
 returned without publishing again.
 
-The periodic controller archive worker, including on followers, checks confirmed
+The periodic archive worker of a controller checks confirmed
 sources under `remote/<run-id>` and `_publication/<intent-token>/<run-id>` in the
-current configured staging namespace. Once the TTL expires, it acquires the source
+current configured staging namespace, but only while the controller leads, that is
+while it holds an execution slot. A standby removes nothing. Without shared staging, a
+controller that lost its slot therefore keeps its local copies past the TTL until it
+holds that slot again; to remove them sooner, replace its pod or remove its staging volume. With
+controller scale-out, each controller checks only the folder of the slot it holds, and
+the primary (slot 0) also checks the folders of slots that no controller holds, on its
+own staging volume. A controller that does not use HA always checks. Once the TTL expires, it acquires the source
 file lock, checks that no finalization job remains, revalidates directory identity
 and manifest hash, and removes only that local source. Reader materialization
 caches, canonical filesystem archives, local-engine archives and unconfirmed
@@ -170,8 +176,11 @@ incomplete or corrupt cache directory is preserved and rejected, not silently re
 Receipts alone cannot recreate bytes when neither a local copy nor the original
 generator source is available. Per-pod `emptyDir` staging is not shared durable storage.
 
-Confirmed collection-cache copies are now retired independently on each controller's
-local staging root. A serial worker checks immediately and every minute, with a
+Confirmed collection-cache copies are retired independently on the local staging root
+of each controller that holds an execution slot; a standby removes nothing. With
+controller scale-out, each controller cleans only the folder of the slot it holds, and
+the primary (slot 0) also cleans the folders of slots that no controller holds, on its
+own staging volume. A controller that does not use HA always cleans. A serial worker checks immediately and every minute, with a
 30-minute sweep deadline and a one-second source-lock acquisition budget. It requires
 the exact terminal run, resolved collection intent, no pending publication/cleanup,
 and a catalog-bound primary manifest that records the source as collected. Filesystem

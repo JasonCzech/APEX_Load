@@ -14,6 +14,7 @@ const SECTION_AREA_LABELS: Record<string, string> = {
   errors: 'Errors',
   infrastructure: 'Infrastructure',
   browser: 'Browser',
+  device: 'Device',
   comparison: 'Baseline comparison',
   setup: 'Setup & evidence',
 }

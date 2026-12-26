@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const baselineComparisonRuleVersion = "baseline-comparison-v2"
+const baselineComparisonRuleVersion = "baseline-comparison-v6"
 const maxBaselineComparisonWindows = 128
 const maxBaselineComparisonCells = 4096
 
@@ -57,10 +57,15 @@ type BaselineComparisonRequest struct {
 }
 
 type BaselineRunIdentity struct {
-	ID               string     `json:"id"`
-	Name             string     `json:"name"`
-	ReleaseID        string     `json:"release_id"`
-	ReleaseName      string     `json:"release_name"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ReleaseID   string `json:"release_id"`
+	ReleaseName string `json:"release_name"`
+	// AppVersion and AppBuild are the app build the run's device sessions
+	// measured (MP1.2); a run of several builds lists them in AppVersion.
+	// Two runs that differ only in the app build stay comparable.
+	AppVersion       string     `json:"app_version,omitempty"`
+	AppBuild         string     `json:"app_build,omitempty"`
 	ScenarioID       string     `json:"scenario_id"`
 	Status           string     `json:"status"`
 	VUsers           int        `json:"vusers"`
@@ -68,6 +73,9 @@ type BaselineRunIdentity struct {
 	CompletedAt      *time.Time `json:"completed_at,omitempty"`
 	Pinned           bool       `json:"pinned"`
 	ArchiveAvailable bool       `json:"archive_available"`
+	// DevicesUnavailable says why a run with a device observer has no
+	// device rows in this comparison; empty when they were read.
+	DevicesUnavailable string `json:"devices_unavailable,omitempty"`
 }
 
 type BaselineComparisonSnapshot struct {
@@ -104,6 +112,32 @@ type BaselineComparisonSnapshot struct {
 	// MetricSLAs pairs each run's metric SLA outcomes by SLA: status and
 	// observed value per side. It is not part of the regression verdict.
 	MetricSLAs []BaselineMetricSLAComparison `json:"metric_slas,omitempty"`
+	// Devices compares the runs' device observers (MP7.2), read from each
+	// run report's device experience: one row per device and step (UI time
+	// and launch time P90 over the whole run) and one per device for the
+	// whole run (memory maximum, crashes). Rows pair by device label and
+	// step name; a label two devices share in the current run or a baseline
+	// (or a device without one) pairs with that baseline by label, group
+	// and VUser instead. A row only one run has is listed with its cells
+	// unmatched and is left out of the regression verdict. A row whose
+	// VUser also drove other devices is qualified and gets no verdict.
+	// A step whose share of failed runs rose clearly says so and gets no
+	// passing verdict: its times cover only the runs that succeeded.
+	// device_ui_p90 and device_launch_p90 judge the step rows;
+	// regression_groups selects their device observer group.
+	Devices []BaselineComparisonRow `json:"devices,omitempty"`
+	// DeviceNotes say, per run, which iOS devices were simulators, not
+	// confirmed or hot, and, per baseline, how a device's conditions (model,
+	// OS version, window, orientation, thermal state) differ from the current
+	// run's. None for runs that did not record them.
+	DeviceNotes []string `json:"device_notes,omitempty"`
+
+	// deviceRuns are each run's device step and transaction runs, by run ID, while its
+	// verdict is made (holdBaselineTimesForLostDeviceRuns).
+	deviceRuns map[string]map[baselineDeviceStep]*baselineDeviceStepRuns
+	// deviceFaults are each run's failed device sessions, by run ID and group,
+	// for the same time (holdBaselineForMissingDeviceRuns).
+	deviceFaults map[string]map[string]*baselineDeviceFaults
 }
 
 // BaselineMetricSLAComparison is one metric SLA across the compared runs.
@@ -133,14 +167,21 @@ type BaselineMetricSLASide struct {
 }
 
 type BaselineMeasurement struct {
-	MeanStatistic        string                             `json:"mean_statistic,omitempty"`
-	AvailableStatistics  []string                           `json:"available_statistics,omitempty"`
-	Messaging            *protocol.MessagingSummary         `json:"messaging,omitempty"`
-	JavaHTTP             *protocol.JavaHTTPSummary          `json:"java_http,omitempty"`
-	GRPC                 *protocol.GRPCSummary              `json:"grpc,omitempty"`
-	WebSocket            *protocol.WebSocketSummary         `json:"websocket,omitempty"`
-	LLM                  *engine.LLMSummary                 `json:"llm,omitempty"`
-	Samples              int64                              `json:"samples"`
+	MeanStatistic       string                     `json:"mean_statistic,omitempty"`
+	AvailableStatistics []string                   `json:"available_statistics,omitempty"`
+	Messaging           *protocol.MessagingSummary `json:"messaging,omitempty"`
+	JavaHTTP            *protocol.JavaHTTPSummary  `json:"java_http,omitempty"`
+	GRPC                *protocol.GRPCSummary      `json:"grpc,omitempty"`
+	WebSocket           *protocol.WebSocketSummary `json:"websocket,omitempty"`
+	LLM                 *engine.LLMSummary         `json:"llm,omitempty"`
+	Samples             int64                      `json:"samples"`
+	// Attempts is every attempt behind Throughput and ErrorPct, set when it
+	// is more than Samples: the rest passed without being timed (a device
+	// step whose screen was already there before its command).
+	Attempts int64 `json:"attempts,omitempty"`
+	// IdleWaitSamples is how many successful samples may include the mobile
+	// driver's wait for the app to be still.
+	IdleWaitSamples      int64                              `json:"idle_wait_samples,omitempty"`
 	Successes            int64                              `json:"successes"`
 	Errors               int64                              `json:"errors"`
 	Mean                 float64                            `json:"mean"`
@@ -157,6 +198,63 @@ type BaselineMeasurement struct {
 	Instances            int                                `json:"instances"`
 	Points               []BaselineMetricPoint              `json:"points,omitempty"`
 	SLA                  []TransactionResponseTimeSLAResult `json:"sla,omitempty"`
+	// Device is a device observer row's measures (Devices rows only).
+	Device *BaselineDeviceMeasurement `json:"device,omitempty"`
+}
+
+// BaselineDeviceMeasurement is one device and step of a run (or, with no
+// step, the device's whole run), from the run report's device experience.
+// Samples on its measurement counts the UI times (launch times for a launch
+// step) behind the P90: a regression verdict needs 100 on each side.
+type BaselineDeviceMeasurement struct {
+	// Device is the run report's name for the device; Group and VUserID
+	// the device observer VUser that ran it (Group as the comparison's
+	// group mappings name it).
+	Device      string `json:"device"`
+	DeviceLabel string `json:"device_label,omitempty"`
+	// DeviceKind is an iOS session's DeviceSession.DeviceKind.
+	DeviceKind string `json:"device_kind,omitempty"`
+	Group      string `json:"group,omitempty"`
+	VUserID    int    `json:"vuser_id,omitempty"`
+	// Step is empty on the device's whole-run row.
+	Step   string `json:"step,omitempty"`
+	Runs   int64  `json:"runs,omitempty"`
+	Failed int64  `json:"failed,omitempty"`
+	// ReadyBeforeTap is how many successful runs had no UI time because the
+	// screen was already there before the command.
+	ReadyBeforeTap int64 `json:"ready_before_tap,omitempty"`
+	// UISamples is how many successful runs had a UI time (a launch time on
+	// a launch step).
+	UISamples int64 `json:"ui_samples,omitempty"`
+	// IdleWaitSamples is how many of UISamples may include the driver's wait
+	// for the app to be still.
+	IdleWaitSamples int64 `json:"idle_wait_samples,omitempty"`
+	// Launch marks a launch step: its P90 is LaunchP90Ms, not UIP90Ms (none
+	// when every launch failed). A pair is a launch step when either run's
+	// row is.
+	Launch      bool     `json:"launch,omitempty"`
+	UIP90Ms     *float64 `json:"ui_p90_ms,omitempty"`
+	LaunchP90Ms *float64 `json:"launch_p90_ms,omitempty"`
+	// LaunchCold and LaunchWarm count the launches behind the P90 by the
+	// mode that happened. A pair whose sides are not mainly the same
+	// mode, or of which one mixes them, is listed but not judged.
+	LaunchCold int64 `json:"launch_cold,omitempty"`
+	LaunchWarm int64 `json:"launch_warm,omitempty"`
+	// MemoryMaxMB, Crashes and NotResponding are whole-run figures (the
+	// whole-run row only): memory in MiB, absent when not sampled; crash
+	// counts absent when crash detection was off, NotResponding also on a
+	// device it cannot be measured on (NotRespondingUnavailable says so).
+	MemoryMaxMB *float64 `json:"memory_max_mb,omitempty"`
+	// MemoryLabelShared is set when several device observer VUsers used the
+	// row's device label: MemoryMaxMB is then the maximum over all of them.
+	MemoryLabelShared bool   `json:"memory_label_shared,omitempty"`
+	Crashes           *int64 `json:"crashes,omitempty"`
+	NotResponding     *int64 `json:"not_responding,omitempty"`
+
+	NotRespondingUnavailable string `json:"not_responding_unavailable,omitempty"`
+	// Unavailable says why a figure is missing (a step with no UI time, a
+	// device whose session never opened).
+	Unavailable string `json:"unavailable,omitempty"`
 }
 
 type BaselineMetricPoint struct {
@@ -194,6 +292,10 @@ type BaselineComparisonRow struct {
 	Current   *BaselineMeasurement              `json:"current,omitempty"`
 	Window    *BaselineLoadWindow               `json:"window,omitempty"`
 	Baselines map[string]BaselineComparisonCell `json:"baselines"`
+	// Device names a device row's device (Devices rows only): its label,
+	// with the group and VUser when a compared run shares the label or
+	// the device has none. Group is then the device observer group.
+	Device string `json:"device,omitempty"`
 }
 
 type BaselineSetupDifference struct {

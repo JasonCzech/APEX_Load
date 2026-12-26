@@ -1952,6 +1952,9 @@ func (tr *TestRunner) runScenarioScheduleLocked(schedule *storage.ScenarioSchedu
 		return nil, fmt.Errorf("persist scheduled test: %w", saveTestErr)
 	}
 	tr.recordBackgroundActivity(&storage.ObjectActivityEvent{ID: "create:test:" + test.ID + ":" + test.CreatedAt.UTC().Format(time.RFC3339Nano), Action: "create", ActorType: "system", ActorSubject: "scenario-scheduler", ActorDisplayName: "Scenario Scheduler", InitiatedBy: schedule.OwnerSubject, ProjectID: test.ProjectID, ResourceType: "test", ResourceID: test.ID, ResourceName: test.Name, Status: "success", CreatedAt: test.CreatedAt})
+	// The fence authorized the insert only. A start claims its own, and refuses a
+	// run that still holds one.
+	releasePassiveExecutionFenceLocked(test)
 	tr.tests[test.ID] = test
 	tr.indexRefKeyLocked(test.RefKey, test.ID)
 	tr.broadcastEvent("test_created", cloneManagedTestLifecycleEvent(test))
@@ -2344,8 +2347,9 @@ func (tr *TestRunner) failRecoveredScenarioScheduleStartForIdentityWithTerm(
 // between a one-shot shakeout becoming SHAKEOUT_REVIEW and its recurring
 // schedule correlation becoming operator-visible. The test lifecycle gate
 // serializes this transition with Stop/Abort, while the storage transaction
-// changes the exact queued/start_retrying occurrence and parent schedule under
-// their revisions and the original execution lease term.
+// changes the exact queued occurrence (start_retrying, or quota_pending when
+// the run waited in the queue) and parent schedule under their revisions and
+// the original execution lease term.
 func (tr *TestRunner) reconcileScenarioScheduleShakeoutReviewWithTerm(testID, summary string, leaseTerm executionLeaseTerm) error {
 	return tr.reconcileScenarioScheduleShakeoutReviewForIdentityWithTerm(testID, summary, nil, leaseTerm)
 }
@@ -2418,7 +2422,8 @@ func (tr *TestRunner) reconcileScenarioScheduleShakeoutReviewForIdentityWithTerm
 	}
 	status := strings.ToLower(strings.TrimSpace(occurrence.Status))
 	reason := strings.ToLower(strings.TrimSpace(occurrence.ReasonCode))
-	isQueuedRetry := status == "queued" && reason == "start_retrying" && occurrence.TestID == testID
+	isQueuedWait := status == "queued" && reason == "quota_pending" && occurrence.TestID == testID
+	isQueuedRetry := isQueuedWait || status == "queued" && reason == "start_retrying" && occurrence.TestID == testID
 	isMaterializedBeforeLaunch := status == "materialized" && (reason == "started" || reason == "recovered") && occurrence.TestID == testID
 	isReviewCorrelation := status == "blocked" && reason == "script_shakeout_review" && occurrence.TestID == testID && occurrence.MaterializedAt == nil
 	if !isQueuedRetry && !isMaterializedBeforeLaunch && !isReviewCorrelation {
@@ -2437,7 +2442,20 @@ func (tr *TestRunner) reconcileScenarioScheduleShakeoutReviewForIdentityWithTerm
 		strings.TrimSpace(summary),
 		"script shakeout evidence requires operator review; full load test has not started",
 	)
-	if isReviewCorrelation && schedule.NextRequiredAction == "operator_decision_required" && schedule.LastError == summary {
+	latest := occurrence
+	if latestStore, ok := tr.scenarioStore.(latestScenarioScheduleOccurrenceStore); ok {
+		if latest, err = latestStore.LatestScenarioScheduleOccurrence(schedule.ID); err != nil {
+			return errors.Join(errStartAdmissionEvidenceStale, fmt.Errorf("load latest scheduled occurrence: %w", err))
+		}
+	}
+	// A run can wait in the queue past the schedule's next runs, which may
+	// have been blocked before they had a run. The schedule then says what the
+	// newer one needs, and only this occurrence changes. A skipped newer one
+	// needs nothing, so it does not hide the review.
+	superseded := (isQueuedWait || isReviewCorrelation) && (schedule.NextRequiredAction == "approval_required" ||
+		latest != nil && latest.PlannedAt.After(occurrence.PlannedAt) && !strings.EqualFold(strings.TrimSpace(latest.Status), "skipped") ||
+		schedule.LastRunTestID != testID && (schedule.NextRunAt == nil || schedule.NextRunAt.After(occurrence.PlannedAt)))
+	if isReviewCorrelation && (superseded || schedule.NextRequiredAction == "operator_decision_required" && schedule.LastError == summary) {
 		return tr.syncScenarioScheduleLifecycleForTest(testID)
 	}
 
@@ -2453,9 +2471,11 @@ func (tr *TestRunner) reconcileScenarioScheduleShakeoutReviewForIdentityWithTerm
 	if isMaterializedBeforeLaunch && schedule.LastRunTestID == testID {
 		schedule.LastRunAt = nil
 	}
-	schedule.LastOccurrence = cloneScenarioScheduleOccurrence(occurrence)
-	schedule.LastError = occurrence.ConflictSummary
-	schedule.NextRequiredAction = "operator_decision_required"
+	if !superseded {
+		schedule.LastOccurrence = cloneScenarioScheduleOccurrence(occurrence)
+		schedule.LastError = occurrence.ConflictSummary
+		schedule.NextRequiredAction = "operator_decision_required"
+	}
 	schedule.UpdatedAt = now
 	atomicStore, ok := tr.scenarioStore.(atomicScenarioOccurrenceResolutionStore)
 	if !ok {
@@ -2488,7 +2508,7 @@ func (tr *TestRunner) reconcileScenarioScheduleShakeoutReviewForIdentityWithTerm
 		}
 		currentStatus := strings.ToLower(strings.TrimSpace(current.Status))
 		currentReason := strings.ToLower(strings.TrimSpace(current.ReasonCode))
-		currentRetry := currentStatus == "queued" && currentReason == "start_retrying" && current.TestID == testID
+		currentRetry := currentStatus == "queued" && (currentReason == "start_retrying" || currentReason == "quota_pending") && current.TestID == testID
 		currentMaterialized := currentStatus == "materialized" && (currentReason == "started" || currentReason == "recovered") && current.TestID == testID
 		if !currentRetry && !currentMaterialized {
 			// The desired blocked state and every unrelated terminal/newer state
@@ -2498,6 +2518,26 @@ func (tr *TestRunner) reconcileScenarioScheduleShakeoutReviewForIdentityWithTerm
 		return errors.Join(errStartAdmissionEvidenceStale, errScheduleConcurrentChange)
 	}
 	return tr.syncScenarioScheduleLifecycleForTest(testID)
+}
+
+// recordScheduledShakeoutReview shows a queued run's move to SHAKEOUT_REVIEW
+// on the schedule that created it, if one did. A store that is away is tried
+// again; a controller that takes over repairs what this one could not write
+// (reconcileStaleMaterializedScheduleOccurrences). The caller must not hold
+// tr.mu.
+func (tr *TestRunner) recordScheduledShakeoutReview(testID, summary string, leaseTerm executionLeaseTerm) {
+	reconcile := func() error {
+		err := tr.reconcileScenarioScheduleShakeoutReviewWithTerm(testID, summary, leaseTerm)
+		return err
+	}
+	err := reconcile()
+	if err == nil || errors.Is(err, errNotExecutionLeader) {
+		return
+	}
+	slog.Warn("could not record a shakeout review on its schedule", "test_id", testID, "error", err)
+	if durableBackgroundRetryable(err) {
+		tr.enqueueTerminalRetryForTerms("schedule-shakeout-review:"+testID, "record a shakeout review on its schedule", reconcile, []executionLeaseTerm{leaseTerm})
+	}
 }
 
 func isRetryableScheduledRemoteRefusal(err error) bool {
@@ -3153,8 +3193,13 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 	}
 	defer releaseRecoveredStartLifecycle()
 	var deferredStartRecoveryTest *ManagedTest
+	// The branches below change schedule before it is saved, so whether a save is
+	// needed is decided against what the store has.
+	stored := cloneScenarioSchedule(schedule)
 	status := strings.ToLower(strings.TrimSpace(existing.Status))
-	if status == "queued" && strings.EqualFold(strings.TrimSpace(existing.ReasonCode), "start_retrying") && strings.TrimSpace(existing.TestID) != "" {
+	retrying := strings.EqualFold(strings.TrimSpace(existing.ReasonCode), "start_retrying")
+	waiting := strings.EqualFold(strings.TrimSpace(existing.ReasonCode), "quota_pending")
+	if status == "queued" && (retrying || waiting) && strings.TrimSpace(existing.TestID) != "" {
 		if recovered := tr.tests[existing.TestID]; recovered != nil && strings.EqualFold(strings.TrimSpace(recovered.Status), "SHAKEOUT_REVIEW") {
 			// The durable test transition can win immediately before a controller
 			// crash or process termination. Converge the process-private recovery
@@ -3172,7 +3217,7 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 			}
 			tr.mu.Lock()
 			return true, nil, nil, err
-		} else if recovered != nil && queuedCIRecoveryEligible(recovered) {
+		} else if retrying && recovered != nil && queuedCIRecoveryEligible(recovered) {
 			// Acquisition recovery covers an occurrence whose parent has already
 			// advanced. This path is the same-occurrence sweep fallback: it repairs a
 			// transient acquisition-scan failure without replaying shakeout actions or
@@ -3504,24 +3549,24 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 			}
 		}
 	}
-	if status == "blocked" && schedule.LastOccurrence != nil && schedule.LastOccurrence.ID == existing.ID &&
-		schedule.LastOccurrence.Revision == existing.Revision {
+	if status == "blocked" && stored.LastOccurrence != nil && stored.LastOccurrence.ID == existing.ID &&
+		stored.LastOccurrence.Revision == existing.Revision {
 		switch existing.ReasonCode {
 		case "approval_required":
-			if schedule.NextRequiredAction == "approval_required" && schedule.PendingApprovalID == existing.ApprovalID {
+			if stored.NextRequiredAction == "approval_required" && stored.PendingApprovalID == existing.ApprovalID {
 				return true, nil, nil, nil
 			}
 		case "approval_rejected":
-			if schedule.NextRequiredAction == "approval_rejected" && schedule.PendingApprovalID == "" {
+			if stored.NextRequiredAction == "approval_rejected" && stored.PendingApprovalID == "" {
 				return true, nil, nil, nil
 			}
 		case "approval_state_inconsistent":
-			if schedule.NextRequiredAction == "operator_decision_required" && schedule.PendingApprovalID == "" {
+			if stored.NextRequiredAction == "operator_decision_required" && stored.PendingApprovalID == "" {
 				return true, nil, nil, nil
 			}
 		}
 	}
-	if scenarioScheduleOccurrenceProjectionUnchanged(schedule, existing, status) {
+	if scenarioScheduleOccurrenceProjectionUnchanged(stored, existing, status) {
 		return true, nil, nil, nil
 	}
 	prevSchedule := cloneScenarioSchedule(schedule)
@@ -3582,7 +3627,7 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 		case "approval_state_inconsistent":
 			schedule.PendingApprovalID = ""
 			schedule.NextRequiredAction = "operator_decision_required"
-		case "schedule_conflict":
+		case "schedule_conflict", "environment_unavailable", "timeslot_unavailable":
 			schedule.NextRequiredAction = "resolve_conflict"
 		case "missed_run_requires_decision":
 			schedule.NextRequiredAction = "operator_decision_required"
@@ -3627,8 +3672,10 @@ func (tr *TestRunner) reconcileScenarioScheduleOccurrenceLocked(schedule *storag
 // check pure makes a scheduler sweep idempotent: an unresolved occurrence does
 // not continuously rewrite the schedule and invalidate an operator's revision.
 func scenarioScheduleOccurrenceProjectionUnchanged(schedule *storage.ScenarioSchedule, existing *storage.ScenarioScheduleOccurrence, status string) bool {
-	if schedule == nil || existing == nil || schedule.LastOccurrence == nil ||
-		schedule.LastOccurrence.ID != existing.ID || schedule.LastOccurrence.Revision != existing.Revision {
+	// LastOccurrence is not compared: no store keeps it, so a schedule reloaded
+	// by an HA sweep has none, and a write for it alone would cause the next
+	// reload and the next write.
+	if schedule == nil || existing == nil {
 		return false
 	}
 	expectedError := firstNonEmpty(existing.ConflictSummary, existing.ReasonCode)
@@ -3763,7 +3810,10 @@ func (tr *TestRunner) buildScenarioScheduleOccurrence(schedule *storage.Scenario
 // markScenarioScheduleOccurrenceQueued records that a due occurrence produced
 // a durable run but did not cross the execution boundary. In particular,
 // quota admission transitions the run to PENDING; the calendar must not claim
-// it started or assign a materialization timestamp while it waits.
+// it started or assign a materialization timestamp while it waits. The code
+// is quota_pending whatever the run waits for: it is written once, and what a
+// queued run waits for changes (an app upload, then capacity) without a write
+// here. The summary says what it waited for first.
 func markScenarioScheduleOccurrenceQueued(occurrence *storage.ScenarioScheduleOccurrence, test *ManagedTest) {
 	if occurrence == nil {
 		return
@@ -5028,6 +5078,9 @@ func (tr *TestRunner) prepareTestStartForScheduleSweepLockedWithTerm(id string, 
 			if markErr != nil {
 				return nil, releaseLifecycle, markErr
 			}
+			if err := scheduledRunInReviewLocked(current); err != nil {
+				return nil, releaseLifecycle, err
+			}
 			if current.Status != "PENDING" {
 				return nil, releaseLifecycle, fmt.Errorf("scheduled test %s changed while pending start persistence was in flight", id)
 			}
@@ -5047,6 +5100,9 @@ func (tr *TestRunner) prepareTestStartForScheduleSweepLockedWithTerm(id string, 
 				return nil, releaseLifecycle, grantErr
 			}
 			if grantReq == nil {
+				if err := scheduledRunInReviewLocked(current); err != nil {
+					return nil, releaseLifecycle, err
+				}
 				if current.Status != "PENDING" {
 					return nil, releaseLifecycle, fmt.Errorf("scheduled test %s changed while pending start persistence was in flight", id)
 				}
@@ -5061,6 +5117,7 @@ func (tr *TestRunner) prepareTestStartForScheduleSweepLockedWithTerm(id string, 
 		}
 	}
 	prepared, prepareErr := tr.prepareTestForExecutionWithOptionsAndExpectedTerm(id, opts, &leaseTerm)
+	tr.auditFailedShakeout(prepareErr)
 	// Preserve lifecycle -> runner lock order through validation. Releasing the
 	// lifecycle gate first lets Stop/Abort acquire it and mutate the same object
 	// before the occurrence and parent schedule record that preparation succeeded.
@@ -5085,6 +5142,10 @@ func (tr *TestRunner) prepareTestStartForScheduleSweepLockedWithTerm(id string, 
 		if prepared != nil && prepared.cancel != nil {
 			prepared.cancel()
 		}
+		if prepared == nil && prepareErr == nil && current.Status == "PENDING" {
+			// The queue already works on the run this start put into it.
+			return nil, releaseLifecycle, nil
+		}
 		return nil, releaseLifecycle, fmt.Errorf("scheduled test %s retained an unfinished start operation token", id)
 	}
 	if tr.durableExecutionFence && current.executionFence != "" &&
@@ -5098,6 +5159,9 @@ func (tr *TestRunner) prepareTestStartForScheduleSweepLockedWithTerm(id string, 
 		return nil, releaseLifecycle, prepareErr
 	}
 	if prepared == nil {
+		if err := scheduledRunInReviewLocked(current); err != nil {
+			return nil, releaseLifecycle, err
+		}
 		if current == nil || current.Status != "PENDING" || current.executionCtx != nil || current.cancel != nil {
 			return nil, releaseLifecycle, fmt.Errorf("scheduled test %s changed while pending start persistence was in flight", id)
 		}
@@ -5117,6 +5181,16 @@ func (tr *TestRunner) prepareTestStartForScheduleSweepLockedWithTerm(id string, 
 		return nil, releaseLifecycle, fmt.Errorf("scheduled test %s changed while start persistence was in flight", id)
 	}
 	return prepared, releaseLifecycle, nil
+}
+
+// scheduledRunInReviewLocked is the refusal of a scheduled run that went from
+// the queue to a review before its start returned: a person decides about it,
+// and its start did not fail.
+func scheduledRunInReviewLocked(test *ManagedTest) error {
+	if test == nil || test.Status != "SHAKEOUT_REVIEW" || test.StartedAt != nil {
+		return nil
+	}
+	return &ScriptShakeoutGateError{TestID: test.ID, Report: &ScriptShakeoutReport{Summary: test.Error}}
 }
 
 func (tr *TestRunner) scenarioScheduleConflictSummaryForSweepLocked(schedule *storage.ScenarioSchedule, scenario *StoredScenario, leaseTerm executionLeaseTerm) (string, error) {
@@ -5289,7 +5363,7 @@ func (tr *TestRunner) scenarioScheduleGovernanceLocked(scenario *StoredScenario,
 	}
 	estimatedPeak := 0
 	if scenario != nil {
-		for _, script := range scenario.Scripts {
+		for _, script := range tr.scenarioScriptRefsLocked(scenario) {
 			estimatedPeak += script.VUsers
 		}
 	}

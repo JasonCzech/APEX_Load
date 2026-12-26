@@ -378,6 +378,35 @@ test -f "$evidence/apexload-results.xml"
 assert_output outcome passed "$run_output"
 assert_output action-exit-code 0 "$run_output"
 
+# The count is passed on only when the caller set one: apexctl's own default is
+# 10, or one virtual user per device for a script with a device list.
+if grep -Fx -- "--vusers" "$capture" >/dev/null; then
+  echo "--vusers passed although the input was not set" >&2
+  exit 1
+fi
+for count in "" 10 25; do
+  CAPTURE_ARGS="$capture" \
+  GITHUB_OUTPUT="$run_output" \
+  GITHUB_STEP_SUMMARY="$summary" \
+  RUNNER_TEMP="$tmp" \
+  APEXLOAD_APEXCTL_BIN="$fake" \
+  APEXLOAD_INSTALL_STEP_OUTCOME=success \
+  APEXLOAD_INPUT_EXECUTION_MODE=local \
+  APEXLOAD_INPUT_SCRIPT_PATH="$script" \
+  APEXLOAD_INPUT_VUSERS="$count" \
+  APEXLOAD_INPUT_EVIDENCE_DIRECTORY="$evidence" \
+  "$action_dir/run.sh"
+  passed="$(grep -Fx -A1 -- "--vusers" "$capture" | tail -n 1 || true)"
+  if [[ "$passed" != "$count" ]]; then
+    echo "vusers input '$count' passed '$passed' to apexctl" >&2
+    exit 1
+  fi
+done
+if ! grep -A6 '^  vusers:' "$action_dir/action.yml" | grep -Fq 'default: ""'; then
+  echo "the vusers input must default to empty, so that run.sh can tell it was set" >&2
+  exit 1
+fi
+
 # Every terminal gate outcome must retain valid JSON/JUnit evidence and defer
 # its single success/failure decision to conclude.sh. This exercises the
 # composite action boundary independently from apexctl's Go unit tests.

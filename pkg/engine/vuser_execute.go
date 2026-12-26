@@ -105,6 +105,9 @@ func (vu *VUser) recordResultWithDebugMeta(result *protocol.Result, errCfg dsl.E
 	result.AuthoredStep = result.AuthoredStep.Clone()
 	result.Group = vu.Group
 	result.VUserID, result.Iteration, result.VUserLifetime = vu.ID, vu.currentIteration.Load(), vu.lifetime
+	if result.ClientMetrics != nil && result.ClientMetrics.Device != nil {
+		result.ClientMetrics.Device.Sampler = vu.deviceSampler
+	}
 	if result.Region == "" {
 		result.Region = vu.Region
 	}
@@ -169,7 +172,7 @@ func (vu *VUser) recordResultWithDebugMeta(result *protocol.Result, errCfg dsl.E
 	scrubSensitiveStructuredResult(result, publicationConfig)
 	scrubSensitiveResultWithOptions(result, publicationConfig, retainResponseBody)
 	boundResultEvidence(result)
-	result.PropertyDimensions = vu.resultPropertyDimensions(result.Extractions)
+	result.PropertyDimensions = withDeviceTransition(vu.resultPropertyDimensions(result.Extractions), result)
 	// A failure the target did not cause is interrupted: one recorded once the
 	// VUser was stopping, or the generator's own resource limit closing or
 	// refusing a browser context to protect itself.
@@ -381,6 +384,12 @@ func (vu *VUser) recordTransaction(name string, duration time.Duration, success 
 			telemetry.JavaHTTP = nil // Keep versioned action diagnostics out of the wrapper population.
 			tx.ServerTelemetry = &telemetry
 		}
+		tx.DeviceTransition = source.DeviceTransition
+		tx.DeviceTransitions = source.DeviceTransitions
+		tx.DeviceNotTimed = source.DeviceNotTimed
+		tx.DeviceIdleWait = source.DeviceIdleWait
+		tx.DeviceLaunch = source.DeviceLaunch
+		tx.DeviceLaunches = source.DeviceLaunches
 		tx.SourceStepID = source.SourceStepID
 		tx.SourceStepIndex = source.SourceStepIndex
 		tx.SourceAction = source.SourceAction
@@ -436,7 +445,11 @@ func (vu *VUser) recordTransaction(name string, duration time.Duration, success 
 	scrubSensitiveStructuredResult(tx, publicationConfig)
 	scrubSensitiveResultWithOptions(tx, publicationConfig, false)
 	boundResultEvidence(tx)
-	tx.PropertyDimensions = vu.resultPropertyDimensions(tx.Extractions)
+	if vu.markIterationNotTimed {
+		tx.DeviceNotTimed = true
+	}
+	tx.PropertyDimensions = withDeviceTransition(vu.resultPropertyDimensions(tx.Extractions), tx)
+	vu.markTransactionIdleWait(tx)
 	tx.Interrupted = !tx.Success && vu.interruptedFailure()
 	tx.EndsIteration = vu.endingIteration && !tx.Interrupted
 	if vu.Metrics != nil {
@@ -761,8 +774,8 @@ func (vu *VUser) safeProtoExecuteStream(ctx context.Context, action *protocol.Ac
 			if vu.Script != nil {
 				protoName = vu.Script.Protocol
 			}
-			err = fmt.Errorf("protocol %q panicked executing action %q: %v\n%s",
-				protoName, actionName, r, debug.Stack())
+			err = fromAdapterPanic(deviceScript(vu.Script), fmt.Sprintf("protocol %q executing action %q", protoName, actionName),
+				fmt.Errorf("protocol %q panicked executing action %q: %v\n%s", protoName, actionName, r, debug.Stack()))
 		}
 	}()
 	if streaming, ok := vu.Proto.(protocol.StreamingProtocol); ok {
@@ -771,7 +784,8 @@ func (vu *VUser) safeProtoExecuteStream(ctx context.Context, action *protocol.Ac
 		}
 		return streaming.ExecuteStream(ctx, action, emit)
 	}
-	return vu.Proto.Execute(ctx, action)
+	result, err = vu.Proto.Execute(ctx, action)
+	return result, fromAdapter(err != nil && deviceScript(vu.Script), err)
 }
 
 const unresolvedParamToken = "{{param."
@@ -1097,6 +1111,9 @@ func (vu *VUser) executeRetryInternal(ctx context.Context, action *protocol.Acti
 	var lastResult *protocol.Result
 	throttledAttempts := 0
 	var totalRetryWaitMs float64
+	// One step is one screen transition (or app launch), however many
+	// attempts it took.
+	var deviceCounted stepDeviceCount
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		attemptCount = attempt + 1
 		if invocation != 0 {
@@ -1172,8 +1189,10 @@ func (vu *VUser) executeRetryInternal(ctx context.Context, action *protocol.Acti
 		if !quotaOK {
 			return lastResult, ctx.Err()
 		}
+		vu.noteStepAttempt(attempt + 1)
 		result, err := vu.safeProtoExecuteStream(ctx, action, childEmitter)
 		vu.observeLLMQuota(action, reservedQuotaTokens, result)
+		vu.noteProtocolTiming(result, &deviceCounted)
 		if err != nil {
 			if vu.unredactedDebug && result != nil {
 				vu.captureFailedRetryDebug(result)
@@ -1221,6 +1240,9 @@ func (vu *VUser) executeRetryInternal(ctx context.Context, action *protocol.Acti
 		if result.StatusCode == 429 || (result.ServerTelemetry != nil && result.ServerTelemetry.LLM != nil && result.ServerTelemetry.LLM.Throttled) {
 			throttledAttempts++
 		}
+		// A retried attempt is not published: the device samples it
+		// carried go with this one, whichever way it returns.
+		protocol.CarryDeviceSamples(lastResult, result)
 		result.Attempts = attemptCount
 		result.ThrottledAttempts = throttledAttempts
 		result.RetryWaitMs = totalRetryWaitMs
@@ -1248,8 +1270,9 @@ func (vu *VUser) executeRetryInternal(ctx context.Context, action *protocol.Acti
 			return result, nil
 		}
 
-		// If no retries configured, return immediately
-		if errCfg.MaxRetries == 0 {
+		// If no retries configured, return immediately; a step whose action
+		// already took effect is never repeated, whatever the policy.
+		if errCfg.MaxRetries == 0 || result.NotRetryable {
 			return result, nil
 		}
 		if len(errCfg.RetryOn) > 0 && !shouldRetryResultOn(result, errCfg.RetryOn) {
@@ -1261,7 +1284,7 @@ func (vu *VUser) executeRetryInternal(ctx context.Context, action *protocol.Acti
 }
 
 func shouldRetryResultOn(result *protocol.Result, retryOn []string) bool {
-	if result == nil {
+	if result == nil || result.NotRetryable {
 		return false
 	}
 	lowerErr := strings.ToLower(result.ErrorMessage)

@@ -31,6 +31,9 @@ export interface TestGroup {
   assignment?: GeneratorAssignmentSettings
 	transaction_response_time_sla_ms?: number
   resolved_transaction_sla?: ResolvedTransactionSLAPolicy | null
+  /** Read-side: the group's Appium script emits no per-step transaction
+   *  (only its iteration), so the built-in transition SLA judges nothing. */
+  no_device_transition_transactions?: boolean
   parameter_override_sources?: Record<string, Record<string, InputLayer>>
   replaced_script_sources?: string[]
   /** The DSL type of each data source a binding replaced, by lower-cased name. */
@@ -39,10 +42,35 @@ export interface TestGroup {
   linked_data_pools?: LinkedDataPoolUse[]
   /** Live tables the group's script declared when the test was created. */
   declared_live_tables?: DeclaredLiveTableUse[]
+  /** The script's app file as this run uploaded it to its device cloud. */
+  device_app?: { provider: string; ref: string; sha256: string }
+  /** How many devices the group's list names, one VUser each; absent without a list. */
+  device_count?: number
+  /** The planned virtual users of an Appium group without a device list, one device each. */
+  single_device_count?: number
+  /** The device provider that list runs on; absent without a list. */
+  device_provider?: string
+  /** What the device provider said about those devices before the run; absent until it was asked. */
+  device_availability?: GroupDeviceAvailability
   /** How the scenario's enabled-by-default continue-on-error policy resolved
    *  for this group, and which layer supplied the winning value. */
   continue_on_error?: ContinueOnErrorResolution
 	active_stage?: ActiveLoadLevel
+}
+
+/**
+ * A device group's availability check (pkg/api GroupDeviceAvailability). The
+ * report's Device experience section shows what it could not tell
+ * (availability_notes); an unavailable device fails the run with the reason.
+ */
+export interface GroupDeviceAvailability {
+  /** not_known: the provider could not tell about a device; not_checked: it was not asked, or did not answer. */
+  state: 'available' | 'unavailable' | 'not_known' | 'not_checked'
+  reason?: string
+  checked_at: string
+  /** The answer per entry of the device list, in its order. */
+  devices?: Array<{ state: 'available' | 'unavailable' | 'not_known'; reason?: string }>
+  notes?: string[]
 }
 
 /** A script dataset whose rows a test copied from the data pool it links, when the test was created. */

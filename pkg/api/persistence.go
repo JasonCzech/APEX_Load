@@ -821,19 +821,30 @@ func (tr *TestRunner) appendStaleActiveRecordsLocked(records []*storage.TestReco
 		}
 	}
 	tr.mu.RUnlock()
-	for id := range stale {
+	reread, err := tr.rereadStoredTests(stale)
+	if err != nil {
+		return nil, nil, err
+	}
+	return append(records, reread...), stale, nil
+}
+
+// rereadStoredTests reads the current rows of the runs in ids; a run with no
+// row is left out.
+func (tr *TestRunner) rereadStoredTests(ids map[string]bool) ([]*storage.TestRecord, error) {
+	records := make([]*storage.TestRecord, 0, len(ids))
+	for id := range ids {
 		record, err := tr.testStore.GetTest(id)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
-			return nil, nil, fmt.Errorf("re-read stale active test %s: %w", id, err)
+			return nil, fmt.Errorf("re-read stored test %s: %w", id, err)
 		}
 		if record != nil {
 			records = append(records, record)
 		}
 	}
-	return records, stale, nil
+	return records, nil
 }
 
 // reloadStoredTestsLocked performs the durable reconciliation while the caller
@@ -1054,13 +1065,34 @@ func (tr *TestRunner) reloadStoredTestSnapshotWithScopeLocked(activeOnly bool, r
 			return nil, err
 		}
 	}
-	return tr.applyStoredTestRecordsLocked(records, storedTestApplyScope{
+	scope := storedTestApplyScope{
 		limitDeletes:         activeOnly,
 		deleteCandidates:     staleActive,
 		readRefresh:          readRefresh,
 		grantStateReadSeq:    readSeq,
 		hasGrantStateReadSeq: true,
+	}
+	if leaderAtStart && !activeOnly && !readRefresh {
+		scope.refusedReads = make(map[string]bool)
+	}
+	deferred, err := tr.applyStoredTestRecordsLocked(records, scope, leaderAtStart, executionFenceAtStart)
+	if err != nil || len(scope.refusedReads) == 0 {
+		return deferred, err
+	}
+	// Nothing reads a refused run again for a leader, and its row can be newer
+	// than the one in memory: a request that began earlier may have stored an
+	// older row while the list was read. Read those runs once more.
+	readSeq = tr.grantStateSeq.Load()
+	if records, err = tr.rereadStoredTests(scope.refusedReads); err != nil {
+		return nil, err
+	}
+	again, err := tr.applyStoredTestRecordsLocked(records, storedTestApplyScope{
+		limitDeletes:         true,
+		deleteCandidates:     scope.refusedReads,
+		grantStateReadSeq:    readSeq,
+		hasGrantStateReadSeq: true,
 	}, leaderAtStart, executionFenceAtStart)
+	return append(deferred, again...), err
 }
 
 // storedTestApplyScope says which in-memory runs an applied snapshot may
@@ -1078,6 +1110,9 @@ type storedTestApplyScope struct {
 	readRefresh          bool
 	grantStateReadSeq    uint64
 	hasGrantStateReadSeq bool
+	// refusedReads, when set, collects the runs whose row was refused only as
+	// older than the run in memory; they are then not among the deferred ones.
+	refusedReads map[string]bool
 }
 
 // applyStoredTestRecordsLocked applies a durable snapshot of runs to the
@@ -1092,6 +1127,14 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			tr.notifyFanoutStateChanged()
 		}
 	}()
+	var deferred []string
+	deferRun := func(id string, refusedRead bool) {
+		if refusedRead && scope.refusedReads != nil {
+			scope.refusedReads[id] = true
+			return
+		}
+		deferred = append(deferred, id)
+	}
 	sameExecutionEpoch := func() bool {
 		if tr.holdsExecutionLeadership() != leaderAtStart {
 			return false
@@ -1100,7 +1143,6 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 	}
 	ownSlot := tr.runnerExecutionSlot()
 	quotaByTestID := tr.loadActiveQuotaReservationsForRecords(records)
-	var deferred []string
 	seen := make(map[string]struct{}, len(records))
 	var prefetch *storedRunPrefetch
 	for index, record := range records {
@@ -1140,7 +1182,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 		liveLocally, pendingStopProof := decision.liveLocally, decision.pendingStopProof
 		passiveOperationInFlight, reuseReplicaState, retryHydration := decision.passiveOperationInFlight, decision.reuseReplicaState, decision.retryHydration
 		if liveLocally || passiveOperationInFlight {
-			deferred = append(deferred, record.ID)
+			deferRun(record.ID, decision.refusedRead)
 			continue
 		}
 		managedTest := managedTestFromRecord(record)
@@ -1181,6 +1223,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 		var (
 			epochLost                bool
 			deferRecord              bool
+			refusedRead              bool
 			inPlaceTerminalInWindow  bool
 			insertedTerminalInWindow bool
 		)
@@ -1203,12 +1246,15 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			if scope.readRefresh && leaderAtStart && recordExclusivelyOwnedBySlot(record, ownSlot) && currentOK && managedTestExclusivelyOwnedBySlot(current, ownSlot) {
 				return
 			}
-			if currentOK && current != nil && (liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) || current.passiveOperationToken != "" ||
-				runAdoptionPassInFlightLocked(current) || staleOrInFlightGrantRead(current, record, scope)) {
-				// A Phase A pass owns the object, or the row predates a newer term
-				// recorded on it: read it again later, never apply or replace now.
-				deferRecord = true
-				return
+			if currentOK && current != nil {
+				ownedHere := liveTestRuntimeForExecutionEpoch(current, tr.durableExecutionFence, executionFenceAtStart) || current.passiveOperationToken != "" ||
+					runAdoptionPassInFlightLocked(current)
+				if ownedHere || staleOrInFlightGrantRead(current, record, scope) {
+					// A Phase A pass owns the object, or the row predates a newer term
+					// recorded on it: read it again later, never apply or replace now.
+					deferRecord, refusedRead = true, !ownedHere
+					return
+				}
 			}
 			if currentOK && current != nil && sameStoredTestIncarnation(current, record) && isTerminalTestStatus(current.Status) && !isTerminalTestStatus(managedTest.Status) {
 				return
@@ -1379,7 +1425,7 @@ func (tr *TestRunner) applyStoredTestRecordsLocked(records []*storage.TestRecord
 			return nil, fmt.Errorf("execution leadership changed while reloading tests")
 		}
 		if deferRecord {
-			deferred = append(deferred, record.ID)
+			deferRun(record.ID, refusedRead)
 			continue
 		}
 		if inPlaceTerminalInWindow || insertedTerminalInWindow {
@@ -1463,6 +1509,9 @@ type storedTestReloadDecision struct {
 	reuseReplicaState bool
 	retryHydration    bool
 	newlyTerminal     bool
+	// refusedRead: only the age of the row leaves the copy alone
+	// (staleOrInFlightGrantRead); nothing here owns the run.
+	refusedRead bool
 }
 
 // storedTestReloadDecisionLocked decides how a reload treats record. The caller
@@ -1481,8 +1530,9 @@ func (tr *TestRunner) storedTestReloadDecisionLockedWithScope(record *storage.Te
 	// A run a Phase A pass is adopting, and a row older than the term recorded
 	// on the object, are left alone like a passive operation's run: neither
 	// hydrated nor reconciled, and read again by a later refresh.
+	staleRead := staleOrInFlightGrantRead(existing, record, scope)
 	passiveOperationInFlight := (sameIdentity && existing.passiveOperationToken != "") ||
-		runAdoptionPassInFlightLocked(existing) || staleOrInFlightGrantRead(existing, record, scope)
+		runAdoptionPassInFlightLocked(existing) || staleRead
 	priorEpochPassiveFence := sameIdentity && passiveExecutionFenceReleasable(existing) && existing.executionFence != "" && existing.executionFence != executionFence
 	lostTermFence := sameIdentity && lostTermExecutionFence(existing, executionFence)
 	foreignConfigChanged := sameIdentity && !(!tr.scaleOutEnabled && tr.ownsExecutionSlot(recordEffectiveOwnerSlot(record)) && existing.runtimeSnapshotRepairRequired) && (!tr.ownsExecutionSlot(recordEffectiveOwnerSlot(record)) || !scope.readRefresh || !managedTestExclusivelyOwnedBySlot(existing, tr.runnerExecutionSlot())) && !isTerminalTestStatus(record.Status) && foreignSlotCachedTestConfigStale(existing, record)
@@ -1496,6 +1546,7 @@ func (tr *TestRunner) storedTestReloadDecisionLockedWithScope(record *storage.Te
 		reuseReplicaState:        reuseReplicaState,
 		retryHydration:           reuseReplicaState && (existing.runtimeHydrationError != "" || existing.runtimeSnapshotRepairRequired),
 		newlyTerminal:            newlyTerminal,
+		refusedRead:              staleRead && !liveLocally && existing.passiveOperationToken == "" && !runAdoptionPassInFlightLocked(existing),
 	}
 }
 
@@ -1610,6 +1661,27 @@ func isPreExecutionTestStatus(status string) bool {
 	}
 }
 
+// olderQueueStatus reports a status that a row stored before the run's last
+// change can have while the run waits to start: one it left when it entered the
+// queue or went to its review, or the one it still has, since its groups or its
+// authorization can change while it waits. A run is only created as SCHEDULED,
+// RESERVED, DRAFT or CREATED and never gets such a status back, so a row with
+// another status is newer than a run that still has it.
+func olderQueueStatus(current, stored string) bool {
+	current = strings.ToUpper(strings.TrimSpace(current))
+	stored = strings.ToUpper(strings.TrimSpace(stored))
+	switch current {
+	case "SCHEDULED", "RESERVED", "DRAFT", "CREATED":
+		return stored == current
+	case "QUEUED", "PENDING", "SHAKEOUT_REVIEW":
+		switch stored {
+		case "QUEUED", "PENDING", "SHAKEOUT_REVIEW", "SCHEDULED", "RESERVED":
+			return true
+		}
+	}
+	return false
+}
+
 func (tr *TestRunner) bumpGrantStateSeqIfGenerationTrackedLocked(
 	test *ManagedTest,
 	prevStatus string,
@@ -1687,26 +1759,21 @@ func staleStoredTestReadWithReadSeq(test *ManagedTest, record *storage.TestRecor
 				if curPS == "in_window" && recPS != "in_window" {
 					return true
 				}
-				if strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") &&
-					(strings.EqualFold(strings.TrimSpace(record.Status), "QUEUED") || strings.EqualFold(strings.TrimSpace(record.Status), "SHAKEOUT_REVIEW")) &&
-					curPS == recPS {
+				if olderQueueStatus(test.Status, record.Status) && curPS == recPS {
 					return true
 				}
 			}
 		}
-		if curPS == "unbound" && test.executionSlot == 0 && test.durableExecutionGeneration == 0 &&
-			isPreExecutionTestStatus(test.Status) {
-			if recPS == "in_window" || recPS == "bound_idle" || recPS == "granted" {
+		if curPS == "unbound" && test.executionSlot == 0 && test.durableExecutionGeneration == 0 {
+			if isPreExecutionTestStatus(test.Status) && (recPS == "in_window" || recPS == "bound_idle" || recPS == "granted") {
 				return true
 			}
-			if strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") &&
-				(strings.EqualFold(strings.TrimSpace(record.Status), "QUEUED") || strings.EqualFold(strings.TrimSpace(record.Status), "SHAKEOUT_REVIEW")) {
+			if olderQueueStatus(test.Status, record.Status) {
 				return true
 			}
 		}
 		if curPS == "bound_idle" && test.durableExecutionGeneration == 0 &&
-			strings.EqualFold(strings.TrimSpace(test.Status), "PENDING") &&
-			(strings.EqualFold(strings.TrimSpace(record.Status), "QUEUED") || strings.EqualFold(strings.TrimSpace(record.Status), "SHAKEOUT_REVIEW")) &&
+			olderQueueStatus(test.Status, record.Status) &&
 			recPS == curPS && record.ExecutionSlot == test.executionSlot {
 			return true
 		}
@@ -1924,8 +1991,10 @@ func syncStoredTestGroupSnapshots(current, stored []TestGroup) []TestGroup {
 		next[i].initialVUsers = current[i].initialVUsers
 		next[i].currentVUsers = current[i].currentVUsers
 		next[i].browserHARCaptureRequested = current[i].browserHARCaptureRequested
+		next[i].NoDeviceTransitionTransactions = current[i].NoDeviceTransitionTransactions
 		next[i].script = current[i].script
 		next[i].scheduleOverriddenScriptIterations = current[i].scheduleOverriddenScriptIterations
+		next[i].deviceStagesDropped = current[i].deviceStagesDropped
 		next[i].javaVuserCapacityPlan = current[i].javaVuserCapacityPlan
 		next[i].javaVuserCapacityPlanKnown = current[i].javaVuserCapacityPlanKnown
 		next[i].runtimeResourcePlan = current[i].runtimeResourcePlan
@@ -2217,6 +2286,7 @@ func preserveLastGrantIDLocked(next, prev *ManagedTest, record *storage.TestReco
 		if next.QueuePosition == 0 && prev.QueuePosition > 0 {
 			next.QueuePosition = prev.QueuePosition
 		}
+		next.recheckDeviceApps = next.recheckDeviceApps || prev.recheckDeviceApps
 		if strings.TrimSpace(next.PendingReason) == "" && strings.TrimSpace(prev.PendingReason) != "" &&
 			!pendingPromotionReasonMustRemainVisible(prev.PendingReason) {
 			next.PendingReason = prev.PendingReason
@@ -2558,6 +2628,8 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 	if test.storedRuntimeSettingsError != "" {
 		return fmt.Errorf("stored test runtime settings could not be read: %s", test.storedRuntimeSettingsError)
 	}
+	adoptDeviceTransitionSLABuiltinForStoredTest(test)
+	adoptSingleDeviceInitForStoredTest(test)
 
 	// Legacy rows may contain plaintext runtime overrides even when they already
 	// have a compiled script snapshot. Convert those values (and unrecoverable
@@ -2727,6 +2799,13 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 	for index := range groups {
 		if index < len(test.Groups) {
 			groups[index].ParameterOverrideSources = cloneParameterOverrideSources(test.Groups[index].ParameterOverrideSources)
+			if groups[index].Name == test.Groups[index].Name {
+				// What a staged run's generators were assigned, and what
+				// saves another upload; it is used only while it is the
+				// script's file.
+				groups[index].DeviceApp = test.Groups[index].DeviceApp
+				groups[index].DeviceAvailability = test.Groups[index].DeviceAvailability
+			}
 		}
 		// The recompile used only protected references. Keep no recovered literal
 		// overlay in process memory; execution must resolve through the governed
@@ -2745,6 +2824,49 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 	test.groupSpecs = specs
 	test.runtimeSnapshotRepairRequired = true
 	return nil
+}
+
+// adoptDeviceTransitionSLABuiltinForStoredTest gives a stored Appium group
+// that predates the built-in transition SLA the policy creation gives it
+// now, when the test has not started: its shipped script (no default
+// threshold) would otherwise be judged by the built-in on current
+// generators while the controller and archive, reading the stored policy,
+// judge only what it names (or nothing), and placement would not require
+// the generator feature. A group with no stored policy resolves it fresh; a
+// stored policy with per-transaction entries but no default gets the
+// built-in added (dsl.ApplyDeviceTransitionSLABuiltin, the step resolution
+// ends with), and the shipped copy's transaction_sla is folded again from
+// it. A test that started keeps its stored policy and copy, as its archive
+// does.
+func adoptDeviceTransitionSLABuiltinForStoredTest(test *ManagedTest) {
+	if test == nil || test.StartedAt != nil {
+		return
+	}
+	if test.GoalConfig != nil && test.GoalConfig.TransactionResponseTimeSLAMs != nil {
+		// A legacy blanket resolved a policy at creation.
+		return
+	}
+	for index := range test.Groups {
+		group := &test.Groups[index]
+		if group.TransactionResponseTimeSLAMs != nil || !dsl.ScriptGetsDeviceTransitionSLABuiltin(group.script) {
+			continue
+		}
+		var policy dsl.ResolvedTransactionSLAPolicy
+		if group.ResolvedTransactionSLA == nil {
+			policy = dsl.ResolveScriptTransactionSLAPolicy(group.script, group.script.Config.TransactionSLA, dsl.TransactionSLALayer{}, dsl.TransactionSLALayer{}, nil, nil)
+		} else {
+			policy = dsl.ApplyDeviceTransitionSLABuiltin(group.script, *group.ResolvedTransactionSLA)
+		}
+		group.ResolvedTransactionSLA = &policy
+		// The shipped copy was folded by the old ToScriptConfig, which
+		// dropped entries with no target of their own (a pass share alone):
+		// fold it again so generators judge them with the stored share. The
+		// test has not started, so nothing was staged or hashed from the
+		// old copy (launch hashes the copy it stages).
+		shipped := *group.script
+		shipped.Config.TransactionSLA = policy.ToScriptConfig()
+		group.script = &shipped
+	}
 }
 
 func (tr *TestRunner) restoreManagedTestRuntimeAndRepair(test *ManagedTest) error {
@@ -3030,6 +3152,9 @@ func trimTerminalManagedTestRuntime(test *ManagedTest) {
 	test.groupSpecs = nil
 	test.multiEngine = nil
 	test.goalControl = nil
+	// A prepared run that never started did not use it; it holds the
+	// generators' clients and the run's supervision token.
+	test.preparationDeviceHubCheck = nil
 	for index := range test.Groups {
 		group := &test.Groups[index]
 		if group.script != nil || group.baseScript != nil || len(group.sharedDataSources) > 0 || len(group.redactionRules) > 0 {
@@ -3038,6 +3163,7 @@ func trimTerminalManagedTestRuntime(test *ManagedTest) {
 		if group.script != nil {
 			group.BrowserDocumentCaptureRequested = dsl.BrowserDocumentCaptureRequested(group.script)
 			group.browserHARCaptureRequested = dsl.BrowserHARCaptureRequested(group.script)
+			group.NoDeviceTransitionTransactions = appiumScriptEmitsNoDeviceTransitions(group.script)
 		}
 		group.script = nil
 		group.baseScript = nil
@@ -3299,9 +3425,11 @@ func intervalSummaryRecordToLiveMetrics(record storage.IntervalSummaryRecord) *L
 		ByRegion:            intervalTransactionRecordsToLiveMetrics(record.ByRegion),
 		Browser:             browserSummaryRecordToLiveMetrics(record.Browser),
 		BrowserByDevice:     browserDeviceSummaryRecordToLiveMetrics(record.BrowserByDevice),
+		Device:              record.Device.Clone(),
 		Latency:             networkLatencyRecordToLiveMetrics(record.Latency),
 	}
 	applyIntervalNetworkPhases(live, record.NetworkPhases)
+	restoreTransactionsNotTimed(live)
 	if len(record.LLM) > 0 {
 		var llm LiveLLMMetrics
 		if err := json.Unmarshal(record.LLM, &llm); err == nil {
@@ -3351,6 +3479,7 @@ func intervalTransactionRecordsToLiveMetrics(records map[string]*storage.Interva
 			SLAEligible: slaEligible,
 			SLAMissed:   slaMissed,
 			AvgMs:       record.AvgMs,
+			NotTimed:    record.NotTimed,
 		}
 	}
 	if len(transactions) == 0 {
@@ -3959,6 +4088,7 @@ func storedGroupsForLockedMarshal(groups []TestGroup) any {
 			SharedDataSources:         group.sharedDataSources,
 			RedactionRules:            group.redactionRules,
 			LiteralRuntimeIdentities:  group.literalRuntimeIdentities,
+			EarlyEnd:                  group.earlyEnd,
 		})
 	}
 	return stored

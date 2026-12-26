@@ -21,6 +21,7 @@ import (
 	analytics "github.com/jasonczech/apexload/pkg/analysis/duckdb"
 	"github.com/jasonczech/apexload/pkg/internal/diskspace"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
+	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -479,7 +480,7 @@ func (s *Server) loadAnalysisSelection(ctx context.Context, project string, sele
 			return nil, "", errors.New("transaction analysis requires a completed run archive")
 		}
 		err := forEachArchiveTransactionContext(ctx, record, func(tx *TransactionEvent) error {
-			if tx.ActionName != selection.Transaction || !tx.Success || selection.Protocol != "" && selection.Protocol != tx.DependencyType || selection.Group != "" && selection.Group != tx.Group {
+			if tx.ActionName != selection.Transaction || !tx.Success || protocol.DeviceRowNotTimed(tx.PropertyDimensions) || selection.Protocol != "" && selection.Protocol != tx.DependencyType || selection.Group != "" && selection.Group != tx.Group {
 				return nil
 			}
 			value := tx.DurationMs
@@ -707,7 +708,7 @@ func (s *Server) checkAnalysisRunArchivePin(ctx context.Context, runID, pinned s
 	if !ok || record == nil {
 		return errors.New("missing_input: completed run archive not found")
 	}
-	if record.ManifestSHA256 == "" || !strings.EqualFold(record.ManifestSHA256, pinned) {
+	if !archiveManifestIsPinned(record, pinned) {
 		return fmt.Errorf("stale: %w: run archive changed since the selection was saved (expected %s, got %s)", errAnalysisDatasetChanged, shortDigest(pinned), shortDigest(record.ManifestSHA256))
 	}
 	manifest, err := loadRunArchiveManifestFromRecord(record)

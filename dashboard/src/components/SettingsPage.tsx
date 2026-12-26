@@ -1934,7 +1934,7 @@ export default function SettingsPage({
         ...prev,
         archive_retention: { ...prev.archive_retention, enabled: Boolean(value) },
       }))
-    } else if (key === 'default_retention_days' || key === 'har_retention_days') {
+    } else if (key === 'default_retention_days' || key === 'har_retention_days' || key === 'device_evidence_retention_days') {
       const field = `archive_retention.${key}`
       updateCapacityDraftNumber(field, String(value), parsed => {
         setSettings(prev => ({
@@ -5620,7 +5620,7 @@ export default function SettingsPage({
               <div className="setting-row">
                 <div className="setting-info">
                   <label className="setting-label" htmlFor={fieldDomId('archive_retention.enabled')}>Retention Enabled</label>
-                  <span id={fieldDescId('archive_retention.enabled')} className="setting-desc">When enabled, dry-run and apply operations evaluate archived runs against the saved retention policy.</span>
+                  <span id={fieldDescId('archive_retention.enabled')} className="setting-desc">When enabled, Plan Retention and Apply Retention check archived runs against the saved retention policy. This switch does not cover device files: device videos, screenshots and device logs are deleted after <strong>Device evidence retention days</strong> even when it is off.</span>
                 </div>
                 <label className="settings-checkbox-label">
                   <input id={fieldDomId('archive_retention.enabled')} aria-describedby={fieldDescId('archive_retention.enabled')} aria-label="Retention Enabled"
@@ -5657,6 +5657,19 @@ export default function SettingsPage({
                 />
               </div>
               {renderFieldIssues('archive_retention.har_retention_days')}
+              <div className="setting-row">
+                <div className="setting-info">
+                  <label className="setting-label" htmlFor={fieldDomId('archive_retention.device_evidence_retention_days')}>Device evidence retention days</label>
+                  <span id={fieldDescId('archive_retention.device_evidence_retention_days')} className="setting-desc">Device videos, screenshots and device logs can show personal data, so APEX deletes them from the run archive this many days after a run (7 by default), even when <strong>Retention Enabled</strong> is off. It checks every hour, and the other results stay. Deleted files cannot be brought back, and a shorter value deletes older files at the next check. Enter -1 to keep them as long as the run archive. The only exempt runs are those under a compliance policy that keeps them longer; pinned baselines and runs in saved comparisons are not exempt.</span>
+                </div>
+                <input id={fieldDomId('archive_retention.device_evidence_retention_days')} {...fieldAccessibility('archive_retention.device_evidence_retention_days', fieldDescId('archive_retention.device_evidence_retention_days'))} aria-label="Device evidence retention days"
+                  className="settings-input settings-input-number"
+                  inputMode="text"
+                  value={capacityFieldDrafts['archive_retention.device_evidence_retention_days'] ?? String(settings.archive_retention.device_evidence_retention_days ?? 7)}
+                  onChange={event => updateArchiveRetention('device_evidence_retention_days', event.target.value)}
+                />
+              </div>
+              {renderFieldIssues('archive_retention.device_evidence_retention_days')}
               <div className="setting-row">
                 <div className="setting-info">
                   <label className="setting-label" htmlFor={fieldDomId('archive_retention.har_artifact_dir')}>HAR Artifact Directory</label>

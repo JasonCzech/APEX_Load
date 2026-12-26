@@ -1231,6 +1231,7 @@ func isSensitiveKey(key string) bool {
 		"authorization", "password", "passwd", "passphrase", "token",
 		"secret", "apikey", "credential", "cookie", "sessionid",
 		"privatekey", "accesskey", "accesskeyid", "secretaccesskey",
+		"passcodekey", "unlockkey",
 	} {
 		if strings.HasSuffix(normalized, suffix) {
 			return true

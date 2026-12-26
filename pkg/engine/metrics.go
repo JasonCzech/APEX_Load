@@ -45,7 +45,11 @@ type MetricsCollector struct {
 	capWaitPrev                          map[string]throughputCapWaitReading
 	transactionResponseTimeSLAJudges     map[string]*dsl.TransactionSLAJudge
 	transactionResponseTimeSLACumulative map[string]*TransactionResponseTimeSLACompliance
-	groupRunTotals                       sync.Map // map[string]*groupRunCounters; lock-free hot-path attribution
+	// transactionResponseTimeSLAJudged: a judge has judged a sample (met,
+	// missed or an excluded error). A run judged only by the Appium built-in
+	// has fleet SLA counts from then on (see HasCriterionBeforeJudging).
+	transactionResponseTimeSLAJudged bool
+	groupRunTotals                   sync.Map // map[string]*groupRunCounters; lock-free hot-path attribution
 	// jointProjection, when set, counts every sample of its population
 	// under its exact dimension tuple (joint evidence v4); groupProtocols
 	// names each group's protocol for the protocol dimension.
@@ -61,6 +65,20 @@ type MetricsCollector struct {
 	// snapshot (if any) is stored, and replaced lazily: every waiter wakes.
 	collectionTickMu sync.Mutex
 	collectionTick   chan struct{}
+	// deviceCounters holds each device session's running skipped and
+	// dropped counts as its results last carried them, so a window counts
+	// only its own; only the aggregation goroutine touches it.
+	deviceCounters map[deviceCounterKey]deviceCounterReading
+	// deviceCrashBaselines keeps the crash totals of sessions evicted from
+	// deviceCounters, and deviceCounterSeq orders the readings' updates
+	// (evictDeviceCounters); only the aggregation goroutine touches them.
+	deviceCrashBaselines map[deviceCounterKey]deviceCrashBaseline
+	deviceCounterSeq     uint64
+	// unpublishedDevice merges the device summaries of the snapshots stored
+	// since a publisher last took them (LatestSnapshotTakingDevice), so a
+	// publisher slower than the collection tick still publishes every
+	// device sample exactly once. Guarded by snapshotsMu.
+	unpublishedDevice *protocol.DeviceSummary
 }
 
 // CollectionTicked returns a channel closed after the next collection tick,
@@ -112,6 +130,7 @@ type liveCounters struct {
 	completedIterations atomic.Int64
 	totalTransactions   atomic.Int64
 	totalErrors         atomic.Int64
+	notTimed            atomic.Int64 // successful transactions holding a device step that was not timed
 	activeVUsers        atomic.Int64
 	droppedResults      atomic.Int64
 	sheddedArrivals     atomic.Int64
@@ -147,6 +166,12 @@ type MetricsSnapshot struct {
 	P90                    time.Duration
 	P95                    time.Duration
 	P99                    time.Duration
+	// NotTimed counts the business transactions holding a device step whose
+	// screen was there before its command (NotTimedErrors the failed ones).
+	// They are in Transactions, Errors and TPS and in no time below or above,
+	// which are zero, and mean nothing, when no transaction was timed.
+	NotTimed       int64 `json:"not_timed,omitempty"`
+	NotTimedErrors int64 `json:"not_timed_errors,omitempty"`
 	// Network-phase averages (ms) over business transactions, from real VU
 	// traffic. Wait is the post-TTFB tail (Duration-TTFB), clamped at 0.
 	AvgDNSMs     float64 `json:"avg_dns_ms,omitempty"`
@@ -172,15 +197,18 @@ type MetricsSnapshot struct {
 	ByNetworkProfile   map[string]*ActionMetrics `json:"by_network_profile,omitempty"`
 	ByDimensions       map[string]*ActionMetrics `json:"by_dimensions,omitempty"`
 	// Joint is the window's joint evidence v4 under the run's projection.
-	Joint                      *JointMetricsSnapshot     `json:"joint,omitempty"`
-	ByActionProperty           map[string]*ActionMetrics `json:"by_action_property,omitempty"`
-	ByProperty                 map[string]*ActionMetrics `json:"by_property,omitempty"`
-	ByRegion                   map[string]*ActionMetrics `json:"by_region,omitempty"`
-	ByGroup                    map[string]*GroupMetrics
-	ByGroupTransaction         map[string]map[string]*ActionMetrics   `json:"by_group_transaction,omitempty"` // each group's share of its business transactions (count, errors, average and percentiles), named as in ByTransaction
-	BrowserDocuments           *protocol.BrowserDocumentSummary       `json:"browser_documents,omitempty"`
-	Browser                    *BrowserMetricsSummary                 `json:"browser,omitempty"`
-	BrowserByDevice            map[string]*BrowserDeviceMetrics       `json:"browser_by_device,omitempty"`
+	Joint              *JointMetricsSnapshot     `json:"joint,omitempty"`
+	ByActionProperty   map[string]*ActionMetrics `json:"by_action_property,omitempty"`
+	ByProperty         map[string]*ActionMetrics `json:"by_property,omitempty"`
+	ByRegion           map[string]*ActionMetrics `json:"by_region,omitempty"`
+	ByGroup            map[string]*GroupMetrics
+	ByGroupTransaction map[string]map[string]*ActionMetrics `json:"by_group_transaction,omitempty"` // each group's share of its business transactions (count, errors, average and percentiles), named as in ByTransaction
+	BrowserDocuments   *protocol.BrowserDocumentSummary     `json:"browser_documents,omitempty"`
+	Browser            *BrowserMetricsSummary               `json:"browser,omitempty"`
+	BrowserByDevice    map[string]*BrowserDeviceMetrics     `json:"browser_by_device,omitempty"`
+	// Device is the window's device observer samples per device label (nil
+	// when the window had none).
+	Device                     *protocol.DeviceSummary                `json:"device,omitempty"`
 	MessagingProgress          *protocol.MessagingProgressSnapshot    `json:"messaging_progress,omitempty"`
 	Telemetry                  *TelemetryMetrics                      `json:"telemetry,omitempty"`
 	Resources                  *SystemResources                       `json:"resources,omitempty"`
@@ -196,7 +224,9 @@ type MetricsSnapshot struct {
 }
 
 // TransactionResponseTimeSLACompliance is a cumulative, successful-sample-only
-// live counter for one named business transaction in one group.
+// live counter for one named business transaction in one group. TotalCount
+// also holds the samples that were not timed (dsl.TransactionSLANotTimed),
+// which are neither eligible nor excluded.
 type TransactionResponseTimeSLACompliance struct {
 	Group                string
 	Transaction          string
@@ -387,13 +417,16 @@ type GroupMetrics struct {
 	// enabled.
 	ThroughputCapWaiting         float64 `json:"throughput_cap_waiting,omitempty"`
 	ThroughputCapWaitingReported bool    `json:"throughput_cap_waiting_reported,omitempty"`
-	AvgDuration                  time.Duration
-	P50                          time.Duration
-	P90                          time.Duration
-	P95                          time.Duration
-	P99                          time.Duration
-	DurationDigest               *TDigestSnapshot        `json:"-"`
-	DurationSketch               *DurationSketchSnapshot `json:"-"`
+	// NotTimed and NotTimedErrors are the group's, as on MetricsSnapshot.
+	NotTimed       int64 `json:"not_timed,omitempty"`
+	NotTimedErrors int64 `json:"not_timed_errors,omitempty"`
+	AvgDuration    time.Duration
+	P50            time.Duration
+	P90            time.Duration
+	P95            time.Duration
+	P99            time.Duration
+	DurationDigest *TDigestSnapshot        `json:"-"`
+	DurationSketch *DurationSketchSnapshot `json:"-"`
 }
 
 type ActionMetrics struct {
@@ -419,17 +452,26 @@ type ActionMetrics struct {
 	CorrelationCount int64
 	Count            int64
 	Errors           int64
-	AvgDuration      time.Duration
-	MinDuration      time.Duration
-	MaxDuration      time.Duration
-	P50              time.Duration
-	P90              time.Duration
-	P95              time.Duration
-	P99              time.Duration
-	BytesSent        int64
-	BytesRecv        int64
-	ByteEvidence     string `json:"byte_evidence,omitempty"`
-	ByteSamples      int64  `json:"byte_samples,omitempty"`
+	// LastErrorDependencyType is the dependency of the failed row that
+	// LastErrorMessage is from. DependencyType covers every row of the name,
+	// which rows of other groups and protocols can share.
+	LastErrorDependencyType string `json:"-"`
+	// NotTimed counts the rows holding a device step that was not timed and
+	// NotTimedErrors the failed ones. They are in Count and Errors and in
+	// none of the times, which cover TimedCount(Count, NotTimed) rows.
+	NotTimed       int64 `json:"not_timed,omitempty"`
+	NotTimedErrors int64 `json:"not_timed_errors,omitempty"`
+	AvgDuration    time.Duration
+	MinDuration    time.Duration
+	MaxDuration    time.Duration
+	P50            time.Duration
+	P90            time.Duration
+	P95            time.Duration
+	P99            time.Duration
+	BytesSent      int64
+	BytesRecv      int64
+	ByteEvidence   string `json:"byte_evidence,omitempty"`
+	ByteSamples    int64  `json:"byte_samples,omitempty"`
 	// Exemplars are this window's requests whose trace context was sent.
 	Exemplars          []TraceExemplar `json:"exemplars,omitempty"`
 	SLAEligible        *int64          `json:"sla_eligible,omitempty"`
@@ -652,17 +694,21 @@ func (mc *MetricsCollector) Stop() {
 }
 
 // GroupWindowResponseTimes returns, for each retained interval snapshot, the
-// group's attempted transactions (passed and failed) and mean response time
-// in that window, oldest first. Windows without transactions are left out.
+// group's attempted transactions with a response time (passed and failed) and
+// their mean in that window, oldest first. Windows without one are left out.
 func (mc *MetricsCollector) GroupWindowResponseTimes(group string) (counts []int64, means []time.Duration) {
 	mc.snapshotsMu.RLock()
 	defer mc.snapshotsMu.RUnlock()
 	for _, snapshot := range mc.snapshots {
 		metrics := snapshot.ByGroup[group]
-		if metrics == nil || metrics.AvgDuration <= 0 || metrics.Transactions+metrics.Errors <= 0 {
+		if metrics == nil || metrics.AvgDuration <= 0 {
 			continue
 		}
-		counts = append(counts, metrics.Transactions+metrics.Errors)
+		timed := TimedCount(metrics.Transactions+metrics.Errors, metrics.NotTimed)
+		if timed == 0 {
+			continue
+		}
+		counts = append(counts, timed)
 		means = append(means, metrics.AvgDuration)
 	}
 	return counts, means
@@ -677,11 +723,49 @@ func (mc *MetricsCollector) LatestSnapshot() (MetricsSnapshot, bool) {
 	snapshot := mc.snapshots[len(mc.snapshots)-1]
 	snapshot.BrowserDocuments = snapshot.BrowserDocuments.Clone()
 	snapshot.MessagingProgress = snapshot.MessagingProgress.Clone()
+	snapshot.Device = snapshot.Device.Clone()
 	return snapshot, true
+}
+
+// LatestSnapshotTakingDevice is LatestSnapshot for the one publisher of the
+// run's device series (the local broadcaster, or a generator's metrics
+// publisher): its Device covers every snapshot stored since the previous
+// call, not only the latest window, and the call takes it, so each device
+// sample is published exactly once however many collection windows one
+// publication spans.
+func (mc *MetricsCollector) LatestSnapshotTakingDevice() (MetricsSnapshot, bool) {
+	mc.snapshotsMu.Lock()
+	defer mc.snapshotsMu.Unlock()
+	if len(mc.snapshots) == 0 {
+		return MetricsSnapshot{}, false
+	}
+	snapshot := mc.snapshots[len(mc.snapshots)-1]
+	snapshot.BrowserDocuments = snapshot.BrowserDocuments.Clone()
+	snapshot.MessagingProgress = snapshot.MessagingProgress.Clone()
+	snapshot.Device = mc.unpublishedDevice
+	mc.unpublishedDevice = nil
+	return snapshot, true
+}
+
+// TakeUnpublishedDevice takes the device samples no
+// LatestSnapshotTakingDevice call has published yet (nil when none), for a
+// final publication built from another snapshot.
+func (mc *MetricsCollector) TakeUnpublishedDevice() *protocol.DeviceSummary {
+	mc.snapshotsMu.Lock()
+	defer mc.snapshotsMu.Unlock()
+	device := mc.unpublishedDevice
+	mc.unpublishedDevice = nil
+	return device
 }
 
 func (mc *MetricsCollector) TotalTransactions() int64 {
 	return mc.current.totalTransactions.Load()
+}
+
+// NotTimedTransactions is how many of TotalTransactions held a device step
+// that was not timed.
+func (mc *MetricsCollector) NotTimedTransactions() int64 {
+	return mc.current.notTimed.Load()
 }
 
 func (mc *MetricsCollector) TotalErrors() int64 {
@@ -719,6 +803,9 @@ func (mc *MetricsCollector) RecordTransactionResult(r *protocol.Result) {
 	}
 	if r.Success {
 		mc.current.totalTransactions.Add(1)
+		if protocol.DeviceRowNotTimed(r.PropertyDimensions) {
+			mc.current.notTimed.Add(1)
+		}
 	} else {
 		mc.current.totalErrors.Add(1)
 	}
@@ -839,6 +926,9 @@ func (mc *MetricsCollector) aggregate(interval time.Duration) {
 func (mc *MetricsCollector) publishSnapshot(batch []*protocol.Result, window time.Duration) {
 	if mc.timingObserver != nil {
 		for _, result := range batch {
+			if result.SampleKind == protocol.SampleKindDeviceSamples {
+				continue
+			}
 			mc.timingObserver(ResultTiming{StartTime: result.StartTime, Duration: result.Duration,
 				Success: result.Success, BusinessTransaction: result.BusinessTransaction})
 		}
@@ -859,6 +949,7 @@ func (mc *MetricsCollector) publishSnapshot(batch []*protocol.Result, window tim
 		limit = 3600
 	}
 	mc.snapshots = append(mc.snapshots, snap)
+	protocol.MergeDeviceSummaries(&mc.unpublishedDevice, snap.Device)
 	mc.snapshotSizes = append(mc.snapshotSizes, snapshotSize)
 	mc.snapshotBytes += snapshotSize
 	for (len(mc.snapshots) > limit || mc.snapshotBytes > maxMetricsSnapshotBytes) && len(mc.snapshots) > 1 {
@@ -949,11 +1040,18 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 	groupTransactionSketches := make(map[string]*DurationSketch)
 	groupTransactionDurationSum := make(map[string]time.Duration)
 	groupTransactionEntries := 0
+	// A judge with only the Appium built-in counts once it has judged a
+	// transition; before that (and for a script that has none) the run has
+	// no SLA, as the archive reports it.
 	fleetHasActiveSLA := false
+	fleetSLAAwaitsTransition := false
 	for _, judge := range slaJudges {
-		if judge.HasActiveTarget() {
+		if judge.HasCriterionBeforeJudging() {
 			fleetHasActiveSLA = true
 			break
+		}
+		if judge.HasActiveTarget() {
+			fleetSLAAwaitsTransition = true
 		}
 	}
 	var fleetSLAEligible, fleetSLAMissed int64
@@ -969,7 +1067,15 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 	jointProjection, groupProtocols := mc.jointProjection, mc.groupProtocols
 	mc.targetsMu.RUnlock()
 	joint := newJointAccumulator(jointProjection)
+	var device *protocol.DeviceSummary
 	for _, r := range results {
+		if r.ClientMetrics != nil && r.ClientMetrics.Device != nil {
+			mc.addDeviceSamples(&device, r)
+		}
+		if r.SampleKind == protocol.SampleKindDeviceSamples {
+			// Samples flushed at the end of a device session: no request.
+			continue
+		}
 		joint.add(jointProjection, r, groupProtocols)
 		if facts, ok := protocol.HTTPVersionFactsFromResult(r); ok {
 			mc.httpVersions.Add(facts)
@@ -980,7 +1086,7 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 			var decision dsl.TransactionSLADecision
 			var hasSampleSLATarget bool
 			if judge != nil {
-				hasSampleSLATarget = judge.HasTargetFor(r.ActionName)
+				hasSampleSLATarget = judge.HasTargetForSample(r.ActionName, r.PropertyDimensions)
 				decision = judge.JudgeResult(r)
 				switch decision.Judgement {
 				case dsl.TransactionSLAMet:
@@ -991,7 +1097,10 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 				}
 				if decision.Judgement == dsl.TransactionSLAExcludedError ||
 					decision.Judgement == dsl.TransactionSLAMet ||
-					decision.Judgement == dsl.TransactionSLAMissed {
+					decision.Judgement == dsl.TransactionSLAMissed ||
+					decision.Judgement == dsl.TransactionSLANotTimed {
+					// A sample that was not timed counts in TotalCount only.
+					mc.transactionResponseTimeSLAJudged = true
 					key := group + "\x00" + strings.ToLower(decision.Transaction)
 					compliance := mc.transactionResponseTimeSLACumulative[key]
 					if compliance == nil && len(mc.transactionResponseTimeSLACumulative) < maxMetricDimensionEntries {
@@ -1027,19 +1136,29 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 					snap.ErrorsByClass[class]++
 				}
 			}
-			totalDuration += r.Duration
-			windowSketch.Add(float64(r.Duration))
-			totalDNSMs += durationToMilliseconds(r.DNSTime)
-			totalConnectMs += durationToMilliseconds(r.ConnectTime)
-			totalTLSMs += durationToMilliseconds(r.TLSTime)
-			totalTTFBMs += durationToMilliseconds(r.TTFB)
-			phaseObserved.Observe(r.DNSTime, r.ConnectTime, r.TLSTime, r.TTFB, r.Duration)
-			windowPhases.Observe(r.DNSTime, r.ConnectTime, r.TLSTime, r.TTFB, r.Duration)
-			// Download (duration - TTFB) only exists for a sample that got a
-			// first byte; a timeout's time is no-response, not download.
-			if r.TTFB > 0 {
-				if waitMs := durationToMilliseconds(r.Duration) - durationToMilliseconds(r.TTFB); waitMs > 0 {
-					totalWaitMs += waitMs
+			notTimed := protocol.DeviceRowNotTimed(r.PropertyDimensions)
+			if notTimed {
+				snap.NotTimed++
+				phaseObserved.NotTimed++
+				if !r.Success {
+					snap.NotTimedErrors++
+					phaseObserved.NotTimedErrors++
+				}
+			} else {
+				totalDuration += r.Duration
+				windowSketch.Add(float64(r.Duration))
+				totalDNSMs += durationToMilliseconds(r.DNSTime)
+				totalConnectMs += durationToMilliseconds(r.ConnectTime)
+				totalTLSMs += durationToMilliseconds(r.TLSTime)
+				totalTTFBMs += durationToMilliseconds(r.TTFB)
+				phaseObserved.Observe(r.DNSTime, r.ConnectTime, r.TLSTime, r.TTFB, r.Duration)
+				windowPhases.Observe(r.DNSTime, r.ConnectTime, r.TLSTime, r.TTFB, r.Duration)
+				// Download (duration - TTFB) only exists for a sample that got a
+				// first byte; a timeout's time is no-response, not download.
+				if r.TTFB > 0 {
+					if waitMs := durationToMilliseconds(r.Duration) - durationToMilliseconds(r.TTFB); waitMs > 0 {
+						totalWaitMs += waitMs
+					}
 				}
 			}
 
@@ -1047,9 +1166,7 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 			tm, ok := snap.ByTransaction[transactionName]
 			if !ok {
 				tm = &ActionMetrics{
-					Name:        transactionName,
-					MinDuration: r.Duration,
-					MaxDuration: r.Duration,
+					Name: transactionName,
 				}
 				snap.ByTransaction[transactionName] = tm
 			}
@@ -1069,18 +1186,18 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 			}
 			mergeActionResult(tm, r)
 			recordTraceExemplar(tm, r)
-			recordDurationSample(transactionDigests, transactionDurationSum, transactionName, r.Duration)
+			recordDurationSample(transactionDigests, transactionDurationSum, transactionName, r)
 			recordPhaseSample(transactionPhases, transactionName, r)
 
 			if region := strings.TrimSpace(r.Region); region != "" {
 				region = boundedDimensionKey(region, snap.ByRegion)
 				rm, ok := snap.ByRegion[region]
 				if !ok {
-					rm = &ActionMetrics{Name: region, MinDuration: r.Duration, MaxDuration: r.Duration}
+					rm = &ActionMetrics{Name: region}
 					snap.ByRegion[region] = rm
 				}
 				mergeActionResult(rm, r)
-				recordDurationSample(regionDigests, regionDurationSum, region, r.Duration)
+				recordDurationSample(regionDigests, regionDurationSum, region, r)
 			}
 
 			if r.Group != "" {
@@ -1095,11 +1212,13 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 				} else {
 					gm.Errors++
 				}
-				groupDurationSum[groupName] += r.Duration
-				if _, ok := groupDigests[groupName]; !ok {
-					groupDigests[groupName] = newDurationDistribution()
+				if notTimed {
+					gm.NotTimed++
+					if !r.Success {
+						gm.NotTimedErrors++
+					}
 				}
-				groupDigests[groupName].Add(float64(r.Duration))
+				recordDurationSample(groupDigests, groupDurationSum, groupName, r)
 				// The group's own share of the transaction, under the name
 				// ByTransaction counts it as (bounded there).
 				groupTransactions := snap.ByGroupTransaction[groupName]
@@ -1118,10 +1237,7 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 					groupTransactions[shareName] = gtm
 					groupTransactionEntries++
 				}
-				gtm.Count++
-				if !r.Success {
-					gtm.Errors++
-				}
+				countActionResult(gtm, r)
 				shareKey := groupName + "\x00" + shareName
 				if hasSampleSLATarget && groupName != metricOverflowLabel && shareName != metricOverflowLabel {
 					entry := groupTxSLACounts[shareKey]
@@ -1137,11 +1253,13 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 						entry.missed++
 					}
 				}
-				groupTransactionDurationSum[shareKey] += r.Duration
-				if groupTransactionSketches[shareKey] == nil {
-					groupTransactionSketches[shareKey] = NewDurationSketch()
+				if !notTimed {
+					groupTransactionDurationSum[shareKey] += r.Duration
+					if groupTransactionSketches[shareKey] == nil {
+						groupTransactionSketches[shareKey] = NewDurationSketch()
+					}
+					groupTransactionSketches[shareKey].Add(float64(r.Duration))
 				}
-				groupTransactionSketches[shareKey].Add(float64(r.Duration))
 			}
 		}
 
@@ -1166,16 +1284,14 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 			am, ok := snap.ByAction[actionName]
 			if !ok {
 				am = &ActionMetrics{
-					Name:        actionName,
-					MinDuration: r.Duration,
-					MaxDuration: r.Duration,
+					Name: actionName,
 				}
 				snap.ByAction[actionName] = am
 			}
 			mergeActionResult(am, r)
 			ObserveLLMAction(&am.LLM, r)
 			recordTraceExemplar(am, r)
-			recordDurationSample(actionDigests, actionDurationSum, actionName, r.Duration)
+			recordDurationSample(actionDigests, actionDurationSum, actionName, r)
 			recordPhaseSample(actionPhases, actionName, r)
 
 			if dependencyTarget := strings.TrimSpace(r.DependencyTarget); dependencyTarget != "" {
@@ -1183,14 +1299,12 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 				dm, ok := snap.ByDependencyTarget[dependencyTarget]
 				if !ok {
 					dm = &ActionMetrics{
-						Name:        dependencyTarget,
-						MinDuration: r.Duration,
-						MaxDuration: r.Duration,
+						Name: dependencyTarget,
 					}
 					snap.ByDependencyTarget[dependencyTarget] = dm
 				}
 				mergeActionResult(dm, r)
-				recordDurationSample(dependencyDigests, dependencyDurationSum, dependencyTarget, r.Duration)
+				recordDurationSample(dependencyDigests, dependencyDurationSum, dependencyTarget, r)
 			}
 
 			if operation := soapOperationFromResult(r); operation != "" {
@@ -1198,14 +1312,12 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 				om, ok := snap.BySOAPOperation[operation]
 				if !ok {
 					om = &ActionMetrics{
-						Name:        operation,
-						MinDuration: r.Duration,
-						MaxDuration: r.Duration,
+						Name: operation,
 					}
 					snap.BySOAPOperation[operation] = om
 				}
 				mergeActionResult(om, r)
-				recordDurationSample(soapDigests, soapDurationSum, operation, r.Duration)
+				recordDurationSample(soapDigests, soapDurationSum, operation, r)
 			}
 
 			if profile := strings.TrimSpace(r.NetworkProfile); profile != "" {
@@ -1213,48 +1325,46 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 				pm, ok := snap.ByNetworkProfile[profile]
 				if !ok {
 					pm = &ActionMetrics{
-						Name:        profile,
-						MinDuration: r.Duration,
-						MaxDuration: r.Duration,
+						Name: profile,
 					}
 					snap.ByNetworkProfile[profile] = pm
 				}
 				mergeActionResult(pm, r)
-				recordDurationSample(networkProfileDigests, networkProfileDurationSum, profile, r.Duration)
+				recordDurationSample(networkProfileDigests, networkProfileDurationSum, profile, r)
 			}
 			dimension := boundedJointPropertyKey(ActionDimensionKey(actionName, r.NetworkProfile, r.Hierarchy, r.Phase), snap.ByDimensions)
 			dm := snap.ByDimensions[dimension]
 			if dm == nil {
-				dm = &ActionMetrics{Name: dimension, MinDuration: r.Duration, MaxDuration: r.Duration}
+				dm = &ActionMetrics{Name: dimension}
 				snap.ByDimensions[dimension] = dm
 			}
 			mergeActionResult(dm, r)
-			recordDurationSample(dimensionDigests, dimensionDurationSum, dimension, r.Duration)
+			recordDurationSample(dimensionDigests, dimensionDurationSum, dimension, r)
 			for property, value := range r.PropertyDimensions {
 				profile := property + "=" + value
 				profile = boundedDimensionKey(profile, snap.ByProperty)
 				pm, ok := snap.ByProperty[profile]
 				if !ok {
 					pm = &ActionMetrics{
-						Name:        profile,
-						MinDuration: r.Duration,
-						MaxDuration: r.Duration,
+						Name: profile,
 					}
 					snap.ByProperty[profile] = pm
 				}
 				mergeActionResult(pm, r)
-				recordDurationSample(propertyDigests, propertyDurationSum, profile, r.Duration)
+				recordDurationSample(propertyDigests, propertyDurationSum, profile, r)
 				joint := boundedJointPropertyKey(ActionPropertyKey(actionName, property, value), snap.ByActionProperty)
 				jm := snap.ByActionProperty[joint]
 				if jm == nil {
-					jm = &ActionMetrics{Name: joint, MinDuration: r.Duration, MaxDuration: r.Duration}
+					jm = &ActionMetrics{Name: joint}
 					snap.ByActionProperty[joint] = jm
 				}
 				mergeActionResult(jm, r)
-				recordDurationSample(jointDigests, jointDurationSum, joint, r.Duration)
+				recordDurationSample(jointDigests, jointDurationSum, joint, r)
 			}
 
-			if r.ClientMetrics != nil {
+			// A device observer's samples (ClientMetrics.Device) are not
+			// browser measures: they never count as page samples.
+			if r.ClientMetrics.HasBrowserMetrics() {
 				if snap.Browser == nil {
 					snap.Browser = &BrowserMetricsSummary{}
 				}
@@ -1316,7 +1426,9 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 					})
 				}
 			}
-			if !observedGroups[group] {
+			// The Appium built-in adds no unobserved default row: a script with no
+			// per-step transactions gives it nothing to judge, which is no gap.
+			if !observedGroups[group] && !judge.DefaultTransitionsOnly() {
 				if thr, pct, ok := judge.DefaultTarget(); ok {
 					snap.TransactionResponseTimeSLA = append(snap.TransactionResponseTimeSLA, TransactionResponseTimeSLACompliance{
 						Group:          group,
@@ -1336,16 +1448,18 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 
 	transactionAttempts := snap.Transactions + snap.Errors
 	if transactionAttempts > 0 {
-		attempts := float64(transactionAttempts)
-		snap.AvgDuration = totalDuration / time.Duration(transactionAttempts)
 		snap.TPS = float64(snap.Transactions) / window.Seconds()
-		snap.AvgDNSMs = totalDNSMs / attempts
-		snap.AvgConnectMs = totalConnectMs / attempts
-		snap.AvgTLSMs = totalTLSMs / attempts
-		snap.AvgTTFBMs = totalTTFBMs / attempts
-		snap.AvgWaitMs = totalWaitMs / attempts
 		snap.PhaseObserved = &phaseObserved
 		snap.PhaseSketches = windowPhases.Snapshot()
+	}
+	if timed := TimedCount(transactionAttempts, snap.NotTimed); timed > 0 {
+		samples := float64(timed)
+		snap.AvgDuration = totalDuration / time.Duration(timed)
+		snap.AvgDNSMs = totalDNSMs / samples
+		snap.AvgConnectMs = totalConnectMs / samples
+		snap.AvgTLSMs = totalTLSMs / samples
+		snap.AvgTTFBMs = totalTTFBMs / samples
+		snap.AvgWaitMs = totalWaitMs / samples
 
 		snap.P50 = time.Duration(windowSketch.Quantile(0.50))
 		snap.P90 = time.Duration(windowSketch.Quantile(0.90))
@@ -1395,9 +1509,11 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 		}
 		groupAttempts := gm.Transactions + gm.Errors
 		if groupAttempts > 0 {
-			gd := groupDigests[name]
-			gm.AvgDuration = groupDurationSum[name] / time.Duration(groupAttempts)
 			gm.TPS = float64(gm.Transactions) / window.Seconds()
+		}
+		if timed := TimedCount(groupAttempts, gm.NotTimed); timed > 0 {
+			gd := groupDigests[name]
+			gm.AvgDuration = groupDurationSum[name] / time.Duration(timed)
 			gm.P50 = time.Duration(gd.Quantile(0.50))
 			gm.P90 = time.Duration(gd.Quantile(0.90))
 			gm.P95 = time.Duration(gd.Quantile(0.95))
@@ -1416,7 +1532,7 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 	if mc.llmSummary != nil {
 		snap.LLM = mc.llmSummary.Clone()
 	}
-	if fleetHasActiveSLA {
+	if fleetHasActiveSLA || (fleetSLAAwaitsTransition && mc.transactionResponseTimeSLAJudged) {
 		eligible := fleetSLAEligible
 		missed := fleetSLAMissed
 		snap.SLAEligible = &eligible
@@ -1445,7 +1561,9 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 				share.SLAEligible = &eligible
 				share.SLAMissed = &missed
 			}
-			share.AvgDuration = groupTransactionDurationSum[key] / time.Duration(share.Count)
+			if timed := TimedCount(share.Count, share.NotTimed); timed > 0 {
+				share.AvgDuration = groupTransactionDurationSum[key] / time.Duration(timed)
+			}
 			if sketch := groupTransactionSketches[key]; sketch != nil {
 				share.P50, share.P90 = time.Duration(sketch.Quantile(0.50)), time.Duration(sketch.Quantile(0.90))
 				share.P95, share.P99 = time.Duration(sketch.Quantile(0.95)), time.Duration(sketch.Quantile(0.99))
@@ -1492,6 +1610,9 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 	if len(snap.BrowserByDevice) == 0 {
 		snap.BrowserByDevice = nil
 	}
+	if !device.Empty() {
+		snap.Device = device
+	}
 	snap.Joint = joint.finish()
 
 	return snap
@@ -1515,14 +1636,38 @@ func soapOperationFromResult(result *protocol.Result) string {
 	return strings.TrimSpace(result.Extractions["soap_operation"])
 }
 
+// TimedCount is how many of count rows have a response time: all but the
+// notTimed ones, which hold a device step that was not timed
+// (protocol.DeviceRowNotTimed). Every duration distribution, average, minimum
+// and maximum covers exactly these rows, and there is no response time when
+// the result is zero.
+func TimedCount(count, notTimed int64) int64 {
+	return max(count-max(notTimed, 0), 0)
+}
+
+// countActionResult counts one row: an attempt, whether it failed, and
+// whether it has a response time.
+func countActionResult(metrics *ActionMetrics, result *protocol.Result) {
+	metrics.Count++
+	if !result.Success {
+		metrics.Errors++
+	}
+	if protocol.DeviceRowNotTimed(result.PropertyDimensions) {
+		metrics.NotTimed++
+		if !result.Success {
+			metrics.NotTimedErrors++
+		}
+	}
+}
+
 func mergeActionResult(metrics *ActionMetrics, result *protocol.Result) {
 	if metrics == nil || result == nil {
 		return
 	}
-	metrics.Count++
+	countActionResult(metrics, result)
 	if !result.Success {
-		metrics.Errors++
 		metrics.LastErrorMessage = strings.TrimSpace(result.ErrorMessage)
+		metrics.LastErrorDependencyType = result.DependencyType
 		metrics.LastStatusCode = result.StatusCode
 		metrics.LastErrorAt = result.StartTime
 		if metrics.LastErrorAt.IsZero() {
@@ -1530,14 +1675,21 @@ func mergeActionResult(metrics *ActionMetrics, result *protocol.Result) {
 		}
 	}
 	mergeActionMetadata(metrics, result)
-	metrics.AvgDNSMs += durationToMilliseconds(result.DNSTime)
-	metrics.AvgConnectMs += durationToMilliseconds(result.ConnectTime)
-	metrics.AvgTLSMs += durationToMilliseconds(result.TLSTime)
-	metrics.AvgTTFBMs += durationToMilliseconds(result.TTFB)
 	if metrics.PhaseObserved == nil {
 		metrics.PhaseObserved = &PhaseObservations{}
 	}
-	metrics.PhaseObserved.Observe(result.DNSTime, result.ConnectTime, result.TLSTime, result.TTFB, result.Duration)
+	metrics.PhaseObserved.NotTimed, metrics.PhaseObserved.NotTimedErrors = metrics.NotTimed, metrics.NotTimedErrors
+	if !protocol.DeviceRowNotTimed(result.PropertyDimensions) {
+		metrics.AvgDNSMs += durationToMilliseconds(result.DNSTime)
+		metrics.AvgConnectMs += durationToMilliseconds(result.ConnectTime)
+		metrics.AvgTLSMs += durationToMilliseconds(result.TLSTime)
+		metrics.AvgTTFBMs += durationToMilliseconds(result.TTFB)
+		metrics.PhaseObserved.Observe(result.DNSTime, result.ConnectTime, result.TLSTime, result.TTFB, result.Duration)
+		if first := TimedCount(metrics.Count, metrics.NotTimed) == 1; first || result.Duration < metrics.MinDuration {
+			metrics.MinDuration = result.Duration
+		}
+		metrics.MaxDuration = max(metrics.MaxDuration, result.Duration)
+	}
 	if result.ServerTelemetry != nil {
 		if metrics.ServerTelemetry == nil {
 			metrics.ServerTelemetry = &ServerTelemetrySummary{}
@@ -1563,23 +1715,19 @@ func mergeActionResult(metrics *ActionMetrics, result *protocol.Result) {
 		protocol.ObserveJavaHTTPAction(&metrics.ServerTelemetry.JavaHTTP, diagnostic)
 	}
 	protocol.RecordIntervalByteSample(&metrics.ByteEvidence, &metrics.ByteSamples, &metrics.BytesSent, &metrics.BytesRecv, result)
-	if result.Duration < metrics.MinDuration {
-		metrics.MinDuration = result.Duration
-	}
-	if result.Duration > metrics.MaxDuration {
-		metrics.MaxDuration = result.Duration
-	}
 }
 
-func recordDurationSample(digests map[string]*durationDistribution, totals map[string]time.Duration, key string, duration time.Duration) {
-	if key == "" {
+// recordDurationSample adds a row's duration to its key's total and
+// distribution. A row that was not timed has no response time and adds none.
+func recordDurationSample(digests map[string]*durationDistribution, totals map[string]time.Duration, key string, result *protocol.Result) {
+	if key == "" || protocol.DeviceRowNotTimed(result.PropertyDimensions) {
 		return
 	}
-	totals[key] += duration
+	totals[key] += result.Duration
 	if _, ok := digests[key]; !ok {
 		digests[key] = newDurationDistribution()
 	}
-	digests[key].Add(float64(duration))
+	digests[key].Add(float64(result.Duration))
 }
 
 func recordPhaseSample(recorders map[string]*PhaseSketchRecorder, key string, result *protocol.Result) {
@@ -1590,6 +1738,9 @@ func recordPhaseSample(recorders map[string]*PhaseSketchRecorder, key string, re
 	if recorder == nil {
 		recorder = &PhaseSketchRecorder{}
 		recorders[key] = recorder
+	}
+	if protocol.DeviceRowNotTimed(result.PropertyDimensions) {
+		return
 	}
 	recorder.Observe(result.DNSTime, result.ConnectTime, result.TLSTime, result.TTFB, result.Duration)
 }
@@ -1614,8 +1765,9 @@ func finalizeActionMetrics(metrics *ActionMetrics, totalDuration time.Duration, 
 	if metrics == nil || metrics.Count == 0 {
 		return
 	}
-	if totalDuration > 0 {
-		metrics.AvgDuration = totalDuration / time.Duration(metrics.Count)
+	timed := TimedCount(metrics.Count, metrics.NotTimed)
+	if totalDuration > 0 && timed > 0 {
+		metrics.AvgDuration = totalDuration / time.Duration(timed)
 	}
 	if distribution != nil {
 		metrics.P50 = time.Duration(distribution.Quantile(0.50))
@@ -1624,11 +1776,13 @@ func finalizeActionMetrics(metrics *ActionMetrics, totalDuration time.Duration, 
 		metrics.P99 = time.Duration(distribution.Quantile(0.99))
 		metrics.DurationDigest, metrics.DurationSketch = distribution.snapshots()
 	}
-	divisor := float64(metrics.Count)
-	metrics.AvgDNSMs /= divisor
-	metrics.AvgConnectMs /= divisor
-	metrics.AvgTLSMs /= divisor
-	metrics.AvgTTFBMs /= divisor
+	if timed > 0 {
+		divisor := float64(timed)
+		metrics.AvgDNSMs /= divisor
+		metrics.AvgConnectMs /= divisor
+		metrics.AvgTLSMs /= divisor
+		metrics.AvgTTFBMs /= divisor
+	}
 	finalizeServerTelemetrySummary(metrics.ServerTelemetry)
 	FinalizeLLMSummary(metrics.LLM)
 }

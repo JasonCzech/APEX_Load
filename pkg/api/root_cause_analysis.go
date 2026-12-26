@@ -165,7 +165,7 @@ func buildRunRootCauseSummary(testID string, report *RunArchiveReport) RunRootCa
 	}
 	if len(report.ErrorPatterns) > 0 {
 		pattern := report.ErrorPatterns[0]
-		addFinding("errors", "warning", "Dominant error pattern detected", fmt.Sprintf("%q occurred %d time(s).", pattern.Sample, pattern.Count), []string{"error_patterns[0]"}, 60)
+		addFinding("errors", "warning", "Dominant error pattern detected", fmt.Sprintf("%q occurred %d time(s)%s.", pattern.Sample, pattern.Count, deviceErrorPatternActions(pattern)), []string{"error_patterns[0]"}, 60)
 	}
 	if telemetry := report.Overview.Telemetry; telemetry != nil {
 		addSignal("Telemetry", telemetry.Status, fmt.Sprintf("%d samples", telemetry.Samples), telemetrySeverity(telemetry.Status), telemetryScore(telemetry.Status))

@@ -73,6 +73,7 @@ type exemplarRow struct {
 	Success             bool      `json:"success"`
 	StatusCode          int       `json:"status_code"`
 	ErrorMessage        string    `json:"error_message"`
+	ErrorClass          string    `json:"error_class"`
 	TraceSent           *bool     `json:"trace_sent"`
 	SentTraceID         string    `json:"sent_trace_id"`
 	SentSpanID          string    `json:"sent_span_id"`
@@ -258,7 +259,7 @@ func selectArchiveExemplars(ctx context.Context, record *storage.RunArchiveRecor
 		}
 		if !row.Success {
 			candidate.Reason = exemplarReasonError
-			candidate.ErrorClass = engine.ClassifyError(row.StatusCode, row.ErrorMessage, false)
+			candidate.ErrorClass = engine.ClassifyRowError(row.StatusCode, row.ErrorMessage, row.ErrorClass, false)
 			slot.errors = keepEarliestClasses(slot.errors, candidate)
 			return nil
 		}
