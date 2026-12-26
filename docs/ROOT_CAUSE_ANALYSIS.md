@@ -347,7 +347,9 @@ evidence.
   judged, and in the graph (`browser_hosts_cut`). Browsers archive a bounded
   sample of what a page loads, so counts are lower bounds:
   `browser_dependencies_partial` says when resources were over the bound, not
-  archived, or still loading as the action ended. The pages' console errors are
+  archived, still loading as the action ended, or given up because the page was
+  left (with the hosts most of those were of): how long such a resource would have
+  taken is not known. The pages' console errors are
   the detail series `event/browser/console_error`.
   An HTTP, WebSocket or SOAP dependency is one host whatever the letter case, and
   with or without `:443` or `:80`.
@@ -481,7 +483,10 @@ evidence.
   All of this is `thin_buckets_skipped`. A run longer than the point budget
   reads its p95 from joined windows too, rather than an average, and so does
   the run it is compared with, however short: a p95 of few results is lower
-  than one of many. Its long thin stretches are kept as well. p95 series whose
+  than one of many. Its long thin stretches are kept as well. The language model
+  series of the interval summaries join intervals in the same way, up to a minute,
+  so a slow model that finishes few requests has no gaps. An interval in which
+  nothing finished is no tokens per second, not a missing value. p95 series whose
   windows still differ are not compared (`insufficient_baseline`). Each
   transaction (each action, in a run that authored none) also gives
   `transaction/<name>/p50_ms` (5 results in a window) and `p99_ms` (100) as
@@ -538,14 +543,14 @@ evidence.
   project is `imported_dataset_unavailable`. Imported reads use at most a
   quarter of the analysis's wall-time budget and 128 native queries, so the
   run's own evidence is always judged (what they leave out is
-  `detection_evidence_cut`). A read the single native-analysis slot refuses
+  `detection_evidence_cut`, and `stage_skipped` when time ran out, after which an
+  identical request analyzes the run again, in at most three analyses in all). A read the single native-analysis slot refuses
   is retried with backoff, and concurrent analyses queue their reads in
   arrival order. A slot still busy at the read budget before any imported
   series was read fails the analysis, which an identical request retries,
   rather than completing it without that evidence; once some were read, what
-  the budget leaves is `detection_evidence_cut`, and so is a read still
-  running at the budget even when nothing was read (retrying cannot make it
-  faster). Other admission failures (a build without native analysis,
+  the budget leaves is said the same way, and so is a read still
+  running at the budget even when nothing was read. Other admission failures (a build without native analysis,
   resource limits, an invalid resource configuration) stop the imported
   reads with one `imported_dataset_unavailable` limitation. A dataset is checked again after its reads and dropped
   (`imported_dataset_changed`) if it changed or lost its association
@@ -776,7 +781,9 @@ evidence.
   only part of their events (a truncated query, polling gaps, evidence dropped
   at the retention cap, or a Kubernetes namespace not read in full): their counts
   are lower bounds. The `provider_events` coverage row says how many
-  diagnostics were used. An anomaly cites up to three of its events, each with
+  diagnostics were used, and is `partial`, with the names of the reads, while a
+  source's event queries were refused or not read in full. One event that two
+  queries or Dynatrace's two interfaces returned counts once. An anomaly cites up to three of its events, each with
   its `source`, a scrubbed `title` of at most 160 characters and the provider's
   `link` when it is a plain web address.
 - **Load generator series.** The generators' archived resource samples become
@@ -1261,7 +1268,9 @@ decisions frozen into the evidence revision.
   about their dependencies than there are now, one having been made, turned
   round or deleted, and names the dependencies; a decision undone since, an
   approval said to change nothing in a run, or a rejection beside an approval of
-  the same dependency does not outdate it.
+  the same dependency does not outdate it. What decisions a run was analyzed with
+  is read from its own frozen evidence; when that is gone, as for an imported
+  analysis, nothing is said of it being outdated, and its candidates still stand.
 - **Deciding.** The run report's Root cause panel (**Dependency mappings**, and
   **Review mapping** on a hypothesis) and Settings › Workspaces › Root-cause
   mappings (project administrators) list the candidates, those of one
@@ -1288,7 +1297,10 @@ decisions frozen into the evidence revision.
   nodes first, explicit edges before provider and inferred ones) and at most
   1 MiB; a run contributes at most 20,000 distinct calls and 1,000 observed
   entities and infrastructure nodes per source (`graph_truncated`,
-  `graph_evidence_cut`). The bundle drops unused edges first.
+  `graph_evidence_cut`). One provider or imported series names at most 32
+  entities, pods and nodes; how many series measured more is said too
+  (`graph_truncated`), for a cause among the others may be ranked as unconnected.
+  The bundle drops unused edges first.
 
 ## Root-cause hypotheses and capacity
 
@@ -1350,7 +1362,11 @@ device's launch and screen times.
   `splitBy` or `merge` whose series names no host, process or pod, and for a
   CloudWatch or Azure Monitor average that is not known to be of one instance: a
   CloudWatch point names its `InstanceId`, `DBInstanceIdentifier` or `CacheNodeId`,
-  and one an older collector sent does not.
+  and one an older collector sent does not; an Azure virtual machine is one, a
+  scale set or a plan is not. A host, process or pod has one processor time and one
+  memory, but several disks, pools, devices and breakers, so an average of those is
+  one thing's only when the series also names the disk or pool. A decision that an
+  operator made about the metric changes none of this.
   - `saturated`: at least 80% of the buckets are at or above 90% of the limit
     (CPU 85%, pool and KV cache 95%, CPU throttled periods 50%).
     `headroom`: at most 20% of them are above 70% (throttling 10%, a breaker or
@@ -2447,7 +2463,7 @@ summary's view lists its own findings the same way, with no hypothesis.
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/charts?hypothesis=` | Viewer | `{analysis_id, charts[]}`: the charts of the leading hypotheses, or of the one named (see Evidence charts); no chart when that one has none, 404 when the analysis has no such hypothesis, 409 until the analysis completes |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/handoff?hypothesis=&format=markdown\|json` | Viewer | One hypothesis (the leading one unless named) as a ticket, in Markdown or as `apexload.rca_handoff.v1` JSON (see Tickets below); 404 without such a hypothesis, 409 until the analysis completes |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/diff?against=` | Viewer | `apexload.rca_revision_diff.v1`: what differs from another analysis of the run, by default the one completed before it (see History below), and `revisions`, the others it can be compared with; 404 for an unknown `against`, 409 until both have completed |
-| `GET /api/v1/projects/{id}/scenarios/{scenario_id}/root-cause/history?run=&limit=` | Viewer | `apexload.rca_history.v1`: what the analyses of the scenario's runs found, the newest run first (10 unless `limit` says, at most 50; `truncated` when the scenario has older ones, before which a cause may have been found first), as of `run` when named (see History below) |
+| `GET /api/v1/projects/{id}/scenarios/{scenario_id}/root-cause/history?run=&limit=` | Viewer | `apexload.rca_history.v1`: what the analyses of the scenario's runs found, the newest run first (10 unless `limit` says, at most 50; `truncated` when the scenario has older ones, or analyses not read into the history yet, before which a cause may have been found first), as of `run` when named (see History below) |
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check` | Viewer | Whether a narrative `{narrative, check_version}` stays within the analysis's bundle (see Agents and critiques) |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques` | Viewer | The analysis's critiques, oldest first |
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques` | Editor | 201 with the stored critique; 422 with the check when the narrative fails it |
@@ -2550,8 +2566,9 @@ summary's view lists its own findings the same way, with no hypothesis.
   Only sources the controller queries directly can be asked: Dynatrace answers
   with problems, events and classic topology, within the source's selectors, and
   a Kubernetes source with the events its cluster still holds of its namespaces.
-  Problems or events that a Dynatrace source did not collect during the run are asked
-  about from fifteen minutes before each time, which tells a routine one from a new one.
+  Every source is asked from fifteen minutes before each time, which tells a routine
+  problem or event from a new one. What was recorded only in those minutes is no
+  evidence by itself, for nothing says whether it was usual then.
   A collector's source is `enrichment_provider_unavailable`, as is one whose
   connection was changed, disabled or removed since the run, or that refused. One
   that answers only some of what it is asked is `enrichment_partial` and is
@@ -2602,8 +2619,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   - It is the newest completed run of the same project, application and
     scenario that ended before the run began, whose validity is `valid`, whose
     workload is `qualified` or `partial` and recorded, whose recorded CI
-    environment is not another than the run's (`environment_changed`; one that
-    either run did not record refuses nothing), and which passed its
+    environment is not another than the run's (`environment_changed`; letter case
+    aside, and one that either run did not record refuses nothing), and which passed its
     SLA. A run without an SLA is accepted only when no run passed one. Ties go
     by run ID. A run that breached its SLA is never one.
   - Up to 4,096 runs are listed (`baseline_inventory_incomplete`) and 16
@@ -2615,7 +2632,8 @@ summary's view lists its own findings the same way, with no hypothesis.
     analysis. A later request for the same archive that names no baseline, or
     that one, keeps it. A selection that failed is no choice to keep to: the
     next request goes by the last one that completed, or makes it again. One that
-    chose none while an earlier run could not be read failed too. Once the run's
+    chose none while an earlier run could not be read just then failed too, and so
+    did one that could not read a run it may have preferred. Once the run's
     archive has changed, the next request that names none makes the selection again.
     An analysis whose baseline was chosen, here or by a browser policy in mode
     `latest_compatible`, says `baseline_automatic`: leave the baseline out to ask
@@ -2624,16 +2642,21 @@ summary's view lists its own findings the same way, with no hypothesis.
   - When the chosen run is gone or its evidence changed, another is selected.
     When it only cannot be read just now, a request fails and can be repeated.
   - The chosen run's archive has half of what the run's own leaves of the
-    evidence read time. Past that the analysis goes on without it and says so
-    (`stage_skipped`), and an identical request is analyzed again. An analysis
+    evidence read time. Past that, or when its store did not answer just then, the
+    analysis goes on without it and says so
+    (`stage_skipped`), and an identical request is analyzed again. After three
+    analyses that could not read it (or the rolling runs, the time anatomy or the
+    imported series) the answer stands. An analysis
     queued by a request that named its baseline has all of it, and fails past
     it. A request that an analysis already queued, running or completed answers
     changes nothing in that one: naming the baseline it chose does not give it
-    more time. Asked again after a `stage_skipped`, it is a new analysis, which does.
+    more time. Asked again once that analysis has completed without its baseline, it
+    is a new analysis, which does.
   - A run of the rolling baseline that could not be read whole is left out of it
     (`rolling_baseline_cut`); the analysis goes on. When time, memory or its
     archive's store failed instead, `rolling_baseline_interrupted` says so, and
-    the same request analyzes the run again rather than get this answer.
+    the same request analyzes the run again rather than get this answer, in at
+    most three analyses.
   - With no qualified run, no saved scenario, or a selection that failed or
     ran out of time, the analysis runs without a baseline and says so
     (`no_qualified_baseline`).
@@ -2803,7 +2826,9 @@ summary's view lists its own findings the same way, with no hypothesis.
   since the baseline is keyed by the changes themselves, each with what it was before
   and after: another build is another cause, and accepting one accepts no other.
   `pkg/api/rca_history.go` compares each run, by its latest completed analysis, with
-  the newest earlier run whose workload the baseline qualification does not refuse.
+  the newest earlier run whose workload the baseline qualification does not refuse
+  and whose recorded CI environment is not another; the last good run is looked for
+  among the same runs.
   A cause in both is `recurring`. One in only one of them is `new` or `resolved`
   only when the other analysis could have found it: it could judge the signature for
   every symptom, it has no cause of the signature elsewhere with evidence at that
