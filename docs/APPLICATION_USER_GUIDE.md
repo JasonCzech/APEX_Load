@@ -2269,6 +2269,15 @@ tabbed companion panel:
 - In **OPS View**, **Details** holds error drill-down and the capacity snapshot, and **Help** explains the active table and scaling controls.
 - In **Graph Wall**, **Details** replaces floating chart cursor overlays with a synchronized readout of visible graphs (holding the last hovered sample when you move into the sidebar so you can scroll, with **Follow live** to return to live values), **Groups** toggles group visibility, **Options** adjusts display window, layout, granularity, and units, and **Help** updates for the selected graph group. Switching away from **Details** or collapsing the sidebar restores chart hover tooltips.
 
+**Load level reading.** In a project that shows root-cause analyses, a panel marked
+**Provisional** appears after a steady load level of about 90 seconds or more ends. It
+says what changed within that level, what moved first, what might explain it (always at
+low confidence), whether the load generators could carry the load, and what is still
+missing. "Nothing found" does not mean that the run is healthy. A reading affects no SLA,
+stop rule or result, raises no alert and is not saved: the analysis of the finished run
+replaces it. See
+[Provisional readings](ROOT_CAUSE_ANALYSIS.md#provisional-readings-of-a-run-in-progress).
+
 From the Command Center you can also control the run while it is in flight:
 
 | Control | Available when | Effect |
@@ -2804,7 +2813,7 @@ Reports compute percentiles from every observation up to their exact limits (20,
 
 For baseline comparisons, hold target environment, release context, script version, data, load shape, runtime settings and measurement windows constant where possible. Explain intentional differences. Separate warm-up/ramp behavior from steady state, and inspect generator saturation before blaming the target.
 
-The run's validity verdict does that check: `suspect` when a load generator stayed saturated at a steady load, `invalid` when results were lost (an OOM-killed generator, dropped results, shed arrivals), and `unknown` when generator statistics are missing. In a mobile run, device sessions that did not open, lost devices and over 10% missing device samples make it `suspect`, and half of the sessions unopened or every device lost makes it `invalid`; these name the device hub, not the app. A closed-model run whose throughput falls while latency rises stays valid; that is the system under test, reported as an anomaly. See [run validity](ROOT_CAUSE_ANALYSIS.md#run-validity) for the rules.
+The run's validity verdict does that check: `suspect` when a load generator stayed saturated at a steady load, `invalid` when results were lost (an OOM-killed generator, dropped results, planned arrivals dropped because no VUser was free), and `unknown` when generator statistics are missing. In a mobile run, device sessions that did not open, lost devices and over 10% missing device samples make it `suspect`, and half of the sessions unopened or every device lost makes it `invalid`; these name the device hub, not the app. A closed-model run whose throughput falls while latency rises stays valid; that is the system under test, reported as an anomaly. See [run validity](ROOT_CAUSE_ANALYSIS.md#run-validity) for the rules.
 
 When a generator is lost mid-run, the run fails, and its error names the generator, its region, its groups and how far into the run it was lost. The report still keeps what the other generators collected: **Archive evidence needs review** lists every generator with its region and groups, marks the lost one "Not collected", and says which groups the surviving measurements cover. If the run used live tables, leases the lost generator still held may be redelivered once they expire, and pops it had in flight may have unknown outcomes.
 
@@ -2865,7 +2874,8 @@ The generated root cause (**Root-cause analysis**) and the **Findings** are
 separate sections. Findings are yours: the ones you curate in the report
 builder, or the ones derived from the run when you curate none. The
 root-cause section is generated: a project that presents root-cause v2 shows
-the latest completed analysis, ranked hypotheses with their confidence and impact, the
+the latest completed analysis, ranked hypotheses with their confidence and why, their
+impact and when each change began, the
 evidence that would contradict or disprove each, and its limitations;
 otherwise it shows the run summary, which says how healthy the run was and names no
 cause, and why there is no analysis. Below an analysis's hypotheses, **Also observed
@@ -2905,7 +2915,7 @@ Runs with device observers also compare their devices step by step; see
 Root-cause analysis reads a run's archive and its monitor evidence and answers
 three questions: could the load generators and telemetry carry the reported load
 (**run validity**), which series changed and when (**anomalies**, judged against
-the run's own steady load levels and, when you choose one, a baseline run), and
+the run's own steady load levels and, when there is one, a baseline run), and
 which known failure patterns explain the symptoms (**hypotheses**, ranked, each
 with its confidence, the evidence that contradicts it and the check that would
 disprove it). Everything it shows is generated; your own findings and notes stay
@@ -2917,6 +2927,14 @@ showing them in summaries and reports, analyzing every archived run
 automatically, and capturing provider evidence at archive time. A deployment
 can also turn these on for a project; the settings page marks those flags.
 
+**Which baseline is used.** An analysis you request uses the comparison baseline open in
+the report. An automatic analysis chooses one itself: the newest earlier run of the same
+scenario that is valid, had a comparable load and met its acceptance criteria. Up to four
+more such runs show how much the scenario usually varies. An analysis you request later
+without a baseline keeps the one chosen before. The panel names the run and why it was
+chosen, or says that none qualified. To use another, open it as the comparison baseline
+and choose **Re-analyze**.
+
 **Where you see it.** The run report's Verdict has a **Root cause** cell in Run
 outcome: the run's validity, then the leading hypothesis, "no cause supported"
 with the number of changes, "too little evidence", or the analysis state while
@@ -2925,7 +2943,9 @@ root-cause panel in **Where time goes** tells the rest in order: what happened, 
 how much, what is affected, how sure it is, what was ruled out, what to check next
 and what is missing. Exports, notifications and CI checks use the same words.
 "Most likely caused by" is for high confidence only; "consistent with" is medium,
-and "coincided with" is low. The cell's button opens the leading hypothesis, the run's
+and "coincided with" is low. These words come from rules about the evidence. How often
+each is right has not been measured yet, so do not read "high" as a tested accuracy (see
+[Measured confidence](ROOT_CAUSE_ANALYSIS.md#root-cause-hypotheses-and-capacity)). The cell's button opens the leading hypothesis, the run's
 largest changes, or the analysis in **Where time goes**. Results rows and the
 dashboard's recent runs show validity and the leading hypothesis; the dashboard
 flags invalid and suspect runs and found causes, and counts invalid and suspect
@@ -2945,11 +2965,24 @@ first, yours is not saved and the current one is shown. Viewers can read
 mappings; editors decide them. Project administrators also find the whole
 project's list under [Settings → Root-cause mappings](#/settings?setting=rca-mappings).
 
+**Saying what a metric measures.** An analysis reads a metric by what its source declares
+or, failing that, by its name. Where that is wrong or missing, an editor can open **What
+metrics measure** in the panel and say what kind of evidence the metric is, whether higher
+or lower is worse, and its limit if it has one, or that it is no evidence at all. The
+decision holds for the project from the next analysis on; choose **Re-analyze** to apply
+it to this run.
+
+**Page metrics of browser runs.** How fast pages showed their content (LCP) and answered
+input (INP) are normally shown for information only. Tick **Page metrics as symptoms**
+beside **Re-analyze** to have that one analysis explain a slowdown of them. It does so only
+when no transaction or action has enough results at one load to be judged itself.
+
 **Reading the Root cause panel.** The panel says whether the analysis was
 automatic or requested, the run's validity, how many series it judged, and a
 sentence on how to read the outcome:
 
-- **Supported hypotheses** — open one with **Investigate** to see its symptoms
+- **Supported hypotheses** — ranked by how strongly the evidence supports each, not by
+  impact. Open one with **Investigate** to see its symptoms
   and causes on the run's timeline (with onset uncertainty, load steps and
   suspect spans), the symptom's transaction statistics, exemplars with trace
   links, links that open the same window in your APM or log tools, the cause

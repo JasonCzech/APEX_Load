@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { RunArchiveReport } from '../../types'
 import {
+  formatRcaDuration,
   formatRcaEffect,
   rcaMovedText,
   formatRcaWindow,
@@ -26,6 +27,7 @@ import {
   rcaHypothesisWindow,
   rcaLoadSteps,
   rcaClaimText,
+  rcaServerText,
   rcaPhaseMarkers,
   rcaSeriesInWords,
   rcaSeriesLabel,
@@ -40,18 +42,29 @@ import {
   rcaTimelineRows,
   rcaTone,
   rcaValidityConcerns,
+  rcaValidityReasonList,
 } from './rcaModel'
 import { rcaHypothesisNoteDraft, rcaHypothesisSentence } from './rcaActions'
 import { rcaTestAssessment, rcaTestNarrative, rcaTestResponse, rcaTestSummary } from './rcaTestFixture'
 
 describe('rcaModel', () => {
+  it('gives an uncertainty under a second in milliseconds, as the exports do', () => {
+    expect([400e6, 10e9, 180e9].map(formatRcaDuration)).toEqual(['400 ms', '10 s', '3 min'])
+  })
+
+  it('joins validity reasons into one phrase and counts those it leaves out', () => {
+    expect(rcaValidityReasonList(['generator_cpu', 'data_exhausted', 'generator_oom_kill', 'dropped_results', 'no_intervals']))
+      .toBe('A load generator held high CPU; test data ran out; a load generator container was OOM-killed; 2 more')
+    expect(rcaValidityReasonList([])).toBe('')
+  })
+
   it('gathers breached targets, failures first, with or without a change', () => {
     const a = rcaTestAssessment()
     const target = { source: 'transaction_rule', metric: 'p95_duration_ms', comparator: 'lte', threshold: 500, unit: 'ms' }
     a.anomalies[1].targets = [{ ...target, id: 'w', name: 'Checkout', status: 'warning', observed: 1234.5678 }]
     a.state_symptoms = [{ state: 'no_onset', target: { ...target, id: 's', source: 'transaction_sla', name: 'shop / Search within 200 ms', metric: 'met_pct', comparator: 'gte', threshold: 90, unit: '%', status: 'fail' } }]
     const found = rcaBreachedTargets(a, iso => iso)
-    expect(found.map(t => t.text)).toEqual(['shop / Search within 200 ms: met by ≥ 90%', 'Checkout: p95 duration ms ≤ 500 ms, observed 1234.57 ms'])
+    expect(found.map(t => t.text)).toEqual(['shop / Search within 200 ms: met by ≥ 90%', 'Checkout: p95 duration ≤ 500 ms, observed 1234.57 ms'])
     expect(found[0].findings).toEqual(['No change found at any one steady load: it held throughout, was breached only while the load changed, or drifted too slowly to detect'])
     expect(found[1].findings[0]).toBe('Checkout · p95 latency (+300 ms, against earlier intervals at the same load) from 2026-10-05T12:03:20Z')
     expect(rcaSummaryLine(rcaTestSummary({ outcome: 'no_supported_hypothesis', anomaly_count: 0, unexplained_target_count: 1 }))?.text).toBe('No cause supported · 0 changes detected · 1 failed target without one')
@@ -82,9 +95,9 @@ describe('rcaModel', () => {
     const h = { ...a.hypotheses[0], symptoms: [target.id], states: ['held'], chain: [] }
     a.hypotheses = [h]
     expect(rcaUnexplainedTargetCount(a)).toBe(0)
-    expect(rcaSymptomLabel(a, target.id)).toBe('Checkout: p95 duration ms ≤ 100 ms')
+    expect(rcaSymptomLabel(a, target.id)).toBe('Checkout: p95 duration ≤ 100 ms')
     expect(rcaStateLines(h, a)).toEqual(['pool_used · Prometheus stayed at 98% of its limit at vusers=50'])
-    expect(rcaHypothesisSentence(h, a)).toContain('explains Checkout: p95 duration ms ≤ 100 ms.')
+    expect(rcaHypothesisSentence(h, a)).toContain('explains Checkout: p95 duration ≤ 100 ms.')
     expect(rcaHypothesisNoteDraft(h, a, 'link')).toContain('- Cause: pool_used · Prometheus stayed at 98% of its limit at vusers=50')
   })
 
@@ -309,5 +322,11 @@ describe('faults', () => {
     expect(rcaHypothesisRelations(effect, a)).toEqual(['Follows from #1 Resource pressure', 'Includes 1 other finding of this cause on mostly the same evidence'])
     expect(rcaHypothesisRelations({ ...effect, secondary_to: undefined, variants: undefined, possible_upstream: [cause.id] }, a)).toEqual(['May follow from #1 Resource pressure, which the evidence does not settle'])
     expect(rcaRelationText('leads_to')).toBe('came first and can lead to')
+  })
+  it('writes every moment the server puts in a text in the page\'s zone', () => {
+    const at = (iso: string) => `<${iso}>`
+    expect(rcaServerText('Accepted until 2026-11-01 09:00 UTC by Ann', at)).toBe('Accepted until <2026-11-01T09:00:00Z> by Ann')
+    expect(rcaServerText('from 2026-10-05 12:03:20 UTC', at)).toBe('from <2026-10-05T12:03:20Z>')
+    expect(rcaServerText('at Oct 5, 2026, 12:03:20 PM UTC.', at)).toBe('at <2026-10-05T12:03:20.000Z>.')
   })
 })

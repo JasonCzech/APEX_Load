@@ -137,6 +137,14 @@ export const rcaObservationText = (o: ReportObservation) => `${RCA_OBSERVATION_T
 // rcaValidityReasonLabel says a run-validity reason code in words.
 export const rcaValidityReasonLabel = (reason: string) => RCA_VALIDITY_REASON_TEXTS[reason] || humanize(reason)
 
+// rcaValidityReasonList joins the first three validity reasons into one phrase and
+// counts the rest (Go rcaValidityReasonList).
+export function rcaValidityReasonList(reasons: readonly string[]): string {
+  const texts = reasons.filter(Boolean).map(rcaValidityReasonLabel)
+  const more = texts.length - 3
+  return [...texts.slice(0, 3).map((text, i) => (i && !/^[A-Z]{2}/.test(text) ? text[0].toLowerCase() + text.slice(1) : text)), ...(more > 0 ? [`${more} more`] : [])].join('; ')
+}
+
 // rcaClaimLabel is the question a claim of the narrative answers.
 export const rcaClaimLabel = (kind: string) => RCA_CLAIM_TITLES[kind] || humanize(kind)
 
@@ -149,7 +157,12 @@ export function rcaClaimText(claim: Pick<RcaNarrativeClaim, 'text' | 'values'>, 
 // rcaServerText writes the moments the server put in a text, which are in UTC,
 // in the page's zone.
 export function rcaServerText(text: string, formatTime: (iso: string) => string): string {
-  return text.replace(/\b(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) UTC\b/g, (_match, day: string, clock: string) => formatTime(`${day}T${clock}Z`))
+  return text
+    .replace(/\b(\d{4}-\d\d-\d\d) (\d\d:\d\d)(:\d\d)? UTC\b/g, (_match, day: string, clock: string, seconds?: string) => formatTime(`${day}T${clock}${seconds || ':00'}Z`))
+    .replace(/\b[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d\d:\d\d [AP]M UTC\b/g, moment => {
+      const at = Date.parse(moment)
+      return Number.isFinite(at) ? formatTime(new Date(at).toISOString()) : moment
+    })
 }
 
 // rcaRankingSentence says how the supported hypotheses are ordered (engine
@@ -283,6 +296,19 @@ export function rcaAnomalyWindow(a: RcaAnomaly): RcaWindow {
   const end = Date.parse(a.end)
   return { start: onset - uncertainty, end: Math.max(Number.isFinite(end) ? end : onset, onset + uncertainty) }
 }
+
+// rcaChangedThroughout reports whether a change against the baseline run was there
+// when its load level was first judged, so that nothing happened at its onset (Go
+// rcaChangedThroughout).
+export function rcaChangedThroughout(assessment: Pick<RcaAssessment, 'detection'>, a: RcaAnomaly): boolean {
+  if (a.scope !== 'load') return false
+  const onset = Date.parse(a.onset)
+  const settle = ((assessment.detection?.params?.level_settle_ns || 0) + 2 * (a.onset_uncertainty_ns || 0)) / 1e6
+  return (assessment.detection?.levels || []).some(level => onset >= Date.parse(level.start) && onset < Date.parse(level.end) && onset - Date.parse(level.start) <= settle)
+}
+
+// RCA_THROUGHOUT_TEXT says so in place of when a change began.
+export const RCA_THROUGHOUT_TEXT = 'already differed from the baseline run when first judged, at'
 
 // An anomaly's role on a timeline: a hypothesis's symptom or cause, or one
 // of the run's changes that no selected hypothesis cites.
@@ -677,7 +703,9 @@ export function rcaTargetAmounts(...values: number[]): string[] {
 export function rcaTargetText(t: RcaTarget): string {
   const unit = !t.unit || t.unit === '%' ? t.unit || '' : t.unit === '1/s' ? '/s' : ` ${t.unit}`
   const [limit, observed] = rcaTargetAmounts(...(t.observed === undefined ? [t.threshold] : [t.threshold, t.observed]))
-  const measure = t.source === 'transaction_sla' ? 'met by' : `${t.statistic || ''} ${t.metric.replace(/_/g, ' ')}`.trim()
+  // The amounts say the unit.
+  const suffix = t.unit === 'ms' ? /_ms$/ : t.unit === '%' ? /_pct$/ : /$^/
+  const measure = t.source === 'transaction_sla' ? 'met by' : `${t.statistic || ''} ${t.metric.replace(suffix, '').replace(/_/g, ' ')}`.trim()
   return `${t.name}: ${measure} ${RCA_COMPARATOR_TEXTS[t.comparator] || t.comparator} ${limit}${unit}${t.observed === undefined ? '' : `, observed ${observed}${unit}`}`
 }
 
@@ -818,6 +846,7 @@ export function rcaSentence(text: string): string {
 export function formatRcaDuration(ns: number): string {
   const seconds = ns / 1e9
   if (!Number.isFinite(seconds) || seconds <= 0) return '0 s'
+  if (seconds < 1) return `${Math.max(1, Math.round(ns / 1e6))} ms`
   return seconds >= 120 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds)} s`
 }
 
@@ -851,13 +880,8 @@ const plural = (count: number, one: string, many: string) => `${count.toLocaleSt
 // supported, that evidence was too thin, or the state of the analysis.
 // Validity is shown beside it, from the report's own verdict.
 export function rcaSummaryLine(summary?: ReportRootCauseSummary | null): RcaSummaryLine | null {
-  if (!summary) return null
+  if (!summary || summary.state === 'not_enabled') return null
   const line = (text: string, tone: RcaTone, action: RcaSummaryAction, pending = false): RcaSummaryLine => ({ text, tone, action, actionLabel: RCA_ACTION_LABELS[action], pending })
-  if (summary.state === 'not_enabled') {
-    return line(summary.analysis_enabled
-      ? 'Root-cause analyses run but are not shown in this project'
-      : 'Root-cause analysis is not enabled for this project', 'info', 'none')
-  }
   const latest = summary.latest
   const pending = summary.state === 'queued' || summary.state === 'running'
   let verdict: RcaSummaryLine | null = null

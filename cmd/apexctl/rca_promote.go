@@ -167,7 +167,7 @@ func executeRCATrialPromote(ctx context.Context, args []string, out io.Writer) e
 	client.Client.Timeout = rcaTrialRequestTimeout
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
-	added, trial, err := promoteRCATrial(ctx, client, *corpus, trial, promotion.names())
+	added, trial, err := promoteRCATrial(ctx, client, *corpus, trial, reviewedRCADigest(exported.Candidates, trial), promotion.names())
 	if err != nil {
 		return fmt.Errorf("trial %s not promoted: %w", trial.ID, err)
 	}
@@ -416,8 +416,9 @@ func describeRCACause(signature, place string) string {
 }
 
 // promoteRCATrial records a labelled field trial once its run's archive is seen to
-// be there and whole, and nothing that is written has a name that was removed.
-func promoteRCATrial(ctx context.Context, client *ApiClient, corpus string, trial rca.EvalTrial, names rcaRemovedNames) (bool, rca.EvalTrial, error) {
+// be there and whole, and to hold what the reviewed analysis read (its digest, or ""
+// where the run is a copy or the candidate has none), and nothing that is written has a name that was removed.
+func promoteRCATrial(ctx context.Context, client *ApiClient, corpus string, trial rca.EvalTrial, reviewed string, names rcaRemovedNames) (bool, rca.EvalTrial, error) {
 	manifest, err := readRCAEvalManifest(corpus)
 	if err != nil {
 		return false, trial, err
@@ -446,6 +447,11 @@ func promoteRCATrial(ctx context.Context, client *ApiClient, corpus string, tria
 	if _, err := verifiedRCAArchive(ctx, client, trial.RunID); err != nil {
 		return false, trial, fmt.Errorf("a retained archive is missing: %w", err)
 	}
+	if reviewed != "" {
+		if _, err := checkRCAEvidence(ctx, client, trial.RunID, reviewed); err != nil {
+			return false, trial, fmt.Errorf("the archive is not the one the reviewers' analysis read: %w", err)
+		}
+	}
 	return recordRCATrial(ctx, client, corpus, trial, func(analysis rcaTrialAnalysis) ([]byte, error) {
 		body, err := fieldRCAAssessment(analysis)
 		if err != nil {
@@ -453,6 +459,17 @@ func promoteRCATrial(ctx context.Context, client *ApiClient, corpus string, tria
 		}
 		return body, checkRCANamesRemoved("the analysis of the archive", json.RawMessage(body), names)
 	})
+}
+
+// reviewedRCADigest is the evidence the analysis a trial's reviewers judged read of
+// the trial's own run, or "".
+func reviewedRCADigest(candidates []rcaExportedCandidate, trial rca.EvalTrial) string {
+	for _, c := range candidates {
+		if c.AnalysisID == trial.Field.AnalysisID && c.RunID == trial.RunID && c.EvidenceDigest != "" {
+			return c.EvidenceDigest
+		}
+	}
+	return ""
 }
 
 // fieldRCAAssessment is what the corpus keeps of a field trial's analysis: the

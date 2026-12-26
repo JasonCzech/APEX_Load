@@ -20,7 +20,7 @@ describe('report evidence qualifications', () => {
  })
  it('warns that a suspect or invalid run is not acceptance evidence', () => {
   const warnings = reportEvidenceWarnings(report({ validity: { rules_version: 'validity.v1', verdict: 'invalid', reasons: ['generator_oom_kill', 'dropped_results'], windows: [], limitations: [] } }))
-  expect(warnings).toEqual([expect.stringContaining('Run validity is invalid: A load generator container was OOM-killed; Results were dropped.')])
+  expect(warnings).toEqual([expect.stringContaining('Run validity is invalid: A load generator container was OOM-killed; results were dropped.')])
   expect(reportEvidenceWarnings(report({ validity: { rules_version: 'validity.v1', verdict: 'valid', reasons: [], windows: [], limitations: [] } }))).toEqual([])
  })
  it('carries load generator UDP drop warnings, never shared-namespace counts', () => {

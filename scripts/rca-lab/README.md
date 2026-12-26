@@ -235,7 +235,18 @@ make and the source's default settling time of 120 s. The runs' monitoring is th
 it (Prometheus scrapes every 5 s here); that has not been tried.
 
 [`plan.example.json`](plan.example.json) (`apexload.rca_trial_plan.v1`) has the corpus's
-minimum of classes and controls. A plan has:
+minimum of classes, controls and special cases: 320 runs, about 107 hours at 20 minutes
+each. `apexctl rca trial plan` lists under `gaps` what a corpus of a plan's trials would
+still lack; for the example that is nothing. It takes for granted that:
+
+- the script's transactions are called `catalog`, `orders` and `fulfil`, one for each request;
+- the load goes to `127.0.0.1:18480`, and the generator is the controller's own (`local`).
+  Another one has its name in `generator:<name>`;
+- `run-request-unmonitored.json` is the run request without `monitor_bindings`. Its trials
+  are the corpus's `missing_evidence` case: nothing shows what is wrong inside the system,
+  so all that can be found is that it answers more slowly.
+
+A plan has:
 
 | Field | Meaning |
 | --- | --- |
@@ -248,9 +259,13 @@ minimum of classes and controls. A plan has:
 | `entries` | Trials that are alike: `name` (the trials are `<name>-001` and so on), `class`, `case`, `trials`, `faults`, `targets`, `expect` |
 
 A fault is a `kind` of the table above and optionally what to `set`; a control needs
-none. `expect` says what is right: `signatures` (each with its `role`, and optionally
-`target_entity` and the `fault` it belongs to), `match`, `outcome`, `validity`. Without
-it, any signature the journal expects of the fault is right. Several faults at once
+none. `target_entity` of a fault is what the signatures the journal suggests have to be about.
+Give it, or a right signature in the wrong place counts as right and the corpus is not
+ready. A pod's name is not known beforehand, so name its workload
+(`workload:<namespace>/<name>`), which stands for all of its pods. `targets` need a
+`symptom`, or a missed change cannot be told. `expect` says what is right: `signatures` (each with its `role`, and optionally
+`target_entity` and the `fault` it belongs to), `match`, `outcome`, `validity`; then the
+faults have no `target_entity`. Without it, any signature the journal expects of the fault is right. Several faults at once
 need it. `apexctl rca trial plan --plan FILE` checks all of this and prints the trials
 in their order, in which every class is spread evenly over the whole collection.
 

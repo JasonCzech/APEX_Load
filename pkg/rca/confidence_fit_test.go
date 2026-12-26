@@ -38,6 +38,10 @@ func fitCorpus(size int, seed uint64, probability func(score float64) float64) (
 		if name != "" {
 			a = evalAssessment(start, ConfidenceHigh, name)
 			a.Hypotheses[0].Score = score
+			a.Hypotheses[0].Nodes = []string{"service:orders"}
+		}
+		if trial.ExpectedSignature != "" {
+			trial.TargetEntity, trial.Targets = "service:orders", []EvalTarget{{Entity: "checkout", Role: RoleSymptom}}
 		}
 		a.Inputs = InputDigests{Engine: EngineVersion() + "+" + ArchiveAdapterVersion, Archive: trial.EvidenceDigest}
 		manifest.Trials, assessments[trial.ID] = append(manifest.Trials, trial), a

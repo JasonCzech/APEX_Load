@@ -148,14 +148,14 @@ func (s *Server) notifyRunValidity(testID string) {
 	}
 	summary := "run validity " + validity.Verdict
 	if len(validity.Reasons) > 0 {
-		summary += ": " + rcaValidityReasonText(validity.Reasons[0])
+		summary += ": " + rcaValidityReasonList(validity.Reasons)
 	}
 	conditions := []string{"run:" + testID}
 	for _, reason := range validity.Reasons {
 		if len(conditions) >= maxTelemetryAcceptanceEventConditions-1 {
 			break
 		}
-		conditions = append(conditions, "reason:"+reason)
+		conditions = append(conditions, rcaReasonCondition+reason)
 	}
 	// The link is last: a channel that joins conditions with a bare comma must
 	// not run the next one into it.
@@ -182,6 +182,9 @@ func rcaReportLink(testID, analysisID, hypothesisID string) string {
 // cause.
 const rcaReportCondition = "report:"
 
+// rcaReasonCondition prefixes an event condition that is a validity rule's code.
+const rcaReasonCondition = "reason:"
+
 // rcaPublicReportLink is rcaReportLink as a reader outside the dashboard
 // opens it: absolute when the controller knows its public URL
 // (APEXLOAD_PUBLIC_URL), else a path on the controller.
@@ -192,7 +195,7 @@ func rcaPublicReportLink(testID, analysisID, hypothesisID string) string {
 // rcaAbsoluteReportLink is rcaPublicReportLink, or empty when the controller does
 // not know its public address: a path opens nothing outside the dashboard.
 func rcaAbsoluteReportLink(testID, analysisID, hypothesisID string) string {
-	if base, err := url.Parse(ciPublicURL("")); err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" {
+	if base, err := url.Parse(ciPublicURL("")); err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" || base.RawQuery != "" || base.Fragment != "" {
 		return ""
 	}
 	return rcaPublicReportLink(testID, analysisID, hypothesisID)

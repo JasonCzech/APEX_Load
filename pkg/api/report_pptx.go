@@ -428,6 +428,9 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 		block.Scope += " " + window
 		block.Subtitle = window
 	}
+	if section.ID == "rca" {
+		rows = rcaSlideRows(rows)
+	}
 	pptxShapeServerRows(&block, rows, reportTimeLocation(report))
 	if section.ID == "rca" && data.RootCause != nil && len(data.RootCause.Causes) > 0 {
 		table, notes := pptxCauseTable(data.RootCause.Causes)

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -49,7 +50,7 @@ func TestRCAValidityReasonTextsAreSentences(t *testing.T) {
 	}
 	// v1 still states the thresholds the verdict used.
 	detail := validityRootCauseDetail(&rca.Validity{Verdict: rca.ValidityInvalid, Rules: rca.DefaultValidityRules, Reasons: []string{rca.RuleDroppedResults, rca.RuleShedArrivals}})
-	if detail != "More than 0.1% of an interval's results were dropped; the open model shed arrivals." {
+	if detail != "More than 0.1% of an interval's results were dropped; planned arrivals were dropped, as no VUser was free." {
 		t.Errorf("v1 detail %q", detail)
 	}
 }
@@ -116,7 +117,7 @@ func TestRootCauseOnsetAndReasonsInEveryFormat(t *testing.T) {
 	report.RootCauseView = &view
 	manifest := consistencyMatrixManifest()
 	profile, _ := lookupRunArchiveReportProfile("engineer")
-	const reason, validity = "The evidence is connected to the symptom through the run", "Load generator statistics are missing"
+	const reason, validity = "The evidence is connected to the symptom through the run", "generator statistics are missing"
 	onset := formatReportDateTime(*view.Hypotheses[0].Onset) + " ± 10 s"
 	contains := func(format, body string, wants ...string) {
 		t.Helper()
@@ -162,7 +163,7 @@ func TestRootCauseOnsetAndReasonsInEveryFormat(t *testing.T) {
 	if err := writeReportPPTX(report, &pptx, profile, nil, manifest); err != nil {
 		t.Fatal(err)
 	}
-	contains("pptx", parts("pptx", pptx.Bytes(), "ppt/slides/"), formatReportDateTime(*view.Hypotheses[0].Onset), "10,000", reason)
+	contains("pptx", parts("pptx", pptx.Bytes(), "ppt/slides/"), formatReportDateTime(*view.Hypotheses[0].Onset), "± 10 s", reason, validity, "Would disprove it")
 	// A card shows what fits; the speaker notes hold the whole hypothesis.
 	if notes := parts("pptx notes", pptx.Bytes(), "ppt/notesSlides/"); !strings.Contains(notes, "builtin:service.cpu.time/11") {
 		t.Error("the speaker notes cut the hypothesis's evidence")
@@ -186,16 +187,21 @@ func TestRootCauseOnsetAndReasonsInEveryFormat(t *testing.T) {
 	}
 	contains("pptx with many hypotheses", parts("pptx", pptx.Bytes(), "ppt/slides/"), formatReportDateTime(*view.Hypotheses[0].Onset), "Reason 1", "Reason 5")
 	// The notes of a hypothesis go with the slide that shows its card.
+	cards := 0
 	block := pptxBlock{Title: "Root cause", Findings: make([]pptxFinding, 20)}
 	for i := range block.Findings {
 		block.Findings[i] = pptxFinding{Title: fmt.Sprint("Cause ", i), Notes: []string{fmt.Sprint("Whole ", i)}}
 	}
 	for _, slide := range pptxSlidesForBlock(block) {
+		cards += len(slide.Findings)
 		for i, finding := range slide.Findings {
 			if len(slide.Notes) != len(slide.Findings) || slide.Notes[i] != finding.Notes[0] {
 				t.Fatalf("slide notes %v for %d cards", slide.Notes, len(slide.Findings))
 			}
 		}
+	}
+	if cards != len(block.Findings) {
+		t.Fatalf("%d of %d cards are on slides", cards, len(block.Findings))
 	}
 
 	light, _, err := renderLightDashboardHTML(report, profile, nil, manifest, lightDashboardRenderOptions{})
@@ -266,13 +272,13 @@ func TestRCANotificationLinksAreAbsoluteWithAPublicURL(t *testing.T) {
 		return rcaAnalysisCompletedEvent(&storage.RCAAnalysis{ID: analysisID, TestID: testID, Revision: 1}, assessment, nil)
 	}
 	t.Setenv("APEXLOAD_PUBLIC_URL", "")
-	if conditions := event().Conditions; !slices.Contains(conditions, "report:"+path) {
+	if conditions := event().Conditions; conditions[len(conditions)-1] != "report:"+path {
 		t.Fatalf("without a public URL: %v", conditions)
 	}
 	t.Setenv("APEXLOAD_PUBLIC_URL", "https://apex-load.performance.example.com/")
 	want := "report:https://apex-load.performance.example.com" + path
 	completed := event()
-	if !slices.Contains(completed.Conditions, want) {
+	if completed.Conditions[len(completed.Conditions)-1] != want {
 		t.Fatalf("with a public URL: %v", completed.Conditions)
 	}
 	if sent := buildCloudEventNotificationPayload(NotificationWebhookSettings{}, completed).Data.Event.Conditions; !slices.Contains(sent, want) {
@@ -290,8 +296,8 @@ func TestRCANotificationLinksAreAbsoluteWithAPublicURL(t *testing.T) {
 	t.Cleanup(func() { server.archiveReadCaches().reports.deleteTest("rca-run") })
 	server.notifyRunValidity("rca-run")
 	text := fmt.Sprint(expectNotification(t, received))
-	for _, want := range []string{"report:https://apex-load.performance.example.com/#/report/rca-run?section=diagnostics",
-		"run validity invalid: A load generator container was OOM-killed", "reason:" + rca.RuleGeneratorOOMKill} {
+	for _, want := range []string{"<https://apex-load.performance.example.com/#/report/rca-run?section=diagnostics|",
+		"run validity invalid: A load generator container was OOM-killed"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the validity announcement lacks %q: %s", want, text)
 		}
@@ -346,7 +352,7 @@ func TestCIValidityGateErrorNamesItsReasonsInWords(t *testing.T) {
 	response := &ciRunResponse{Status: "COMPLETE", ResultsPresent: true,
 		Validity: &ciRunValidity{Verdict: rca.ValidityInvalid, Reasons: []string{rca.RuleDroppedResults, rca.RuleShedArrivals}}}
 	finalizeCIRunOutcome(response, ciRunMetadata{ValidityGate: ciValidityGateInvalid})
-	if response.Outcome != "run_invalid" || !strings.HasSuffix(response.Error, "fails: Results were dropped; The open model shed arrivals") {
+	if response.Outcome != "run_invalid" || !strings.HasSuffix(response.Error, "fails: Results were dropped; planned arrivals were dropped, as no VUser was free") {
 		t.Fatalf("%s: %s", response.Outcome, response.Error)
 	}
 	if !slices.Equal(response.Validity.Reasons, []string{rca.RuleDroppedResults, rca.RuleShedArrivals}) {
@@ -436,5 +442,132 @@ func TestRCAReasonCodesTogetherReadAsWords(t *testing.T) {
 	browser := reportBrowserBaselineFromV2(&rca.BrowserBaseline{Baseline: rca.BaselineRef{TestID: "base", Qualification: rca.BaselinePartial, Reasons: []string{rca.ReasonConfigChanged}}})
 	if len(browser.Qualification) != 1 || browser.Qualification[0] != "Baseline run base partial: runtime settings changed" {
 		t.Errorf("%q", browser.Qualification)
+	}
+}
+
+// A deck's root cause begins with what the analysis says, in words, and the PDF
+// writes a label once.
+func TestRootCauseSlidesAndPagesReadAsText(t *testing.T) {
+	a := impactTestAssessment()
+	a.Hypotheses[0].Impact.Severity = rca.ImpactMinor
+	view := reportRootCauseFromV2(a, nil)
+	view.Engine = rca.EngineVersion()
+	bare := view.Hypotheses[0]
+	bare.Rank, bare.Reasons, bare.Severity = 2, nil, ""
+	view.Hypotheses = append(view.Hypotheses[:1:1], bare)
+	var rows []pptxCSVRow
+	if err := csvRootCauseRows(func(group, key, metric, value string) error {
+		rows = append(rows, pptxCSVRow{Group: group, Key: key, Metric: metric, Value: value})
+		return nil
+	}, "rca", &view, view.Hypotheses); err != nil {
+		t.Fatal(err)
+	}
+	block := pptxBlock{Server: true}
+	pptxShapeServerRows(&block, rcaSlideRows(rows), time.UTC)
+	at := func(label string) int {
+		return slices.IndexFunc(block.Points, func(p pptxPoint) bool { return p.Label == label })
+	}
+	if at("Summary") != 0 || at("What happened") < 0 || at("What to check next") < 0 || at("Source") < at("What to check next") || at("Engine") < at("Source") {
+		t.Errorf("the points are in the order %+v", block.Points)
+	}
+	for _, p := range block.Points {
+		if strings.Contains(p.Label, "_") || strings.HasPrefix(p.Label, "narrative") {
+			t.Errorf("a machine key is a label: %q", p.Label)
+		}
+	}
+	if len(block.Findings) == 0 {
+		t.Fatal("no cards")
+	}
+	for i, f := range block.Findings {
+		if strings.Contains(f.Key, "_") || strings.Contains(f.Body, "(ms)") {
+			t.Errorf("card %+v", f)
+		}
+		// A hypothesis without a reason, as the second here, is one all the same.
+		if len(f.Notes) == 0 || strings.Contains(f.Body, "Falsification") || strings.Contains(f.Body, "Chain:") {
+			t.Errorf("card %+v", f)
+		}
+		if i == 0 && (f.Key != "Hypothesis 1" || f.Tone != "neutral" || !strings.Contains(f.Body, "Onset uncertainty: ± 10 s")) {
+			t.Errorf("card %+v", f)
+		}
+	}
+
+	var lines []string
+	pdfRootCauseLines(&lines, &view, view.Hypotheses, time.FixedZone("UTC-6", -6*3600))
+	if text := strings.Join(lines, "\n"); view.Hypotheses[0].Onset == nil || !strings.Contains(text, "Onset: "+formatReportDateTimeIn(*view.Hypotheses[0].Onset, time.FixedZone("UTC-6", -6*3600))) {
+		t.Errorf("the onset is not in the report's zone: %s", text)
+	}
+	labels := map[string]int{}
+	for _, line := range lines {
+		if strings.HasPrefix(line, "#") {
+			labels = map[string]int{}
+		}
+		if label, _, ok := strings.Cut(strings.TrimSpace(line), ":"); ok && slices.Contains([]string{"Impact", "Next steps", rcaClaimTitle(rcaClaimNextCheck), rcaClaimTitle(rcaClaimMissing)}, label) {
+			if labels[label]++; labels[label] > 1 {
+				t.Errorf("%q is written %d times", label, labels[label])
+			}
+		}
+	}
+	engine := "Source: root-cause analysis, engine apexload.rca.engine.v18+params.0123456789abcdef+signatures.0123456789abcdef+confidence.0123"
+	engine = strings.ReplaceAll(engine, " ", "_")
+	for _, line := range wrapPDFLines([]string{engine})[:1] {
+		if !strings.HasSuffix(line, "+") && !strings.HasSuffix(line, ".") {
+			t.Errorf("the engine is broken inside a word: %q", line)
+		}
+	}
+	if got := wrapPDFLines([]string{"  - " + strings.Repeat("word ", 30)}); len(got) != 2 || !strings.HasPrefix(got[0], "  - word") || !strings.HasPrefix(got[1], "    word") {
+		t.Errorf("a wrapped item is %q", got)
+	}
+}
+
+// People get a run's validity reasons in words and the root cause as a link;
+// machines keep the codes and the address.
+func TestRunValidityMessagesReadAsText(t *testing.T) {
+	t.Setenv("APEXLOAD_PUBLIC_URL", "https://apex.example.com/load")
+	reasons := []string{rca.RuleShedArrivals, rca.RuleGeneratorSteal}
+	conditions := []string{"run:t-1", "reason:" + reasons[0], "reason:" + reasons[1], "report:" + rcaPublicReportLink("t-1", "", "")}
+	event := NotificationEvent{Type: notificationEventRunValidity, TestID: "t-1", Status: rca.ValidityInvalid, Summary: "run validity invalid: " + rcaValidityReasonList(reasons), Conditions: conditions, Links: rcaNotificationLinks("t-1", "", "")}
+	if event.rootCauseLink() != "https://apex.example.com/load/#/report/t-1?section=diagnostics" {
+		t.Fatalf("link %q", event.rootCauseLink())
+	}
+	for channel, payload := range map[string]any{"slack": buildSlackNotificationPayload(event), "teams": buildTeamsNotificationPayload(event)} {
+		body, _ := json.Marshal(payload)
+		text := string(body)
+		if strings.Contains(text, "reason:") || strings.Contains(text, "report:") || !strings.Contains(text, "run:t-1") ||
+			!strings.Contains(text, "Planned arrivals were dropped, as no VUser was free; a load generator's CPU was taken by other machines") {
+			t.Errorf("%s: %s", channel, text)
+		}
+	}
+	sent := buildCloudEventNotificationPayload(NotificationWebhookSettings{}, event).Data.Event.Conditions
+	if !slices.Equal(sent, conditions) {
+		t.Errorf("cloud event conditions %v", sent)
+	}
+	// A link at the limit is whole; one over it is left out, not cut.
+	for length, want := range map[int]int{agentLinkMaxRunes: 1, agentLinkMaxRunes + 1: 0} {
+		event.Conditions = []string{rcaReportCondition + strings.Repeat("a", length-len(rcaReportCondition))}
+		if sent := buildCloudEventNotificationPayload(NotificationWebhookSettings{}, event).Data.Event.Conditions; len(sent) != want || want == 1 && sent[0] != event.Conditions[0] {
+			t.Errorf("a condition of %d runes: %d sent", length, len(sent))
+		}
+	}
+	for _, base := range []string{"apex.example.com", "https://apex.example.com?x=1", "https://apex.example.com/#a", "ftp://apex.example.com"} {
+		t.Setenv("APEXLOAD_PUBLIC_URL", base)
+		if links := rcaNotificationLinks("t-1", "", ""); links != nil {
+			t.Errorf("%s made the link %s", base, links.RootCause)
+		}
+	}
+	if got := validityRootCauseDetail(&rca.Validity{Verdict: rca.ValidityInvalid, Reasons: []string{rca.RuleShedArrivals, "some_new_rule"}}); got != "Planned arrivals were dropped, as no VUser was free; some new rule." {
+		t.Errorf("detail %q", got)
+	}
+}
+
+// The brief and the summary say when the leading cause's symptoms began.
+func TestLeadingCauseSaysWhen(t *testing.T) {
+	view := reportRootCauseFromV2(reportOnsetTestAssessment(), nil)
+	onset := view.Hypotheses[0].Onset
+	if _, brief := rcaBriefAnswer(&view); onset == nil || brief[0].Onset == nil || !brief[0].Onset.Equal(*onset) || brief[0].OnsetUncertaintyMs != 10000 || brief[0].WindowEnd == nil {
+		t.Errorf("summary %+v", brief[0])
+	}
+	findings := agentRCAFindings("t-1", &RunArchiveReport{RootCauseView: &view})
+	if len(findings) == 0 || findings[0].Scope.Window == nil || !findings[0].Scope.Window.From.Equal(*onset) || !findings[0].Scope.Window.To.Equal(*view.Hypotheses[0].WindowEnd) {
+		t.Errorf("findings %+v", findings)
 	}
 }

@@ -30,6 +30,9 @@ type ResolvedRootCause struct {
 	// analysis is of it. The run summary has neither.
 	TopHypothesis string `json:"top_hypothesis,omitempty"`
 	Confidence    string `json:"confidence,omitempty"`
+	// Validity is whether the run's results can be relied on: valid, suspect,
+	// invalid or unknown. The run summary does not judge it.
+	Validity string `json:"validity,omitempty"`
 	// Reason says why this source was chosen.
 	Reason string `json:"reason,omitempty"`
 }
@@ -42,7 +45,7 @@ type rootCauseAnswer struct {
 }
 
 func (a rootCauseAnswer) resolved() *ResolvedRootCause {
-	out := &ResolvedRootCause{Source: a.View.Source, AnalysisID: a.View.AnalysisID, Headline: a.View.Summary, Reason: a.Reason}
+	out := &ResolvedRootCause{Source: a.View.Source, AnalysisID: a.View.AnalysisID, Headline: a.View.Summary, Validity: a.View.Validity, Reason: a.Reason}
 	if a.View.Source == reportRootCauseV2 && len(a.View.Hypotheses) > 0 {
 		out.TopHypothesis, out.Confidence = a.View.Hypotheses[0].Title, a.View.Hypotheses[0].Confidence
 	}

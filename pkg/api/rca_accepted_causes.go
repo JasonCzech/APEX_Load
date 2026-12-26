@@ -296,9 +296,9 @@ func rcaAnnouncementOf(a *rca.Assessment, completedAt *time.Time, accepted map[s
 	} else {
 		switch a.Validity.Verdict {
 		case rca.ValidityInvalid:
-			said = append(said, "The run is invalid"+reportJoinedSuffix(rcaValidityReasonTexts(a.Validity.Reasons))+".")
+			said = append(said, "The run is invalid"+rcaValidityReasonsSuffix(a.Validity.Reasons)+".")
 		case rca.ValiditySuspect:
-			said = append(said, "The run is suspect"+reportJoinedSuffix(rcaValidityReasonTexts(a.Validity.Reasons))+".")
+			said = append(said, "The run is suspect"+rcaValidityReasonsSuffix(a.Validity.Reasons)+".")
 		}
 		said = append(said, "Every cause found is accepted for now.")
 	}

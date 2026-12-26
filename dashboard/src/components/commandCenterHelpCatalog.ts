@@ -27,6 +27,7 @@ const OPS_HELP_BY_TABLE_TAB: Record<CommandCenterHelpTableTab, WorkspaceHelpTopi
       'Click Adjust run in the run shelf (or choose Adjust run from a group action menu) to edit group VUser or TPS targets, switch Immediate vs. Gradual ramps, and extend or shorten remaining duration together.',
       'Open the action menu on any group in Groups or Adjust run to jump straight to live Runtime settings, Inputs, or Open script.',
       'Filter Run event stream across Alerts, Errors, Infra, and Changes, or acknowledge active threshold alerts inline or from the run shelf Alerts popover.',
+      'Load level reading, marked Provisional, is an early look at each steady load level once it ends, in projects that show root-cause analyses. It affects no SLA, stop rule or result.',
     ],
     callout:
       'Rates reflect the rolling 10 s average while error counts and percentages stay run-to-date so transient spikes remain visible.',

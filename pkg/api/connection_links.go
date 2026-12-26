@@ -189,7 +189,7 @@ func validateConnectionLinkSettings(target *connectionLinkTarget, settings Conne
 	}
 	if template := target.traceTemplate(settings); template != "" {
 		if err := deeplink.Validate(template, target.allowedHosts(settings)); err != nil {
-			return err
+			return fmt.Errorf("trace_template: %w", err)
 		}
 	}
 	if template := target.windowTemplate(settings); template != "" {
@@ -201,7 +201,7 @@ func validateConnectionLinkSettings(target *connectionLinkTarget, settings Conne
 			}
 		}
 		if err := deeplink.Validate(template, target.allowedHosts(settings)); err != nil {
-			return err
+			return fmt.Errorf("window_template: %w", err)
 		}
 	}
 	if template := settings.EntityTemplate; template != "" {
@@ -212,7 +212,7 @@ func validateConnectionLinkSettings(target *connectionLinkTarget, settings Conne
 			return errors.New("entity_template cannot use {trace_id}")
 		}
 		if err := deeplink.Validate(template, target.allowedHosts(settings)); err != nil {
-			return err
+			return fmt.Errorf("entity_template: %w", err)
 		}
 	}
 	return nil
@@ -255,6 +255,9 @@ type ConnectionLinksResponse struct {
 	TraceTemplate string                 `json:"effective_trace_template,omitempty"`
 	// WindowTemplate is the window template in effect, if any.
 	WindowTemplate string `json:"effective_window_template,omitempty"`
+	// Problem says why a template in effect no longer fits the connection, as
+	// after its address changed: reports have no such links until it is fixed.
+	Problem string `json:"problem,omitempty"`
 }
 
 // connectionLinksRequest is a PUT body; Revision is the one being replaced.
@@ -303,7 +306,11 @@ func (s *Server) handleConnectionLinks(w http.ResponseWriter, r *http.Request) {
 		s.recordAuditEvent(r, "connection_links.save", "success", "connection_links", saved.ID, project, map[string]any{"revision": saved.Revision, "kind": kind})
 		settings, revision = next, saved.Revision
 	}
-	writeJSON(w, http.StatusOK, ConnectionLinksResponse{Kind: kind, ConnectionID: connectionID, Revision: revision, Settings: settings, TraceTemplate: target.traceTemplate(settings), WindowTemplate: target.windowTemplate(settings)})
+	response := ConnectionLinksResponse{Kind: kind, ConnectionID: connectionID, Revision: revision, Settings: settings, TraceTemplate: target.traceTemplate(settings), WindowTemplate: target.windowTemplate(settings)}
+	if err := validateConnectionLinkSettings(target, settings); err != nil {
+		response.Problem = err.Error()
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 // ExemplarLink opens one exemplar's trace in a provider.

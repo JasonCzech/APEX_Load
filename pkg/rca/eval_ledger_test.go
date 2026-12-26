@@ -35,7 +35,20 @@ func TestHeldOutLedgerTakesAnEngineOnce(t *testing.T) {
 	if added, err := ledger.Record(evaluate(detectStart.Add(time.Hour))); added || err != nil {
 		t.Fatal(added, err)
 	}
-	held := manifest.TrialsIn(SplitHeldOut)[0].ID
+	// So it is with a held-out field trial more, of whatever engine: it counts toward
+	// no bar.
+	for EvalSplit(seed) != SplitHeldOut {
+		seed += "+"
+	}
+	field := fieldTrial(EvalTrial{ID: "late", Seed: seed, RunID: "late", Class: "class-0", Assessment: "late.json", ExpectedSignature: "retries", FaultStart: &detectStart})
+	manifest.Trials = append(manifest.Trials, field)
+	late := evalAssessment(detectStart, ConfidenceHigh, "retries")
+	late.Inputs.Engine = "a later one"
+	assessments[field.ID] = late
+	if added, err := ledger.Record(evaluate(detectStart.Add(2 * time.Hour))); added || err != nil {
+		t.Fatal(added, err)
+	}
+	held := manifest.ControlledHeldOut()[0].ID
 	// So is another analysis of the same evidence, and what a later scorer makes
 	// of the same assessments.
 	again := assessments[held]

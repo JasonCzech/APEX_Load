@@ -8248,6 +8248,7 @@ export interface operations {
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
+                "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
                 "consequence"?: boolean;
@@ -8296,6 +8297,7 @@ export interface operations {
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
+                "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
                 "consequence"?: boolean;
@@ -8410,6 +8412,7 @@ export interface operations {
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
+                "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
                 "consequence"?: boolean;
@@ -10966,6 +10969,7 @@ export interface operations {
               "reason"?: string;
               "source": string;
               "top_hypothesis"?: string;
+              "validity"?: string;
             }) | null;
             "schema_version": string;
             "sections": Array<{
@@ -37664,6 +37668,7 @@ export interface operations {
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
+                "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
                 "consequence"?: boolean;
@@ -41463,6 +41468,7 @@ export interface operations {
             "effective_trace_template"?: string;
             "effective_window_template"?: string;
             "kind": string;
+            "problem"?: string;
             "revision": number;
             "settings": {
               "entity_template"?: string;
@@ -41540,6 +41546,7 @@ export interface operations {
             "effective_trace_template"?: string;
             "effective_window_template"?: string;
             "kind": string;
+            "problem"?: string;
             "revision": number;
             "settings": {
               "entity_template"?: string;
@@ -97697,6 +97704,7 @@ export interface operations {
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
+                "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
                 "consequence"?: boolean;
@@ -98665,6 +98673,7 @@ export interface operations {
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
+                "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
                 "consequence"?: boolean;
@@ -99436,6 +99445,8 @@ export interface operations {
               "load_steps"?: Array<string>;
               "sampled"?: boolean;
               "series": Array<{
+                "changed_throughout"?: boolean;
+                "extreme"?: string;
                 "flat"?: boolean;
                 "onset"?: (string) | null;
                 "onset_uncertainty_ms"?: number;
@@ -99536,6 +99547,7 @@ export interface operations {
             "validity": string;
             "what": Array<string>;
             "when": {
+              "changed_throughout"?: boolean;
               "end"?: (string) | null;
               "onset"?: (string) | null;
               "onset_uncertainty_ms"?: number;
@@ -99671,6 +99683,7 @@ export interface operations {
             }>;
             "scenario_id": string;
             "schema": string;
+            "truncated"?: boolean;
           };
         };
       };
@@ -99838,6 +99851,11 @@ export interface operations {
               "text": string;
             }>;
             "notes": Array<string>;
+            "revisions": Array<{
+              "analysis_id": string;
+              "completed_at"?: (string) | null;
+              "revision": number;
+            }>;
             "schema": string;
             "summary": string;
             "test_id": string;
@@ -103549,6 +103567,7 @@ export interface operations {
               "reason"?: string;
               "source": string;
               "top_hypothesis"?: string;
+              "validity"?: string;
             }) | null;
             "root_cause": {
               "confidence": string;
@@ -103563,6 +103582,7 @@ export interface operations {
                 "reason"?: string;
                 "source": string;
                 "top_hypothesis"?: string;
+                "validity"?: string;
               }) | null;
               "schema_version": string;
               "signals"?: Array<{
@@ -117049,6 +117069,7 @@ export interface operations {
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
+                "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
                 "consequence"?: boolean;
@@ -117108,6 +117129,7 @@ export interface operations {
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
+                "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
                 "consequence"?: boolean;
@@ -117237,6 +117259,7 @@ export interface operations {
                 "added_time"?: string;
                 "cause_key"?: string;
                 "chain"?: Array<string>;
+                "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
                 "consequence"?: boolean;
@@ -181141,6 +181164,7 @@ export interface operations {
                 "baseline_test_id"?: string;
                 "browser_symptoms"?: boolean;
                 "completed_at"?: (string) | null;
+                "dependencies"?: Array<string>;
                 "enrich"?: boolean;
                 "gain": number;
                 "impact"?: Array<Record<string, unknown>>;
@@ -181149,6 +181173,24 @@ export interface operations {
               }>;
               "target": string;
               "type"?: string;
+            }>;
+            "outdated"?: Array<{
+              "analysis_id": string;
+              "baseline_test_id"?: string;
+              "browser_symptoms"?: boolean;
+              "completed_at"?: (string) | null;
+              "dependencies"?: Array<string>;
+              "enrich"?: boolean;
+              "gain": number;
+              "impact"?: Array<{
+                "after"?: string;
+                "before"?: string;
+                "connects"?: boolean;
+                "hypothesis_id": string;
+                "signature": string;
+              }>;
+              "test_id": string;
+              "test_name"?: string;
             }>;
             "truncated"?: boolean;
           };

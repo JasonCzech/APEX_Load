@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -212,5 +213,14 @@ func TestRootCauseValidityReplacesTheGeneratorCPURule(t *testing.T) {
 		if signal == nil || signal.Status != tc.verdict || !strings.Contains(signal.Value, tc.detail) {
 			t.Fatalf("%s: signal %+v", tc.verdict, signal)
 		}
+	}
+}
+
+func TestRootCauseSaysCompletenessInWords(t *testing.T) {
+	report := completeRootCauseReport(&RunArchiveManifest{})
+	report.Completeness = RunArchiveCompletenessScore{ScorePct: 85, Status: "needs_review"}
+	summary := buildRunRootCauseSummary("run", report)
+	if !slices.ContainsFunc(summary.TopFindings, func(f RootCauseFinding) bool { return f.Detail == "The report is 85% complete (needs review)." }) {
+		t.Errorf("%+v", summary.TopFindings)
 	}
 }

@@ -2627,7 +2627,7 @@ export interface RunArchiveReport {
   // response including batches.
   root_cause_summary?: import('./types/rca').ReportRootCauseSummary
   // validity says whether the run's load generators and telemetry could
-  // carry the load it reports (validity.v1).
+  // carry the load it reports.
   validity?: import('./types/rca').RcaValidity
 }
 

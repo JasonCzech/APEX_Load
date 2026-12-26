@@ -4,9 +4,11 @@ import { rcaVerdictsApi } from '../../hooks/api/rcaVerdictsApi'
 import type { RcaAcceptedCause, RcaAnalystVerdict, RcaVerdictKind, RcaVerdictRequest, ReportRootCauseHypothesis } from '../../types/rca'
 import { RCA_SIGNATURE_TITLES } from '../../types/generated/rcaCatalog'
 import { getErrorMessage } from '../../utils/errorUtils'
+import { reportTimeZone } from '../runReport/metricVocabulary'
+import { confirmAction } from '../ux/confirmAction'
 import { fromDatetimeLocal, toDatetimeLocal } from '../settingsPageFormatters'
 import RcaBadge from './RcaBadge'
-import { formatRcaTime } from './rcaModel'
+import { formatRcaTime, rcaServerText } from './rcaModel'
 import type { RcaVerdictsModel } from './useRcaVerdicts'
 
 const SIGNATURES = Object.entries(RCA_SIGNATURE_TITLES).sort(([, a], [, b]) => a.localeCompare(b))
@@ -14,6 +16,17 @@ const NONE = ''
 
 // How long a cause is accepted for unless the administrator says otherwise.
 const ACCEPT_DAYS = 30
+
+const defaultExpiry = () => toDatetimeLocal(new Date(Date.now() + ACCEPT_DAYS * 86_400_000).toISOString())
+
+// ZoneOf names the zone a time input is read in, at the time typed.
+function ZoneOf({ value }: { value: string }) {
+  return <small> ({reportTimeZone(value || undefined)})</small>
+}
+
+// confirmRemoval asks before an acceptance ends: it does so for every run of the
+// project, and its reason and author are not kept.
+const confirmRemoval = (name: string) => confirmAction(`Stop accepting ${name}? Notifications and attention lists raise it again in every run of the project, and the reason given for accepting it is not kept.`, { title: 'Stop accepting this cause', confirmLabel: 'Stop accepting', destructive: true })
 
 // RcaCurrentVerdicts are what analysts say of one hypothesis now, beside the
 // analysis's own confidence and never in place of it.
@@ -103,8 +116,8 @@ export default function RcaVerdicts({ testId, analysisId, hypotheses, model, can
         </select></label>
         <label>Actual cause in words<input type="text" maxLength={170} value={cause} onChange={e => setCause(e.target.value)} /></label>
       </>}
-      <label>Fault began, if known<input type="datetime-local" step="1" value={start} onChange={e => setStart(e.target.value)} /></label>
-      <label>Fault ended, if known<input type="datetime-local" step="1" value={end} onChange={e => setEnd(e.target.value)} /></label>
+      <label>Fault began, if known<ZoneOf value={start} /><input type="datetime-local" step="1" value={start} onChange={e => setStart(e.target.value)} /></label>
+      <label>Fault ended, if known<ZoneOf value={end} /><input type="datetime-local" step="1" value={end} onChange={e => setEnd(e.target.value)} /></label>
       <label className="rca-verdict-wide">Note<textarea rows={2} maxLength={1000} value={note} onChange={e => setNote(e.target.value)} /></label>
       <button type="submit" className="btn btn-sm btn-secondary" disabled={!ready || busy}>{busy ? 'Recording…' : 'Record verdict'}</button>
     </form>}
@@ -124,7 +137,7 @@ export function RcaAcceptance({ hypothesis, projectId, testId, analysisId, canAc
 }) {
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
-  const [until, setUntil] = useState(() => toDatetimeLocal(new Date(Date.now() + ACCEPT_DAYS * 86_400_000).toISOString()))
+  const [until, setUntil] = useState(defaultExpiry)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const accepted = hypothesis.accepted
@@ -135,6 +148,7 @@ export function RcaAcceptance({ hypothesis, projectId, testId, analysisId, canAc
       await run()
       setOpen(false)
       setReason('')
+      setUntil(defaultExpiry())
       onChange()
     } catch (err) {
       setError(getErrorMessage(err, 'The change was not saved'))
@@ -146,29 +160,38 @@ export function RcaAcceptance({ hypothesis, projectId, testId, analysisId, canAc
   const offered = canAccept && projectId && key
   if (!accepted && !offered) return null
   return <div className="rca-acceptance">
-    {accepted && <p><strong>Accepted cause:</strong> {accepted.text}</p>}
-    {offered && (accepted
-      ? <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void act(() => rcaVerdictsApi.removeAccepted(projectId, key))}>Stop accepting this cause</button>
-      : <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-        <summary>Accept this cause</summary>
+    {accepted && <p><strong>Accepted cause:</strong> {rcaServerText(accepted.text, formatRcaTime)}</p>}
+    {offered && <>
+      {accepted && <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void confirmRemoval(hypothesis.title).then(yes => { if (yes) void act(() => rcaVerdictsApi.removeAccepted(projectId, key)) })}>Stop accepting this cause</button>}
+      <details open={open} onToggle={event => {
+        const shown = event.currentTarget.open
+        if (shown && !open && accepted) {
+          setReason(accepted.reason)
+          setUntil(toDatetimeLocal(accepted.expires_at))
+        }
+        setOpen(shown)
+      }}>
+        <summary>{accepted ? 'Change reason or expiry' : 'Accept this cause'}</summary>
         <p className="run-report-muted">In every run of the project it is labelled accepted, and no notification or attention list raises it, until the time you give. A breached SLA is still reported, and the analysis stays as it is.</p>
-        <form className="rca-verdict-form" aria-label={`Accept ${hypothesis.title}`} onSubmit={event => {
+        <form className="rca-verdict-form" aria-label={`${accepted ? 'Change the acceptance of' : 'Accept'} ${hypothesis.title}`} onSubmit={event => {
           event.preventDefault()
           const at = fromDatetimeLocal(until)
           if (reason.trim() && at) void act(() => rcaVerdictsApi.accept(projectId, { cause_key: key, reason: reason.trim(), expires_at: at, test_id: testId, analysis_id: analysisId }))
         }}>
           <label>Reason<input type="text" required maxLength={170} value={reason} onChange={e => setReason(e.target.value)} /></label>
-          <label>Accept until<input type="datetime-local" required value={until} onChange={e => setUntil(e.target.value)} /></label>
-          <button type="submit" className="btn btn-sm btn-secondary" disabled={busy || !reason.trim() || !until}>{busy ? 'Saving…' : 'Accept'}</button>
+          <label>Accept until<ZoneOf value={until} /><input type="datetime-local" required value={until} onChange={e => setUntil(e.target.value)} /></label>
+          <button type="submit" className="btn btn-sm btn-secondary" disabled={busy || !reason.trim() || !until}>{busy ? 'Saving…' : accepted ? 'Save change' : 'Accept'}</button>
         </form>
-      </details>)}
+      </details>
+    </>}
     {error && <p className="run-report-error" role="alert">{error}</p>}
   </div>
 }
 
 // RcaAcceptedCauses lists what the project accepts, found in this run or not, so
-// that one can be raised again. It is read when opened.
-export function RcaAcceptedCauses({ projectId, canAccept, onChange }: { projectId: string; canAccept: boolean; onChange: () => void }) {
+// that one can be raised again. It is read when opened, and again when accepted,
+// what this run's hypotheses say of it, changes.
+export function RcaAcceptedCauses({ projectId, canAccept, accepted, onChange }: { projectId: string; canAccept: boolean; accepted: string; onChange: () => void }) {
   const [open, setOpen] = useState(false)
   const [round, setRound] = useState(0)
   const [causes, setCauses] = useState<RcaAcceptedCause[] | null>(null)
@@ -182,8 +205,9 @@ export function RcaAcceptedCauses({ projectId, canAccept, onChange }: { projectI
       err => { if (!controller.signal.aborted) setError(getErrorMessage(err, 'Unable to load the accepted causes')) },
     )
     return () => controller.abort()
-  }, [projectId, open, round])
+  }, [projectId, open, round, accepted])
   const remove = async (cause: RcaAcceptedCause) => {
+    if (!await confirmRemoval(cause.place ? `${cause.title}: ${cause.place}` : cause.title)) return
     setBusy(true)
     try {
       await rcaVerdictsApi.removeAccepted(projectId, cause.cause_key)
@@ -203,7 +227,7 @@ export function RcaAcceptedCauses({ projectId, canAccept, onChange }: { projectI
       ? <p className="run-report-muted">The project accepts no cause.</p>
       : <ul aria-label="Accepted causes">{causes.map(c => {
         const name = c.place ? `${c.title}: ${c.place}` : c.title
-        return <li key={c.cause_key}>{!c.active && <RcaBadge tone="info">Expired</RcaBadge>} <strong>{name}</strong>. {c.text}{canAccept && <> <button type="button" className="btn btn-sm btn-ghost" disabled={busy} aria-label={`Remove ${name}`} onClick={() => void remove(c)}>Remove</button></>}</li>
+        return <li key={c.cause_key}>{!c.active && <RcaBadge tone="info">Expired</RcaBadge>} <strong>{name}</strong>. {rcaServerText(c.text, formatRcaTime)}{canAccept && <> <button type="button" className="btn btn-sm btn-ghost" disabled={busy} aria-label={`Remove ${name}`} onClick={() => void remove(c)}>Remove</button></>}</li>
       })}</ul>)}
   </details>
 }

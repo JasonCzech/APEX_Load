@@ -3,6 +3,9 @@ package api
 import (
 	"fmt"
 	"html/template"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -73,7 +76,7 @@ func reportRootCauseFacts(view *ReportRootCause, location *time.Location) []repo
 		add(confidence, rcaHumanize(view.Confidence))
 	}
 	if view.Validity != "" {
-		add("Run validity", rcaValidityTitle(view.Validity)+reportJoinedSuffix(rcaValidityReasonTexts(view.ValidityReasons)))
+		add("Run validity", rcaValidityTitle(view.Validity)+rcaValidityReasonsSuffix(view.ValidityReasons))
 	}
 	if view.Acceptance != "" {
 		add("Acceptance criteria", rcaHumanize(view.Acceptance))
@@ -134,7 +137,11 @@ func reportHypothesisRows(view *ReportRootCause, h ReportRootCauseHypothesis, lo
 	add("Explains", strings.Join(h.Explains, "; "))
 	add("Impact", h.Impact...)
 	add("Related causes", h.Relation...)
-	add("Onset", h.onsetText(location))
+	onset := "Onset"
+	if h.ChangedThroughout {
+		onset = rcaThroughoutTitle
+	}
+	add(onset, h.onsetText(location))
 	if h.WindowEnd != nil {
 		add("Last change ended", formatReportDateTimeIn(*h.WindowEnd, location))
 	}
@@ -293,7 +300,19 @@ func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []Repo
 		return
 	}
 	labelled := func(indent string, rows []reportRootCauseRow) {
-		for _, row := range rows {
+		for i := 0; i < len(rows); i++ {
+			// Rows of one label ("What to check next") are one list, as several values are.
+			row := reportRootCauseRow{Label: rows[i].Label, Values: slices.Clone(rows[i].Values)}
+			for ; row.Label != "" && i+1 < len(rows) && rows[i+1].Label == row.Label; i++ {
+				row.Values = append(row.Values, rows[i+1].Values...)
+			}
+			if row.Label != "" && len(row.Values) > 1 {
+				*lines = append(*lines, indent+row.Label+":")
+				for _, value := range row.Values {
+					*lines = append(*lines, indent+"  - "+value)
+				}
+				continue
+			}
 			for _, value := range row.Values {
 				if row.Label != "" {
 					value = row.Label + ": " + value
@@ -353,4 +372,62 @@ func (d *runArchiveHTMLReportData) RootCauseGroups() []reportRootCauseGroup {
 		return nil
 	}
 	return reportRootCauseGroups(d.RootCause, d.RootCauseHypotheses)
+}
+
+var rcaNumberedKey = regexp.MustCompile(`^[a-z_]+_\d+$`)
+
+// rcaSlideHypothesisKey begins the key of a hypothesis on a slide.
+const rcaSlideHypothesisKey = "Hypothesis "
+
+// rcaSlideLabels are a hypothesis's CSV measures named as the documents label them.
+var rcaSlideLabels = map[string]string{
+	"chain": "Evidence", "evidence": "Archived evidence", "contradicting": "Contradicting evidence", "falsification": "Would disprove it",
+	"disproof_check": "Disproof check", "competing": "Also supported", "limitations": "Limitation", "owner": "Likely owner",
+	"window_end": "Last change ended", "accepted": "Accepted cause", "relation": "Related causes",
+}
+
+// rcaSlideRows are the root cause's CSV rows as a slide tells them: what the analysis
+// says first, what it is and which engine made it last, and no machine keys.
+func rcaSlideRows(rows []pptxCSVRow) []pptxCSVRow {
+	var lead, rest, last []pptxCSVRow
+	told := map[string]int{}
+	for _, row := range rows {
+		if rcaNumberedKey.MatchString(row.Key) {
+			row.Key = rcaHumanize(row.Key)
+		}
+		if label, ok := rcaSlideLabels[row.Metric]; ok && strings.HasPrefix(row.Key, rcaSlideHypothesisKey) {
+			row.Metric = label
+		}
+		if row.Metric == "onset_uncertainty_ms" {
+			if ms, err := strconv.ParseInt(row.Value, 10, 64); err == nil {
+				row.Metric, row.Value = "onset_uncertainty", strings.TrimSpace(rcaUncertaintyText(ms))
+			}
+		}
+		switch {
+		case row.Key == "narrative":
+			// Claims of one kind are one point.
+			row.Key, row.Metric = "", rcaClaimTitle(row.Metric)
+			if at, ok := told[row.Metric]; ok {
+				lead[at].Value += " " + row.Value
+				continue
+			}
+			told[row.Metric] = len(lead)
+			lead = append(lead, row)
+		case row.Key == "" && row.Metric == "validity":
+			// Its reasons are told with it.
+			row.Metric, row.Value = "Run validity", rcaValidityTitle(row.Value)
+			if at := slices.IndexFunc(rows, func(r pptxCSVRow) bool { return r.Key == "" && r.Metric == "validity_reasons" && r.Value != "" }); at >= 0 {
+				row.Value += ": " + rows[at].Value
+			}
+			lead = append(lead, row)
+		case row.Key == "" && row.Metric == "validity_reasons":
+		case row.Key == "" && (row.Metric == "summary" || row.Metric == "decision_needed"):
+			lead = append(lead, row)
+		case row.Key == "" && slices.Contains([]string{"source", "schema_version", "analysis_id", "engine", "completed_at", "revision"}, row.Metric):
+			last = append(last, row)
+		default:
+			rest = append(rest, row)
+		}
+	}
+	return slices.Concat(lead, rest, last)
 }

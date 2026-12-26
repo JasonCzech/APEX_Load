@@ -58,7 +58,7 @@ describe('confidenceSummary items', () => {
       { label: 'Run error', penaltyPct: 25, detail: findings[1].message, target: 'evidence' },
       { label: 'Redaction', detail: findings[2].message, target: 'evidence' },
       { label: 'Telemetry', detail: telemetryFinding.summary, target: 'evidence' },
-      { label: 'Run validity', detail: 'Suspect run: A load generator held high CPU; Test data ran out.', target: 'diagnostics' },
+      { label: 'Run validity', detail: 'Suspect run: A load generator held high CPU; test data ran out.', target: 'diagnostics' },
     ])
     expect(summary).toMatchObject({ level: 'low', scorePct: 60, telemetryWarnings: 1, breakdownMissing: false })
   })

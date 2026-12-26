@@ -532,16 +532,9 @@ func exerciseRecentCompletedRCAAnalyses(t *testing.T, s *SQLiteStore, now time.T
 	if _, _, err := s.CreateRCAAnalysis("rca-p", "rca-run", strings.Repeat("c", 64), []byte(`{}`), now.Add(4*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	newest, err := s.GetRCAAnalysis("rca-p", "rca-run", first)
-	if err != nil {
-		t.Fatal(err)
-	}
-	earlier, err := s.CompletedRCAAnalysisBefore("rca-p", "rca-run", newest.Revision)
-	if err != nil || earlier == nil || earlier.ID != oldest || string(earlier.Payload) != `{"assessment":{}}` {
-		t.Fatalf("before the newest: %+v %v", earlier, err)
-	}
-	if none, err := s.CompletedRCAAnalysisBefore("rca-p", "rca-run", earlier.Revision); err != nil || none != nil {
-		t.Fatalf("before the oldest: %+v %v", none, err)
+	revisions, err := s.CompletedRCARevisions("rca-p", "rca-run")
+	if err != nil || len(revisions) != 2 || revisions[0].ID != first || revisions[1].ID != oldest || string(revisions[1].Payload) != `{}` {
+		t.Fatalf("completed revisions: %+v %v", revisions, err)
 	}
 	got, err := s.RecentCompletedRCAAnalyses("rca-p", 50)
 	if err != nil || len(got) != 2 || got[0].ID != first || got[1].ID != second || string(got[0].Payload) != "{}" {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import { request } from '../hooks/apiClient'
 import { useNavigationGuard } from '../hooks/NavigationGuardProvider'
@@ -14,6 +14,8 @@ interface ConnectionLinks {
   settings: Partial<Templates>
   effective_trace_template?: string
   effective_window_template?: string
+  // problem says why a template no longer fits the connection.
+  problem?: string
 }
 
 const FIELDS: { key: Exclude<keyof Templates, 'ui_url'>; label: string; help: string }[] = [
@@ -21,6 +23,15 @@ const FIELDS: { key: Exclude<keyof Templates, 'ui_url'>; label: string; help: st
   { key: 'window_template', label: 'Time window link', help: 'Opens a part of a run. Use {from_utc} and {to_utc} only.' },
   { key: 'entity_template', label: 'Entity link (optional)', help: 'Opens one monitored entity from a hypothesis\'s next steps. Use {entity_id}, and {from_utc} and {to_utc} if the page takes a time. Without one there are no entity links.' },
 ]
+
+const LABELS: Record<keyof Templates, string> = { ui_url: 'Kibana URL for links', trace_template: 'Trace link', window_template: 'Time window link', entity_template: 'Entity link' }
+
+// blamed is the field a message of the controller names first, and the message in
+// the form's words.
+function blamed(message: string): { field?: keyof Templates; text: string } {
+  const [, name, rest] = /^(ui_url|trace_template|window_template|entity_template)\b:?\s*([\s\S]*)$/.exec(message) || []
+  return name ? { field: name as keyof Templates, text: `${LABELS[name as keyof Templates]}: ${rest}` } : { text: message }
+}
 
 // ConnectionLinkTemplates edits how reports open a connection's product: a
 // trace, a time window and a monitored entity. The controller checks each
@@ -50,6 +61,10 @@ function LinkTemplatesForm({ projectId, kind, connectionId, name, open, revision
   // outdated says that what is shown is not what is saved, or that nothing could
   // be read: loading again, which drops what was typed, is the way on.
   const [outdated, setOutdated] = useState(false)
+  // wrong is the field the error is about.
+  const [wrong, setWrong] = useState<keyof Templates | undefined>()
+  const id = useId()
+  const formRef = useRef<HTMLDivElement>(null)
   const [notice, setNotice] = useState('')
   const [reload, setReload] = useState(0)
   const reading = useRef<AbortController | null>(null)
@@ -97,6 +112,7 @@ function LinkTemplatesForm({ projectId, kind, connectionId, name, open, revision
     loaded.current = reload
     setBusy(true)
     setError('')
+    setWrong(undefined)
     setOutdated(false)
     setNotice('')
     try {
@@ -109,14 +125,21 @@ function LinkTemplatesForm({ projectId, kind, connectionId, name, open, revision
       const changed = (err as { status?: number })?.status === 409 &&
         await request<ConnectionLinks>(path).then(now => now.revision !== links.revision, () => false)
       setOutdated(changed)
+      const refusal = blamed(getErrorMessage(err, 'Unable to save the link templates'))
+      setWrong(changed ? undefined : refusal.field)
       setError(changed
         ? 'The link templates changed since they were loaded, so yours were not saved. Load them again and repeat your change.'
-        : getErrorMessage(err, 'Unable to save the link templates'))
+        : refusal.text)
       return false
     } finally {
       setBusy(false)
     }
   }
+
+  // The field at fault takes the focus once it can.
+  useEffect(() => {
+    if (wrong && !busy) formRef.current?.querySelector<HTMLInputElement>(`[name="${wrong}"]`)?.focus()
+  }, [busy, wrong])
 
   const now = useRef({ dirty, save, discard: () => setDraft(saved) })
   now.current = { dirty, save, discard: () => setDraft(saved) }
@@ -132,18 +155,23 @@ function LinkTemplatesForm({ projectId, kind, connectionId, name, open, revision
   const effective = { trace_template: links?.effective_trace_template, window_template: links?.effective_window_template, entity_template: undefined }
   const change = (key: keyof Templates, value: string) => {
     setNotice('')
+    if (key === wrong) setWrong(undefined)
     setDraft(current => ({ ...current, [key]: value }))
   }
-  return <div role="group" aria-label={`Link templates of ${name}`}>
-    {error && <p className="form-error" role="alert">{error}</p>}
+  const problem = links?.problem && !error ? blamed(links.problem) : null
+  const faulty = wrong || problem?.field
+  const fault = (key: keyof Templates) => ({ name: key, ...(faulty === key ? { 'aria-invalid': true, 'aria-describedby': wrong ? `${id}-error` : `${id}-problem` } : {}) })
+  return <div ref={formRef} role="group" aria-label={`Link templates of ${name}`}>
+    {error && <p id={`${id}-error`} className="form-error" role="alert">{error}</p>}
     {error && outdated && <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setReload(value => value + 1)}>Load again</button>}
+    {problem && <p id={`${id}-problem`} className="form-error" role="note">These templates no longer fit the connection, so reports have no such links until this is fixed. {problem.text}</p>}
     {notice && <p role="status">{notice}</p>}
     {!links && !error && <p role="status">Loading the link templates…</p>}
     {links && <>
       <p>Each is an HTTPS address on one of the connection's own hosts{kind === 'elk' ? ' or on Kibana\'s' : ''}, with the values to fill in.</p>
       <div className="capture-form-grid">
-        {kind === 'elk' && <label><span>Kibana URL for links</span><input type="url" value={draft.ui_url} placeholder="https://kibana.example.com" disabled={busy} onChange={event => change('ui_url', event.target.value)} /><small>With it, trace and time window links open Discover unless a template says otherwise.</small></label>}
-        {FIELDS.map(field => <label key={field.key}><span>{field.label}</span><input type="text" autoComplete="off" spellCheck={false} maxLength={2048} value={draft[field.key]} placeholder={effective[field.key] || ''} disabled={busy} onChange={event => change(field.key, event.target.value)} /><small>{field.help}{!saved[field.key] && effective[field.key] ? ' The one shown is used while this is empty.' : ''}</small></label>)}
+        {kind === 'elk' && <label><span>Kibana URL for links</span><input type="url" {...fault('ui_url')} value={draft.ui_url} placeholder="https://kibana.example.com" disabled={busy} onChange={event => change('ui_url', event.target.value)} /><small>With it, trace and time window links open Discover unless a template says otherwise.</small></label>}
+        {FIELDS.map(field => <label key={field.key}><span>{field.label}</span><input type="text" {...fault(field.key)} autoComplete="off" spellCheck={false} maxLength={2048} value={draft[field.key]} placeholder={effective[field.key] || ''} disabled={busy} onChange={event => change(field.key, event.target.value)} /><small>{field.help}{!saved[field.key] && effective[field.key] ? ' The one shown is used while this is empty.' : ''}</small></label>)}
       </div>
       <button type="button" className="btn btn-primary btn-sm" disabled={busy || !dirty} onClick={() => void save()}>{busy ? 'Saving…' : 'Save link templates'}</button>
     </>}

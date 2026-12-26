@@ -49,11 +49,11 @@ Every `llm_request` action records `protocol.LLMDiagnostics` (`pkg/protocol/llm_
 
 ---
 
-## 4. Telemetry Packs & Root-Cause Analysis (`signatures.v2`)
+## 4. Telemetry Packs & Root-Cause Analysis
 
 - **Prometheus Metric Packs**: Query `GET /api/v1/monitoring/prometheus-packs` (`pkg/prometheus/packs.go`, `pkg/api/handlers_llm_perf.go`, `pkg/api/route_registry_prometheus.go`) for curated PromQL packs covering `vllm`, `nim`, `tgi`, `triton-trtllm`, `dcgm-basic`, `dcgm-profiling`, and `otel-genai`.
 - **Collector Cloud & GPU Packs**: The monitoring collector agent includes cloud inference query templates (`pkg/collectoragent/cloud.go`) alongside Prometheus/DCGM packs (`pkg/api/monitoring_readiness_gpu.go`).
-- **RCA `signatures.v2`**: Automatically correlates TTFT/TPOT degradation and 429 throttling against KV-cache saturation (`kv_cache_saturation`), GPU compute saturation (`gpu_compute_saturation`), inference queueing/preemption (`inference_queueing`), and rate limiting (`rate_limited`) in `pkg/rca/signatures/inference.go` and `pkg/rca/hypotheses.go`.
+- **Root-cause signatures**: Automatically correlates TTFT/TPOT degradation and 429 throttling against KV-cache saturation (`kv_cache_saturation`), GPU compute saturation (`gpu_compute_saturation`), inference queueing/preemption (`inference_queueing`), and rate limiting (`rate_limited`) in `pkg/rca/signatures/inference.go` and `pkg/rca/hypotheses.go`.
 
 ---
 

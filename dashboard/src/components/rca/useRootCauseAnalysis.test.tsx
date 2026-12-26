@@ -145,6 +145,18 @@ describe('useRootCauseAnalysis', () => {
     expect(current.error).toBe('controller restarting')
   })
 
+  it('is not made pending again by a poll that was under way when it was cancelled', async () => {
+    const running = { analysis_id: 'rca-2', revision: 3, state: 'running', presented: true }
+    let late!: (value: unknown) => void
+    mocks.api.getRootCauseAnalysis.mockResolvedValueOnce(running).mockReturnValueOnce(new Promise(resolve => { late = resolve })).mockResolvedValue({ ...running, state: 'cancelled' })
+    mocks.api.cancelRootCauseAnalysis.mockResolvedValueOnce({ ...running, state: 'cancelled' })
+    await act(async () => root.render(<Probe testId="run-1" analysisId="rca-2" enabled />))
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    await act(async () => { await current.cancel('rca-2') })
+    await act(async () => late(running))
+    expect(current.response?.state).toBe('cancelled')
+  })
+
   it('reports a cancel that failed and keeps the analysis shown', async () => {
     mocks.api.getRootCauseAnalysis.mockResolvedValue({ analysis_id: 'rca-2', revision: 3, state: 'running', presented: true })
     mocks.api.cancelRootCauseAnalysis.mockRejectedValue(Object.assign(new Error('failed to cancel root-cause analysis'), { status: 503 }))
@@ -152,7 +164,13 @@ describe('useRootCauseAnalysis', () => {
     let ended: unknown
     await act(async () => { ended = await current.cancel('rca-2') })
     expect(ended).toBeNull()
-    expect(current.requestError).toBe('failed to cancel root-cause analysis')
+    expect(current.cancelError).toBe('failed to cancel root-cause analysis')
     expect(current.response?.state).toBe('running')
+    // It is polled on, even through an outage, until it ends.
+    mocks.api.getRootCauseAnalysis.mockRejectedValueOnce(new Error('controller restarting'))
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    mocks.api.getRootCauseAnalysis.mockResolvedValue(rcaTestResponse({ analysis_id: 'rca-2', revision: 3 }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+    expect(current.response?.state).toBe('completed')
   })
 })

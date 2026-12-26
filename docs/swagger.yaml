@@ -22649,6 +22649,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            changed_throughout:
+                              type: boolean
                             competing:
                               type: array
                               items:
@@ -22785,6 +22787,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            changed_throughout:
+                              type: boolean
                             competing:
                               type: array
                               items:
@@ -23117,6 +23121,8 @@ paths:
                                 type: array
                                 items:
                                   type: string
+                              changed_throughout:
+                                type: boolean
                               competing:
                                 type: array
                                 items:
@@ -29905,6 +29911,8 @@ paths:
                       source:
                         type: string
                       top_hypothesis:
+                        type: string
+                      validity:
                         type: string
                     required:
                       - headline
@@ -44412,6 +44420,10 @@ paths:
                                 type: string
                                 format: date-time
                                 nullable: true
+                              dependencies:
+                                type: array
+                                items:
+                                  type: string
                               enrich:
                                 type: boolean
                               gain:
@@ -44443,6 +44455,56 @@ paths:
                         - run_count
                         - runs
                         - target
+                  outdated:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        analysis_id:
+                          type: string
+                        baseline_test_id:
+                          type: string
+                        browser_symptoms:
+                          type: boolean
+                        completed_at:
+                          type: string
+                          format: date-time
+                          nullable: true
+                        dependencies:
+                          type: array
+                          items:
+                            type: string
+                        enrich:
+                          type: boolean
+                        gain:
+                          type: integer
+                          format: int64
+                        impact:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              after:
+                                type: string
+                              before:
+                                type: string
+                              connects:
+                                type: boolean
+                              hypothesis_id:
+                                type: string
+                              signature:
+                                type: string
+                            required:
+                              - hypothesis_id
+                              - signature
+                        test_id:
+                          type: string
+                        test_name:
+                          type: string
+                      required:
+                        - analysis_id
+                        - gain
+                        - test_id
                   truncated:
                     type: boolean
                 required:
@@ -104535,6 +104597,8 @@ paths:
                     type: string
                   kind:
                     type: string
+                  problem:
+                    type: string
                   revision:
                     type: integer
                     format: int64
@@ -104659,6 +104723,8 @@ paths:
                   effective_window_template:
                     type: string
                   kind:
+                    type: string
+                  problem:
                     type: string
                   revision:
                     type: integer
@@ -111374,6 +111440,8 @@ paths:
                     type: string
                   schema:
                     type: string
+                  truncated:
+                    type: boolean
                 required:
                   - causes
                   - last_good_text
@@ -543588,6 +543656,8 @@ paths:
                         type: string
                       top_hypothesis:
                         type: string
+                      validity:
+                        type: string
                     required:
                       - headline
                       - source
@@ -543625,6 +543695,8 @@ paths:
                           source:
                             type: string
                           top_hypothesis:
+                            type: string
+                          validity:
                             type: string
                         required:
                           - headline
@@ -588030,6 +588102,8 @@ paths:
                             type: array
                             items:
                               type: string
+                          changed_throughout:
+                            type: boolean
                           competing:
                             type: array
                             items:
@@ -588200,6 +588274,8 @@ paths:
                             type: array
                             items:
                               type: string
+                          changed_throughout:
+                            type: boolean
                           competing:
                             type: array
                             items:
@@ -588613,6 +588689,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            changed_throughout:
+                              type: boolean
                             competing:
                               type: array
                               items:
@@ -594221,6 +594299,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            changed_throughout:
+                              type: boolean
                             competing:
                               type: array
                               items:
@@ -599454,6 +599534,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            changed_throughout:
+                              type: boolean
                             competing:
                               type: array
                               items:
@@ -599743,6 +599825,10 @@ paths:
                           items:
                             type: object
                             properties:
+                              changed_throughout:
+                                type: boolean
+                              extreme:
+                                type: string
                               flat:
                                 type: boolean
                               onset:
@@ -600169,6 +600255,23 @@ paths:
                     type: array
                     items:
                       type: string
+                  revisions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        analysis_id:
+                          type: string
+                        completed_at:
+                          type: string
+                          format: date-time
+                          nullable: true
+                        revision:
+                          type: integer
+                          format: int64
+                      required:
+                        - analysis_id
+                        - revision
                   schema:
                     type: string
                   summary:
@@ -600180,6 +600283,7 @@ paths:
                   - hypotheses
                   - inputs
                   - notes
+                  - revisions
                   - schema
                   - summary
                   - test_id
@@ -600371,6 +600475,8 @@ paths:
                   when:
                     type: object
                     properties:
+                      changed_throughout:
+                        type: boolean
                       end:
                         type: string
                         format: date-time
@@ -603841,6 +603947,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            changed_throughout:
+                              type: boolean
                             competing:
                               type: array
                               items:

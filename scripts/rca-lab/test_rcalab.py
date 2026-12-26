@@ -425,6 +425,12 @@ class QueriesTest(unittest.TestCase):
         expression = next(q["expression"] for q in json.loads((rcalab.HERE / "queries.json").read_text()) if q["name"] == "postgres_lock_wait_sessions")
         self.assertRegex(expression, r"avg_over_time\(pg_lock_wait_sessions\{[^}]*\}\[30s\]\)")
 
+    def test_a_wait_for_a_lock_says_where_it_is(self):
+        # A label can only be held to a place that the series names.
+        query = next(q for q in json.loads((rcalab.HERE / "queries.json").read_text()) if q["name"] == "postgres_lock_wait_sessions")
+        self.assertIn('"statefulset", "postgres"', query["expression"])
+        self.assertIn("statefulset", query["allowed_labels"])
+
 
 class MessageTest(unittest.TestCase):
     def test_a_command_that_fails_does_not_name_the_operators_files(self):

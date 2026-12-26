@@ -89,6 +89,14 @@ func validateRCAMetricKindDefinition(raw json.RawMessage) error {
 	return nil
 }
 
+// rcaMetricKindSubject is the metric a stored decision is about, so that a
+// project keeps one decision for each.
+func rcaMetricKindSubject(raw json.RawMessage) string {
+	var m rcaMetricKindDefinition
+	_ = json.Unmarshal(raw, &m)
+	return m.SourceID + "\x00" + m.Metric
+}
+
 // loadRCAMetricKinds reads a project's current decisions about what metrics
 // measure, ordered by ID, and their digest.
 func loadRCAMetricKinds(store any, project string) ([]rcaMetricKind, string, error) {

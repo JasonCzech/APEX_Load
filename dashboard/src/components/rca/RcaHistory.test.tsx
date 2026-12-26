@@ -76,6 +76,32 @@ describe('RcaHistory', () => {
     expect(container.textContent).toContain('by its latest analysis, revision 2, not the one shown')
   })
 
+  it('says the scenario has older runs than those told of, and looks further back', async () => {
+    mocks.api.getRootCauseHistory.mockResolvedValue({ ...rcaTestHistory(), truncated: true })
+    await render()
+    await open()
+    expect(Array.from(container.querySelectorAll('th[scope="col"]')).map(th => th.textContent)).toContain('First in these runs')
+    expect(container.textContent).toContain('The scenario has analyzed runs older than these')
+    mocks.api.getRootCauseHistory.mockResolvedValue(rcaTestHistory())
+    await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Look at up to 50 runs')!.click())
+    expect(mocks.api.getRootCauseHistory).toHaveBeenLastCalledWith('shop', 'nightly', { run: 'run-1', limit: 50 }, expect.anything())
+    expect(Array.from(container.querySelectorAll('th[scope="col"]')).map(th => th.textContent)).toContain('First')
+  })
+
+  it('compares with any other revision of the run', async () => {
+    mocks.api.getRootCauseRevisionDiff.mockResolvedValue({ ...rcaTestRevisionDiff(), revisions: [{ analysis_id: 'rca-third', revision: 3 }, { analysis_id: 'rca-first', revision: 1 }] })
+    await render()
+    await open()
+    const select = () => container.querySelector('select')!
+    expect(select().value).toBe('rca-first')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select(), 'rca-third')
+      select().dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(mocks.api.getRootCauseRevisionDiff).toHaveBeenLastCalledWith('run-1', 'rca-1', expect.anything(), 'rca-third')
+    expect(select().value).toBe('rca-third')
+  })
+
   it('keeps one part when the other fails, and a run of no scenario its revisions', async () => {
     mocks.api.getRootCauseHistory.mockRejectedValue(new Error('scenario not found'))
     await render()

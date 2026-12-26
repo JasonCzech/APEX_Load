@@ -133,6 +133,30 @@ func TestRCAPlaybooksReadAsSteps(t *testing.T) {
 	}
 }
 
+// A check made on something else is not said to be made on what it is compared with.
+func TestRCAComparisonsAreMadeElsewhere(t *testing.T) {
+	a := &rca.Assessment{
+		Graph: rca.Graph{Nodes: []rca.GraphNode{
+			{ID: "d", Kind: rca.NodeDependency, Label: "http:cart"}, {ID: "g", Kind: rca.NodeGenerator, Label: "gen-1"}, {ID: "v", Kind: rca.NodeDevice, Label: "Pixel 9"},
+		}},
+		StateEvidence: []rca.StateEvidence{{ID: "s", Series: "monitor/Prometheus/pool_used"}, {ID: "other", Series: "monitor/Prometheus/disk"}},
+	}
+	for signature, want := range map[string][2]string{
+		signatures.LoadGenerator.Name:          {"Run the same load from more generators than gen-1 and compare the results.", "Run the same load from more generators than this run used and compare the results."},
+		signatures.DeviceThermal.Name:          {"Repeat the step on a cool device of the same model as Pixel 9.", "Repeat the step on a cool device of the same model as the device this was seen on."},
+		signatures.DeviceResourcePressure.Name: {"Run the same step on a faster model than Pixel 9 and compare.", "Run the same step on a faster model than the device this was seen on and compare."},
+		signatures.DeviceHarnessLatency.Name:   {"Run the same steps on a device attached to the load generator, and compare them with Pixel 9.", "Run the same steps on a device attached to the load generator, and compare them with the device this was seen on."},
+		signatures.DeviceAppCrash.Name:         {"Repeat the step before the crash on the same model and app build as Pixel 9.", "Repeat the step before the crash on the same model and app build as the device this was seen on."},
+		signatures.CapacityLimit.Name:          {"Run again with more room for Prometheus · pool used and see whether the bend moves.", "Run again with more room for what ran out and see whether the bend moves."},
+	} {
+		for i, h := range []rca.Hypothesis{{Signature: signature, Nodes: []string{"d", "g", "v"}, States: []string{"s"}}, {Signature: signature}} {
+			if steps := rcaPlanOf(a, h).steps(); !slices.ContainsFunc(steps, func(s ReportNextStep) bool { return s.Text == want[i] }) {
+				t.Errorf("%s: no %q in %+v", signature, want[i], steps)
+			}
+		}
+	}
+}
+
 // Links open the hypothesis's window and its entities, in the run's own
 // products, on the analysis's response alone.
 func TestRCANextStepLinks(t *testing.T) {

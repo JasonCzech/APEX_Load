@@ -1,5 +1,5 @@
 import type { RunArchiveReport } from '../types'
-import { rcaValidityReasonLabel } from './rca/rcaModel'
+import { rcaValidityReasonList } from './rca/rcaModel'
 
 /** Evidence qualifications are independent of whether recorded requests had errors. */
 export function reportEvidenceWarnings(report: RunArchiveReport): string[] {
@@ -20,8 +20,8 @@ export function reportEvidenceWarnings(report: RunArchiveReport): string[] {
   // acceptance evidence, whatever its numbers say.
   const validity = report.validity
   if (validity && (validity.verdict === 'suspect' || validity.verdict === 'invalid')) {
-    const reasons = (validity.reasons || []).slice(0, 3).map(rcaValidityReasonLabel)
-    warnings.push(`Run validity is ${validity.verdict}${reasons.length ? `: ${reasons.join('; ')}` : ''}. Symptoms may come from the load generators rather than the system under test.`)
+    const reasons = rcaValidityReasonList(validity.reasons || [])
+    warnings.push(`Run validity is ${validity.verdict}${reasons ? `: ${reasons}` : ''}. Symptoms may come from the load generators rather than the system under test.`)
   }
   // UDP drops in a load generator's own pod during the run.
   for (const evidence of report.host_network || []) if (evidence.warning) warnings.push(evidence.warning)

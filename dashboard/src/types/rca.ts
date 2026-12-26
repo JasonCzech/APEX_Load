@@ -363,6 +363,8 @@ export interface RcaMappingCandidateRun {
   enrich?: boolean
   gain: number
   impact?: RcaMappingImpact[]
+  // For an outdated run, the dependencies decided about since it was analyzed.
+  dependencies?: string[]
 }
 
 export interface RcaMappingCandidate extends RcaMappingOffer {
@@ -372,6 +374,9 @@ export interface RcaMappingCandidate extends RcaMappingOffer {
 
 export interface RcaMappingCandidates {
   candidates: RcaMappingCandidate[]
+  // outdated are the recent runs analyzed before a decision about one of their
+  // dependencies.
+  outdated?: RcaMappingCandidateRun[]
   analyses_read: number
   // analyses_unjudged counts analyses with undecided mappings that do not say
   // what approving them would do.
@@ -1090,6 +1095,9 @@ export interface ReportRootCauseHypothesis {
   onset?: string
   onset_uncertainty_ms?: number
   window_end?: string
+  // Nothing began at onset: it already differed from the baseline run when its
+  // load level was first judged.
+  changed_throughout?: boolean
 }
 
 // ArchivePhaseEvent is one archived load-phase transition
@@ -1217,6 +1225,11 @@ export interface RcaChartSeries {
   values: Array<number | null>
   onset?: string
   onset_uncertainty_ms?: number
+  // As a hypothesis's changed_throughout.
+  changed_throughout?: boolean
+  // Each value is the highest or lowest of its step, where a median would hide
+  // the change.
+  extreme?: 'highest' | 'lowest'
 }
 
 export interface RcaHypothesisChart {
@@ -1295,6 +1308,8 @@ export interface RcaHistory {
   project_id: string
   scenario_id: string
   runs: RcaHistoryRun[]
+  // truncated says the scenario has older analyzed runs than these.
+  truncated?: boolean
   causes: RcaHistoryCause[]
   last_good?: RcaHistoryRunRef
   last_good_text: string
@@ -1316,6 +1331,8 @@ export interface RcaRevisionDiff {
   test_id: string
   analysis: RcaDiffRevision
   against?: RcaDiffRevision
+  // revisions are the run's other completed analyses, the newest first.
+  revisions?: Array<{ analysis_id: string; revision: number; completed_at?: string }>
   summary: string
   hypotheses: Array<{
     cause_key: string

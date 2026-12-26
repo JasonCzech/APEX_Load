@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/jasonczech/apexload/pkg/rca"
 )
 
 // How the deck shapes a server section's CSV rows (EX6 restyle, part 2).
@@ -335,7 +337,9 @@ func pptxGroupRows(rows []pptxCSVRow) []*pptxRowGroup {
 			}
 		}
 		for _, item := range group.Items {
-			item.Metrics = pptxHypothesisMetricOrder(item.Metrics)
+			if pptxHypothesisItem(item) {
+				item.Metrics = pptxHypothesisMetricOrder(item.Metrics)
+			}
 		}
 	}
 	return groups
@@ -1335,14 +1339,15 @@ func pptxGroupMetrics(group *pptxRowGroup) []string {
 }
 
 // pptxGroupFindings reads a group of items with titles and severities, or
-// root-cause hypotheses (titles and confidence reasons), as finding cards, returning the keys of its items without a title. A
+// root-cause hypotheses, as finding cards, returning the keys of its items without a title. A
 // finding's other fields are formatted as a table cell would be.
 func pptxGroupFindings(group *pptxRowGroup, location *time.Location) ([]pptxFinding, []string, bool) {
 	metrics := map[string]bool{}
 	for _, metric := range pptxGroupMetrics(group) {
 		metrics[metric] = true
 	}
-	if !metrics["title"] || !metrics["severity"] && !metrics["confidence_reasons"] {
+	hypotheses := slices.ContainsFunc(group.Keys, func(key string) bool { return pptxHypothesisItem(group.Items[key]) })
+	if !metrics["title"] || !metrics["severity"] && !hypotheses {
 		return nil, nil, false
 	}
 	var findings []pptxFinding
@@ -1355,9 +1360,12 @@ func pptxGroupFindings(group *pptxRowGroup, location *time.Location) ([]pptxFind
 		}
 		finding := pptxFinding{Key: item.Key + pptxOccurrenceSuffix(item), Title: strings.TrimSpace(item.Values["title"]), Severity: strings.TrimSpace(item.Values["severity"])}
 		finding.Tone = pptxSeverityTone(finding.Severity)
-		_, hypothesis := item.Values["confidence_reasons"]
+		hypothesis := pptxHypothesisItem(item)
 		if hypothesis && finding.Severity == "" {
 			finding.Severity = "Hypothesis"
+		}
+		if hypothesis && finding.Severity == rca.ImpactMinor {
+			finding.Tone = "neutral" // A minor impact is no warning.
 		}
 		var body []string
 		for _, metric := range item.Metrics {
@@ -1387,14 +1395,17 @@ func pptxGroupFindings(group *pptxRowGroup, location *time.Location) ([]pptxFind
 // pptxHypothesisLead are a root-cause hypothesis's measures that follow its
 // title and confidence on a slide. They come last in the CSV, where a full
 // slide would cut them.
-var pptxHypothesisLead = []string{"onset", "onset_uncertainty_ms", "confidence_reasons"}
+var pptxHypothesisLead = []string{"onset", "onset_uncertainty", "onset_uncertainty_ms", "confidence_reasons"}
 
-// pptxHypothesisMetricOrder is an item's measures in slide order: only a
-// hypothesis (an item with confidence_reasons) differs from the CSV.
+// pptxHypothesisItem says an item is a root-cause hypothesis: by the key
+// rcaSlideRows gives it, for one may have no reasons for its confidence.
+func pptxHypothesisItem(item *pptxRowItem) bool {
+	return strings.HasPrefix(item.Key, rcaSlideHypothesisKey)
+}
+
+// pptxHypothesisMetricOrder is a hypothesis's measures in slide order, which is
+// not the CSV's.
 func pptxHypothesisMetricOrder(metrics []string) []string {
-	if !slices.Contains(metrics, "confidence_reasons") {
-		return metrics
-	}
 	var first, lead, rest []string
 	for _, metric := range metrics {
 		switch {

@@ -215,7 +215,7 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 		case "show":
 			path = base + "/v2"
 		default:
-			return errors.New("rca actions: analyze, status, show, bundle, mappings, eval, trial")
+			return errors.New("rca actions: analyze, status, show, bundle, mappings, metric-kinds, eval, trial, confidence")
 		}
 	case "prepare":
 		if err := requireID(); err != nil {

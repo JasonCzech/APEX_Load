@@ -189,7 +189,7 @@ func TestRCAChartValuesHoldForTheirBucket(t *testing.T) {
 		"finer steps":             {false, 0, 5, 10, "1 1 11 11 - - 31 31 41 41"},
 		"finer steps of a sample": {true, 0, 5, 10, "1 - 11 - - - 31 - 41 -"},
 	} {
-		if got := line(rcaChartValues(s, tc.sampled, at(tc.start), time.Duration(tc.step)*time.Second, tc.n)); got != tc.want {
+		if got := line(rcaChartValues(s, tc.sampled, "", at(tc.start), time.Duration(tc.step)*time.Second, tc.n)); got != tc.want {
 			t.Errorf("%s: %s, want %s", name, got, tc.want)
 		}
 	}
@@ -345,5 +345,75 @@ func TestRootCauseChartsInDocuments(t *testing.T) {
 		if !strings.Contains(texts["pptx"], "cause against symptom") {
 			t.Fatalf("%s: no chart in PowerPoint", profileID)
 		}
+	}
+}
+
+// A change that came in bursts, or in the tail, shows although a step holds
+// several buckets and most of them are as before.
+func TestRCAChartShowsBursts(t *testing.T) {
+	a, series, levels := rcaChartFixture()
+	series[0] = rcaChartTestSeries(series[0].ID, 10*time.Second, 8*time.Hour, func(at time.Duration) float64 {
+		if at >= 90*time.Minute && at < 450*time.Minute && at%time.Minute == 0 {
+			return 900
+		}
+		return 100
+	})
+	a.Anomalies[0].Pattern, a.Anomalies[0].Effect = rca.PatternBursts, 800
+	chart := rcaChartsOf(rcaAnalysisPayload{Assessment: a, Charts: rcaHypothesisCharts(a, series, levels, nil)})[0]
+	step := time.Duration(chart.StepMs) * time.Millisecond
+	symptom := chart.Series[0]
+	if after := int(rcaChartRun.Add(200*time.Minute).Sub(chart.Start) / step); symptom.Extreme != rcaChartHighest || *symptom.Values[after] != 900 || *symptom.Values[0] != 100 {
+		t.Fatalf("%q %v", symptom.Extreme, *symptom.Values[after])
+	}
+	if chart.Series[1].Extreme != "" {
+		t.Error("a step change is not of its extremes")
+	}
+	view := reportRootCauseFromV2(a, nil)
+	view.Charts = []RCAHypothesisChart{chart}
+	if spec, ok := rcaDocumentChartSpec(&view, view.Hypotheses[0], time.UTC); !ok || !strings.Contains(spec.Panels[0].Title, "highest of each step") {
+		t.Errorf("%+v", spec.Panels)
+	}
+}
+
+// Nothing began at the onset of a change that was there throughout: no surface
+// draws or names one.
+func TestRootCauseOfARunSlowThroughoutHasNoOnset(t *testing.T) {
+	a, series, levels := rcaChartFixture()
+	onset := a.Anomalies[0].Onset
+	a.Anomalies[0].Scope = rca.ScopeLoad
+	a.Detection.Levels = []rca.LoadLevel{{Start: onset.Add(-30 * time.Second), End: onset.Add(6 * time.Hour)}}
+	view := reportRootCauseFromV2(a, nil)
+	view.Charts = rcaChartsOf(rcaAnalysisPayload{Assessment: a, Charts: rcaHypothesisCharts(a, series, levels, nil)})
+	h := view.Hypotheses[0]
+	spec, ok := rcaDocumentChartSpec(&view, h, time.UTC)
+	if symptom, cause := spec.Panels[0], spec.Panels[1]; !ok || symptom.Onset != nil || symptom.Band != nil || strings.Contains(symptom.Note, "began") || cause.Onset == nil || !strings.Contains(cause.Note, "began") {
+		t.Errorf("%+v", spec.Panels)
+	}
+	for _, row := range reportHypothesisRows(&view, h, time.UTC) {
+		if row.Label == "Onset" {
+			t.Errorf("%+v", row)
+		}
+	}
+	page := renderRCAHandoffMarkdown(&RCAHandoff{When: RCAHandoffWhen{Onset: h.Onset, ChangedThroughout: h.ChangedThroughout}})
+	if strings.Contains(page, "Began") || !strings.Contains(page, rcaThroughoutTitle) {
+		t.Error(page)
+	}
+}
+
+// A small change of a large value shows; an indicator that stayed flat keeps zero.
+func TestReportChartPanelZoom(t *testing.T) {
+	values := []float64{1000, 1000, 1050, 1050}
+	if low, high := (reportChartPanel{Values: values, Zoom: true}).scale(); low <= 900 || high != 1050 {
+		t.Errorf("zoomed from %v to %v", low, high)
+	}
+	if low, _ := (reportChartPanel{Values: values}).scale(); low != 0 {
+		t.Errorf("not zoomed from %v", low)
+	}
+	if low, _ := (reportChartPanel{Values: []float64{100, 900}, Zoom: true}).scale(); low != 0 {
+		t.Errorf("a large change from %v", low)
+	}
+	p := reportChartPanel{Values: []float64{99.92, 99.99}, Zoom: true}
+	if low, high := p.scale(); p.tick(low) == p.tick(high) || p.tick(high) != "99.99" {
+		t.Errorf("ticks %s and %s", p.tick(low), p.tick(high))
 	}
 }

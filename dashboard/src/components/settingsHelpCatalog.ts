@@ -216,8 +216,8 @@ export const SETTINGS_DESTINATION_HELP: Readonly<Record<string, SettingsDestinat
   analysis: makeDestinationHelp(
     'analysis',
     destinationTitle('analysis'),
-    'Configure project-level root-cause analysis thresholds and telemetry evidence expectations.',
-    'Saved changes apply inside this panel immediately and affect subsequent run diagnostics and acceptance checks.',
+    'Choose whether this project computes root-cause analyses, shows them, analyzes every archived run, captures provider evidence at archive time, and allows business-key lookups.',
+    'Changes take effect when you save them. They change no SLA result. A setting that the deployment turned on stays on here.',
     false,
     destinationDocsHref('analysis'),
   ),

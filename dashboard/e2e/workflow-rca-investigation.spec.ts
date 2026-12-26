@@ -201,6 +201,7 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
   await second.getByRole('button', { name: 'Accept', exact: true }).click()
   await expect(second).toContainText('Accepted cause: Accepted by Ann: the old collector')
   await second.getByRole('button', { name: 'Stop accepting this cause' }).click()
+  await page.getByRole('button', { name: 'Stop accepting', exact: true }).click()
   await expect(second).not.toContainText('Accepted cause:')
 
   // The drill-down: one timeline with onsets, uncertainty and the load step,

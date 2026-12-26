@@ -206,7 +206,7 @@ type AgentVerdict struct {
 	CIExitCode *int   `json:"ci_exit_code,omitempty"`
 }
 
-// AgentValidity is the run's measurement validity (validity.v1).
+// AgentValidity is the run's measurement validity (rca.ValidityRulesVersion).
 type AgentValidity struct {
 	Verdict string   `json:"verdict"`
 	Reasons []string `json:"reasons"`

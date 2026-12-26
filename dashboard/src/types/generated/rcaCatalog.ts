@@ -212,12 +212,12 @@ export const RCA_VALIDITY_REASON_TEXTS: Readonly<Record<string, string>> = {
   "generator_ports": "A load generator ran low on ephemeral ports",
   "generator_shared_with_other_runs": "A load generator was shared with other runs",
   "generator_stats_missing": "Load generator statistics are missing",
-  "generator_steal": "A load generator lost CPU to steal",
+  "generator_steal": "A load generator's CPU was taken by other machines on its host",
   "generator_throttled": "A load generator's CPU was throttled",
   "no_intervals": "No intervals were archived",
   "shared_data_outcome_unknown": "Live table operations have unknown outcomes",
   "shared_data_throttled": "Live table capacity rejected operations",
-  "shed_arrivals": "The open model shed arrivals"
+  "shed_arrivals": "Planned arrivals were dropped, as no VUser was free"
 }
 
 /** Limitation and status codes that their own words do not say well; any other code reads as its words. */

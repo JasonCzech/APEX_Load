@@ -164,6 +164,47 @@ func TestRCAMappingDeletedDecisionDecidesNothing(t *testing.T) {
 	}
 }
 
+// A decision made, turned round or deleted after a run was analyzed leaves that
+// analysis outdated until the run is analyzed again.
+func TestRCAMappingDecisionsOutdateTheAnalysesBeforeThem(t *testing.T) {
+	server := rcaMappingServer(t)
+	completedRCAAssessment(t, server, "rca-run", map[string]any{"baseline_test_id": "rca-second"})
+	outdated := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, run := range rcaMappingCandidates(t, server).Outdated {
+			got = append(got, run.TestID)
+			if run.TestName == "" || run.BaselineTestID != "rca-second" || !slices.Equal(run.Dependencies, []string{"http:api.shop.local"}) {
+				t.Fatalf("%+v", run)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("outdated %v, want %v", got, want)
+		}
+	}
+	again := func() { completedRCAAssessment(t, server, "rca-run", map[string]any{"baseline_test_id": "rca-second"}) }
+	outdated()
+	definition := map[string]any{"dependency": "http:api.shop.local", "provider": "dynatrace", "entity_id": "SERVICE-1", "decision": rca.MappingApproved}
+	saved := saveRCAMapping(t, server, definition)
+	outdated("rca-run")
+	again()
+	outdated()
+	item := func(query string) string { return strings.Replace(rcaMappingsPath, "?", "/"+saved.ID+"?"+query, 1) }
+	definition["decision"] = rca.MappingRejected
+	if reply := timeslotRequest(t, server, http.MethodPut, item(""), map[string]any{"name": "mapping", "revision": 1, "definition": definition}); reply.Code != http.StatusOK {
+		t.Fatalf("%d %s", reply.Code, reply.Body.String())
+	}
+	outdated("rca-run")
+	again()
+	outdated()
+	if reply := timeslotRequest(t, server, http.MethodDelete, item("revision=2&"), nil); reply.Code != http.StatusOK {
+		t.Fatalf("%d %s", reply.Code, reply.Body.String())
+	}
+	outdated("rca-run")
+	saveRCAMapping(t, server, map[string]any{"dependency": "http:elsewhere", "provider": "dynatrace", "entity_id": "SERVICE-1", "decision": rca.MappingApproved})
+	outdated("rca-run")
+}
+
 // A candidate's runs ask again as they were asked, and one where approval
 // changes something comes before those where it changes nothing.
 func TestRCAMappingCandidateRunsAskTheSameAgain(t *testing.T) {

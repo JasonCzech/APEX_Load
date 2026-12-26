@@ -432,10 +432,9 @@ func agentValidityFindings(runID string, report *RunArchiveReport, gate string) 
 		if len(keys) == 0 {
 			reasons := append([]string(nil), validity.Reasons...)
 			sort.Strings(reasons)
-			reasons = rcaValidityReasonTexts(reasons)
 			findings = append(findings, AgentFinding{
 				ID: agentFindingID(agentKindValidity, "verdict"), Kind: agentKindValidity, Severity: severity, Confidence: agentConfidenceHigh,
-				Title:    agentSafeText("Run measurement "+validity.Verdict+": "+strings.Join(reasons, "; "), agentTitleMaxRunes),
+				Title:    agentSafeText("Run measurement "+validity.Verdict+": "+rcaValidityReasonList(reasons), agentTitleMaxRunes),
 				Sources:  []string{"validity"},
 				Evidence: evidence,
 			})
@@ -639,8 +638,13 @@ func agentRCAFindings(runID string, report *RunArchiveReport) []AgentFinding {
 		if hypothesis.Consequence {
 			role = "consequence"
 		}
+		var window *AgentWindow
+		if hypothesis.Onset != nil && hypothesis.WindowEnd != nil {
+			window = &AgentWindow{From: *hypothesis.Onset, To: *hypothesis.WindowEnd}
+		}
 		findings = append(findings, AgentFinding{
-			ID: agentRCAFindingID(hypothesis.CauseKey, title), Kind: agentKindRCAHypothesis, Severity: severity, Confidence: confidence,
+			Scope: AgentScope{Window: window},
+			ID:    agentRCAFindingID(hypothesis.CauseKey, title), Kind: agentKindRCAHypothesis, Severity: severity, Confidence: confidence,
 			Title:    fmt.Sprintf("Likely %s #%d: %s", role, hypothesis.Rank, title) + impact,
 			Sources:  []string{"rca_" + view.Source},
 			Evidence: evidence,

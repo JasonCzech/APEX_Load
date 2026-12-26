@@ -206,7 +206,8 @@ func rcaSummaryAnswer(a *rca.Assessment) (string, []ReportRootCauseHypothesis) {
 func rcaBriefAnswer(view *ReportRootCause) (string, []ReportRootCauseHypothesis) {
 	var brief []ReportRootCauseHypothesis
 	for _, h := range view.Hypotheses {
-		brief = append(brief, ReportRootCauseHypothesis{ID: h.ID, CauseKey: h.CauseKey, Rank: h.Rank, Title: h.Title, Confidence: h.Confidence, Severity: h.Severity, Explains: h.Explains})
+		brief = append(brief, ReportRootCauseHypothesis{ID: h.ID, CauseKey: h.CauseKey, Rank: h.Rank, Title: h.Title, Confidence: h.Confidence, Severity: h.Severity, Explains: h.Explains,
+			Onset: h.Onset, OnsetUncertaintyMs: h.OnsetUncertaintyMs, WindowEnd: h.WindowEnd, ChangedThroughout: h.ChangedThroughout})
 	}
 	return view.Summary, brief
 }

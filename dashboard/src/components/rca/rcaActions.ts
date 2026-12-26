@@ -131,10 +131,13 @@ export async function appendReportFinding(testId: string, lens: string, finding:
 
 // rcaHypothesisAnnotation is the run-timeline note for a hypothesis, placed
 // at its earliest symptom onset (its earliest anomaly when no symptom is
-// recorded).
+// recorded), or null when that is not known.
 export function rcaHypothesisAnnotation(h: RcaHypothesis, assessment: RcaAssessment): { timestamp: string; label: string; text: string } | null {
   const involved = rcaHypothesisAnomalies(h, assessment.anomalies)
   const symptoms = involved.filter(item => item.role === 'symptom')
+  // A breached target without a change has no onset, and its cause's does not
+  // stand in for it (Go setSpan).
+  if (!symptoms.length && rcaHypothesisTargets(h, assessment).length) return null
   const onsets = (symptoms.length ? symptoms : involved).map(item => Date.parse(item.anomaly.onset)).filter(Number.isFinite)
   if (!onsets.length) return null
   return {

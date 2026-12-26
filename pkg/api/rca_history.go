@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -182,6 +183,9 @@ type RCAHistory struct {
 	// Runs are the scenario's analyzed runs, the newest first, each by its latest
 	// completed analysis.
 	Runs []RCAHistoryRun `json:"runs"`
+	// Truncated says the scenario has older analyzed runs than Runs, so that a
+	// cause may have been found before its FirstFound.
+	Truncated bool `json:"truncated,omitempty"`
 	// Causes are those found in any of Runs, the most often found first.
 	Causes []RCAHistoryCause `json:"causes"`
 	// LastGood is the newest run before the first of Runs that was valid and met
@@ -369,6 +373,7 @@ func newRCAHistory(entries []rcaHistoryEntry, limit int, cut bool, name func(str
 			cause.FirstFound = e.index.RunStartedAt
 		}
 	}
+	out.Truncated = len(entries) > limit
 	for _, key := range order {
 		cause := causes[key]
 		cause.Text = fmt.Sprintf("Found in %d of %s", len(cause.Tests), reportCountNoun(int64(len(out.Runs)), "analyzed run", "analyzed runs"))
@@ -500,12 +505,22 @@ type RCARevisionDiff struct {
 	// earlier completed analysis.
 	Analysis RCADiffRevision  `json:"analysis"`
 	Against  *RCADiffRevision `json:"against,omitempty"`
+	// Revisions are the run's other completed analyses, the newest first, any of
+	// which Analysis can be compared with.
+	Revisions []RCARevisionRef `json:"revisions"`
 	// Summary says how many hypotheses changed.
 	Summary    string              `json:"summary"`
 	Hypotheses []RCADiffHypothesis `json:"hypotheses"`
 	// Inputs say which of what the analysis read differs.
 	Inputs []RCADiffInput `json:"inputs"`
 	Notes  []string       `json:"notes"`
+}
+
+// RCARevisionRef names an analysis of a run.
+type RCARevisionRef struct {
+	AnalysisID  string     `json:"analysis_id"`
+	Revision    int64      `json:"revision"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
 }
 
 // RCADiffRevision is one side of a RCARevisionDiff.
@@ -656,7 +671,26 @@ func (s *Server) handleGetRCARevisionDiff(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusConflict, "root-cause analysis has not completed")
 		return
 	}
-	var against *storage.RCAAnalysis
+	var against, earlier *storage.RCAAnalysis
+	revisions := []RCARevisionRef{}
+	if history, ok := s.store.(interface {
+		CompletedRCARevisions(project, test string) ([]*storage.RCAAnalysis, error)
+	}); ok {
+		completed, err := history.CompletedRCARevisions(analysis.ProjectID, analysis.TestID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "the run's analyses could not be read")
+			return
+		}
+		for _, other := range completed {
+			if other.ID != analysis.ID {
+				revisions = append(revisions, RCARevisionRef{AnalysisID: other.ID, Revision: other.Revision, CompletedAt: other.CompletedAt})
+			}
+			if other.Revision < analysis.Revision && (earlier == nil || other.Revision > earlier.Revision) {
+				earlier = other
+			}
+		}
+		slices.SortFunc(revisions, func(a, b RCARevisionRef) int { return cmp.Compare(b.Revision, a.Revision) })
+	}
 	if id := strings.TrimSpace(r.URL.Query().Get("against")); id != "" {
 		other, err := store.GetRCAAnalysis(analysis.ProjectID, analysis.TestID, id)
 		if err != nil {
@@ -664,15 +698,13 @@ func (s *Server) handleGetRCARevisionDiff(w http.ResponseWriter, r *http.Request
 			return
 		}
 		against = other
-	} else if history, ok := s.store.(interface {
-		CompletedRCAAnalysisBefore(project, test string, revision int64) (*storage.RCAAnalysis, error)
-	}); ok {
-		earlier, err := history.CompletedRCAAnalysisBefore(analysis.ProjectID, analysis.TestID, analysis.Revision)
+	} else if earlier != nil {
+		other, err := store.GetRCAAnalysis(analysis.ProjectID, analysis.TestID, earlier.ID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "the run's analyses could not be read")
 			return
 		}
-		against = earlier
+		against = other
 	}
 	side := func(a *storage.RCAAnalysis, payload rcaAnalysisPayload) RCADiffRevision {
 		return RCADiffRevision{AnalysisID: a.ID, Revision: a.Revision, CompletedAt: a.CompletedAt, Engine: payload.Inputs.Engine, Outcome: payload.Assessment.Outcome}
@@ -685,9 +717,10 @@ func (s *Server) handleGetRCARevisionDiff(w http.ResponseWriter, r *http.Request
 			return
 		}
 		out = newRCARevisionDiff(before, after)
-		earlier := side(against, before)
-		out.Against = &earlier
+		compared := side(against, before)
+		out.Against = &compared
 	}
+	out.Revisions = revisions
 	out.TestID, out.Analysis = analysis.TestID, side(analysis, after)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, out)

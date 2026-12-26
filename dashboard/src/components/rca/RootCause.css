@@ -418,6 +418,11 @@
   padding-left: 20px;
 }
 
+.rca-ticket {
+  width: 100%;
+  font-family: var(--font-mono, monospace);
+}
+
 .rca-verdict-note {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

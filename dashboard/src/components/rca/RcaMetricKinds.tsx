@@ -1,10 +1,11 @@
 import '../analysisPolicies/AnalysisPoliciesPanel.css'
 import './RcaMappings.css'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 
 import { ApiError } from '../../hooks/apiClient'
 import { rcaMetricKindsApi } from '../../hooks/api/rcaMappingsApi'
 import { RCA_METRIC_KINDS } from '../../types/generated/rcaCatalog'
+import type { MonitorSource } from '../../types/runMonitoring'
 import type { RcaMetricKindDecision, RcaMetricKindDefinition } from '../../types/rca'
 import { getErrorMessage } from '../../utils/errorUtils'
 import EmptyState from '../ux/EmptyState'
@@ -15,6 +16,8 @@ import { clipRcaName } from './rcaMappingsModel'
 
 // The controller's kind for a metric that is evidence of nothing.
 const NONE = 'none'
+
+const DELETED = 'An analysis no longer uses it once its run is analyzed again.'
 
 const EMPTY = { source: '', metric: '', kind: '', polarity: '', bound: '', unit: '' }
 type Draft = typeof EMPTY
@@ -56,6 +59,19 @@ export default function RcaMetricKinds({ projectId, canEdit }: { projectId: stri
   const [draft, setDraft] = useState<Draft>(EMPTY)
   const [editing, setEditing] = useState<RcaMetricKindDecision | null>(null)
   const kindRef = useRef<HTMLSelectElement>(null)
+  const listId = useId()
+  // The project's monitor sources; null when they could not be read, and then
+  // nothing is said of what is typed.
+  const [sources, setSources] = useState<MonitorSource[] | null>(null)
+  useEffect(() => {
+    setSources(null)
+    if (!projectId || !canEdit) return
+    const controller = new AbortController()
+    Promise.resolve(rcaMetricKindsApi.sources(projectId, controller.signal))
+      .then(read => { if (!controller.signal.aborted) setSources(Array.isArray(read) ? read : null) })
+      .catch(() => { /* the fields still take what is typed */ })
+    return () => controller.abort()
+  }, [canEdit, projectId])
 
   useEffect(() => {
     if (!projectId) return
@@ -81,7 +97,8 @@ export default function RcaMetricKinds({ projectId, canEdit }: { projectId: stri
     try {
       await run()
       setNotice({ tone: 'success', title: done, text })
-      finish()
+      // Deleting one decision leaves what is typed for another metric.
+      if (text !== DELETED || editing?.id === read?.id) finish()
       setReload(value => value + 1)
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -120,11 +137,14 @@ export default function RcaMetricKinds({ projectId, canEdit }: { projectId: stri
   }
   const remove = async (row: RcaMetricKindDecision) => {
     const accepted = await confirmAction(`Delete the decision about what ${metricName(row.definition)} measures? It is read from its declaration or its name again.`, { title: 'Delete metric decision', confirmLabel: 'Delete decision', destructive: true })
-    if (accepted) await write(row.definition, row, 'Decision deleted', () => rcaMetricKindsApi.remove(projectId, row))
+    if (accepted) await write(row.definition, row, 'Decision deleted', () => rcaMetricKindsApi.remove(projectId, row), DELETED)
   }
 
   const field = (key: keyof Draft) => ({ value: draft[key], disabled: busy, onChange: (event: { target: { value: string } }) => setDraft(current => ({ ...current, [key]: event.target.value })) })
   const kind = kindNamed(draft.kind)
+  const source = sources?.find(s => s.id === draft.source.trim())
+  const named = sources?.filter(s => s.name.trim().toLowerCase() === draft.source.trim().toLowerCase()) || []
+  const queries = source?.prometheus?.queries || []
   const replaces = !editing && draft.kind !== '' && decisionFor(decisions || [], definitionOf(draft))
 
   return <div className="rca-mappings">
@@ -164,8 +184,14 @@ export default function RcaMetricKinds({ projectId, canEdit }: { projectId: stri
 
     {decisions && canEdit && <form className="analysis-policy-editor" aria-label={editing ? 'Change a metric decision' : 'Decide what a metric measures'} onSubmit={save}>
       <h4>{editing ? `Change what ${metricName(editing.definition)} measures` : 'Decide what a metric measures'}</h4>
-      <label className="settings-field">Source ID <input className="settings-input" required maxLength={256} readOnly={Boolean(editing)} {...field('source')} /></label>
-      <label className="settings-field">Metric (for Prometheus, the query ID) <input className="settings-input" required maxLength={512} readOnly={Boolean(editing)} {...field('metric')} /></label>
+      <label className="settings-field">Source ID <input className="settings-input" required maxLength={256} readOnly={Boolean(editing)} list={`${listId}-sources`} {...field('source')} /></label>
+      <datalist id={`${listId}-sources`}>{(sources || []).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</datalist>
+      {sources && draft.source.trim() && !source && <p className="analysis-policy-note" role="note">{named.length > 0
+        ? `This is a source's name. Give its ID: ${named.map(s => s.id).join(', ')}.`
+        : 'No monitor source of this project has this ID, so the decision is used only if an imported dataset names this source.'}</p>}
+      <label className="settings-field">Metric (for Prometheus, the query ID) <input className="settings-input" required maxLength={512} readOnly={Boolean(editing)} list={`${listId}-metrics`} {...field('metric')} /></label>
+      <datalist id={`${listId}-metrics`}>{queries.map(q => <option key={q.id} value={q.id}>{q.name}</option>)}</datalist>
+      {queries.length > 0 && draft.metric.trim() && !queries.some(q => q.id === draft.metric.trim()) && <p className="analysis-policy-note" role="note">{source!.name} has no query with this ID, so the decision will match nothing it collects now. Its query IDs: {queries.map(q => q.id).join(', ')}.</p>}
       <label className="settings-field">Measures <select ref={kindRef} className="settings-select" required {...field('kind')}>
         <option value="">Choose…</option>
         {RCA_METRIC_KINDS.map(k => <option key={k.name} value={k.name}>{k.label}</option>)}

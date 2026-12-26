@@ -551,13 +551,22 @@ func wrapPDFLines(lines []string) []string {
 			wrapped = append(wrapped, "")
 			continue
 		}
+		indent := line[:min(len(line)-len(strings.TrimLeft(line, " ")), 8)]
+		if strings.HasPrefix(line[len(indent):], "- ") {
+			indent += "  "
+		}
 		for len(line) > pdfLineWrapWidth {
 			breakAt := strings.LastIndex(line[:pdfLineWrapWidth], " ")
 			if breakAt < 32 {
+				// A long token breaks after a separator of its own, else anywhere.
+				breakAt = strings.LastIndexAny(line[:pdfLineWrapWidth], "+,;:/&?=@|-_.") + 1
+			}
+			if breakAt < 32 {
 				breakAt = pdfLineWrapWidth
 			}
-			wrapped = append(wrapped, strings.TrimSpace(line[:breakAt]))
-			line = strings.TrimSpace(line[breakAt:])
+			wrapped = append(wrapped, strings.TrimRight(line[:breakAt], " "))
+			// The rest of an indented line stays under it.
+			line = indent + strings.TrimSpace(line[breakAt:])
 		}
 		wrapped = append(wrapped, line)
 	}

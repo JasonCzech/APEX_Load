@@ -121,7 +121,37 @@ describe('root cause block', () => {
     presented.response.view = rcaTestReportView({ changes: ['Build changed'] })
     const snapshot = await snapshotRootCause(context({}, { rootCause: presented }))
     expect(snapshot.tables).toHaveLength(6)
-    expect(snapshot.notes?.[0]).toBe('On the page only: results behind each change; anomalies, left out.')
+    expect(snapshot.notes?.[0]).toBe('On the page only: results behind each change; anomalies; the count of causes considered, left out.')
+  })
+
+  it('keeps every caveat when there are more notes than a block holds, and names what it left out', async () => {
+    const presented = rootCause(true, assessment({
+      validity: { verdict: 'suspect', reasons: ['generator_gc'] } as unknown as RcaAssessment['validity'],
+      baseline_selection: { version: 'baseline_selection.v1', status: 'scenario_unrecorded', inventory_count: 0, inspected: 0 },
+      faults: [{ root: 'h1', members: ['h1', 'h2'], symptoms: [] }],
+    }))
+    Object.assign(presented.response, { archive_changed: true, view: { ...rcaTestReportView(), confidence_model: ['Fitted.'], change_tests: ['Tested.'] } })
+    const { notes = [] } = await snapshotRootCause(context({}, { rootCause: presented }))
+    expect(notes).toHaveLength(8)
+    expect(notes).toContain('This analysis judged an earlier revision of the run\'s archive; evidence archived since is not in it.')
+    expect(notes).toContain('Evidence coverage gaps: Traces (Partial).')
+    expect(notes[0]).toBe('On the page only: how the baseline was chosen; how hypotheses are ranked; the count of causes considered; how confidence was measured; changes tested against chance, left out.')
+  })
+
+  it('says a change was there from the first judged moment, not that it began then', async () => {
+    const a = rcaTestAssessment()
+    const cause = a.anomalies[1]
+    a.anomalies = a.anomalies.map(item => ({ ...item, scope: 'load' as const }))
+    a.detection = { ...a.detection, params: { ...a.detection?.params, level_settle_ns: 30e9 }, levels: [{ start: cause.onset, end: cause.end }] } as unknown as RcaAssessment['detection']
+    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, normalizeRcaAssessment(a)) }))
+    expect(snapshot.tables!.find(t => t.caption === 'Anomalies')!.rows[1][2]).toMatch(/^Already differed from the baseline run when first judged, at /)
+  })
+
+  it('tells contradicting evidence in the words the panel uses, not by where it is stored', async () => {
+    const event = { id: 'e', kind: 'event', locator: 'monitor_events.jsonl#e', title: 'Pod restarted', source: 'k8s' }
+    const value = assessment({ hypotheses: [hypothesis(1, 'gc_pause', { contradicting: [event] as unknown as RcaHypothesis['contradicting'] })] })
+    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, value) }))
+    expect(snapshot.tables![0].rows[0][8]).toBe('Pod restarted (event of k8s)')
   })
 
   it('says what follows from what', async () => {
@@ -169,7 +199,7 @@ describe('root cause block', () => {
   it('lists breached targets and does not say nothing was found', async () => {
     const target = { id: 't', source: 'transaction_rule', name: 'Checkout', metric: 'p95_duration_ms', comparator: 'lte', threshold: 500, unit: 'ms', status: 'fail' }
     const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ outcome: 'no_supported_hypothesis', hypotheses: [], anomalies: [], state_symptoms: [{ target, state: 'not_judged' }] })) }))
-    expect(snapshot.tables!.find(t => t.caption === 'Breached targets')?.rows[0].slice(0, 2)).toEqual(['Checkout: p95 duration ms ≤ 500 ms', 'Failed'])
+    expect(snapshot.tables!.find(t => t.caption === 'Breached targets')?.rows[0].slice(0, 2)).toEqual(['Checkout: p95 duration ≤ 500 ms', 'Failed'])
     expect(snapshot.notes?.some(note => note.includes('disprove'))).toBe(false)
   })
 
@@ -198,7 +228,7 @@ describe('root cause block', () => {
     expect(first[10]).toBe("The evidence is connected to the symptom through the run's graph; The evidence began before the symptom by more than both onsets' uncertainty")
     expect(snapshot.tables![0].rows[1][10]).toBe("builtin:service.cpu.time · Dynatrace is connected to the symptom through the run's graph")
     expect(snapshot.tables![0].rows).toHaveLength(2)
-    expect(snapshot.notes).toContain('Load generator statistics are missing')
+    expect(snapshot.notes).toContain('Load generator statistics are missing.')
     expect(snapshot.notes?.some(note => note.includes('a cause comes before the dependency it lies behind'))).toBe(true)
     // Without a recorded anomaly there is no onset to give.
     const bare = await snapshotRootCause(context({}, { rootCause: rootCause(true) }))

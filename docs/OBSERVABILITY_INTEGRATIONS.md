@@ -475,7 +475,10 @@ without links and with `links_unavailable`.
   3986 unreserved characters, not only dots), and every value is
   percent-encoded, so a value can never add a path, parameter, fragment or
   host, or change Kibana's state after it decodes the link. Save validates
-  the template in effect, including a default built from `ui_url`.
+  the template in effect, including a default built from `ui_url`, and a
+  refusal names the template at fault. `problem` says why a saved template no
+  longer fits, as after the connection's address changed; reports have no such
+  links until it is fixed.
 - **Defaults.** Dynatrace links open the distributed-tracing app on the
   platform (or environment) URL with `traceId`; they carry no timeframe, so
   for traces older than the app's default window, save a template with your

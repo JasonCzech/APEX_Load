@@ -1,4 +1,5 @@
 import type { RcaAnalysisResponse, RcaDecision, RcaMappingCandidateRun, RcaMappingCandidates, RcaMappingDefinition, RcaMetricKindDefinition } from '../../types/rca'
+import type { MonitorSource } from '../../types/runMonitoring'
 import { request } from '../apiClient'
 
 // Root-cause mappings: what a run's dependency is in monitoring. A pair of
@@ -39,7 +40,13 @@ function rcaDecisionsApi<Definition>(route: 'rca-mappings' | 'rca-metric-kinds')
 
 // What the metrics of a project's sources measure, where their declaration or
 // their name does not say it.
-export const rcaMetricKindsApi = rcaDecisionsApi<RcaMetricKindDefinition>('rca-metric-kinds')
+export const rcaMetricKindsApi = {
+  ...rcaDecisionsApi<RcaMetricKindDefinition>('rca-metric-kinds'),
+  // sources are the project's monitor sources, whose metrics can be decided.
+  sources(projectId: string, signal?: AbortSignal) {
+    return request<MonitorSource[] | null>(`/projects/${encodeURIComponent(projectId)}/monitor-sources`, { signal })
+  },
+}
 
 export const rcaMappingsApi = {
   candidates(projectId: string, signal?: AbortSignal) {

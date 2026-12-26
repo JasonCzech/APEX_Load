@@ -43,8 +43,8 @@ describe('rcaSummaryLine', () => {
     expect(line({ ...empty, state: 'failed' })).toMatchObject({ text: 'Analysis failed', tone: 'danger' })
     expect(line({ ...empty, state: 'cancelled' })?.text).toBe('Analysis cancelled')
     expect(line({ ...empty, state: 'none' })?.text).toBe('No analysis yet')
-    expect(line({ ...empty, state: 'not_enabled', presented: false, analysis_enabled: true })).toMatchObject({ action: 'none', text: 'Root-cause analyses run but are not shown in this project' })
-    expect(line({ ...empty, state: 'not_enabled', presented: false, analysis_enabled: false })).toMatchObject({ action: 'none', text: 'Root-cause analysis is not enabled for this project' })
+    expect(line({ ...empty, state: 'not_enabled', presented: false, analysis_enabled: true })).toBeNull()
+    expect(line({ ...empty, state: 'not_enabled', presented: false, analysis_enabled: false })).toBeNull()
     expect(rcaSummaryLine(undefined)).toBeNull()
   })
   it('notes a re-analysis, a failed newer analysis and a changed archive beside the verdict', () => {
@@ -296,6 +296,10 @@ describe('rcaActions', () => {
     const a = assessment()
     expect(rcaHypothesisAnnotation(a.hypotheses[0], a)).toMatchObject({ timestamp: '2026-10-05T12:03:20.000Z', label: 'Root cause #1: Resource pressure' })
     expect(rcaHypothesisAnnotation({ ...a.hypotheses[0], symptoms: [], chain: [] }, a)).toBeNull()
+    // A target breached without a change has no onset, and its cause's is not it.
+    const target = { id: 't', source: 'transaction_rule', name: 'Checkout', metric: 'p95_duration_ms', comparator: 'lte', threshold: 500, unit: 'ms', status: 'fail' }
+    const steady = { ...a, state_symptoms: [{ target, state: 'no_onset' }] } as unknown as typeof a
+    expect(rcaHypothesisAnnotation({ ...a.hypotheses[0], symptoms: ['t'] }, steady)).toBeNull()
   })
   it('carries the disproof check and the next steps, without links, into a finding and a note', () => {
     const a = assessment()

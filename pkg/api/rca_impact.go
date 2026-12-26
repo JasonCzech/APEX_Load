@@ -134,8 +134,10 @@ func rcaNoBreachText(a *rca.Assessment) string {
 	case a.Acceptance.Status == rca.AcceptanceBreached || slices.ContainsFunc(a.StateSymptoms, func(s rca.StateSymptom) bool { return failed(s.Target) }) ||
 		slices.ContainsFunc(a.Anomalies, func(x rca.Anomaly) bool { return slices.ContainsFunc(x.Targets, failed) }):
 		return "the run breached an SLA, but nothing links that to what this explains"
-	case a.Acceptance.Status == rca.AcceptancePassed || a.Acceptance.Status == rca.AcceptanceNotConfigured:
+	case a.Acceptance.Status == rca.AcceptancePassed:
 		return "no SLA was breached"
+	case a.Acceptance.Status == rca.AcceptanceNotConfigured:
+		return "no SLA is set to judge it by, so it may matter more than this says"
 	}
 	return "whether an SLA was breached is not known"
 }
@@ -150,7 +152,11 @@ func rcaImpactVerdict(a *rca.Assessment, i *rca.Impact) string {
 	case failed:
 		why = "an SLA was breached"
 		if share := rcaImpactShare(i); share != nil {
-			why += fmt.Sprintf(" and %s of the run's %s were affected meanwhile", rcaPercentText(*share), i.Reach.Of)
+			why += fmt.Sprintf(" in %s that made up %s of all completed meanwhile", i.Reach.Of, rcaReachShareText(*share))
+			// Who ran them is no measure of who failed.
+			if at := slices.IndexFunc(a.Anomalies, func(x rca.Anomaly) bool { return x.ID == i.Symptom }); at >= 0 && strings.HasSuffix(a.Anomalies[at].Series, "/error_rate") && i.After != nil && i.Unit == "%" {
+				why += fmt.Sprintf(", with %s at %s", rcaSeriesTitle(a.Anomalies[at].Series), rcaPercentText(*i.After))
+			}
 		} else {
 			why += ", and how much of the run was affected is not known"
 		}
@@ -175,11 +181,11 @@ func rcaReachText(i *rca.Impact) string {
 	}
 	text := fmt.Sprintf("Affected %s of %s %s (%s)", formatReportCount(int64(r.Affected.Count)), formatReportCount(int64(total)), of, rcaImpactNames(r.Affected))
 	if r.SharePct != nil {
-		text += fmt.Sprintf(", %s of those completed meanwhile", rcaPercentText(*r.SharePct))
+		text += fmt.Sprintf(", which made up %s of all completed meanwhile", rcaReachShareText(*r.SharePct))
 	}
 	text += "."
-	if n := r.Unaffected.Count; n > 0 {
-		text += fmt.Sprintf(" %s judged unaffected.", rcaWere(n))
+	if r.Unaffected.Count > 0 {
+		text += " Not affected: " + rcaImpactNames(r.Unaffected) + "."
 	}
 	if r.Unjudged.Count > 0 {
 		text += " Not judged: " + rcaImpactNames(r.Unjudged) + "."
@@ -190,13 +196,6 @@ func rcaReachText(i *rca.Impact) string {
 	return text
 }
 
-func rcaWere(n int) string {
-	if n == 1 {
-		return "1 was"
-	}
-	return formatReportCount(int64(n)) + " were"
-}
-
 // rcaImpactNames lists the first few names and counts the rest.
 func rcaImpactNames(n rca.ImpactNames) string {
 	names := n.Names[:min(len(n.Names), rcaNarrativeItems)]
@@ -205,6 +204,17 @@ func rcaImpactNames(n rca.ImpactNames) string {
 		text += fmt.Sprintf(" and %s more", formatReportCount(int64(more)))
 	}
 	return text
+}
+
+// rcaReachShareText is an affected share, never rounded onto the share that makes an
+// impact critical, nor onto all of them.
+func rcaReachShareText(pct float64) string {
+	for _, bound := range []float64{rca.ImpactCriticalSharePct, 100} {
+		if pct < bound && math.Round(pct) >= bound {
+			return "just under " + rcaPercentText(bound)
+		}
+	}
+	return rcaPercentText(pct)
 }
 
 // rcaPercentText is a share or a relative change, without a sign.

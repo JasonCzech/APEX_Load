@@ -66,7 +66,7 @@ func TestRCAEvalReadsSeveralExpectedSignatures(t *testing.T) {
 			t.Fatal(err)
 		}
 		var out bytes.Buffer
-		err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", corpus, "--split", "all"}, &out)
+		err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", corpus, "--split", "all", "--unfinished"}, &out)
 		if tc.want != "" {
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("%s: %v", name, err)
@@ -90,11 +90,11 @@ func TestRCAEvalReadsSeveralExpectedSignatures(t *testing.T) {
 func TestRCAEvalScoresACorpusDeterministically(t *testing.T) {
 	corpus := writeRCACorpus(t)
 	var first, second bytes.Buffer
-	if err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", corpus, "--split", "all"}, &first); err != nil {
+	if err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", corpus, "--split", "all", "--unfinished"}, &first); err != nil {
 		t.Fatal(err)
 	}
 	out := filepath.Join(t.TempDir(), "scores.json")
-	if err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", corpus, "--split", "all", "--out", out}, &second); err != nil {
+	if err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", corpus, "--split", "all", "--unfinished", "--out", out}, &second); err != nil {
 		t.Fatal(err)
 	}
 	saved, _ := os.ReadFile(out)
@@ -106,7 +106,7 @@ func TestRCAEvalScoresACorpusDeterministically(t *testing.T) {
 		t.Fatalf("%v %+v", err, scores)
 	}
 	// The release gate is judged on the held-out split only.
-	if err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", corpus, "--split", "all", "--require-bars"}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "held_out") {
+	if err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", corpus, "--split", "all", "--unfinished", "--require-bars"}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "held_out") {
 		t.Fatalf("require bars on all: %v", err)
 	}
 	// Two trials are far short of the corpus minimums, so the bars fail.
@@ -124,7 +124,7 @@ func TestRCAEvalRefusesPathsOutsideTheCorpus(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(corpus, "manifest.json"), []byte(escaped), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", corpus, "--split", "all"}, &bytes.Buffer{})
+	err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", corpus, "--split", "all", "--unfinished"}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "leaves the corpus") {
 		t.Fatalf("%v", err)
 	}
@@ -156,7 +156,7 @@ func TestRCAEvalReplaysTrialsThroughTheController(t *testing.T) {
 	}))
 	defer s.Close()
 	var output bytes.Buffer
-	if err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", corpus, "--split", "all", "--replay", "--api", s.URL}, &output); err != nil {
+	if err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", corpus, "--split", "all", "--unfinished", "--replay", "--api", s.URL}, &output); err != nil {
 		t.Fatal(err)
 	}
 	var scores rca.EvalScores
@@ -198,7 +198,7 @@ func TestRCAEvalScoresDetection(t *testing.T) {
 		}
 		var out bytes.Buffer
 		var scores rca.EvalScores
-		if err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", corpus, "--split", "all"}, &out); err != nil || json.Unmarshal(out.Bytes(), &scores) != nil {
+		if err := executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", corpus, "--split", "all", "--unfinished"}, &out); err != nil || json.Unmarshal(out.Bytes(), &scores) != nil {
 			t.Fatalf("%v %s", err, out.String())
 		}
 		return scores
@@ -212,5 +212,47 @@ func TestRCAEvalScoresDetection(t *testing.T) {
 	assessment.Detection.JudgedSeriesSeconds = nil
 	if scores = score(map[string]any{"truncated": true, "assessment": assessment}); scores.MissedOnsets.Symptom != nil || scores.DetectionUnscorable != 2 {
 		t.Fatalf("%+v", scores)
+	}
+}
+
+// Looking at the held-out trials of a corpus that is not whole would use up the
+// engine's one evaluation, so it takes a flag that says so.
+func TestRCAEvalKeepsTheHeldOutTrialsForAWholeCorpus(t *testing.T) {
+	corpus := writeRCACorpus(t)
+	for _, args := range [][]string{{"--split", "all"}, {"--split", "held_out"}, {"--split", "all", "--replay", "--api", "http://127.0.0.1:1"}} {
+		out, err := rcaEval(corpus, args...)
+		if err == nil || !strings.Contains(err.Error(), "--unfinished") || out != "" {
+			t.Errorf("%v: %v %s", args, err, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(corpus, "ledger.json")); !os.IsNotExist(err) {
+		t.Fatalf("it was logged: %v", err)
+	}
+	if _, err := rcaEval(corpus, "--split", "calibration"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rcaEval(corpus, "--split", "all", "--unfinished"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDifferingRCAInputsNamesWhatNoTrialPins(t *testing.T) {
+	saved := rca.InputDigests{Archive: "a", Enrichment: "e1", Mapping: "m", MetricKinds: "k", Engine: "one"}
+	now := saved
+	if now.Engine = "two"; len(differingRCAInputs(saved, now)) != 0 {
+		t.Fatal("another engine is no other evidence")
+	}
+	now.Enrichment, now.Mapping = "", "m2"
+	if got := strings.Join(differingRCAInputs(saved, now), "; "); !strings.Contains(got, "enrichment") || !strings.Contains(got, "mapping") || strings.Contains(got, "metric-kind") {
+		t.Fatal(got)
+	}
+}
+
+func TestRCAActionsAreAllListed(t *testing.T) {
+	err := executeWorkflowCommand(context.Background(), "rca", []string{"nothing", "--id", "run-1"}, &bytes.Buffer{})
+	for _, action := range []string{"analyze", "status", "show", "bundle", "mappings", "metric-kinds", "eval", "trial", "confidence"} {
+		if err == nil || !strings.Contains(err.Error(), action) {
+			t.Errorf("%s is not listed: %v", action, err)
+		}
 	}
 }

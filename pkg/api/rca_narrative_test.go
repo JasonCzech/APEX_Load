@@ -70,7 +70,7 @@ func noSymptomNarrativeAssessment() *rca.Assessment {
 }
 
 const narrativeTestWhen = "when: Checkout · p95 latency began to change at Oct 5, 2026, 12:03:20 PM UTC ± 10 s and had recovered by Oct 5, 2026, 12:06:20 PM UTC."
-const narrativeTestMagnitude = "magnitude: Checkout · p95 latency rose by 300 ms against the baseline run. It breached Checkout: p95 duration ms ≤ 500 ms, observed 900 ms, 400 ms (80%) past it."
+const narrativeTestMagnitude = "magnitude: Checkout · p95 latency rose by 300 ms against the baseline run. It breached Checkout: p95 duration ≤ 500 ms, observed 900 ms, 400 ms (80%) past it."
 const narrativeTestImpact = " Major impact: an SLA was breached, and how much of the run was affected is not known."
 const narrativeTestRuledOut = "ruled_out: Pool exhaustion (the pool kept 60% headroom)."
 
@@ -106,18 +106,18 @@ func TestRCANarrativeGolden(t *testing.T) {
 			"Checkout · p95 latency rose by 300 ms, and the evidence supports no cause for it. The same holds for 1 other change or breached target.", append([]string{
 				"what: Checkout · p95 latency rose by 300 ms. No known cause that was judged is supported.", narrativeTestWhen, narrativeTestMagnitude,
 				"affected: Changed or breached: Checkout · p95 latency; Login · error rate. Devices: Pixel 8 (missed 30 of 40).",
-				"certainty: Valid run.", narrativeTestRuledOut,
+				"certainty: The run is valid, so its results can be relied on.", narrativeTestRuledOut,
 				"next_check: Measure what could not be judged: for database wait, connect the database's monitoring.",
 			}, narrativeTestMissing...)},
 		"insufficient evidence": {unsupportedNarrativeAssessment(rca.OutcomeInsufficientEvidence), rcaNarrativeInsufficient,
 			"Checkout · p95 latency rose by 300 ms, but there was too little evidence to judge any cause. The same holds for 1 other change or breached target.", append([]string{
 				"what: Checkout · p95 latency rose by 300 ms. Too little was measured to say what caused a change.", narrativeTestWhen, narrativeTestMagnitude,
 				"affected: Changed or breached: Checkout · p95 latency; Login · error rate. Devices: Pixel 8 (missed 30 of 40).",
-				"certainty: Valid run.", narrativeTestRuledOut,
+				"certainty: The run is valid, so its results can be relied on.", narrativeTestRuledOut,
 				"next_check: Measure what could not be judged: for database wait, connect the database's monitoring.",
 			}, narrativeTestMissing...)},
 		"no symptom": {noSymptomNarrativeAssessment(), rcaNarrativeNoSymptom, "No change to explain was found in this run's results.",
-			[]string{"what: Of 12 series judged, none that measures the run's results is known to have changed for the worse by more than chance explains.", "certainty: Valid run."}},
+			[]string{"what: Of 12 series judged, none that measures the run's results is known to have changed for the worse by more than chance explains.", "certainty: The run is valid, so its results can be relied on."}},
 	} {
 		got := narrativeOf(tc.assessment)
 		if got.Version != rcaNarrativeVersion || got.Template != tc.template || got.Headline != tc.headline {
@@ -211,7 +211,7 @@ func TestRCANarrativeEdgeCases(t *testing.T) {
 		"nor in the verdicts":         {func(a *rca.Assessment) { a.Anomalies, a.Verdicts = nil, nil }, "A change no longer listed in the analysis changed, most likely caused by resource pressure (high confidence)."},
 		"a breached target": {func(a *rca.Assessment) {
 			a.Anomalies, a.StateSymptoms = nil, []rca.StateSymptom{{Target: target, State: rca.StateNoOnset}}
-		}, "The run failed a target (Checkout: p95 duration ms ≤ 500 ms), most likely caused by resource pressure (high confidence)."},
+		}, "The run failed a target (Checkout: p95 duration ≤ 500 ms), most likely caused by resource pressure (high confidence)."},
 		"a tail": {func(a *rca.Assessment) { a.Anomalies[1].Pattern = rca.PatternTail }, "Checkout · p95 latency rose by 300 ms for the slowest results only, most likely caused by resource pressure (high confidence)."},
 		"a fall": {func(a *rca.Assessment) { a.Anomalies[1].Effect = -300 }, "Checkout · p95 latency fell by 300 ms, most likely caused by resource pressure (high confidence)."},
 		"trimmed, without a symptom": {func(a *rca.Assessment) {
@@ -227,7 +227,7 @@ func TestRCANarrativeEdgeCases(t *testing.T) {
 			beside := target
 			beside.ID = "t"
 			a.StateSymptoms = []rca.StateSymptom{{Target: beside}}
-		}, "Checkout · p95 latency rose by 300 ms, and the evidence supports no cause for it. The same holds for 1 other change or breached target. The run failed one target without a change that explains it: Checkout: p95 duration ms ≤ 500 ms."},
+		}, "Checkout · p95 latency rose by 300 ms, and the evidence supports no cause for it. The same holds for 1 other change or breached target. The run failed one target without a change that explains it: Checkout: p95 duration ≤ 500 ms."},
 	} {
 		if got := headline(tc.change); got != tc.want {
 			t.Errorf("%s: %q", name, got)
@@ -391,6 +391,65 @@ func TestRCANarrativeSaysThatAPlaceIsNoCause(t *testing.T) {
 		}
 		if strings.HasSuffix(n.Headline, rcaLocatesOnlyText) != tc.said || strings.Contains(what, rcaLocatesOnlyText) != tc.said || !strings.Contains(what, "is measured on the same requests as") {
 			t.Errorf("%+v: %q %q", tc, n.Headline, what)
+		}
+	}
+}
+
+// What the reader is told first leaves out neither a disproof that was observed, nor
+// doubt about the run, nor what was not judged.
+func TestRCANarrativeTellsItsDoubts(t *testing.T) {
+	disproved := narrativeTestAssessment(rca.ConfidenceHigh)
+	disproved.Hypotheses[0].FalsificationResult = &rca.FalsificationResult{Status: signatures.FalsificationFails, Reason: "CPU stayed below saturation"}
+	disproved.Acceptance.Status = rca.AcceptanceBreached
+	suspect := narrativeTestAssessment(rca.ConfidenceHigh)
+	suspect.Validity = rca.Validity{Verdict: rca.ValiditySuspect, Reasons: []string{rca.RuleGeneratorCPU}}
+	unknown := narrativeTestAssessment(rca.ConfidenceHigh)
+	unknown.Validity = rca.Validity{Verdict: rca.ValidityUnknown}
+	partial := noSymptomNarrativeAssessment()
+	partial.Detection.Status = rca.DetectionPartial
+	partial.Limitations = []rca.Limitation{{Code: rca.LimitationBudgetTruncated, Detail: "series: 500 of 900"}, {Code: rca.LimitationBudgetTruncated, Detail: "graph_nodes: 5 of 9"}}
+	cut := narrativeTestAssessment(rca.ConfidenceHigh)
+	cut.Hypotheses = nil
+	const rose = "Checkout · p95 latency rose by 300 ms"
+	for name, tc := range map[string]struct {
+		a              *rca.Assessment
+		headline, line string
+	}{
+		"disproved": {disproved, rose + ", which coincided with resource pressure. The cause is unsettled: what would disprove resource pressure was observed.", ""},
+		"suspect": {suspect, rose + ", most likely caused by resource pressure (high confidence). The run is suspect.",
+			"certainty: The run is suspect (a load generator held high CPU), so its results may not describe the system under test."},
+		"unknown": {unknown, rose + ", most likely caused by resource pressure (high confidence).", "certainty: Whether the run is valid is not known."},
+		"partial": {partial, "No change to explain was found in what was judged of this run's results, but not all of it was judged.",
+			"missing: Not all of what was measured was judged for changes: series, 500 of 900."},
+		"cut to fit": {cut, rose + ". The analysis supports a cause, but was cut to fit its size limit and no longer lists it.", "what: " + rose + ". The supported cause is no longer listed."},
+	} {
+		n := narrativeOf(tc.a)
+		if lines := narrativeLines(n); n.Headline != tc.headline || tc.line != "" && !slices.Contains(lines, tc.line) {
+			t.Errorf("%s: %q\n%s", name, n.Headline, strings.Join(lines, "\n"))
+		}
+	}
+	if view := reportRootCauseFromV2(disproved, nil); !strings.Contains(view.Decision, "until the cause is settled (what would disprove the likely one was observed)") {
+		t.Errorf("the decision is %q", view.Decision)
+	}
+	if got := rcaAnswerLine(disproved, nil); !strings.HasSuffix(got, "Resource pressure, high confidence, but its disproof check was met") {
+		t.Errorf("the answer is %q", got)
+	}
+	if got := rcaAnswerLine(suspect, nil); !strings.HasPrefix(got, "Suspect run: Checkout") {
+		t.Errorf("the answer is %q", got)
+	}
+}
+
+// A falsification says what is wrong already, and a reason keeps the names it holds.
+func TestRCANarrativeKeepsNamesAndSaysWrongOnce(t *testing.T) {
+	a := narrativeTestAssessment(rca.ConfidenceHigh)
+	a.Anomalies[0].Series = "monitor/Dynatrace/CPU_Usage"
+	h := &a.Hypotheses[0]
+	h.Falsification = "This is wrong if CPU stays below saturation"
+	h.ConfidenceReasons = []string{a.Anomalies[1].Series + " bends between 10 and 20 vusers"}
+	text := strings.Join(narrativeLines(narrativeOf(a)), "\n")
+	for _, want := range []string{"Look for what would disprove resource pressure: CPU stays below saturation.", "confidence: Checkout · p95 latency bends between"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in\n%s", want, text)
 		}
 	}
 }

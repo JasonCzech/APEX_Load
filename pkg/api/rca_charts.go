@@ -47,7 +47,8 @@ const rcaChartFlatTitle = "Stayed within its baseline"
 // RCAHypothesisChart is one hypothesis's symptoms, its causes, what speaks
 // against it and the run's load on one time axis. Every series has a value for
 // each step from Start; each value is the median of what the series measured in
-// that step, except the one its change began in, which is as measured.
+// that step, except the one its change began in, which is as measured, and those
+// of a series with Extreme.
 type RCAHypothesisChart struct {
 	HypothesisID string           `json:"hypothesis_id"`
 	Start        time.Time        `json:"start"`
@@ -80,6 +81,31 @@ type RCAChartSeries struct {
 	// for one that did not change.
 	Onset              *time.Time `json:"onset,omitempty"`
 	OnsetUncertaintyMs int64      `json:"onset_uncertainty_ms,omitempty"`
+	// ChangedThroughout says that nothing began at Onset: the series already
+	// differed from the baseline run when its load level was first judged. It is
+	// made for the response and is not stored.
+	ChangedThroughout bool `json:"changed_throughout,omitempty"`
+	// Extreme is highest or lowest when each value is that of its step, not the
+	// median, which would hide a change that came in bursts or in the tail.
+	Extreme string `json:"extreme,omitempty"`
+}
+
+// What a chart's series has of each step in place of the median.
+const (
+	rcaChartHighest = "highest"
+	rcaChartLowest  = "lowest"
+)
+
+// rcaChartExtreme is which values of a step show a change that no median of them
+// does; "" for a step change.
+func rcaChartExtreme(x *rca.Anomaly) string {
+	switch {
+	case x == nil || x.Pattern == "":
+		return ""
+	case x.Effect < 0:
+		return rcaChartLowest
+	}
+	return rcaChartHighest
 }
 
 // RCAHypothesisCharts is a completed analysis's charts.
@@ -278,12 +304,16 @@ func rcaHypothesisChart(h rca.Hypothesis, picks []rcaChartPick, levels []rca.Loa
 	}
 	chart := RCAHypothesisChart{HypothesisID: h.ID, Start: start.UTC(), StepMs: step.Milliseconds(), Series: []RCAChartSeries{}}
 	for _, pick := range picks {
-		s := RCAChartSeries{Role: pick.role, Series: pick.series.ID, Unit: pick.series.Unit, Flat: pick.flat, Values: rcaChartValues(*pick.series, pick.gap > 0, start, step, n)}
+		s := RCAChartSeries{Role: pick.role, Series: pick.series.ID, Unit: pick.series.Unit, Flat: pick.flat}
+		if step > rcaChartBucket(*pick.series, start) {
+			s.Extreme = rcaChartExtreme(pick.change)
+		}
+		s.Values = rcaChartValues(*pick.series, pick.gap > 0, s.Extreme, start, step, n)
 		if x := pick.change; x != nil {
 			onset := x.Onset.UTC()
 			s.Onset, s.OnsetUncertaintyMs = &onset, x.OnsetUncertainty.Milliseconds()
 			at := int(x.Onset.Sub(start) / step)
-			if !x.Onset.Before(start) && at < n {
+			if !x.Onset.Before(start) && at < n && s.Extreme == "" {
 				if pick.gap > 0 {
 					s.Values[at] = rcaChartFirst(*pick.series, x.Onset, start.Add(time.Duration(at+1)*step))
 				} else if value := rcaChartValueAt(*pick.series, x.Onset); value != nil {
@@ -343,10 +373,10 @@ func rcaChartLoadSeries(levels []rca.LoadLevel, start time.Time, step time.Durat
 }
 
 // rcaChartValues are a series's values on a grid of n steps. A step holds the
-// median of the points that began in it, or the value of a bucket from before
+// median of the points that began in it (or their extreme), or the value of a bucket from before
 // that covers its middle; it is null where neither has a value. A sampled
 // series' points hold for no longer than their own moment.
-func rcaChartValues(s rca.Series, sampled bool, start time.Time, step time.Duration, n int) []*float64 {
+func rcaChartValues(s rca.Series, sampled bool, extreme string, start time.Time, step time.Duration, n int) []*float64 {
 	out := make([]*float64, n)
 	next, _ := slices.BinarySearchFunc(s.Points, start, func(p rca.SeriesPoint, at time.Time) int { return p.At.Compare(at) })
 	for i := range out {
@@ -364,6 +394,12 @@ func rcaChartValues(s rca.Series, sampled bool, start time.Time, step time.Durat
 			median := values[len(values)/2]
 			if len(values)%2 == 0 {
 				median = (median + values[len(values)/2-1]) / 2
+			}
+			switch extreme {
+			case rcaChartHighest:
+				median = values[len(values)-1]
+			case rcaChartLowest:
+				median = values[0]
 			}
 			out[i] = rcaChartNumber(median)
 		case next == first && !sampled:
@@ -446,6 +482,9 @@ func rcaChartsOf(payload rcaAnalysisPayload) []RCAHypothesisChart {
 			if s.Role == rcaChartLoad {
 				s.Title = "Steady load"
 			}
+			s.ChangedThroughout = s.Onset != nil && slices.ContainsFunc(a.Anomalies, func(x rca.Anomaly) bool {
+				return x.Series == s.Series && x.Onset.Equal(*s.Onset) && rcaChangedThroughout(a, x)
+			})
 		}
 		out = append(out, chart)
 	}
@@ -567,9 +606,12 @@ func rcaDocumentChartSpec(view *ReportRootCause, h ReportRootCauseHypothesis, lo
 		spec.Marks = append(spec.Marks, place(at))
 	}
 	for _, s := range chart.Series {
-		panel := reportChartPanel{Title: s.RoleTitle + ": " + s.Title, Values: make([]float64, n), Color: reportChartAccent, Step: s.Role == rcaChartLoad}
+		panel := reportChartPanel{Title: s.RoleTitle + ": " + s.Title, Values: make([]float64, n), Color: reportChartAccent, Zoom: s.Onset != nil, Step: s.Role == rcaChartLoad}
 		if s.Unit != "" {
 			panel.Title += " (" + s.Unit + ")"
+		}
+		if s.Extreme != "" {
+			panel.Title += ", " + s.Extreme + " of each step"
 		}
 		switch s.Role {
 		case rcaChartCause:
@@ -583,7 +625,9 @@ func rcaDocumentChartSpec(view *ReportRootCause, h ReportRootCauseHypothesis, lo
 				panel.Values[i] = *s.Values[i]
 			}
 		}
-		if s.Onset != nil {
+		if s.ChangedThroughout {
+			panel.Note = "already differed when first judged"
+		} else if s.Onset != nil {
 			uncertainty := time.Duration(s.OnsetUncertaintyMs) * time.Millisecond
 			panel.Note = "began " + s.Onset.In(location).Format("15:04:05") + rcaUncertaintyText(s.OnsetUncertaintyMs)
 			onset := place(*s.Onset)

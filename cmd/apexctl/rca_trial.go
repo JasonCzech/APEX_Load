@@ -34,7 +34,7 @@ const rcaTrialUsage = `Usage:
       [--timeout DURATION]
 
 plan checks a trial plan (apexload.rca_trial_plan.v1) and prints its trials, in
-the order they are to be run. add records one finished run as a trial: it
+the order they are to be run, and as gaps what a corpus of them would lack. add records one finished run as a trial: it
 takes the labels from the plan and from the lab's fault journal, waits for the
 run's final archive, has it analyzed, and appends the trial, with the digest of
 the evidence the analysis read, to the corpus manifest. Nothing the analysis
@@ -113,6 +113,8 @@ type rcaTrialEntry struct {
 type rcaPlannedFault struct {
 	Kind string         `json:"kind"`
 	Set  map[string]int `json:"set,omitempty"`
+	// TargetEntity is what the signatures the journal suggests have to be about.
+	TargetEntity string `json:"target_entity,omitempty"`
 }
 
 type rcaTrialExpectation struct {
@@ -151,6 +153,8 @@ type rcaPlannedTrials struct {
 	Attempts       int               `json:"attempts"`
 	DiscardReasons []string          `json:"discard_reasons"`
 	Trials         []rcaPlannedTrial `json:"trials"`
+	// Gaps are what the corpus would be short of with all of them recorded.
+	Gaps []string `json:"gaps"`
 }
 
 // rcaFaultJournal is what scripts/rca-lab writes; its README has the fields.
@@ -210,8 +214,12 @@ func executeRCATrialCommand(ctx context.Context, args []string, out io.Writer) e
 		return err
 	}
 	if verb == "plan" {
+		gaps, err := plan.corpusGaps()
+		if err != nil {
+			return err
+		}
 		data, err := json.Marshal(rcaPlannedTrials{Schema: "apexload.rca_planned_trials.v1", PlanSHA256: plan.digest, Phases: plan.Phases,
-			Attempts: plan.Attempts, DiscardReasons: plan.DiscardReasons, Trials: plan.trials()})
+			Attempts: plan.Attempts, DiscardReasons: plan.DiscardReasons, Trials: plan.trials(), Gaps: gaps})
 		if err != nil {
 			return err
 		}
@@ -319,29 +327,54 @@ func (p *rcaTrialPlan) checkEntry(e *rcaTrialEntry) error {
 		return errors.New("no faults")
 	case len(e.Faults) > 1 && (e.Expect == nil || len(e.Expect.Signatures) == 0 && e.Expect.Outcome == "" && e.Expect.Validity == ""):
 		return errors.New("with several faults, expect must say what is right")
+	case e.Expect != nil && slices.ContainsFunc(e.Faults, func(f rcaPlannedFault) bool { return f.TargetEntity != "" }):
+		return errors.New("a fault's target_entity is for an entry without expect, whose signatures have their own")
 	}
 	kinds := map[string]bool{}
-	journal := rcaFaultJournal{Schema: rcaFaultJournalSchema, Lab: "plan"}
-	at := time.Unix(0, 0).UTC()
 	for _, f := range e.Faults {
 		if f.Kind == "" || kinds[f.Kind] || healthy != (f.Kind == rcaControlKind) {
 			return fmt.Errorf("fault %q: a kind once, and %s for a control alone", f.Kind, rcaControlKind)
 		}
 		kinds[f.Kind] = true
+	}
+	trial, err := p.supposed(rcaPlannedTrial{ID: "plan", Seed: "plan", entry: e})
+	if err != nil {
+		return err
+	}
+	return rca.EvalManifest{Schema: rca.EvalManifestSchema, Trials: []rca.EvalTrial{trial}}.Validate()
+}
+
+// supposed is a planned trial as it would be labelled had its faults gone as
+// planned.
+func (p *rcaTrialPlan) supposed(planned rcaPlannedTrial) (rca.EvalTrial, error) {
+	journal := rcaFaultJournal{Schema: rcaFaultJournalSchema, Lab: "plan"}
+	at := time.Unix(0, 0).UTC()
+	for _, f := range planned.entry.Faults {
 		cleared := at.Add(time.Minute)
 		one := rcaJournalledOne{ID: f.Kind, Kind: f.Kind, Parameters: f.Set, AppliedAt: at, ClearedAt: &cleared, Verified: true, ClearVerified: true}
-		if !healthy {
+		if planned.entry.Class != rca.HealthyClass {
 			// Any the engine has: the journal's own are not known yet.
 			one.ExpectedSignatures = []string{"resource_pressure"}
 		}
 		journal.Faults = append(journal.Faults, one)
 	}
-	planned := rcaPlannedTrial{ID: "plan", Seed: "plan", entry: e}
-	trial, err := p.label(planned, "plan", journal, at.Add(-time.Second), at.Add(time.Hour))
-	if err != nil {
-		return err
+	return p.label(planned, planned.ID, journal, at.Add(-time.Second), at.Add(time.Hour))
+}
+
+// corpusGaps are what a corpus of the plan's trials alone would be short of, were
+// they all recorded.
+func (p *rcaTrialPlan) corpusGaps() ([]string, error) {
+	manifest := rca.EvalManifest{Schema: rca.EvalManifestSchema}
+	for _, planned := range p.trials() {
+		trial, err := p.supposed(planned)
+		if err != nil {
+			return nil, err
+		}
+		// Recording a trial pins its evidence.
+		trial.EvidenceDigest, trial.BaselineEvidenceDigest = p.digest, p.digest
+		manifest.Trials = append(manifest.Trials, trial)
 	}
-	return rca.EvalManifest{Schema: rca.EvalManifestSchema, Trials: []rca.EvalTrial{trial}}.Validate()
+	return manifest.CorpusGaps(), nil
 }
 
 // trials are the plan's trials in the order to run them. Those of an entry are
@@ -388,7 +421,7 @@ func (p *rcaTrialPlan) label(planned rcaPlannedTrial, runID string, journal rcaF
 		Targets: e.Targets, Providers: e.Providers, Origin: rca.OriginControlled, Assessment: "assessments/" + planned.ID + ".json",
 		Lab: &rca.EvalLab{RunID: journal.Lab, PlanSHA256: p.digest}}
 	starts := map[string]time.Time{}
-	var suggested []string
+	var suggested []rca.EvalSignature
 	for _, f := range journal.Faults {
 		if !f.AppliedAt.Before(ended) || f.ClearedAt != nil && !f.ClearedAt.After(started) {
 			continue
@@ -411,7 +444,9 @@ func (p *rcaTrialPlan) label(planned rcaPlannedTrial, runID string, journal rcaF
 			}
 		}
 		starts[f.Kind] = f.AppliedAt
-		suggested = append(suggested, f.ExpectedSignatures...)
+		for _, name := range f.ExpectedSignatures {
+			suggested = append(suggested, rca.EvalSignature{Signature: name, TargetEntity: e.Faults[at].TargetEntity, Role: rca.EvalRoleRoot})
+		}
 		trial.Faults = append(trial.Faults, rca.EvalFault{ID: f.ID, Kind: f.Kind, Target: f.Target, Parameters: f.Parameters, AppliedAt: f.AppliedAt, ClearedAt: *f.ClearedAt, Verified: true, ClearVerified: true})
 	}
 	for _, want := range e.Faults {
@@ -432,9 +467,7 @@ func (p *rcaTrialPlan) label(planned rcaPlannedTrial, runID string, journal rcaF
 		trial.FaultStart, trial.FaultEnd = &first, &last
 	}
 	if e.Expect == nil {
-		for _, name := range suggested {
-			trial.ExpectedSignatures = append(trial.ExpectedSignatures, rca.EvalSignature{Signature: name, Role: rca.EvalRoleRoot})
-		}
+		trial.ExpectedSignatures = suggested
 		if len(suggested) > 1 {
 			trial.ExpectedMatch = rca.EvalMatchAny
 		}

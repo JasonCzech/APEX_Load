@@ -298,6 +298,9 @@ func TestRCAHistoryOfAScenario(t *testing.T) {
 
 			// As of an earlier run, what came later is not told.
 			then := rcaHistoryOf(t, server, "?run=night-2&limit=1")
+			if got.Truncated || !then.Truncated {
+				t.Errorf("older runs than those told of: %v, %v", got.Truncated, then.Truncated)
+			}
 			if len(then.Runs) != 1 || then.Runs[0].TestID != "night-2" || rcaStatuses(then.Runs[0].Found) != "orders new" || then.LastGood == nil || then.LastGood.TestID != "night-1" {
 				t.Errorf("%+v", then)
 			}
@@ -366,7 +369,10 @@ func TestRCAHistoryRevisionDiff(t *testing.T) {
 	if same := read(later+"/diff?against="+later, http.StatusOK); len(same.Hypotheses)+len(same.Inputs) != 0 || !strings.Contains(same.Summary, "the same") {
 		t.Fatalf("%+v", same)
 	}
-	if only := read(analyses[0]+"/diff", http.StatusOK); only.Against != nil || !strings.Contains(only.Summary, "first") {
+	if got.Revisions[0].AnalysisID != analyses[0] || len(got.Revisions) != 1 {
+		t.Fatalf("%+v", got.Revisions)
+	}
+	if only := read(analyses[0]+"/diff", http.StatusOK); only.Against != nil || len(only.Revisions) != 1 || only.Revisions[0].Revision != 2 || !strings.Contains(only.Summary, "first") {
 		t.Fatalf("%+v", only)
 	}
 	read(later+"/diff?against=missing", http.StatusNotFound)

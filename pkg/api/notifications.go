@@ -458,6 +458,10 @@ func buildNotificationPayloadForWebhook(webhook NotificationWebhookSettings, eve
 	}
 }
 
+// notificationMarkup writes what people and targets named so that neither Slack's
+// markup nor HTML reads it as a mention, a link or a tag.
+var notificationMarkup = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
 func buildSlackNotificationPayload(event NotificationEvent) map[string]any {
 	title := fmt.Sprintf("APEX Load %s", humanizeNotificationEvent(event.Type))
 	blocks := []map[string]any{
@@ -491,9 +495,20 @@ func buildSlackNotificationPayload(event NotificationEvent) map[string]any {
 	}
 }
 
-// notificationMarkup writes what people and targets named so that neither Slack's
-// markup nor HTML reads it as a mention, a link or a tag.
-var notificationMarkup = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+// readableConditions are the event's conditions for a message people read: without
+// the codes of the validity reasons, which the summary says in words, and without
+// the link when the message has one of its own.
+func (event NotificationEvent) readableConditions() []string {
+	linked := event.rootCauseLink() != ""
+	var out []string
+	for _, condition := range event.Conditions {
+		if event.Type == notificationEventRunValidity && strings.HasPrefix(condition, rcaReasonCondition) || linked && strings.HasPrefix(condition, rcaReportCondition) {
+			continue
+		}
+		out = append(out, condition)
+	}
+	return out
+}
 
 func notificationSlackFields(event NotificationEvent) []map[string]any {
 	fields := []map[string]any{
@@ -508,8 +523,8 @@ func notificationSlackFields(event NotificationEvent) []map[string]any {
 	if strings.TrimSpace(event.Summary) != "" {
 		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Summary*\n%s", notificationMarkup.Replace(event.Summary))})
 	}
-	if len(event.Conditions) > 0 {
-		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Conditions*\n%s", notificationMarkup.Replace(strings.Join(event.Conditions, ", ")))})
+	if conditions := event.readableConditions(); len(conditions) > 0 {
+		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Conditions*\n%s", notificationMarkup.Replace(strings.Join(conditions, ", ")))})
 	}
 	return fields
 }
@@ -596,8 +611,8 @@ func notificationTeamsFacts(event NotificationEvent) []map[string]any {
 	if summary := escapeAdaptiveCardText(event.Summary); summary != "" {
 		facts = append(facts, map[string]any{"title": "Summary", "value": summary})
 	}
-	if len(event.Conditions) > 0 {
-		if conditions := escapeAdaptiveCardText(strings.Join(event.Conditions, ", ")); conditions != "" {
+	if readable := event.readableConditions(); len(readable) > 0 {
+		if conditions := escapeAdaptiveCardText(strings.Join(readable, ", ")); conditions != "" {
 			facts = append(facts, map[string]any{"title": "Conditions", "value": conditions})
 		}
 	}

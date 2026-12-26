@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // notificationFormatCloudEvents posts each notification as a CloudEvents
@@ -100,7 +101,10 @@ func buildCloudEventNotificationPayload(webhook NotificationWebhookSettings, eve
 	for _, condition := range event.Conditions {
 		limit := agentTitleMaxRunes
 		if strings.HasPrefix(condition, rcaReportCondition) {
-			limit = agentLinkMaxRunes // A cut link opens nothing.
+			if utf8.RuneCountInString(condition) > agentLinkMaxRunes {
+				continue // A cut link opens nothing.
+			}
+			limit = agentLinkMaxRunes
 		}
 		summary.Conditions = append(summary.Conditions, agentSafeText(condition, limit))
 	}
