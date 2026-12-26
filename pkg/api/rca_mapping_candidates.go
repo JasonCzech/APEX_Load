@@ -87,10 +87,11 @@ type RCAMappingCandidatesResponse struct {
 // rcaMappingOffers is what the candidates take from a completed analysis. A
 // completed analysis never changes, so it is kept by analysis ID.
 type rcaMappingOffers struct {
-	Request           rcaAnalysisRequest `json:"request"`
-	Inputs            rca.InputDigests   `json:"inputs"`
-	BaselineSelection *struct{}          `json:"baseline_selection"`
-	BaselineNamed     bool               `json:"baseline_named"`
+	Request           rcaAnalysisRequest            `json:"request"`
+	Inputs            rca.InputDigests              `json:"inputs"`
+	BrowserSelection  *rca.BrowserBaselineSelection `json:"browser_selection"`
+	BaselineSelection *rca.RunBaselineSelection     `json:"baseline_selection"`
+	BaselineNamed     bool                          `json:"baseline_named"`
 	Assessment        struct {
 		Limitations []rca.Limitation `json:"limitations"`
 		Graph       struct {
@@ -127,10 +128,10 @@ func rcaAnalysisMappingOffers(store storage.RCAStore, analysis *storage.RCAAnaly
 	if err := json.Unmarshal(full.Payload, offers); err != nil {
 		return nil, err
 	}
-	if offers.BaselineSelection != nil && !offers.BaselineNamed {
-		// Nobody asked for this baseline, so asking again does not name it.
+	if !rcaBaselineAsked(offers.BrowserSelection, offers.BaselineSelection, offers.BaselineNamed) {
 		offers.Request.BaselineTestID = ""
 	}
+	offers.BrowserSelection, offers.BaselineSelection = nil, nil
 	if offers.read, err = rcaMappingsRead(store, analysis, offers.Inputs); err != nil {
 		return nil, err
 	}
@@ -261,6 +262,19 @@ func rcaMappingSubject(raw json.RawMessage) string {
 	var m rcaMappingDefinition
 	_ = json.Unmarshal(raw, &m)
 	return rcaMappingPair(m.Dependency, rcaMappingTarget(m.Provider, m.EntityID, m.NodeID))
+}
+
+// relabelRCAMapping gives a stored mapping's dependency the label it has now, by
+// which whoever reads the decision compares it with what analyses offer.
+func relabelRCAMapping(d *storage.AnalysisDefinition) {
+	var m rcaMappingDefinition
+	if json.Unmarshal(d.Definition, &m) != nil || rca.CanonicalDependency(m.Dependency) == m.Dependency {
+		return
+	}
+	m.Dependency = rca.CanonicalDependency(m.Dependency)
+	if raw, err := json.Marshal(m); err == nil {
+		d.Definition = raw
+	}
 }
 
 // rcaMappingPair is one key for a dependency, however its label was written, and

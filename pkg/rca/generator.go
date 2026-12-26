@@ -327,8 +327,6 @@ type validityDoubt struct {
 	// makes a hypothesis about them more likely, not less, and elsewhere that
 	// without what is the devices' and their hub's.
 	others, elsewhere string
-	// interval is the length of the last interval in it.
-	interval time.Duration
 }
 
 // without is the verdict as it bears on a signature's hypotheses.
@@ -352,12 +350,22 @@ func generatorTrouble(rule string) bool {
 	return true
 }
 
+// startAfter is where an interval starts, given the archived one before it. They
+// do not meet exactly, so one that starts within a tenth of an interval after the
+// other is said to start where that ended. The longer of the two is the measure,
+// for a run's last interval may be short.
+func (i ValidityInterval) startAfter(before ValidityInterval) time.Time {
+	gap := i.Start.Sub(before.End)
+	if gap > 0 && gap <= max(i.End.Sub(i.Start), before.End.Sub(before.Start))/10 {
+		return before.End
+	}
+	return i.Start
+}
+
 // doubt records an interval that was not trustworthy, joined to the last when
-// it goes on from it. Archived intervals do not meet exactly, so one that starts
-// within a tenth of an interval after the last is said to start where that ended.
-// The longer of the two is the measure, for a run's last interval may be short.
+// it goes on from it.
 func (v *Validity) doubt(from, to time.Time, verdict string, findings []ValidityFinding) {
-	d := validityDoubt{TimeRange: TimeRange{Start: from, End: to}, verdict: verdict, others: ValidityValid, elsewhere: ValidityValid, interval: to.Sub(from)}
+	d := validityDoubt{TimeRange: TimeRange{Start: from, End: to}, verdict: verdict, others: ValidityValid, elsewhere: ValidityValid}
 	for _, f := range findings {
 		if f.Rule == RuleGeneratorStatsMissing {
 			continue
@@ -373,11 +381,8 @@ func (v *Validity) doubt(from, to time.Time, verdict string, findings []Validity
 	d.rules = uniqueSorted(d.rules)
 	if n := len(v.doubts); n > 0 {
 		last := &v.doubts[n-1]
-		if from.After(last.End) && !from.After(last.End.Add(max(last.interval, d.interval)/10)) {
-			d.Start = last.End
-		}
-		if !d.Start.After(last.End) && last.verdict == verdict && last.others == d.others && last.elsewhere == d.elsewhere && slices.Equal(last.rules, d.rules) {
-			last.End, last.interval = to, d.interval
+		if !from.After(last.End) && last.verdict == verdict && last.others == d.others && last.elsewhere == d.elsewhere && slices.Equal(last.rules, d.rules) {
+			last.End = to
 			return
 		}
 	}

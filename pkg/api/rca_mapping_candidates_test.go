@@ -265,6 +265,14 @@ func TestRCAMappingLabelsFromBeforeAreTheSameDependency(t *testing.T) {
 	if ok, err := store.CompleteRCAAnalysisFenced(created.ID, "w", storage.RCAStateCompleted, []byte(payload), now, "", "", 0); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
+	// The run's report offers it by the label that decides it.
+	analysis, err := store.GetRCAAnalysis(storage.DefaultProjectID, "rca-second", created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offers := rcaAnalysisResponse(analysis, AnalysisGates{}).Assessment.MappingOpportunities; len(offers) != 2 || offers[0].Dependency != "http:api.shop.local" || offers[0].ID != "old" {
+		t.Fatalf("%+v", offers)
+	}
 	got := rcaMappingCandidates(t, server)
 	if len(got.Candidates) != 2 {
 		t.Fatalf("%+v", got.Candidates)
@@ -275,7 +283,20 @@ func TestRCAMappingLabelsFromBeforeAreTheSameDependency(t *testing.T) {
 		}
 	}
 	definition := map[string]any{"dependency": "http:Api.shop.local:443", "provider": "dynatrace", "entity_id": "SERVICE-1", "decision": rca.MappingApproved}
-	saveRCAMapping(t, server, definition)
+	saved := saveRCAMapping(t, server, definition)
+	var one storage.AnalysisDefinition
+	var list []storage.AnalysisDefinition
+	for path, into := range map[string]any{rcaMappingsPath: &list, strings.Replace(rcaMappingsPath, "?", "/"+saved.ID+"?", 1): &one} {
+		if reply := timeslotRequest(t, server, http.MethodGet, path, nil); reply.Code != http.StatusOK || json.Unmarshal(reply.Body.Bytes(), into) != nil {
+			t.Fatalf("%s: %d %s", path, reply.Code, reply.Body.String())
+		}
+	}
+	for _, d := range append(list, one) {
+		var m rcaMappingDefinition
+		if json.Unmarshal(d.Definition, &m) != nil || m != (rcaMappingDefinition{Dependency: "http:api.shop.local", Provider: "dynatrace", EntityID: "SERVICE-1", Decision: rca.MappingApproved}) || len(list) != 1 {
+			t.Fatalf("%s", d.Definition)
+		}
+	}
 	got = rcaMappingCandidates(t, server)
 	if len(got.Candidates) != 0 || len(got.Outdated) != 2 || !slices.Equal(got.Outdated[0].Dependencies, []string{"http:api.shop.local"}) || !slices.Equal(got.Outdated[1].Dependencies, []string{"http:api.shop.local"}) {
 		t.Fatalf("%+v", got)
@@ -315,6 +336,26 @@ func TestRCAMappingCandidateRunsAskTheSameAgain(t *testing.T) {
 	runs := got.Candidates[0].Runs
 	if runs[0].TestID != "rca-run" || !runs[0].Enrich || runs[0].BaselineTestID != "rca-second" || len(runs[0].Impact) != 1 || runs[1].Enrich || runs[1].BaselineTestID != "" {
 		t.Fatalf("%+v", runs)
+	}
+	// What the browser policy chose has to be chosen again, for its receipt.
+	complete("rca-second", `{"request":{"baseline_test_id":"rca-run"},"browser_selection":{"status":"selected","selected_test_id":"rca-run"},"baseline_named":true,"assessment":{"mapping_opportunities":[`+offer+`}]}}`, now.Add(2*time.Minute))
+	runs = rcaMappingCandidates(t, server).Candidates[0].Runs
+	if len(runs) != 2 || runs[1].TestID != "rca-second" || runs[1].BaselineTestID != "" {
+		t.Fatalf("%+v", runs)
+	}
+	// Each run's report says the same.
+	for run, automatic := range map[string]bool{"rca-run": false, "rca-second": true} {
+		latest, err := store.LatestRCAAnalyses(storage.DefaultProjectID, []string{run})
+		if err != nil {
+			t.Fatal(err)
+		}
+		analysis, err := store.GetRCAAnalysis(storage.DefaultProjectID, run, latest[run].Latest.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out := rcaAnalysisResponse(analysis, AnalysisGates{}); out.BaselineAutomatic != automatic || out.Request.BaselineTestID == "" {
+			t.Fatalf("%s: %v %+v", run, out.BaselineAutomatic, out.Request)
+		}
 	}
 }
 

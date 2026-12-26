@@ -72,6 +72,9 @@ func (s *Server) handleAnalysisDefinitions(w http.ResponseWriter, r *http.Reques
 				writeError(w, 404, "analytical definition not found")
 				return
 			}
+			if kind == storage.AnalysisDefinitionKindRCAMapping {
+				relabelRCAMapping(in)
+			}
 			writeJSON(w, 200, in)
 		} else {
 			limit, offset := parseLimitOffsetQuery(r, 50)
@@ -79,6 +82,11 @@ func (s *Server) handleAnalysisDefinitions(w http.ResponseWriter, r *http.Reques
 			if err != nil {
 				writeError(w, 500, "cannot list analytical definitions")
 				return
+			}
+			if kind == storage.AnalysisDefinitionKindRCAMapping {
+				for i := range list {
+					relabelRCAMapping(&list[i])
+				}
 			}
 			writeJSON(w, 200, list)
 		}

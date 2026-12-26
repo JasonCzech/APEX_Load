@@ -559,7 +559,11 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 		}
 		if verdict == ValiditySuspect || verdict == ValidityInvalid {
 			out.Verdict = worseVerdict(out.Verdict, verdict)
-			out.doubt(intervals[i].Start, intervals[i].End, verdict, findings[i])
+			from := intervals[i].Start
+			if i > 0 {
+				from = intervals[i].startAfter(intervals[i-1])
+			}
+			out.doubt(from, intervals[i].End, verdict, findings[i])
 			for _, f := range findings[i] {
 				if f.Rule != RuleGeneratorStatsMissing {
 					reasons[f.Rule] = true

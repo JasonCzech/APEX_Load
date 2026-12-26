@@ -225,8 +225,9 @@ type rcaAnalysisPayload struct {
 	BrowserSelection *rca.BrowserBaselineSelection `json:"browser_selection,omitempty"`
 	// BaselineSelection is the receipt of an automatic baseline.
 	BaselineSelection *rca.RunBaselineSelection `json:"baseline_selection,omitempty"`
-	// BaselineNamed says the request that queued the analysis asked for the
-	// baseline, even where an earlier automatic choice of it gave the receipt.
+	// BaselineNamed says the baseline came from the request that queued the
+	// analysis or from the run's browser policy, even where an earlier automatic
+	// choice of it gave the receipt.
 	BaselineNamed bool               `json:"baseline_named,omitempty"`
 	Request       rcaAnalysisRequest `json:"request"`
 	Inputs        rca.InputDigests   `json:"inputs"`
@@ -281,6 +282,9 @@ type RCAAnalysisResponse struct {
 	AutoAnalyze bool `json:"auto_analyze,omitempty"`
 	// Request is what the analysis was asked, for asking it again.
 	Request *rcaAnalysisRequest `json:"request,omitempty"`
+	// BaselineAutomatic says nobody asked for the baseline in Request, so asking
+	// again leaves it out.
+	BaselineAutomatic bool `json:"baseline_automatic,omitempty"`
 	// Origin is requested (asked for) or automatic (queued at archive
 	// finalize).
 	Origin string `json:"origin,omitempty"`
@@ -573,6 +577,13 @@ func (tr *TestRunner) autoEnrichRCAEvidence(test *ManagedTest, record *storage.R
 	}
 }
 
+// rcaBaselineAsked reports whether an analysis's baseline is one its request
+// named, given its receipts, so that asking again has to name it too. The browser
+// policy only selects one, with a receipt, for a request that named none.
+func rcaBaselineAsked(browser *rca.BrowserBaselineSelection, automatic *rca.RunBaselineSelection, named bool) bool {
+	return browser == nil && (automatic == nil || named)
+}
+
 // rcaAnalysisPayloadOf decodes an analysis row's payload; a row that cannot
 // be decoded reads as empty.
 func rcaAnalysisPayloadOf(analysis *storage.RCAAnalysis) rcaAnalysisPayload {
@@ -593,9 +604,15 @@ func rcaAnalysisResponse(analysis *storage.RCAAnalysis, gates AnalysisGates) RCA
 	out := rcaGatedResponse(analysis.State, gates)
 	out.AnalysisID, out.Revision, out.CreatedAt, out.CompletedAt = analysis.ID, analysis.Revision, &created, analysis.CompletedAt
 	out.Inputs, out.Request, out.Error, out.Origin = &payload.Inputs, &payload.Request, payload.Error, analysis.Origin
+	out.BaselineAutomatic = payload.Request.BaselineTestID != "" && !rcaBaselineAsked(payload.BrowserSelection, payload.BaselineSelection, payload.BaselineNamed)
 	if analysis.State == storage.RCAStateCompleted {
 		out.Assessment, out.SeriesTitles = payload.Assessment, rcaSeriesTitles(payload.Assessment)
 		if payload.Assessment != nil {
+			// Mappings are decided by the labels dependencies have now.
+			for i := range payload.Assessment.MappingOpportunities {
+				offer := &payload.Assessment.MappingOpportunities[i]
+				offer.Dependency = rca.CanonicalDependency(offer.Dependency)
+			}
 			view := reportRootCauseFromV2(payload.Assessment, analysis.CompletedAt)
 			view.ChangesWithBuild = rcaRunChangeTexts(payload.Assessment.Changes, true)
 			out.View = &view

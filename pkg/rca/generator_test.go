@@ -398,20 +398,39 @@ func TestSeparateTimesOfDoubtAreSaidToBe(t *testing.T) {
 	}
 }
 
+// timesOfDoubt judges intervals one after another, each with its gap before it,
+// its length and the generator processes killed in it.
+func timesOfDoubt(intervals ...[3]int) []validityDoubt {
+	input := ValidityInput{ArrivalModel: ArrivalClosed}
+	at := detectStart
+	for _, i := range intervals {
+		start := at.Add(time.Duration(i[0]) * time.Millisecond)
+		at = start.Add(time.Duration(i[1]) * time.Millisecond)
+		input.Intervals = append(input.Intervals, ValidityInterval{Start: start, End: at})
+		input.Samples = append(input.Samples, GeneratorSample{At: at, OOMKills: uint64(i[2])})
+	}
+	out := AssessValidity(input, DefaultValidityRules)
+	return out.doubts
+}
+
 // A run's last interval may be short, which makes the gap before it no longer.
 func TestAShortLastIntervalIsNoOtherTimeOfDoubt(t *testing.T) {
-	at := func(ms int) time.Time { return detectStart.Add(time.Duration(ms) * time.Millisecond) }
-	busy := []ValidityFinding{{Rule: RuleGeneratorCPU}}
 	for gap, times := range map[int]int{3: 1, 1000: 2} {
-		v := &Validity{assessed: true}
 		// The whole time of doubt is no measure: a tenth of it is long.
-		for i := range 20 {
-			v.doubt(at(i*5000), at((i+1)*5000), ValiditySuspect, busy)
+		intervals := slices.Repeat([][3]int{{0, 5000, 1}}, 20)
+		doubts := timesOfDoubt(append(intervals, [3]int{gap, 17, 1})...)
+		if len(doubts) != times || !doubts[times-1].End.Equal(detectStart.Add(time.Duration(100017+gap)*time.Millisecond)) {
+			t.Errorf("%d ms: %+v", gap, doubts)
 		}
-		v.doubt(at(100000+gap), at(100017+gap), ValiditySuspect, busy)
-		if len(v.doubts) != times || !v.doubts[times-1].End.Equal(at(100017+gap)) {
-			t.Errorf("%d ms: %+v", gap, v.doubts)
-		}
+	}
+}
+
+// An interval in which the run was trustworthy parts the times around it,
+// however short it is beside them.
+func TestAShortHealthyIntervalPartsTheTimesOfDoubt(t *testing.T) {
+	doubts := timesOfDoubt([3]int{0, 60000, 1}, [3]int{3, 5000, 0}, [3]int{3, 5000, 1})
+	if len(doubts) != 2 || !doubts[0].End.Equal(detectStart.Add(time.Minute)) || doubts[1].Start.Before(detectStart.Add(65*time.Second)) {
+		t.Fatalf("%+v", doubts)
 	}
 }
 
@@ -431,12 +450,15 @@ func TestIntervalsThatNearlyMeetAreOneTimeOfDoubt(t *testing.T) {
 		"a missed one":     {length, ValiditySuspect, true},
 	} {
 		v := &Validity{assessed: true}
+		var last ValidityInterval
 		for i := range 60 {
 			start, verdict := detectStart.Add(time.Duration(i)*(length+c.gap)), ValiditySuspect
 			if i%2 == 1 {
 				verdict = c.other
 			}
-			v.doubt(start, start.Add(length), verdict, busy)
+			interval := ValidityInterval{Start: start, End: start.Add(length)}
+			v.doubt(interval.startAfter(last), interval.End, verdict, busy)
+			last = interval
 		}
 		if _, reason, _ := v.doubtDuring(symptom, "resource_pressure"); reason.Window == nil || strings.Contains(reason.Reason, "separate times") != c.apart {
 			t.Errorf("%s: %+v", name, reason)

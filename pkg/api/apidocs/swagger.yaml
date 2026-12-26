@@ -594388,6 +594388,8 @@ paths:
                     nullable: true
                   auto_analyze:
                     type: boolean
+                  baseline_automatic:
+                    type: boolean
                   completed_at:
                     type: string
                     format: date-time
@@ -600986,6 +600988,8 @@ paths:
                     nullable: true
                   auto_analyze:
                     type: boolean
+                  baseline_automatic:
+                    type: boolean
                   completed_at:
                     type: string
                     format: date-time
@@ -606165,6 +606169,8 @@ paths:
                       - validity
                     nullable: true
                   auto_analyze:
+                    type: boolean
+                  baseline_automatic:
                     type: boolean
                   completed_at:
                     type: string

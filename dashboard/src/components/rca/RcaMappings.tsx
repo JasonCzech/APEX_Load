@@ -200,7 +200,10 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
   }
 
   const listed = candidates?.candidates || []
-  const linkedOpen = linked && !listed.some(c => c.id === linked.id) && !rcaCandidateDecided(decisions || [], linked)
+  // Its analysis may have given the same mapping another ID.
+  const linkedListed = linked && listed.find(c => c.dependency === linked.dependency && c.target === linked.target)
+  const linkedId = (linkedListed || linked)?.id
+  const linkedOpen = linked && !linkedListed && !rcaCandidateDecided(decisions || [], linked)
   const groups = rcaCandidateGroups(linkedOpen ? [linked, ...listed] : listed)
   // The server knows the runs a decision outdated, so they are still listed when
   // this is opened again.
@@ -210,7 +213,7 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
   const requesting = listedRuns.some(r => r.state === 'requesting')
   const loaded = candidates !== null && decisions !== null
   // Someone who has just decided it here knows.
-  const gone = Boolean(linked && !notice && !linkedOpen && !listed.some(c => c.id === linked.id))
+  const gone = Boolean(linked && !notice && !linkedOpen && !linkedListed)
 
   return <div className="rca-mappings" ref={rootRef}>
     <p className="setting-desc">A mapping says what a run's dependency is in monitoring. Approve one only when both are the same thing: an approval connects that component's evidence to every transaction that calls the dependency.</p>
@@ -245,7 +248,7 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
           : <ol className="rca-mapping-groups">{groups.map(group => <li key={group.dependency}>
             <h5>{group.dependency}</h5>
             {group.ambiguous && <p className="analysis-policy-note">Its name matches more than one component. Approve the one it is.</p>}
-            <ul>{group.candidates.map(candidate => <Candidate key={candidate.id} candidate={candidate} focused={candidate.id === linked?.id} canEdit={canEdit} busy={busy} onDecide={decision => void decide(candidate, decision)} />)}</ul>
+            <ul>{group.candidates.map(candidate => <Candidate key={candidate.id} candidate={candidate} focused={candidate.id === linkedId} canEdit={canEdit} busy={busy} onDecide={decision => void decide(candidate, decision)} />)}</ul>
           </li>)}</ol>}
         {candidates.truncated && <p className="analysis-policy-note" role="note">Only the {candidates.candidates.length} that would help most are listed; decide some to see the rest.</p>}
       </section>

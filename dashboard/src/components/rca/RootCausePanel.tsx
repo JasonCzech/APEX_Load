@@ -130,11 +130,11 @@ function RcaUndecidedMappings({ assessment, hypothesis, onReviewMapping }: { ass
 }
 
 // rcaLinkedCandidate is an opportunity of this analysis as the mappings list
-// has it, with this run as the one it was seen in. A baseline that was chosen
-// automatically is not named when the run is analyzed again: it is kept anyway.
+// has it, with this run as the one it was seen in. A baseline nobody asked for is
+// not named when the run is analyzed again, so that it is chosen as before.
 function rcaLinkedCandidate({ impact, ...offer }: RcaMappingOpportunity, testId: string, response: RcaAnalysisResponse | null): RcaMappingCandidate {
   const { baseline_test_id: baseline, ...request } = response?.request || {}
-  const asked = baseline && baseline !== response?.assessment?.baseline_selection?.selected_test_id ? { baseline_test_id: baseline } : {}
+  const asked = baseline && !response?.baseline_automatic ? { baseline_test_id: baseline } : {}
   return { ...offer, run_count: 1, runs: [{ ...request, ...asked, test_id: testId, analysis_id: response?.analysis_id || '', gain: offer.gain, impact }] }
 }
 

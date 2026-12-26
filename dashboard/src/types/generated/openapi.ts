@@ -37710,6 +37710,7 @@ export interface operations {
               }>;
             }) | null;
             "auto_analyze"?: boolean;
+            "baseline_automatic"?: boolean;
             "completed_at"?: (string) | null;
             "created_at"?: (string) | null;
             "device_evidence_restricted"?: boolean;
@@ -98037,6 +98038,7 @@ export interface operations {
               }>;
             }) | null;
             "auto_analyze"?: boolean;
+            "baseline_automatic"?: boolean;
             "completed_at"?: (string) | null;
             "created_at"?: (string) | null;
             "device_evidence_restricted"?: boolean;
@@ -99277,6 +99279,7 @@ export interface operations {
               }>;
             }) | null;
             "auto_analyze"?: boolean;
+            "baseline_automatic"?: boolean;
             "completed_at"?: (string) | null;
             "created_at"?: (string) | null;
             "device_evidence_restricted"?: boolean;

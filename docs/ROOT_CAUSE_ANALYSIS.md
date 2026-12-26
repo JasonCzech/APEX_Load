@@ -2579,6 +2579,8 @@ summary's view lists its own findings the same way, with no hypothesis.
     next request goes by the last one that completed, or makes it again. One that
     chose none while an earlier run could not be read failed too. Once the run's
     archive has changed, the next request that names none makes the selection again.
+    An analysis whose baseline nobody asked for, chosen here or by the browser
+    policy, says `baseline_automatic`: leave the baseline out to ask it again.
   - When the chosen run is gone or its evidence changed, another is selected.
     When it only cannot be read just now, a request fails and can be repeated.
   - The chosen run's archive has half of what the run's own leaves of the

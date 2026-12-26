@@ -196,6 +196,15 @@ describe('RcaMappings', () => {
     expect(named(`Approve: ${CART}`)).toHaveLength(0)
   })
 
+  it('shows a linked mapping once when a newer analysis gave it another ID', async () => {
+    const [cartOffer] = rcaTestMappingCandidates().candidates
+    await render({ linked: { ...cartOffer, id: 'mapping-from-before' } })
+    expect(container.querySelectorAll('.rca-mapping-candidate')).toHaveLength(3)
+    expect((document.activeElement as HTMLElement).dataset.mappingFocus).toBe('mapping-cart')
+    expect(container.textContent).not.toContain('do not cover')
+    expect(container.textContent).not.toContain('no longer awaits a decision')
+  })
+
   it('offers a linked mapping the recent analyses do not list', async () => {
     const [linked] = rcaTestMappingCandidates().candidates
     mocks.api.candidates.mockResolvedValue({ candidates: [], analyses_read: 50 })

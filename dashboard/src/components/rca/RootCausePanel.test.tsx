@@ -771,13 +771,14 @@ describe('RootCausePanel', () => {
     expect(text).toContain('Rejected cand-run-2: Clock unqualified')
   })
 
-  it.each([[undefined, 'run-0'], ['run-0', undefined]])('analyzes an older run again as it was asked (automatic baseline %s)', async (automatic, named) => {
+  it.each([[undefined, undefined, 'run-0'], ['run-0', true, undefined], ['run-0', undefined, 'run-0'], [undefined, true, undefined]])('analyzes an older run again as it was asked (receipt of %s, automatic %s)', async (receipt, automatic, named) => {
     const response = rcaTestResponse()
     const assessment = response.assessment!
     const offered = rcaTestMappingCandidates()
     assessment.mapping_opportunities = [{ ...offered.candidates[0], impact: offered.candidates[0].runs[0].impact }]
     assessment.hypotheses[1].mapping_opportunity_ids = ['mapping-cart']
-    if (automatic) assessment.baseline_selection = { version: 'baseline_selection.v1', status: 'selected', inventory_count: 1, inspected: 1, selected_test_id: automatic }
+    if (receipt) assessment.baseline_selection = { version: 'baseline_selection.v1', status: 'selected', inventory_count: 1, inspected: 1, selected_test_id: receipt }
+    response.baseline_automatic = automatic
     response.request = { enrich: true, baseline_test_id: 'run-0' }
     mocks.mappings.candidates.mockResolvedValue({ candidates: [], analyses_read: 50 })
     mocks.mappings.create.mockResolvedValue({})
