@@ -1,7 +1,9 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -346,6 +348,41 @@ func TestRCAMappingLabelsFromBeforeAreTheSameDependency(t *testing.T) {
 // A candidate's runs ask again as they were asked, an automatic baseline not
 // being one that was asked for, and one where approval
 // changes something comes before those where it changes nothing.
+// An imported analysis says what it offered; what it was decided with stayed
+// where it was made, so nobody can say that it is outdated.
+func TestRCAMappingCandidatesOfAnImportedAnalysis(t *testing.T) {
+	server := rcaMappingServer(t)
+	store := server.store.(*storage.SQLiteStore)
+	rejected := map[string]any{"dependency": "http:api.shop.local", "provider": monitorprovider.ProviderDynatrace, "entity_id": "SERVICE-9", "decision": rca.MappingRejected}
+	saveRCAMapping(t, server, rejected)
+	made := completedRCAAssessment(t, server, "rca-run", map[string]any{})
+	analysis, err := store.GetRCAAnalysis(storage.DefaultProjectID, "rca-run", made.AnalysisID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rcaAnalysisPayloadOf(analysis).Inputs.Mapping == "" {
+		t.Fatal("made without a decision")
+	}
+	imported := *analysis
+	imported.ID, imported.TestID = "imported", "rca-second"
+	if err := store.ImportCompletedRCAAnalysis(&imported, nil); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if got := rcaMappingCandidates(t, server); got.AnalysesRead != 2 || len(got.Outdated) != 0 || len(got.Candidates) != 1 || got.Candidates[0].EntityID != "SERVICE-1" || got.Candidates[0].RunCount != 2 {
+			t.Fatalf("%+v", got)
+		}
+	}
+	// A revision of that number of another analysis is not its own.
+	if _, err := rcaMappingsRead(store, &storage.RCAAnalysis{ProjectID: analysis.ProjectID, TestID: "rca-run"}, rca.InputDigests{Mapping: "another", EvidenceRevision: rcaAnalysisPayloadOf(analysis).Inputs.EvidenceRevision}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal(err)
+	}
+	saveRCAMapping(t, server, map[string]any{"dependency": "http:api.shop.local", "provider": monitorprovider.ProviderDynatrace, "entity_id": "SERVICE-1", "decision": rca.MappingApproved})
+	if got := rcaMappingCandidates(t, server); len(got.Candidates) != 0 || len(got.Outdated) != 1 || got.Outdated[0].TestID != "rca-run" {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestRCAMappingCandidateRunsAskTheSameAgain(t *testing.T) {
 	server := rcaMappingServer(t)
 	store := server.store.(*storage.SQLiteStore)
