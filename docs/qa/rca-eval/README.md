@@ -258,8 +258,9 @@ apexctl rca eval --corpus docs/qa/rca-eval --split held_out --replay --api https
 
 The same manifest and assessments always give byte-identical scores. A
 replay re-analyzes each controlled trial's frozen run archive. Its assessments are saved
-in the corpus together, once every trial is in and, for held-out trials, the ledger has
-taken them. Until then the corpus is as it was. Field trials are left out, as their runs
+in the corpus together, once every trial is in and, for held-out trials, the ledger
+would take them. Until then the corpus is as it was. The ledger has them once they are
+saved, so a replay whose assessments could not be saved spends no evaluation. Field trials are left out, as their runs
 may be on another controller: `--replay --field` replays them, and scores them alone. A
 replay fails when the run or its baseline is gone, when an
 archive no longer matches the hashes its manifest records, or when its evidence
@@ -307,6 +308,8 @@ It scores the committed held-out assessments and changes nothing. It fails when:
   minimum above, and no engine was ever judged by it. The weekly run then only warns
   that nothing was judged; one on request fails. From the first evaluation in the
   ledger on, a corpus that lacks anything is a failure like any other;
+- there is no `ledger.json`: the committed corpus has had one from the start, and
+  without it nothing says that no engine was judged yet;
 - the corpus is not ready or a bar is not met;
 - the assessments are of another engine version than the build's, archive adapter
   included: replay them on the lab host after each change of the engine;

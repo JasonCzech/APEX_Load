@@ -551,6 +551,18 @@ func TestRCAEvalReplayKeepsWhatWasLogged(t *testing.T) {
 	replay := func() error {
 		return executeWorkflowCommand(context.Background(), "rca", []string{"eval", "--corpus", f.corpus, "--split", "held_out", "--unfinished", "--replay", "--api", f.url}, &bytes.Buffer{})
 	}
+	// One whose assessments cannot be saved spends nothing.
+	lock := filepath.Join(f.corpus, "manifest.json.lock")
+	f.write(t, lock, nil)
+	if err := replay(); err == nil || !strings.Contains(err.Error(), "changing the manifest") {
+		t.Fatalf("%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.corpus, "ledger.json")); !os.IsNotExist(err) {
+		t.Fatalf("logged what the corpus does not have: %v", err)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
 	if err := replay(); err != nil {
 		t.Fatal(err)
 	}
