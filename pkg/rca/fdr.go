@@ -26,6 +26,14 @@ const LimitationFDRCorrelated = "fdr_correlated"
 // (TestChanceOfUnchangingSeriesIsHonest).
 const chanceCorrelated = 0.6
 
+// wanderSigmas is how many standard errors from noise that is not alike at all a
+// series is said to wander. Few buckets tell neither.
+const wanderSigmas = 2.0
+
+// leastKept is the least share of a correlation that taking lines out of a short
+// level is taken to leave of it.
+const leastKept = .25
+
 // minChance is the least chance the null table is trusted to tell apart.
 const minChance = 1e-9
 
@@ -112,9 +120,26 @@ func (t levelTest) correlation() float64 {
 	if t.power <= 0 || t.lined == 0 {
 		return 0
 	}
-	lost := float64(t.lines) / float64(t.lined)
-	alike := math.Max(0, math.Min(1, (t.shared/t.power+2*lost)/math.Max(1-3*lost, .25)))
+	alike, _ := t.alike()
 	return math.Min(1, alike+math.Sqrt((1-alike*alike)/float64(t.lined)))
+}
+
+// alike is the lag-1 autocorrelation with what the lines hid given back, and the
+// standard error it has of noise that is not alike at all.
+func (t levelTest) alike() (alike, deviation float64) {
+	lost := float64(t.lines) / float64(t.lined)
+	kept := math.Max(1-3*lost, leastKept)
+	return math.Max(0, math.Min(1, (t.shared/t.power+2*lost)/kept)), 1 / math.Sqrt(float64(t.lined)) / kept
+}
+
+// wanders reports whether each bucket of a level is seen to be much like the one
+// before, as opposed to possibly being so.
+func (t levelTest) wanders() bool {
+	if t.power <= 0 || t.lined == 0 {
+		return false
+	}
+	alike, deviation := t.alike()
+	return alike >= chanceCorrelated && alike >= wanderSigmas*deviation
 }
 
 // chance is that of straying so far, or of a pattern as clear, with nothing
@@ -162,7 +187,7 @@ func (o *detectOutput) controlDiscoveries(series, skipped []Series, targets []Ta
 		k := key{t.series, t.scope}
 		chances[k] = lesser(chances[k], math.Max(t.chance(null), minChance))
 		levels[k]++
-		wanders[k] = wanders[k] || t.correlation() >= chanceCorrelated
+		wanders[k] = wanders[k] || t.wanders()
 		tested[t.series] = true
 	}
 	kept := map[key]bool{}

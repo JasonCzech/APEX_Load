@@ -174,7 +174,7 @@ func TestEveryNumberIsInTheFingerprint(t *testing.T) {
 		"WorkloadKeyVersion": "is in the workload key itself",
 		"attributionMade":    "names a case", "placeIsService": "names a case", "notTied": "names a case", "noDifference": "names a case", "noPlace": "names a case",
 	}
-	missing := constcheck.Missing(t, ".", "ScoringFingerprint")
+	missing := constcheck.Missing(t, ".", "ScoringFingerprint", "DefaultParams")
 	for _, name := range missing {
 		if apart[name] == "" {
 			t.Errorf("%s is in no fingerprint", name)

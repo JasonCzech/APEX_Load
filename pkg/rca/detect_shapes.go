@@ -19,6 +19,10 @@ const (
 	PatternTail = "tail"
 )
 
+// outlyingSigmas is how far from the line of its stretch a point counts at most when
+// the noise's likeness is measured.
+const outlyingSigmas = 3
+
 // tailSuspect is the chance below which a pool of results may be slower.
 const tailSuspect = 0.05
 
@@ -321,7 +325,8 @@ func (e tailEvidence) within(key string, points []SeriesPoint, bucket time.Durat
 // buckets are pooled until they hold TailSamples, and the share of a pool's
 // results beyond the baseline's p99 (or p95) is compared, which needs nothing
 // of how latencies are spread. Within the run the baseline is each load's first
-// pool and, while there is room, the later ones that show nothing.
+// pool and, while there is room, the later ones that show nothing: neither a slower
+// tail nor typical results that moved.
 func (o *detectOutput) slowerTail(in tailInput) {
 	key, latency, ok := explainedSeries(in.series.ID)
 	if !ok || !latency || in.series.role() != RoleSymptom || in.run.byID[key] == nil || in.earlier != nil && in.before.byID[key] == nil {
@@ -385,8 +390,8 @@ func (o *detectOutput) slowerTail(in tailInput) {
 				}
 				// It is told of once: by the rises found in it, or in their place. A
 				// fall of the p95 tells of something else, and stays beside it. So does
-				// a rise that began with typical results slower too: the tail is then
-				// judged without it.
+				// a rise that began with typical results slower too, or that is mostly of
+				// another time: the tail is then judged without it.
 				tail, changes, whole := timeSpan{from, end}, []timeSpan(nil), []timeSpan(nil)
 				rise := func(a Anomaly) bool {
 					return a.Series == s.ID && a.Scope == scope && a.Direction == DirectionIncrease
@@ -413,7 +418,9 @@ func (o *detectOutput) slowerTail(in tailInput) {
 						return
 					}
 					for _, c := range changes {
-						if tail.shared(c) > 0 && slowedWhole(before, in.run.within(key, firstPoints(s, spans[index], c, p.ConfirmBuckets), s.Bucket), p) {
+						// A rise mostly outside the tail is another change, whose end or
+						// start it shares.
+						if both := tail.shared(c); both > 0 && (2*both < c.to.Sub(c.from) || slowedWhole(before, in.run.within(key, firstPoints(s, spans[index], c, p.ConfirmBuckets), s.Bucket), p)) {
 							whole = append(whole, c)
 						}
 					}
@@ -439,12 +446,13 @@ func (o *detectOutput) slowerTail(in tailInput) {
 			}
 			for _, pool := range pools {
 				// Pools that may have slowed are judged together.
-				if tailOf(before, in.run.within(key, pool, s.Bucket), p).chance < tailSuspect {
+				results := in.run.within(key, pool, s.Bucket)
+				if tailOf(before, results, p).chance < tailSuspect {
 					burst = append(burst, pool)
 					continue
 				}
 				emit(true)
-				if in.earlier == nil && len(reference)+len(pool) <= p.MaxBaselineBuckets {
+				if in.earlier == nil && !typicalMoved(before, results, p) && len(reference)+len(pool) <= p.MaxBaselineBuckets {
 					reference = append(slices.Clip(reference), pool...)
 					before = in.run.within(key, reference, width)
 				}
@@ -460,16 +468,11 @@ func (s timeSpan) shared(other timeSpan) time.Duration {
 }
 
 // toldBy reports whether rises that do not overlap one another tell of a
-// slower tail: together they cover at least half of it, or one of them lies
-// mostly outside it.
+// slower tail: together they cover at least half of it.
 func toldBy(changes []timeSpan, tail timeSpan) bool {
 	var covered time.Duration
 	for _, c := range changes {
-		both := tail.shared(c)
-		if both > 0 && 2*both < c.to.Sub(c.from) {
-			return true
-		}
-		covered += both
+		covered += tail.shared(c)
 	}
 	return covered > 0 && 2*covered >= tail.to.Sub(tail.from)
 }
@@ -747,7 +750,7 @@ func residuals(points []SeriesPoint) []float64 {
 		out[i] = p.Value - mean - up/along*(float64(i)-middle)
 		away[i] = math.Abs(out[i])
 	}
-	if limit := 3 * DefaultDetectParams.MADScale * medianOf(away); limit > 0 {
+	if limit := outlyingSigmas * DefaultDetectParams.MADScale * medianOf(away); limit > 0 {
 		for i := range out {
 			out[i] = math.Max(-limit, math.Min(limit, out[i]))
 		}

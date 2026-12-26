@@ -12,26 +12,20 @@ import (
 	"testing"
 )
 
-// Missing are the package's numeric constants that neither the function that
-// makes its fingerprint names nor the start of one of its variables, such as the
-// default parameters the fingerprint holds whole. A constant with iota for a value
-// is one of the names its block lists; only the first is told.
-func Missing(t *testing.T, dir, fingerprint string) []string {
+// Missing are the package's numeric constants that the function that makes its
+// fingerprint does not reach: by name, through the values of the variables it names,
+// or through those named in roots, such as the default parameters it is given. A
+// constant with iota for a value
+// is one of the names its block lists; only the first is told. A number written in a
+// formula has no name, so it is not told.
+func Missing(t *testing.T, dir, fingerprint string, roots ...string) []string {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil || len(files) == 0 {
 		t.Fatal(files, err)
 	}
 	var numbers []string
-	named := map[string]bool{}
-	names := func(n ast.Node) {
-		ast.Inspect(n, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok {
-				named[id.Name] = true
-			}
-			return true
-		})
-	}
+	starts := map[string][]ast.Node{}
 	for _, path := range files {
 		if strings.HasSuffix(path, "_test.go") {
 			continue
@@ -44,7 +38,7 @@ func Missing(t *testing.T, dir, fingerprint string) []string {
 			switch d := decl.(type) {
 			case *ast.FuncDecl:
 				if d.Name.Name == fingerprint {
-					names(d.Body)
+					starts[fingerprint] = append(starts[fingerprint], d.Body)
 				}
 			case *ast.GenDecl:
 				for _, spec := range d.Specs {
@@ -54,7 +48,7 @@ func Missing(t *testing.T, dir, fingerprint string) []string {
 					}
 					for i, v := range value.Values {
 						if d.Tok == token.VAR {
-							names(v)
+							starts[value.Names[i].Name] = append(starts[value.Names[i].Name], v)
 						} else if number(v) {
 							numbers = append(numbers, value.Names[i].Name)
 						}
@@ -62,6 +56,28 @@ func Missing(t *testing.T, dir, fingerprint string) []string {
 				}
 			}
 		}
+	}
+	named := map[string]bool{}
+	var reach func(name string)
+	reach = func(name string) {
+		if named[name] {
+			return
+		}
+		named[name] = true
+		for _, from := range starts[name] {
+			ast.Inspect(from, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok {
+					reach(id.Name)
+				}
+				return true
+			})
+		}
+	}
+	for _, name := range append(roots, fingerprint) {
+		if starts[name] == nil {
+			t.Fatalf("%s is not in %s", name, dir)
+		}
+		reach(name)
 	}
 	return slices.DeleteFunc(numbers, func(name string) bool { return named[name] })
 }

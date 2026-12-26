@@ -306,6 +306,41 @@ func TestANullTableIsStaleOnceWhatItSimulatedChanged(t *testing.T) {
 	}
 }
 
+// Few buckets of noise that is not alike do not make a series wander, and many of
+// noise that is do.
+func TestShortNoiseDoesNotWander(t *testing.T) {
+	rng := rand.New(rand.NewSource(11))
+	share := func(buckets int, correlation float64) float64 {
+		wandering := 0
+		const runs = 2000
+		for range runs {
+			test := levelTest{}
+			for range 2 { // a baseline and what followed, each about its own line
+				points, last := make([]SeriesPoint, buckets), rng.NormFloat64()
+				for i := range points {
+					points[i].Value = last
+					last = correlation*last + math.Sqrt(1-correlation*correlation)*rng.NormFloat64()
+				}
+				test.line(points)
+			}
+			if test.wanders() {
+				wandering++
+			}
+		}
+		return float64(wandering) / runs
+	}
+	for _, buckets := range []int{5, 8, 15, 60} {
+		got := share(buckets, 0)
+		t.Logf("%d buckets a stretch: %.3f", buckets, got)
+		if got > .05 {
+			t.Errorf("%d buckets a stretch: %.3f of unalike noise wanders", buckets, got)
+		}
+	}
+	if got := share(120, .9); got < .95 {
+		t.Errorf("only %.3f of alike noise wanders", got)
+	}
+}
+
 // A change kept of a series that wanders is said to be less sure than the level.
 func TestAKeptChangeOfAWanderingSeriesIsSaidToBeUnsure(t *testing.T) {
 	for correlation, said := range map[float64]bool{0: false, .9: true} {

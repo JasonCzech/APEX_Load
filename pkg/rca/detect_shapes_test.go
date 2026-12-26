@@ -287,6 +287,36 @@ func TestAShortStepInsideAPoolStays(t *testing.T) {
 	}
 }
 
+// A rise that recovered hides no slowest results that stayed slow after it, though
+// the pool it ended in holds both.
+func TestARecoveredRiseHidesNoSlowerTail(t *testing.T) {
+	rises, tails := 0, 0
+	for seed := range int64(10) {
+		series, evidence := tailRunOf(seed, 400, func(i int) (float64, float64) {
+			switch {
+			case i >= 50 && i < 97:
+				return 1, 2
+			case i >= 97:
+				return .01, 8
+			}
+			return 0, 1
+		})
+		anomalies, _, _ := detect(t, DetectionInput{Levels: oneLevel(180), Series: []Series{series}, percentiles: evidence})
+		for _, a := range anomalies {
+			switch {
+			case a.Direction != DirectionIncrease || a.FDRRejected:
+			case a.Pattern == PatternTail && bucketOf(a.Onset) >= 80 && bucketOf(a.End) > 150:
+				tails++
+			case a.Pattern != PatternTail && bucketOf(a.Onset) >= 48 && bucketOf(a.Onset) <= 53 && bucketOf(a.End) < 110:
+				rises++
+			}
+		}
+	}
+	if rises < 9 || tails < 9 {
+		t.Errorf("%d rises and %d lasting tails of 10", rises, tails)
+	}
+}
+
 // A p95 that fell tells nothing of a p99 that rose: fewer results are slow, and
 // those far slower. Both are reported.
 func TestAFallOfTheP95HidesNoSlowerTail(t *testing.T) {
@@ -333,7 +363,7 @@ func TestToldBy(t *testing.T) {
 		"less than half":            {[]timeSpan{span(100, 149)}, false},
 		"two that are half":         {[]timeSpan{span(100, 125), span(150, 175)}, true},
 		"two that are less":         {[]timeSpan{span(100, 120), span(150, 175)}, false},
-		"mostly outside":            {[]timeSpan{span(50, 110)}, true},
+		"mostly outside":            {[]timeSpan{span(50, 110)}, false},
 		"half outside, and another": {[]timeSpan{span(80, 120), span(150, 180)}, true},
 		"all of it":                 {[]timeSpan{span(90, 210)}, true},
 	} {
