@@ -38,14 +38,16 @@ function isRefusal(error: unknown): boolean {
  * once the run has ended, until the analysis of its archive replaces them or
  * the controller lets them go. A controller that did not drive the run cannot
  * say whether they are gone, so it is asked again for as long as they are kept.
+ * `heard` is the last message or answer about the run, a new object each time.
  */
-export function useProvisionalReadings({ testId, status, startedAt, endedAt, streamed, streamEpoch = 0 }: {
+export function useProvisionalReadings({ testId, status, startedAt, endedAt, streamed, streamEpoch = 0, heard }: {
   testId?: string
   status?: string
   startedAt?: string
   endedAt?: string
   streamed?: ProvisionalReading
   streamEpoch?: number
+  heard?: object
 }): ProvisionalReadings {
   const ended = isCompletedTestStatus(status)
   // One execution of the run: starting it again starts with nothing.
@@ -53,13 +55,16 @@ export function useProvisionalReadings({ testId, status, startedAt, endedAt, str
   const [held, setHeld] = useState<Held>(NOTHING)
   const streamedRef = useRef(streamed)
   streamedRef.current = streamed
-  // When this page last saw the run under way and first saw it ended: a stream that
+  // When this page last heard of the run under way and first saw it ended: a stream that
   // reconnects reads again, and does not start the time over. The run ended between the
-  // two, whatever the controller's clock says beside this one.
-  const seen = useRef({ run: '', running: -Infinity, ended: Infinity })
+  // two, whatever the controller's clock says beside this one. Rendering again is no
+  // news: a page that wakes renders with the status from before it slept.
+  const seen = useRef<{ run: string; running: number; ended: number; heard?: object; streamed?: object }>({ run: '', running: -Infinity, ended: Infinity })
   if (seen.current.run !== run) seen.current = { run, running: -Infinity, ended: Infinity }
-  if (!ended) seen.current.running = Date.now()
-  else seen.current.ended = Math.min(seen.current.ended, Date.now())
+  if (!ended) {
+    const last = seen.current
+    if (last.running === -Infinity || last.heard !== heard || last.streamed !== streamed) seen.current = { ...last, running: Date.now(), heard, streamed }
+  } else seen.current.ended = Math.min(seen.current.ended, Date.now())
   const reportedEnd = useRef(NaN)
   reportedEnd.current = Date.parse(endedAt ?? '')
   const shownRef = useRef(false)
