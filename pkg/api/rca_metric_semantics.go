@@ -459,14 +459,14 @@ func selectedPart(base prometheus.BaseMetric, dimensions map[string]string) metr
 // dataset keeps the name and labels its metric had where it was exported.
 func (m *rcaMetricSemantics) imported(source, metric, unit string, dimensions map[string]string) (signatures.Semantics, string) {
 	key := sourceMetric{source, metric}
-	semantics, role, declared := importedDeclares(metric, unit, dimensions)
-	if decision, as, ok := m.decided(key, unit, semantics, combined{}); ok {
+	semantics, role, over, declared := importedDeclares(metric, unit, dimensions)
+	if decision, as, ok := m.decided(key, unit, semantics, over); ok {
 		return decision, as
 	}
 	if !declared {
 		return m.named(key, partWords(metric, dimensions))
 	}
-	return semantics, role
+	return over.of(semantics), role
 }
 
 // importedRole is the role imported gives a series, for one that is not read:
@@ -475,7 +475,7 @@ func (m *rcaMetricSemantics) importedRole(source, metric string, dimensions map[
 	if decision, ok := m.overrides[sourceMetric{source, metric}]; ok {
 		return seriesRole(metricsemantics.RoleOf(decision.Kind))
 	}
-	_, role, _ := importedDeclares(metric, "", dimensions)
+	_, role, _, _ := importedDeclares(metric, "", dimensions)
 	return role
 }
 
@@ -483,48 +483,44 @@ func (m *rcaMetricSemantics) importedRole(source, metric string, dimensions map[
 // what others call theirs too, which may count each processor as 100%.
 func cloudNamed(metric string) bool { return metric != "cpu_percent" && metric != "memory_percent" }
 
-func importedDeclares(metric, unit string, dimensions map[string]string) (signatures.Semantics, string, bool) {
+// importedDeclares is what an imported metric is declared to be, when it is, and
+// how its value combines several.
+func importedDeclares(metric, unit string, dimensions map[string]string) (semantics signatures.Semantics, role string, over combined, declared bool) {
 	for _, namespace := range []string{metricsemantics.Canonical, metricsemantics.PrometheusMetric, metricsemantics.OTelMetric, metricsemantics.DynatraceSelector, metricsemantics.CloudWatch, metricsemantics.AzureMonitor} {
 		if entry, ok := metricsemantics.Metric(namespace, metric, metricsemantics.Labels(dimensions)); ok {
 			cloud := namespace == metricsemantics.CloudWatch || namespace == metricsemantics.AzureMonitor
 			if cloud && !cloudNamed(metric) {
 				continue
 			}
-			summed := cloud && strings.EqualFold(dimensions["statistic"], "sum")
-			semantics, role := typedSemantics(boundThrough(entry, 1, summed), unit)
-			semantics.Summed = summed
-			semantics.Blended = (cloud || namespace == metricsemantics.DynatraceSelector) && !summed && importedOfSeveral(semantics.Polarity, dimensions)
+			if cloud || namespace == metricsemantics.DynatraceSelector {
+				over = importedCombines(dimensions)
+			}
+			semantics, role = typedSemantics(boundThrough(entry, 1, over.summed), unit)
 			if cloud && unit == "" {
 				// Its name alone does not say that a cloud measured it, nor so
 				// that it is in the cloud's unit.
 				semantics.Bound = signatures.Bound{}
 			}
-			return semantics, role, true
+			return semantics, role, over, true
 		}
 	}
-	return signatures.Semantics{}, "", false
+	// A metric that is not listed is a cloud's when it is labelled as one's is.
+	if dimensions["period_seconds"] != "" && dimensions["statistic"] != "" {
+		over = importedCombines(dimensions)
+	}
+	return signatures.Semantics{}, "", over, false
 }
 
-// importedOfSeveral reports whether an imported series of a cloud's or
-// Dynatrace's metric may stand for several instances, by their average or by the
-// best of them: nothing in it names the one it is of.
-func importedOfSeveral(polarity string, dimensions map[string]string) bool {
-	switch strings.ToLower(dimensions["statistic"]) {
-	case "max", "maximum":
-		if polarity != signatures.LowerIsWorse {
-			return false
-		}
-	case "min", "minimum":
-		if polarity == signatures.LowerIsWorse {
-			return false
-		}
-	}
+// importedCombines is how the value of an imported series of a cloud's or
+// Dynatrace's metric combines several instances, unless a label names the one it
+// is of.
+func importedCombines(dimensions map[string]string) combined {
+	over := byStatistic(dimensions["statistic"], dimensions)
+	over.names = nil
 	for label, value := range dimensions {
-		if value != "" && (slices.Contains(collectoragent.CloudInstanceDimensions, label) || strings.HasPrefix(label, "dt.entity.")) {
-			return false
-		}
+		over.single = over.single || value != "" && (slices.Contains(collectoragent.CloudInstanceDimensions, label) || strings.HasPrefix(label, "dt.entity."))
 	}
-	return true
+	return over
 }
 
 // partWords are the words of a metric's name and of the state its series is

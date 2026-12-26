@@ -72,7 +72,7 @@ func TestRCAMetricSemanticsOfQueries(t *testing.T) {
 		"shipped ID now summed": {query: prometheus.Query{ID: "host_disk_busy_percent", Unit: "%", Expression: `100 * sum by (instance) (rate(node_disk_io_time_seconds_total[2m]))`}, dimensions: map[string]string{"instance": "a:9100"},
 			want: signatures.Semantics{Kind: signatures.KindDiskBusy, Polarity: signatures.HigherIsWorse, Unit: "%", Source: typed, Summed: true}},
 		"shipped ID now summed, or nothing": {query: prometheus.Query{ID: "host_disk_busy_percent", Unit: "%", Expression: `100 * sum by (instance) (rate(node_disk_io_time_seconds_total[2m])) or vector(0)`}, dimensions: map[string]string{"instance": "a:9100"},
-			want: signatures.Semantics{Kind: signatures.KindDiskBusy, Polarity: signatures.HigherIsWorse, Unit: "%", Source: typed}},
+			want: signatures.Semantics{Kind: signatures.KindDiskBusy, Polarity: signatures.HigherIsWorse, Unit: "%", Source: typed, Summed: true}},
 		"shipped ID now a share of 1": {query: prometheus.Query{ID: "host_disk_busy_percent", Unit: "%", Expression: `max by (instance) (rate(node_disk_io_time_seconds_total[2m]))`}, dimensions: map[string]string{"instance": "a:9100"},
 			want: signatures.Semantics{Kind: signatures.KindDiskBusy, Polarity: signatures.HigherIsWorse, Unit: "%", Source: typed}},
 		"shipped ID now an increase": {query: prometheus.Query{ID: "host_disk_busy_percent", Unit: "%", Expression: `100 * max by (instance) (increase(node_disk_io_time_seconds_total[2m]))`}, dimensions: map[string]string{"instance": "a:9100"},
@@ -238,6 +238,22 @@ func TestRCAImportedAveragesMayStandForSeveral(t *testing.T) {
 		s, _ := m.imported("prod", tc.metric, tc.unit, tc.dimensions)
 		if s.Source != signatures.SourceTyped || s.Blended != tc.blended || s.Summed != tc.summed || tc.summed && s.Bound.Source != "" {
 			t.Errorf("%s: %+v", name, s)
+		}
+		// An operator's decision says what it measures, not of how many.
+		polarity := signatures.HigherIsWorse
+		if tc.metric == "FreeableMemory" {
+			polarity = signatures.LowerIsWorse
+		}
+		decided := newRCAMetricSemantics(&RunArchiveManifest{}, []rcaMetricKind{{ID: "a", rcaMetricKindDefinition: rcaMetricKindDefinition{SourceID: "prod", Metric: tc.metric, Kind: signatures.KindCPU, Polarity: polarity}}})
+		if s, _ := decided.imported("prod", tc.metric, tc.unit, tc.dimensions); s.Source != signatures.SourceOverride || s.Blended != tc.blended || s.Summed != tc.summed || tc.summed && s.Bound.Source != "" {
+			t.Errorf("a decision on %s: %+v", name, s)
+		}
+	}
+	// So does one on a cloud's metric that is not listed, and on no other's.
+	for label, want := range map[string]bool{"period_seconds": true, "host": false} {
+		m := newRCAMetricSemantics(&RunArchiveManifest{}, []rcaMetricKind{{ID: "a", rcaMetricKindDefinition: rcaMetricKindDefinition{SourceID: "prod", Metric: "BusyShare", Kind: signatures.KindCPU}}})
+		if s, _ := m.imported("prod", "BusyShare", "percent", map[string]string{"statistic": "Average", label: "60"}); s.Blended != want {
+			t.Errorf("%s: %+v", label, s)
 		}
 	}
 }
