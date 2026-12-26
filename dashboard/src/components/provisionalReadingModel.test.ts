@@ -24,7 +24,7 @@ describe('provisional readings', () => {
     expect(parseProvisionalReading(bare, 'run-1')).toMatchObject({ changes: [], possible_explanations: [], missing_evidence: [], validity: undefined })
   })
 
-  it('orders readings by level, also when sequences start again, and holds one execution of at most five', () => {
+  it('orders readings by level, also when sequences start again, and holds at most five', () => {
     const level = (minute: number) => ({ ...reading().level, end: `2026-12-20T10:${minute}:00Z` })
     let held = withProvisionalReading([], reading({ sequence: 4, level: level(10) }))
     held = withProvisionalReading(held, reading({ sequence: 4, level: level(10) }))
@@ -33,9 +33,9 @@ describe('provisional readings', () => {
     expect(held.map(item => item.sequence)).toEqual([1, 4])
     for (let i = 2; i < 8; i += 1) held = withProvisionalReading(held, reading({ sequence: i, level: level(20 + i) }))
     expect(held.map(item => item.sequence)).toEqual([7, 6, 5, 4, 3])
-    const rerun = withProvisionalReading(held, reading({ generation: 2 }))
-    expect(rerun.map(item => item.generation)).toEqual([2])
-    expect(withProvisionalReading(rerun, reading({ generation: 1, sequence: 9 }))).toEqual(rerun)
+    // A controller that takes the run over raises the generation; what was read before stays.
+    const adopted = withProvisionalReading(held, reading({ generation: 2, sequence: 1, level: level(40) }))
+    expect(adopted.map(item => `${item.generation}:${item.sequence}`)).toEqual(['2:1', '1:7', '1:6', '1:5', '1:4'])
   })
 
   // Nothing provisional may reach SLAs, alerts, reports, exports or history.

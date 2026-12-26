@@ -91,6 +91,32 @@ describe('useProvisionalReadings', () => {
     expect(sequences()).toEqual([2, 1])
   })
 
+  it('keeps what was read before another controller took the run over, also once the run has ended', async () => {
+    fetchMock.mockResolvedValue(answer(undefined, [reading()]))
+    await render()
+    const adopted = reading({ ...second, generation: 2, sequence: 1 })
+    await render({ streamed: adopted })
+    expect(latest.readings.map(item => item.generation)).toEqual([2, 1])
+    // The new controller holds only its own, and then none.
+    fetchMock.mockResolvedValue(answer('ended', [adopted]))
+    await render({ streamed: adopted, status: 'COMPLETE' })
+    expect(latest.readings.map(item => item.generation)).toEqual([2, 1])
+    fetchMock.mockResolvedValue(answer('ended'))
+    await wait(PROVISIONAL_RETRY_MS)
+    expect(latest.readings).toEqual([])
+  })
+
+  it('keeps an ended run\'s readings when the controller that ended it had read none', async () => {
+    fetchMock.mockResolvedValue(answer(undefined, [reading()]))
+    await render()
+    fetchMock.mockResolvedValue(answer('ended'))
+    await render({ status: 'COMPLETE' })
+    expect(sequences()).toEqual([1])
+    fetchMock.mockResolvedValue(answer('replaced'))
+    await wait(PROVISIONAL_RETRY_MS)
+    expect(latest).toEqual({ readings: [], ended: true, replaced: true })
+  })
+
   it('reads again when the page gets focus, not at every focus event', async () => {
     await render()
     await act(async () => { window.dispatchEvent(new Event('focus')) })

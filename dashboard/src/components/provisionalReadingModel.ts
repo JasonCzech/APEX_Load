@@ -36,13 +36,13 @@ export function provisionalReadingFromMessage(message: { type: string; data?: un
 export const provisionalReadingKey = (reading: ProvisionalReading) => `${reading.generation}:${reading.sequence}:${reading.computed_at}`
 
 /**
- * Readings with one more, newest level first. A later execution's reading
- * replaces those of an earlier one. Levels are ordered by when they ended, not
- * by sequence, which starts again when another controller takes over the run.
+ * Readings with one more, newest level first. Levels are ordered by when they
+ * ended: another controller that takes the run over starts the sequence again and
+ * raises the generation, and what was read before is still true of the run. The
+ * caller holds the readings of one execution only.
  */
 export function withProvisionalReading(readings: readonly ProvisionalReading[], next: ProvisionalReading): ProvisionalReading[] {
-  if (readings.some(reading => reading.generation > next.generation)) return [...readings]
-  return [next, ...readings.filter(reading => reading.generation === next.generation && provisionalReadingKey(reading) !== provisionalReadingKey(next))]
+  return [next, ...readings.filter(reading => provisionalReadingKey(reading) !== provisionalReadingKey(next))]
     .sort((a, b) => time(b.level.end) - time(a.level.end) || time(b.computed_at) - time(a.computed_at))
     .slice(0, MAX_PROVISIONAL_READINGS)
 }
@@ -83,6 +83,6 @@ export const provisionalAnnouncement = (latest: ProvisionalReading | undefined) 
   latest ? `Provisional load level reading. ${provisionalLevelText(latest)}: ${provisionalSummaryText(latest)}` : ''
 
 export const PROVISIONAL_WAITING: Record<'none_yet' | 'not_held_here', string> = {
-  none_yet: 'No load level reading yet. One appears when a steady level of about 90 seconds or more ends. Readings from before a controller restart are not kept.',
+  none_yet: 'No load level reading yet. One appears when a steady level of about 90 seconds or more ends and the run goes on, so a run that keeps one load to its end gets none. Readings from before a controller restart are not kept.',
   not_held_here: 'Load level readings appear here as levels end. Those from before this page was opened are not shown.',
 }

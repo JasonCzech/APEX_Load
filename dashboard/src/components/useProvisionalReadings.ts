@@ -71,6 +71,7 @@ export function useProvisionalReadings({ testId, status, startedAt, streamed, st
     let settled = false
     let tries = 0
     let askedAt = 0
+    let hadSome = false
     const since = Date.now()
     let timer: ReturnType<typeof setTimeout> | undefined
     let controller: AbortController | undefined
@@ -92,21 +93,26 @@ export function useProvisionalReadings({ testId, status, startedAt, streamed, st
         if (signal.aborted) return
         const elsewhere = answer.reason === 'not_held_here'
         // Nobody can still have an ended run's readings after that.
-        const expired = ended && elsewhere && Date.now() - since >= PROVISIONAL_KEPT_MS
-        const gone = answer.reason === 'disabled' || answer.reason === 'replaced' || expired
+        const expired = ended && Date.now() - since >= PROVISIONAL_KEPT_MS
+        const gone = answer.reason === 'disabled' || answer.reason === 'replaced' || (elsewhere && expired)
         const readings = gone ? [] : (answer.readings ?? []).flatMap(value => parseProvisionalReading(value, testId) ?? [])
-        settled = ended && (gone || (answer.reason === 'ended' && readings.length === 0) || (elsewhere && !shownRef.current))
+        const none = ended && !elsewhere && !gone && readings.length === 0
+        // The controller let them go, unless it took the run over after they were read.
+        const letGo = none && (hadSome || expired)
+        hadSome ||= readings.length > 0
+        settled = ended && (gone || letGo || ((none || elsewhere) && !shownRef.current))
         setHeld(before => {
           const shown = before.run === run ? before : { ...NOTHING, run }
           // Another controller drives the run: only the stream brings its readings.
           if (elsewhere && !expired) return { ...shown, waiting: 'not_held_here' }
+          if (letGo) return { ...NOTHING, run }
           if (gone) return { run, readings: [], replaced: answer.reason === 'replaced' && (shown.replaced || shown.readings.length > 0) }
           // One that arrived while this was being answered may not be in the answer.
           const arrived = streamedRef.current
           const held = arrived && arrived !== streamedBefore && arrived.test_id === testId ? withProvisionalReading(readings, arrived) : readings
           // A controller that restarted or took the run over has lost what was
           // read before. It is still true of the run, so the page keeps it.
-          return { run, replaced: false, waiting: answer.reason === 'none_yet' ? 'none_yet' : undefined, readings: ended ? held : [...shown.readings].reverse().reduce(withProvisionalReading, held) }
+          return { run, replaced: false, waiting: answer.reason === 'none_yet' ? 'none_yet' : undefined, readings: [...shown.readings].reverse().reduce(withProvisionalReading, held) }
         })
         if (!ended) tries = 0
         else if (!settled) again()
