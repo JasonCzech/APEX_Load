@@ -16,6 +16,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 	"github.com/jasonczech/apexload/pkg/storage"
 	"github.com/jasonczech/apexload/pkg/trafficprofile"
 )
@@ -508,32 +509,44 @@ func TestRCARunChangesComparesEffectiveSettings(t *testing.T) {
 }
 
 // Where only that something changed is said, the next change of it is told from this
-// one all the same.
-func TestRCARunChangesTellsOneChangeOfASettingFromTheNext(t *testing.T) {
-	manifest := func(value string, vusers int) *RunArchiveManifest {
+// one all the same, whatever kind of thing it is.
+func TestRCARunChangesTellsOneChangeFromTheNext(t *testing.T) {
+	manifest := func(value string, n int) *RunArchiveManifest {
+		rate := float64(n)
 		return &RunArchiveManifest{Provenance: RunArchiveProvenance{
-			Groups: []TestGroup{{Name: "shop", Stages: []storage.LoadStage{{TargetVUsers: vusers, Duration: "1m"}},
+			GoalConfig:     &GoalConfig{TargetAverageTPS: &rate},
+			TrafficProfile: &TrafficProfile{Mappings: []TrafficProfileMapping{{GroupName: "shop", Points: []trafficprofile.RuntimePoint{{Target: rate}}}}},
+			Assignment:     &GeneratorAssignmentSettings{PoolID: value},
+			Groups: []TestGroup{{Name: "shop", Stages: []storage.LoadStage{{TargetVUsers: n, Duration: "1m"}},
+				LinkedDataPools: []LinkedDataPoolUse{{Dataset: "rows", PoolID: "p", PoolName: "users", RowsRevision: value}, {Dataset: "pool", PoolID: value, PoolName: "users"}},
 				RuntimeSettings: &RuntimeSettingsOverride{Env: map[string]string{"MODE": value}, OverrideFields: []string{"env.MODE"}}}},
+			Inputs: &RunInputsSnapshot{Groups: []EffectiveInputsGroup{{Name: "shop", Data: []EffectiveDataNeed{{Alias: "need", PoolID: value}},
+				Parameters: []EffectiveParameter{{Name: "region", Effective: dsl.Parameter{Name: "region", Values: []string{value}}, OverriddenFields: map[string]string{"values": "run"}}}}}},
 			Workload: &rca.WorkloadKey{Version: 1, Source: rca.WorkloadKeyFrozen, Groups: map[string]rca.WorkloadGroup{"shop": {Pacing: value, ScriptDigest: "v1:a", FlowDigest: "v1:a"}}},
 		}}
 	}
-	ids := func(before, after *RunArchiveManifest) map[string]string {
+	keys := func(before, after *RunArchiveManifest) map[string]string {
 		out := map[string]string{}
 		for _, c := range rca.OrderRunChanges(rcaRunChanges(after, before)) {
-			if c.Before != "" || c.After != "" {
+			if c.Before != c.After {
 				t.Fatalf("%+v", c)
 			}
-			out[c.Kind+" "+c.Subject] = c.Evidence[0].ID
+			a := &rca.Assessment{Changes: []rca.RunChange{c}, Hypotheses: []rca.Hypothesis{{ID: "h1", Signature: signatures.ChangeIntroduced.Name, Supporting: c.Evidence}}}
+			a.KeyCauses()
+			out[c.Kind+" "+c.Subject] = a.Hypotheses[0].CauseKey
 		}
 		return out
 	}
-	first, again, next := ids(manifest("a", 1), manifest("b", 2)), ids(manifest("a", 1), manifest("b", 2)), ids(manifest("b", 2), manifest("c", 3))
-	if len(first) != 3 || !maps.Equal(first, again) {
-		t.Fatalf("%v %v", first, again)
+	first, again := keys(manifest("a", 1), manifest("b", 2)), keys(manifest("a", 1), manifest("b", 2))
+	want := []string{"data need", "data parameter region", "data pool", "data rows", "pacing ", "runtime_setting env.MODE", "workload generator placement", "workload goal", "workload load stages", "workload traffic profile"}
+	if got := slices.Sorted(maps.Keys(first)); !slices.Equal(got, want) || !maps.Equal(first, again) {
+		t.Fatalf("%q\n%v\n%v", got, first, again)
 	}
-	for of, id := range first {
-		if next[of] == "" || next[of] == id {
-			t.Errorf("%s: %s, then %s", of, id, next[of])
+	for name, next := range map[string]map[string]string{"another value": keys(manifest("a", 1), manifest("c", 3)), "from another": keys(manifest("c", 3), manifest("b", 2)), "back": keys(manifest("b", 2), manifest("a", 1))} {
+		for of, key := range first {
+			if next[of] == "" || next[of] == key {
+				t.Errorf("%s, %s: %s, then %s", name, of, key, next[of])
+			}
 		}
 	}
 }

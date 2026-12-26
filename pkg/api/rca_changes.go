@@ -308,14 +308,11 @@ func loadPlacements(run *GeneratorAssignmentSettings, groups map[string]TestGrou
 }
 
 // changeVersions tells what differs before and after from the next difference in the
-// same, without saying either: so little of each digest is kept that many values
-// share it, and none can be told by trying.
+// same, without saying either. A digest is as long as a script's: were two values to
+// share one, accepting the first change would accept the second unseen. An archive
+// masks its secrets, so none is in it.
 func changeVersions(before, after any) string {
-	short := func(value any) string {
-		digest := shortScriptDigest(comparisonDigest(value))
-		return digest[:min(4, len(digest))]
-	}
-	return short(before) + ">" + short(after)
+	return shortScriptDigest(comparisonDigest(before)) + ">" + shortScriptDigest(comparisonDigest(after))
 }
 
 // loadPlacement is where an assignment puts a run's load. What is to happen
@@ -553,7 +550,11 @@ func changedData(a, b TestGroup) []rca.RunChange {
 		case !ok:
 			out = append(out, rca.RunChange{Subject: name, Before: old.PoolName, After: noneRecorded})
 		case old.PoolID != now.PoolID:
-			out = append(out, rca.RunChange{Subject: name, Before: old.PoolName, After: now.PoolName})
+			change := rca.RunChange{Subject: name, Before: old.PoolName, After: now.PoolName}
+			if old.PoolName == now.PoolName {
+				change.Versions = changeVersions(old.PoolID, now.PoolID)
+			}
+			out = append(out, change)
 		case old.RowsRevision == "" || now.RowsRevision == "":
 			out = append(out, rca.RunChange{Subject: name, Before: rca.ChangeUnrecorded, After: rca.ChangeUnrecorded})
 		case old.RowsRevision != now.RowsRevision:

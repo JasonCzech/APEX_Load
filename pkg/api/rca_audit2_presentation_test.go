@@ -12,7 +12,6 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/rca"
-	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
 
 // One symptom of two breached its limit: the impact is of both, and the sentence
@@ -251,19 +250,6 @@ func TestExecutiveReportLeadsWithTheRootCause(t *testing.T) {
 	page, err := renderRunArchiveHTMLReportWithAnnotations(report, "executive", nil, consistencyMatrixManifest())
 	if text := string(page); err != nil || !strings.Contains(text, "Main finding:") || !strings.Contains(text, finding.Title) {
 		t.Errorf("html has no finding of the root cause: %v", err)
-	}
-}
-
-// A setting whose value is not kept is another cause when it changed to another value.
-func TestRCANamedChangesHaveTheirOwnKey(t *testing.T) {
-	key := func(digest string) string {
-		changes := rca.OrderRunChanges([]rca.RunChange{{Kind: rca.ChangeRuntimeSetting, Scope: rca.ChangeScopeRun, Subject: "http.timeout", Versions: digest}})
-		a := &rca.Assessment{Changes: changes, Hypotheses: []rca.Hypothesis{{ID: "h1", Signature: signatures.ChangeIntroduced.Name, Supporting: changes[0].Evidence}}}
-		a.KeyCauses()
-		return a.Hypotheses[0].CauseKey
-	}
-	if first := key("a b"); first == "" || first != key("a b") || first == key("a c") {
-		t.Error("the keys do not follow what the setting was changed to")
 	}
 }
 
