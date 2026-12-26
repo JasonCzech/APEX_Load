@@ -1,0 +1,1 @@
+import{r as e}from"./rolldown-runtime-BLXQ4ufn.js";import{ft as t}from"./vendor-C7s4zhTl.js";import{W as n}from"./workspace-shared-S1H5R6Oj.js";var r=e(t(),1),i=new Set;function a(e,t,a,o){let s=`rca-draft-${e}`;n(s,t,a,o),r.useEffect(()=>(i.add(s),()=>{i.delete(s)}),[s])}var o=()=>[...i];export{a as n,o as t};
