@@ -2647,7 +2647,9 @@ summary's view lists its own findings the same way, with no hypothesis.
   that answers only some of what it is asked is `enrichment_partial` and is
   still asked about the other times.
   `enrichment_partial` says that the requests or the time ran out, or that more
-  was recorded than the 500 diagnostics, 400 entities and 1 MiB kept. A cluster
+  was recorded than the 500 diagnostics, 400 entities and 1 MiB kept. What was
+  recorded only in the fifteen minutes before takes at most half of the diagnostics
+  and half of the size. A cluster
   that may have forgotten a time (more than an hour ago, and no event as old is
   left) is `enrichment_partial` too; another provider
   whose retention has passed answers with nothing, which is not told from

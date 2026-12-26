@@ -282,7 +282,8 @@ type syntheticShape struct {
 	rule, finding func(*testing.T, syntheticRun, *rca.Assessment) error
 	// missed and misled are how many of fifty seeds may miss the finding, and
 	// name an unlabelled cause with medium confidence: as many as today's engine
-	// does. Lower them when it improves.
+	// does. Lower them when it improves. Causes of low confidence are weak leads,
+	// such as the services behind a saturated generator: they are only counted.
 	missed, misled int
 }
 
@@ -384,7 +385,7 @@ func TestRCASyntheticShapes(t *testing.T) {
 			t.Parallel()
 			server, store := syntheticRCAServer(t)
 			var missed []string
-			var missedSeeds, wrongHigh, wrongMedium []uint64
+			var missedSeeds, wrongHigh, wrongMedium, wrongLow []uint64
 			supported := 0
 			for seed := uint64(1); seed <= syntheticSeeds(); seed++ {
 				// A subtest frees each run's archive when it ends.
@@ -427,10 +428,13 @@ func TestRCASyntheticShapes(t *testing.T) {
 					if len(unexpectedCauses(run, a, rca.ConfidenceMedium)) > 0 {
 						wrongMedium = append(wrongMedium, seed)
 					}
+					if len(unexpectedCauses(run, a, rca.ConfidenceLow)) > 0 {
+						wrongLow = append(wrongLow, seed)
+					}
 				})
 			}
 			// Measures of today's engine, for comparing one version with the next.
-			t.Logf("%s, %d seeds: %d with a supported cause; fault missed on seeds %v; an unlabelled cause of medium confidence on seeds %v", shape, syntheticSeeds(), supported, missedSeeds, wrongMedium)
+			t.Logf("%s, %d seeds: %d with a supported cause; fault missed on seeds %v; an unlabelled cause of medium confidence on seeds %v, and of low confidence, which nothing bounds, on %d", shape, syntheticSeeds(), supported, missedSeeds, wrongMedium, len(wrongLow))
 			if len(wrongHigh) > 0 {
 				t.Errorf("seeds %v state an unlabelled cause with high confidence", wrongHigh)
 			}
