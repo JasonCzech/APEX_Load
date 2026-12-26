@@ -144,25 +144,24 @@ func TestRCAShowLeavesNothingOut(t *testing.T) {
 	leftOut := map[string]string{
 		"analysis_id": response, "completed_at": response, "revision": response,
 		"source": engine, "schema_version": engine, "engine": engine,
-		"confidence":              summary,
-		"next_actions":            "the leading cause's next steps, shown with it",
-		"attention_hypothesis_id": "which cause leads those not accepted; each cause says whether it is accepted",
-		"changes":                 "changes_with_build says more, and is shown instead where it is given",
-		"considered":              "what each cause made of each symptom; causes says what became of it over all of them, as the reports do",
-		"coverage_guidance":       "causes says what to connect for those that were not measured, as the reports do",
+		"confidence":        summary,
+		"next_actions":      "the leading cause's next steps, shown with it",
+		"changes":           "changes_with_build says more, and is shown instead where it is given",
+		"considered":        "what each cause made of each symptom; causes says what became of it over all of them, as the reports do",
+		"coverage_guidance": "causes says what to connect for those that were not measured, as the reports do",
 
 		"narrative.headline": "the summary says it", "narrative.template": program, "narrative.version": program,
 		"narrative.claims.hypothesis_id": program, "narrative.claims.references": reference, "narrative.claims.values": "in the claim's text",
 
-		"hypotheses.id": program, "hypotheses.cause_key": program, "hypotheses.disproof_status": "said by disproof",
+		"hypotheses.cause_key": program, "hypotheses.disproof_status": "said by disproof",
 		"hypotheses.detail":    summary,
 		"hypotheses.competing": "each is a cause of its own in the list", "hypotheses.path": "the evidence names its places",
-		"hypotheses.evidence":             reference,
-		"hypotheses.window_end":           "when what is known of the change ends, for charts; the recovery says when it ended",
-		"hypotheses.probability":          "said by probability_text",
-		"hypotheses.confidence_limit":     "which reason holds the confidence down, and its moments as fields; the reason says both in its text",
-		"hypotheses.onset_symptom":        "one of those it explains",
-		"hypotheses.accepted.accepted_by": "in its text", "hypotheses.accepted.expires_at": "in its text", "hypotheses.accepted.reason": "in its text",
+		"hypotheses.evidence":               reference,
+		"hypotheses.window_end":             "when what is known of the change ends, for charts; the recovery says when it ended",
+		"hypotheses.probability":            "said by probability_text",
+		"hypotheses.confidence_limit.times": "in the text of the reason",
+		"hypotheses.onset_symptom":          "one of those it explains",
+		"hypotheses.accepted.accepted_by":   "in its text", "hypotheses.accepted.expires_at": "in its text", "hypotheses.accepted.reason": "in its text",
 		"hypotheses.next_steps.kind": program, "hypotheses.next_steps.connection_id": program, "hypotheses.next_steps.provider": program,
 
 		"causes.signature": program, "causes.symptom_count": program, "causes.applicable_symptom_count": program, "causes.references": reference,
@@ -176,7 +175,8 @@ func TestRCAShowLeavesNothingOut(t *testing.T) {
 		"browser_selection.selected_test_id": "said by its summary", "browser_selection.selected_digest": program, "browser_selection.receipt_digest": program, "browser_selection.rejected.digest": program,
 	}
 	// What is shown of these goes by what they say.
-	values := map[string]string{"causes.status": "ruled_out", "coverage.status": "partial", "narrative.claims.kind": "missing", "hypotheses.next_steps.url": "https://apm.example/d"}
+	values := map[string]string{"causes.status": "ruled_out", "coverage.status": "partial", "narrative.claims.kind": "missing", "hypotheses.next_steps.url": "https://apm.example/d",
+		"hypotheses.id": "h1", "attention_hypothesis_id": "h1"}
 	var sample func(at string, of *schema) any
 	sample = func(at string, of *schema) any {
 		switch {
@@ -188,6 +188,8 @@ func TestRCAShowLeavesNothingOut(t *testing.T) {
 			return out
 		case of.Type == "array":
 			return []any{sample(at, of.Items)}
+		case at == "hypotheses.confidence_limit.reason":
+			return 0 // Of the one reason there is.
 		case of.Type == "integer" || of.Type == "number":
 			return 7
 		case of.Type == "boolean":
@@ -240,6 +242,39 @@ func TestRCAShowLeavesNothingOut(t *testing.T) {
 		if !seen[at] {
 			t.Errorf("%s is left out, and the view has none", at)
 		}
+	}
+}
+
+// A row of the coverage is said once, whether or not the narrative says some of them.
+func TestRCAShowSaysAGapOnce(t *testing.T) {
+	const rows = `"coverage":[{"evidence":"monitor_sources","status":"partial","detail":"1 of 2 sources"},{"evidence":"traces","status":"missing"},{"evidence":"logs","status":"complete"}]`
+	const claims = `"narrative":{"claims":[{"kind":"missing","text":"Evidence with gaps: monitor sources (partial, 1 of 2 sources); 1 more."},{"kind":"missing","text":"The app's build is not known."}]}`
+	const listed = "Evidence coverage gaps\nEvidence that was not whole\n  - monitor sources: partial, 1 of 2 sources\n  - traces: missing\n"
+	for view, want := range map[string]string{
+		rows + "," + claims: "Missing\nWhat the analysis did not have\n  - The app's build is not known.\n\n" + listed,
+		rows:                listed,
+		// Without the rows the narrative is all there is.
+		claims: "What the analysis did not have\n  - Evidence with gaps: monitor sources (partial, 1 of 2 sources); 1 more.\n  - The app's build is not known.\n",
+	} {
+		got := rcaShowOutput(t, `{"state":"completed","view":{`+view+`}}`, "--format", "table")
+		if !strings.Contains(got, want) || strings.Count(got, "1 of 2 sources") != 1 || strings.Contains(got, "logs") {
+			t.Errorf("no %q once in\n%s", want, got)
+		}
+	}
+}
+
+// Which cause to look at once the leading one is accepted, and which reason holds a
+// confidence down.
+func TestRCAShowMarksWhatMatters(t *testing.T) {
+	const causes = `"hypotheses":[{"id":"h1","rank":1,"title":"Database wait","accepted":{"text":"Accepted."}},{"id":"h2","rank":2,"title":"Slow dependency"},
+		{"id":"h3","rank":3,"title":"Lock wait","reasons":["It began first.","The run was suspect."],"confidence_limit":{"reason":1}}]`
+	got := rcaShowOutput(t, `{"state":"completed","view":{"attention_hypothesis_id":"h3",`+causes+`}}`, "--format", "table")
+	if !strings.Contains(got, "3     Lock wait (needs attention next)") || strings.Count(got, "needs attention") != 1 || !strings.Contains(got, "Confidence\n  - It began first.\n  - Holds the confidence down: The run was suspect.\n") {
+		t.Error(got)
+	}
+	// None is named while the leading one is not accepted, nor by an older controller.
+	if got := rcaShowOutput(t, `{"state":"completed","view":{"hypotheses":[{"rank":1,"title":"Lock wait","reasons":["It began first."]}]}}`, "--format", "table"); strings.Contains(got, "attention") || strings.Contains(got, "Holds") {
+		t.Error(got)
 	}
 }
 
