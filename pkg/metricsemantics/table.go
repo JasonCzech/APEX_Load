@@ -69,7 +69,8 @@ func (e Entry) inverse() Entry {
 
 // memoryStates are the parts of an OpenTelemetry host memory metric that are
 // not memory in use, under the attribute's name now and before: what is left,
-// and what the kernel gives back when asked.
+// and what the kernel gives back when asked. Memory that is free falls as the page
+// cache fills it, so only what is available says how much is left.
 func memoryStates(metric, unit string) []Entry {
 	var out []Entry
 	for _, attribute := range []string{"system.memory.state", "state"} {
@@ -77,7 +78,7 @@ func memoryStates(metric, unit string) []Entry {
 			return entry(metric+"{"+attribute+"=\""+state+"\"}", kind, unit, label)
 		}
 		out = append(out,
-			part("free", signatures.KindMemory, "Host memory free").falling(),
+			part("free", signatures.KindMemory, "Host memory free").falling().detail(),
 			part("available", signatures.KindMemory, "Host memory available").falling(),
 			part("cached", "", "Host page cache"),
 			part("buffers", "", "Host buffers"),
@@ -229,7 +230,8 @@ var table = slices.Concat(
 		entry("node_load5", signatures.KindCPU, "", "Load average (5 min)").detail(),
 		entry("node_load15", signatures.KindCPU, "", "Load average (15 min)").detail(),
 		entry("node_memory_MemAvailable_bytes", signatures.KindMemory, "bytes", "Host memory available").falling().within("node_memory_MemTotal_bytes"),
-		entry("node_memory_MemFree_bytes", signatures.KindMemory, "bytes", "Host memory free").falling().within("node_memory_MemTotal_bytes"),
+		// The page cache fills free memory and gives it back.
+		entry("node_memory_MemFree_bytes", signatures.KindMemory, "bytes", "Host memory free").falling().within("node_memory_MemTotal_bytes").detail(),
 		entry("node_memory_MemTotal_bytes", "", "bytes", "Host memory installed"),
 		entry("node_memory_Cached_bytes", "", "bytes", "Host page cache"),
 		entry("node_memory_Buffers_bytes", "", "bytes", "Host buffers"),
@@ -248,7 +250,8 @@ var table = slices.Concat(
 		entry("container_spec_cpu_quota", "", "", "Container CPU quota"),
 		entry("container_spec_memory_limit_bytes", "", "bytes", "Container memory limit"),
 		entry("container_memory_working_set_bytes", signatures.KindMemory, "bytes", "Container working-set memory").within("container_spec_memory_limit_bytes"),
-		entry("container_memory_usage_bytes", signatures.KindMemory, "bytes", "Container memory").within("container_spec_memory_limit_bytes"),
+		// It counts the page cache in, which the working set leaves out.
+		entry("container_memory_usage_bytes", signatures.KindMemory, "bytes", "Container memory with its page cache").within("container_spec_memory_limit_bytes").detail(),
 		entry("container_memory_rss", signatures.KindMemory, "bytes", "Container resident memory").within("container_spec_memory_limit_bytes"),
 		entry("container_memory_cache", "", "bytes", "Container page cache"),
 		entry("container_oom_events_total", signatures.KindScaling, "count", "Out-of-memory kills"),
@@ -447,8 +450,8 @@ var table = slices.Concat(
 		entry("logstash.pipeline.events_out", signatures.KindThroughput, "count", "Logstash pipeline events sent"),
 		// A total since Logstash started, of all events' time together.
 		entry("logstash.pipeline.event_duration_ms", "", "ms", "Logstash pipeline time spent on events"),
-		entry("logstash.pipeline.queue_events", "", "count", "Logstash pipeline events queued"),
-		entry("logstash.pipeline.queue_bytes", "", "bytes", "Logstash pipeline queue size"),
+		entry("logstash.pipeline.queue_events", signatures.KindQueueDepth, "count", "Logstash pipeline events queued"),
+		entry("logstash.pipeline.queue_bytes", signatures.KindQueueDepth, "bytes", "Logstash pipeline queue size").detail(),
 	),
 
 	in(Collector, []string{"linux-hosts"},
@@ -513,17 +516,18 @@ var table = slices.Concat(
 		entry("jvm.memory.used_after_last_gc", "", "bytes", "JVM memory in use after a collection"),
 		entry("jvm.thread.count", signatures.KindThreads, "count", "JVM threads"),
 		entry("container.cpu.time", signatures.KindCPU, "ms", "Container CPU time"),
-		entry("container.memory.usage", signatures.KindMemory, "bytes", "Container memory").within("k8s.container.memory_limit"),
+		// Memory usage counts the page cache in, which the working set leaves out.
+		entry("container.memory.usage", signatures.KindMemory, "bytes", "Container memory with its page cache").within("k8s.container.memory_limit").detail(),
 		entry("container.memory.working_set", signatures.KindMemory, "bytes", "Container working-set memory").within("k8s.container.memory_limit"),
 		entry("container.memory.rss", signatures.KindMemory, "bytes", "Container resident memory").within("k8s.container.memory_limit"),
 		entry("container.memory.available", signatures.KindMemory, "bytes", "Container memory available").falling(),
 		entry("k8s.pod.cpu.time", signatures.KindCPU, "ms", "Pod CPU time"),
-		entry("k8s.pod.memory.usage", signatures.KindMemory, "bytes", "Pod memory"),
+		entry("k8s.pod.memory.usage", signatures.KindMemory, "bytes", "Pod memory with its page cache").detail(),
 		entry("k8s.pod.memory.working_set", signatures.KindMemory, "bytes", "Pod working-set memory"),
 		entry("k8s.pod.memory.rss", signatures.KindMemory, "bytes", "Pod resident memory"),
 		entry("k8s.pod.memory.available", signatures.KindMemory, "bytes", "Pod memory available").falling(),
 		entry("k8s.node.cpu.time", signatures.KindCPU, "ms", "Node CPU time"),
-		entry("k8s.node.memory.usage", signatures.KindMemory, "bytes", "Node memory"),
+		entry("k8s.node.memory.usage", signatures.KindMemory, "bytes", "Node memory with its page cache").detail(),
 		entry("k8s.node.memory.working_set", signatures.KindMemory, "bytes", "Node working-set memory"),
 		entry("k8s.node.memory.rss", signatures.KindMemory, "bytes", "Node resident memory"),
 		entry("k8s.node.memory.available", signatures.KindMemory, "bytes", "Node memory available").falling(),
@@ -538,7 +542,9 @@ var table = slices.Concat(
 
 	in(CloudWatch, nil,
 		entry("CPUUtilization", signatures.KindCPU, "percent", "CPU in use").of(100),
-		entry("CPUCreditBalance", signatures.KindCPU, "count", "CPU credits left").falling(),
+		// Credits are there to be spent: nothing is slower until none is left, and
+		// how many there were at most is not known.
+		entry("CPUCreditBalance", signatures.KindCPU, "count", "CPU credits left").falling().detail(),
 		entry("MemoryUtilization", signatures.KindMemory, "percent", "Memory in use").of(100),
 		entry("FreeableMemory", signatures.KindMemory, "bytes", "Memory available").falling(),
 		entry("DatabaseConnections", "", "count", "Database connections"),
@@ -565,7 +571,7 @@ var table = slices.Concat(
 		entry("Percentage CPU", signatures.KindCPU, "percent", "CPU in use").of(100),
 		entry("CpuPercentage", signatures.KindCPU, "percent", "CPU in use").of(100),
 		entry("cpu_percent", signatures.KindCPU, "percent", "CPU in use").of(100),
-		entry("CPU Credits Remaining", signatures.KindCPU, "count", "CPU credits left").falling(),
+		entry("CPU Credits Remaining", signatures.KindCPU, "count", "CPU credits left").falling().detail(),
 		entry("Available Memory Bytes", signatures.KindMemory, "bytes", "Memory available").falling(),
 		entry("MemoryPercentage", signatures.KindMemory, "percent", "Memory in use").of(100),
 		entry("memory_percent", signatures.KindMemory, "percent", "Memory in use").of(100),

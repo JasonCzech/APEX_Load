@@ -56,12 +56,13 @@ var shippedReadings = map[string][]presetReading{
 	"circuit_breaker":    {{"circuit_breaker_open_percent", map[string]string{"job": "payments", "instance": "10.0.0.7:9100", "name": "bank"}, 0, 100}},
 	"node_pressure":      {{"node_condition_pressure", readingNode, 0, 100}, {"node_condition_not_ready", readingNode, 0, 100}, {"pods_evicted", map[string]string{"namespace": "shop"}, 0, 3}},
 	"autoscaling_lag":    {{"deployment_replicas_desired", readingDeployment, 2, 6}},
+	"replicas_lost":      {{"deployment_replicas_available", readingDeployment, 6, 2}},
 	"deployment_change":  {{"deployment_rollout_percent", readingDeployment, 0, 75}},
 }
 
 // shippedBeside are what a signature needs measured beside each reading, and
 // which did not change.
-var shippedBeside = map[string][]presetReading{"autoscaling_lag": {{"deployment_replicas_available", readingDeployment, 2, 2}}}
+var shippedBeside = map[string][]presetReading{"autoscaling_lag": {{"deployment_replicas_available", readingDeployment, 2, 2}}, "replicas_lost": {{"deployment_replicas_desired", readingDeployment, 6, 6}}}
 
 // failingSteps are the checkout's with its payment slower and failing
 // from 200 s.

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // symptomFor is a symptom the signature explains.
@@ -43,6 +44,7 @@ var typedCauses = map[string]struct {
 	"circuit_breaker":    {CircuitBreaker, []string{KindBreakerOpen}},
 	"node_pressure":      {NodePressure, []string{KindNodeCondition, KindEviction}},
 	"autoscaling_lag":    {AutoscalingLag, []string{KindReplicasDesired}},
+	"replicas_lost":      {ReplicasLost, []string{KindReplicasReady}},
 	"deployment_change":  {DeploymentChange, []string{KindDeployEvent}},
 }
 
@@ -59,6 +61,10 @@ func TestTypedCauses(t *testing.T) {
 		}
 		for _, kind := range tc.kinds {
 			available := availableFor(s, kind)
+			worse, better := Increase, Decrease
+			if s.Indicators[0].Direction == Decrease {
+				worse, better = better, worse
+			}
 			judge := func(direction, order string) Result {
 				ctx := Context{Symptom: symptomFor(s), Available: available}
 				if direction != "" {
@@ -66,16 +72,16 @@ func TestTypedCauses(t *testing.T) {
 				}
 				return s.Judge(ctx)
 			}
-			if r := judge(Increase, Precedes); r.Verdict != Supported || r.Score <= 0 {
+			if r := judge(worse, Precedes); r.Verdict != Supported || r.Score <= 0 {
 				t.Errorf("%s on %s before the symptom: %+v", name, kind, r)
 			}
 			if r := judge("", ""); r.Verdict != Contradicted || len(r.Reasons) == 0 {
 				t.Errorf("%s on a flat %s: %+v", name, kind, r)
 			}
-			if r := judge(Decrease, Precedes); r.Verdict != Contradicted {
+			if r := judge(better, Precedes); r.Verdict != Contradicted {
 				t.Errorf("%s on a better %s: %+v", name, kind, r)
 			}
-			before, later := judge(Increase, Unordered), judge(Increase, Follows)
+			before, later := judge(worse, Unordered), judge(worse, Follows)
 			if (later.Verdict == Supported) != s.InWindow || later.Score >= before.Score || slices.Contains(later.Notes, NoteUnderWay) != s.InWindow {
 				t.Errorf("%s on a later %s: %+v", name, kind, later)
 			}
@@ -172,6 +178,34 @@ func TestAutoscalingLagNeedsTheReadyReplicas(t *testing.T) {
 	// They still tell a cold start.
 	if r := ColdStart.Judge(Context{Symptom: latencySymptom(), Available: both, Observations: []Observation{{Kind: KindReplicasReady, Direction: Increase, PeakZ: 8, Order: Precedes, Connected: true}}}); r.Verdict != Supported {
 		t.Errorf("cold start: %+v", r)
+	}
+}
+
+// Ready replicas that fell are a cause while more were wanted, also where nothing
+// measured how many; those scaled away were not lost.
+func TestReplicasLost(t *testing.T) {
+	judge := func(gap *ReplicaGap) (Result, Falsification) {
+		ctx := Context{Symptom: latencySymptom(), Available: map[string]Availability{KindReplicasReady: {Any: true, Connected: true}},
+			Observations: []Observation{{AnomalyID: "lost", Series: "ready", Kind: KindReplicasReady, Direction: Decrease, PeakZ: 8, Order: Precedes, Connected: true, Replicas: gap}}}
+		ctx.Symptom.Recovered = true
+		r := ReplicasLost.Judge(ctx)
+		return r, ReplicasLost.Falsify(ctx, r)
+	}
+	short, check := judge(&ReplicaGap{Short: true})
+	if short.Verdict != Supported || len(short.Reasons) != 0 || check.Status != FalsificationNotChecked {
+		t.Errorf("short: %+v %+v", short, check)
+	}
+	if r, check := judge(&ReplicaGap{Short: true, ReadyFor: time.Minute}); r.Score != short.Score || check.Status != FalsificationHolds {
+		t.Errorf("ready again: %+v %+v", r, check)
+	}
+	if r, check := judge(&ReplicaGap{Short: true, ReadyFor: 2 * replicasReadyLong}); r.Verdict != Supported || r.Score >= short.Score || len(r.Reasons) != 1 || check.Status != FalsificationFails {
+		t.Errorf("the symptom outlasted it: %+v %+v", r, check)
+	}
+	if r, _ := judge(&ReplicaGap{}); r.Verdict != Contradicted || !r.Refuted || !strings.Contains(strings.Join(r.Reasons, " "), "nearly all of those wanted") {
+		t.Errorf("scaled in: %+v", r)
+	}
+	if r, check := judge(nil); r.Verdict != Supported || check.Status != FalsificationNotChecked || !strings.Contains(check.Reason, "how many replicas were wanted") {
+		t.Errorf("wanted replicas not measured: %+v %+v", r, check)
 	}
 }
 

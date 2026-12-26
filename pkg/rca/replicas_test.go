@@ -57,6 +57,41 @@ func TestReplicasWantedAreHeldAgainstThoseReady(t *testing.T) {
 	}
 }
 
+// Latency rises at bucket 60; the ready replicas fell at 50.
+func TestReplicasLostAreHeldAgainstThoseWanted(t *testing.T) {
+	const lostAt, onset = 50, 60
+	judge := func(wanted ...Series) (*Hypothesis, SignatureVerdict) {
+		anomalies, series, graph := hypothesisFixture(7*time.Minute, 10*time.Second, true)
+		series = append(series[:1], append(wanted, workloadReplicas(signatures.KindReplicasReady, "api", 6, 2, lostAt))...)
+		anomalies = anomalies[:1]
+		anomalies[0].Onset, anomalies[0].End = detectStart.Add(onset*detectBucket), detectStart.Add(200*detectBucket)
+		found, _, _ := detect(t, DetectionInput{Levels: oneLevel(200), Series: series[1:]})
+		hypotheses, verdicts, _, _ := hypothesize(append(anomalies, found...), series, allJudged(series), graph, oneLevel(200), DefaultParams, nil, nil, nil, runStates{})
+		i := slices.IndexFunc(verdicts[0].Signatures, func(v SignatureVerdict) bool { return v.Signature == "replicas_lost" })
+		return hypothesisFor(hypotheses, "replicas_lost"), verdicts[0].Signatures[i]
+	}
+	wanted := func(workload string, to float64) Series {
+		return workloadReplicas(signatures.KindReplicasDesired, workload, 6, to, lostAt)
+	}
+	h, v := judge(wanted("api", 6))
+	if h == nil || v.Verdict != signatures.Supported || len(v.Reasons) != 0 {
+		t.Fatalf("still wanted: %+v %+v", h, v)
+	}
+	if reasonWith(h.ConfidenceReasons, "how many replicas were wanted was not measured") {
+		t.Errorf("measured: %v", h.ConfidenceReasons)
+	}
+	if h, v := judge(wanted("api", 2)); h != nil || v.Verdict != signatures.Contradicted {
+		t.Errorf("scaled in: %+v", v)
+	}
+	for name, h := range map[string]*Hypothesis{"not measured": first(judge()), "another workload's": first(judge(wanted("cart", 6)))} {
+		if h == nil || h.Confidence == ConfidenceHigh || !reasonWith(h.ConfidenceReasons, "how many replicas were wanted was not measured") {
+			t.Errorf("%s: %+v", name, h)
+		}
+	}
+}
+
+func first(h *Hypothesis, _ SignatureVerdict) *Hypothesis { return h }
+
 // A deployment a provider recorded names a cause of its own, on what the
 // symptom depends on alone; one after the onset is weak.
 func TestDeploymentEventHypothesis(t *testing.T) {

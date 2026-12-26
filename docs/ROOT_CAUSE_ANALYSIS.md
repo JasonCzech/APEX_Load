@@ -1523,7 +1523,11 @@ device's launch and screen times.
   its name (`signatures.Classify`), written with underscores or camel case,
   singular or plural. A measure of what is left (available, free, idle,
   remaining, headroom) worsens as it falls, so for CPU, memory, pool, GPU,
-  KV cache and rate-limit evidence its fall supports the signature. CPU
+  KV cache and rate-limit evidence its fall supports the signature. Some declared
+  metrics run low, or grow, in health, so they are detail and never a cause: free
+  memory and memory in use with the page cache counted in (what is available, and
+  the working set, are the causes), and the CPU credits a burstable instance has
+  left. CPU
   throttling is a kind of its own (`cpu_throttle`), apart from CPU, a memory or
   buffer pool is memory, a GPU's
   memory is never the host's, and replication lag is not consumer lag. The
@@ -1652,7 +1656,7 @@ device's launch and screen times.
   - `fails` ("met"): every connected indicator that was measured stayed within its
     baseline, or had room, so what supports the hypothesis was measured on
     something else; `references` are the series that stayed. Also when the symptom
-    outlasted, by over five minutes, the replicas an `autoscaling_lag` waited for or
+    outlasted, by over five minutes, the replicas an `autoscaling_lag` or a `replicas_lost` waited for or
     the queue of a `broker_backlog`, which drained and did not fill again.
   - `not_checked` ("not checked: …"): nothing connected measured it, it was not
     judged through the window, was at its limit all along or its limit is not known,
@@ -1733,7 +1737,10 @@ device's launch and screen times.
   large.
 - **Ordering.** A cause precedes a symptom only when the symptom began later
   by more than both onsets' uncertainty; otherwise they are unordered, and a
-  cause that began later by more than that contradicts. An onset within its
+  cause that began later by more than that contradicts, unless it is a separate
+  cause beside one that began in time: another dependency, event or device, or a
+  database, a pool or a workload that the graph does not relate to the first. That
+  one is only noted. An onset within its
   uncertainty of a level's settle period is `load_coincident`.
 - **The symptom's own requests.** All that the run's clients measured of a
   dependency (server time, error rate, DNS, connection and TLS time, response size,
@@ -1999,7 +2006,7 @@ device's launch and screen times.
   carries out commands slowly behind a hub that itself answers quickly, which
   the round trip does not show.
 - **Nodes, scaling and deployments.** Each explains latency, errors and
-  throughput, and also feeds a symptom already under way: evidence that only
+  throughput, and all but `replicas_lost` also feed a symptom already under way: evidence that only
   began after the onset is weak support, as a device's crash is, and `low`.
   - `node_pressure`: a node reported memory, disk or process ID pressure or was
     not ready, or pods were evicted. Competes with `resource_pressure` and
@@ -2013,8 +2020,18 @@ device's launch and screen times.
     ready then is a reason against it. A symptom that lasted over five minutes
     more once they were ready costs it 0.5 and keeps it from `high`. Competes
     with `cpu_throttling` and `cold_start`; wrong if latency stayed high once
-    replicas were ready. Ready replicas that rose are evidence of a `cold_start` too;
-    replicas only wanted, or taken away, are not.
+    replicas were ready. Ready replicas that rose are evidence of a `cold_start` too,
+    as are restarts, kills and other replica counts that rose; replicas only wanted,
+    or taken away, are not.
+  - `replicas_lost`: the ready replicas of a workload fell, and over 10% of those
+    wanted were missing as the symptom began, because they failed or failed their
+    readiness check. Replicas that were no longer wanted were not lost, which is a
+    reason against it. Where the wanted ones were not measured on the same workload
+    by the same source it is at most `medium`, for fewer may have been wanted. A
+    fall that only began after the symptom contradicts it: a slow service fails its
+    checks too. A symptom that lasted over five minutes more once enough were ready
+    costs it 0.5. Competes with `node_pressure` and `deployment_change`; wrong if
+    the symptom went on once the replicas were ready again.
   - `deployment_change`: a provider's `deployment` event (Dynatrace, or a
     `kubernetes` source's rollout), or a measured
     Kubernetes rollout, on what the symptom depends on. An event on something
@@ -2047,13 +2064,13 @@ device's launch and screen times.
   contradicted signature into a hypothesis, and is cited as `time_anatomy`
   supporting evidence, with the transaction and numbers in the confidence
   reasons: download for `payload_growth`, connect for `network_phase` and `pool_exhaustion` (a client pool,
-  SNAT or port exhaustion) and `node_pressure`, DNS and TLS for `network_phase`, connect, TLS, server and
+  SNAT or port exhaustion), `node_pressure` and `replicas_lost`, DNS and TLS for `network_phase`, connect, TLS, server and
   download for `network_loss` (on an open connection a lost segment delays the
   first byte), server for
   `resource_pressure`, `garbage_collection`, `database_wait`, `cold_start`,
   `pool_exhaustion`, `cpu_throttling`, `disk_io_saturation`,
   `thread_exhaustion`, `cache_miss_storm`, `slow_query`, `replication_lag`,
-  `node_pressure`, `autoscaling_lag` and `deployment_change`,
+  `node_pressure`, `autoscaling_lag`, `replicas_lost` and `deployment_change`,
   and TLS for `resource_pressure` (handshake CPU) only
   when the baseline comparison shows more full handshakes (reuse down or TLS
   observed on more requests by 10 points or more). A change dominated by a
@@ -2226,7 +2243,8 @@ device's launch and screen times.
 - **What follows from what.** A signature declares those it leads to:
   `database_wait` to `pool_exhaustion` to `retries`, `rebalance` to
   `consumer_lag`, `kv_cache_saturation` and `gpu_compute_saturation` to
-  `inference_queueing`, and `garbage_collection` to `resource_pressure`. A
+  `inference_queueing`, `garbage_collection` to `resource_pressure`, and
+  `node_pressure` and `deployment_change` to `replicas_lost`. A
   hypothesis follows from another (`secondary_to`) when its signature is one of
   those, they explain a symptom in common, and before each of its changes began
   a change behind the other (before each of a variant's, too), on the same thing or on one that lies behind or in

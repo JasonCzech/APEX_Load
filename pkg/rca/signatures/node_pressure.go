@@ -10,6 +10,7 @@ var NodePressure = Signature{
 	Indicators:    []Indicator{{KindNodeCondition, Increase}, {KindEviction, Increase}},
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"resource_pressure", "cold_start"},
+	LeadsTo:       []string{"replicas_lost"},
 	Falsification: "This is wrong if affected pods ran on other nodes.",
 	Phases:        []PhaseIndicator{{Phase: PhaseConnect}, {Phase: PhaseServer}},
 	InWindow:      true,

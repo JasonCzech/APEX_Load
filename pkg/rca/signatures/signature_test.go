@@ -195,6 +195,44 @@ func TestEvidenceThatFollowsTheSymptomContradicts(t *testing.T) {
 	}
 }
 
+// Two databases or pools are each a cause of their own, so one that changed late
+// says nothing against one that changed in time, unless they are the same one or
+// one is behind the other. Of a host's CPU a late rise does.
+func TestALateChangeOfAnotherThingDoesNotContradict(t *testing.T) {
+	for _, tc := range []struct {
+		signature Signature
+		kind      string
+		apart     bool
+	}{{DatabaseWait, KindDBWait, true}, {PoolExhaustion, KindPool, true}, {SlowQuery, KindDBQueryTime, true}, {ReplicationLag, KindDBReplicationLag, true}, {DownstreamSlowdown, KindDownstreamLatency, true}, {ResourcePressure, KindCPU, false}} {
+		judge := func(related bool, observations ...Observation) Result {
+			for i := range observations {
+				observations[i].Kind, observations[i].Direction, observations[i].PeakZ, observations[i].Connected = tc.kind, Increase, 8, true
+			}
+			return tc.signature.Judge(Context{Symptom: latencySymptom(), Available: map[string]Availability{tc.kind: {Any: true, Connected: true}}, Observations: observations,
+				Related: func(a, b Observation) bool { return related }})
+		}
+		early, late := Observation{AnomalyID: "a", Series: "orders", Entity: "orders", Order: Precedes}, Observation{AnomalyID: "b", Series: "payments", Entity: "payments", Order: Follows}
+		alone, both := judge(false, early), judge(false, early, late)
+		if apart := len(both.Contradicting) == 0 && both.Score == alone.Score && len(both.Notes) == 1; both.Verdict != Supported || apart != tc.apart {
+			t.Errorf("%s: %+v", tc.signature.Name, both)
+		}
+		if r := judge(false, late); r.Verdict != Contradicted || len(r.Contradicting) != 1 {
+			t.Errorf("%s, only late: %+v", tc.signature.Name, r)
+		}
+		if tc.kind == KindDownstreamLatency {
+			continue
+		}
+		again := late
+		again.Entity = early.Entity
+		if r := judge(false, early, again); len(r.Contradicting) != 1 {
+			t.Errorf("%s, the same one again: %+v", tc.signature.Name, r)
+		}
+		if r := judge(true, early, late); len(r.Contradicting) != 1 {
+			t.Errorf("%s, one behind the other: %+v", tc.signature.Name, r)
+		}
+	}
+}
+
 func TestSupportIsWeightedByConnectionAndOrder(t *testing.T) {
 	judge := func(o Observation) float64 {
 		return GarbageCollection.Judge(Context{Symptom: latencySymptom(), Available: map[string]Availability{KindGC: {Any: true, Connected: o.Connected}}, Observations: []Observation{o}}).Score
@@ -213,13 +251,18 @@ func TestSupportIsWeightedByConnectionAndOrder(t *testing.T) {
 
 func TestSignatureSpecificRules(t *testing.T) {
 	scaling := map[string]Availability{KindScaling: {Any: true, Connected: true}}
-	restart := []Observation{{Kind: KindScaling, Direction: Decrease, PeakZ: 6, Order: Precedes, Connected: true}}
+	restart := []Observation{{Kind: KindScaling, Direction: Increase, PeakZ: 6, Order: Precedes, Connected: true}}
 	plain := ColdStart.Judge(Context{Symptom: latencySymptom(), Available: scaling, Observations: restart})
 	atStep := latencySymptom()
 	atStep.LoadCoincident = true
 	stepped := ColdStart.Judge(Context{Symptom: atStep, Available: scaling, Observations: restart})
 	if plain.Verdict != Supported || stepped.Score <= plain.Score || len(stepped.Notes) == 0 || len(stepped.Reasons) != 0 {
 		t.Fatalf("plain %+v stepped %+v", plain, stepped)
+	}
+	// Replicas scaled away, or restarts that subsided, started nothing.
+	restart[0].Direction = Decrease
+	if r := ColdStart.Judge(Context{Symptom: atStep, Available: map[string]Availability{KindScaling: {Any: true, Connected: true, Down: true}}, Observations: restart}); r.Verdict != Contradicted || len(r.Supporting) != 0 {
+		t.Fatalf("scaled in: %+v", r)
 	}
 	// Network phases explain slow or failing requests, not lost throughput.
 	throughput := Observation{Kind: KindThroughput, Direction: Decrease, PeakZ: 7}
