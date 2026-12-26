@@ -291,6 +291,14 @@ describe('RcaMappings', () => {
     expect(container.textContent).not.toContain('no longer awaits a decision')
   })
 
+  it('finds a linked mapping whose dependency other runs wrote otherwise', async () => {
+    const all = rcaTestMappingCandidates()
+    mocks.api.candidates.mockResolvedValue({ ...all, candidates: [{ ...all.candidates[0], other_ids: ['mapping-otherwise'] }] })
+    await render({ linked: { ...all.candidates[0], id: 'mapping-otherwise', dependency: 'http:CART.shop.local:80' } })
+    expect(container.querySelectorAll('.rca-mapping-candidate')).toHaveLength(1)
+    expect(container.querySelector('.rca-mapping-focused')).not.toBeNull()
+  })
+
   it('offers a linked mapping the recent analyses do not list', async () => {
     const [linked] = rcaTestMappingCandidates().candidates
     mocks.api.candidates.mockResolvedValue({ candidates: [], analyses_read: 50 })

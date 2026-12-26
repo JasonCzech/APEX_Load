@@ -368,6 +368,9 @@ export interface RcaMappingCandidateRun {
 }
 
 export interface RcaMappingCandidate extends RcaMappingOffer {
+  // other_ids are what other runs' reports call it, where they wrote the
+  // dependency otherwise.
+  other_ids?: string[]
   run_count: number
   runs: RcaMappingCandidateRun[]
 }

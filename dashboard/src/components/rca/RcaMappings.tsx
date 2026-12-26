@@ -212,7 +212,7 @@ export default function RcaMappings({ projectId, canEdit, linked }: { projectId:
 
   const listed = candidates?.candidates || []
   // Its analysis may have given the same mapping another ID.
-  const linkedListed = linked && listed.find(c => c.dependency === linked.dependency && c.target === linked.target)
+  const linkedListed = linked && listed.find(c => c.other_ids?.includes(linked.id) || (c.dependency === linked.dependency && c.target === linked.target))
   const linkedId = (linkedListed || linked)?.id
   const linkedOpen = linked && !linkedListed && !rcaCandidateDecided(decisions || [], linked)
   const groups = rcaCandidateGroups(linkedOpen ? [linked, ...listed] : listed)
