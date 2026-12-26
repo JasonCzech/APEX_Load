@@ -183,6 +183,7 @@ func LeadingMetric(q Query, wanted []string) (BaseMetric, int) {
 		return BaseMetric{}, 0
 	}
 	lead := leadIn(parsed, wanted)
+	lead.base.Summed = lead.base.Summed || lead.base.Name != "" && addsUp(parsed, lead.base.Name)
 	return lead.base, lead.sign
 }
 
@@ -289,6 +290,32 @@ func leadIn(expr parser.Expr, wanted []string) leading {
 		return lead
 	}
 	return leading{}
+}
+
+// addsUp reports whether an expression's value is a sum of a metric's series: one
+// that is not then divided, as one total is by another.
+func addsUp(expr parser.Expr, metric string) bool {
+	found := false
+	parser.Inspect(expr, func(n parser.Node, path []parser.Node) error {
+		v, ok := n.(*parser.VectorSelector)
+		if !ok || selectedMetric(v) != metric {
+			return nil
+		}
+		summed := false
+		for _, above := range slices.Backward(path) {
+			switch above := above.(type) {
+			case *parser.AggregateExpr:
+				summed = summed || above.Op == parser.SUM
+			case *parser.BinaryExpr:
+				if above.Op == parser.DIV && !isConstant(above.RHS) {
+					summed = false
+				}
+			}
+		}
+		found = found || summed
+		return nil
+	})
+	return found
 }
 
 // hasRatio reports whether an expression divides by anything but a number.

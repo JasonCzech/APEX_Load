@@ -57,6 +57,8 @@ func TestRCAMetricSemanticsOfQueries(t *testing.T) {
 			want: signatures.Semantics{Kind: signatures.KindKVCache, Polarity: signatures.HigherIsWorse, Source: typed, Summed: true}},
 		"shipped ID now summed": {query: prometheus.Query{ID: "host_disk_busy_percent", Unit: "%", Expression: `100 * sum by (instance) (rate(node_disk_io_time_seconds_total[2m]))`}, dimensions: map[string]string{"instance": "a:9100"},
 			want: signatures.Semantics{Kind: signatures.KindDiskBusy, Polarity: signatures.HigherIsWorse, Unit: "%", Source: typed, Summed: true}},
+		"shipped ID now summed, or nothing": {query: prometheus.Query{ID: "host_disk_busy_percent", Unit: "%", Expression: `100 * sum by (instance) (rate(node_disk_io_time_seconds_total[2m])) or vector(0)`}, dimensions: map[string]string{"instance": "a:9100"},
+			want: signatures.Semantics{Kind: signatures.KindDiskBusy, Polarity: signatures.HigherIsWorse, Unit: "%", Source: typed}},
 		"shipped ID now a share of 1": {query: prometheus.Query{ID: "host_disk_busy_percent", Unit: "%", Expression: `max by (instance) (rate(node_disk_io_time_seconds_total[2m]))`}, dimensions: map[string]string{"instance": "a:9100"},
 			want: signatures.Semantics{Kind: signatures.KindDiskBusy, Polarity: signatures.HigherIsWorse, Unit: "%", Source: typed}},
 		"shipped ID now an increase": {query: prometheus.Query{ID: "host_disk_busy_percent", Unit: "%", Expression: `100 * max by (instance) (increase(node_disk_io_time_seconds_total[2m]))`}, dimensions: map[string]string{"instance": "a:9100"},
@@ -171,6 +173,35 @@ func TestRCAMetricSemanticsOfSelectors(t *testing.T) {
 			if s, _ := m.imported("prod", metric, unit, nil); s.Kind != signatures.KindCPU || (s.Bound.Source != "") != want {
 				t.Errorf("imported %s in %q: %+v", metric, unit, s)
 			}
+		}
+	}
+}
+
+// An imported cloud or Dynatrace average that names no instance may be a group's.
+func TestRCAImportedAveragesMayStandForSeveral(t *testing.T) {
+	m := newRCAMetricSemantics(&RunArchiveManifest{}, nil)
+	for name, tc := range map[string]struct {
+		metric, unit string
+		dimensions   map[string]string
+		blended      bool
+		summed       bool
+	}{
+		"a group's":                {"CPUUtilization", "percent", map[string]string{"AutoScalingGroupName": "web"}, true, false},
+		"no labels":                {"CPUUtilization", "percent", nil, true, false},
+		"one instance's":           {"CPUUtilization", "percent", map[string]string{"InstanceId": "i-1", "statistic": "Average"}, false, false},
+		"the group's busiest":      {"CPUUtilization", "percent", map[string]string{"statistic": "Maximum"}, false, false},
+		"the group's idlest":       {"CPUUtilization", "percent", map[string]string{"statistic": "Minimum"}, true, false},
+		"the group's added up":     {"CPUUtilization", "percent", map[string]string{"statistic": "Sum"}, false, true},
+		"most memory left":         {"FreeableMemory", "bytes", map[string]string{"statistic": "Maximum"}, true, false},
+		"least memory left":        {"FreeableMemory", "bytes", map[string]string{"statistic": "Minimum"}, false, false},
+		"Azure":                    {"Percentage CPU", "percent", nil, true, false},
+		"every host of Dynatrace":  {"builtin:host.cpu.usage", "percent", nil, true, false},
+		"one host of Dynatrace":    {"builtin:host.cpu.usage", "percent", map[string]string{"dt.entity.host": "HOST-1"}, false, false},
+		"a scraped metric, itself": {"DCGM_FI_DEV_GPU_UTIL", "percent", nil, false, false},
+	} {
+		s, _ := m.imported("prod", tc.metric, tc.unit, tc.dimensions)
+		if s.Source != signatures.SourceTyped || s.Blended != tc.blended || s.Summed != tc.summed || tc.summed && s.Bound.Source != "" {
+			t.Errorf("%s: %+v", name, s)
 		}
 	}
 }

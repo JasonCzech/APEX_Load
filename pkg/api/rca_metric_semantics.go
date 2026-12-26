@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/collectoragent"
 	"github.com/jasonczech/apexload/pkg/dynatrace"
 	"github.com/jasonczech/apexload/pkg/metricsemantics"
 	"github.com/jasonczech/apexload/pkg/prometheus"
@@ -437,7 +438,10 @@ func importedDeclares(metric, unit string, dimensions map[string]string) (signat
 			if cloud && !cloudNamed(metric) {
 				continue
 			}
-			semantics, role := typedSemantics(entry, unit)
+			summed := cloud && strings.EqualFold(dimensions["statistic"], "sum")
+			semantics, role := typedSemantics(boundThrough(entry, 1, summed), unit)
+			semantics.Summed = summed
+			semantics.Blended = (cloud || namespace == metricsemantics.DynatraceSelector) && !summed && importedOfSeveral(semantics.Polarity, dimensions)
 			if cloud && unit == "" {
 				// Its name alone does not say that a cloud measured it, nor so
 				// that it is in the cloud's unit.
@@ -447,6 +451,28 @@ func importedDeclares(metric, unit string, dimensions map[string]string) (signat
 		}
 	}
 	return signatures.Semantics{}, "", false
+}
+
+// importedOfSeveral reports whether an imported series of a cloud's or
+// Dynatrace's metric may stand for several instances, by their average or by the
+// best of them: nothing in it names the one it is of.
+func importedOfSeveral(polarity string, dimensions map[string]string) bool {
+	switch strings.ToLower(dimensions["statistic"]) {
+	case "max", "maximum":
+		if polarity != signatures.LowerIsWorse {
+			return false
+		}
+	case "min", "minimum":
+		if polarity == signatures.LowerIsWorse {
+			return false
+		}
+	}
+	for label, value := range dimensions {
+		if value != "" && (slices.Contains(collectoragent.CloudInstanceDimensions, label) || strings.HasPrefix(label, "dt.entity.")) {
+			return false
+		}
+	}
+	return true
 }
 
 // partWords are the words of a metric's name and of the state its series is

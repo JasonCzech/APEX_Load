@@ -104,6 +104,32 @@ func TestLeadingMetricSaysWhichWayTheValueMoves(t *testing.T) {
 	}
 }
 
+// A sum is of several things, however it is dressed up, until one total is divided
+// by another.
+func TestLeadingMetricSaysWhatAddsUp(t *testing.T) {
+	for expr, want := range map[string]bool{
+		`100 * sum by (instance) (rate(busy[2m])) or vector(0)`: true,
+		`round(100 * sum by (instance) (rate(busy[2m])))`:       true,
+		`clamp_max(sum(busy) * 100, 100)`:                       true,
+		`100 * (1 - sum(busy))`:                                 true,
+		`sum(busy) / 4`:                                         true,
+		`sum(busy / limit)`:                                     true,
+		`sum(max by (disk) (busy))`:                             true,
+		`max(sum by (host) (busy))`:                             true,
+		`100 * sum(busy) / sum(limit)`:                          false,
+		`100 * clamp_min(1 - sum(busy) / sum(limit), 0)`:        false,
+		`sum(busy) / (sum(busy) + sum(idle))`:                   false,
+		`100 * max by (instance) (rate(busy[2m])) or vector(0)`: false,
+		`max(busy) + sum(idle)`:                                 false,
+		`sum_over_time(busy[5m])`:                               false,
+		`busy / limit or vector(0)`:                             false,
+	} {
+		if base, sign := LeadingMetric(Query{Expression: expr}, []string{"busy"}); sign == 0 || base.Summed != want {
+			t.Errorf("%s: %+v (%d), want summed %t", expr, base, sign, want)
+		}
+	}
+}
+
 func TestBaseMetricNever(t *testing.T) {
 	for expr, never := range map[string]bool{`c{status!="true"}`: true, `c{status=~"false|unknown"}`: true, `c{status="true"}`: false, `c{status=~"true|false"}`: false, `c`: false} {
 		if got, _, _ := ExpressionMetrics(Query{Expression: expr}); got.Never("status", "true") != never {
