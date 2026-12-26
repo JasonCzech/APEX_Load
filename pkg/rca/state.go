@@ -81,6 +81,9 @@ type StateEvidence struct {
 	// buckets cover.
 	group  int
 	judged time.Duration
+	// climbing is the State over the levels of the ramp up alone, "" when those
+	// say nothing by themselves.
+	climbing string
 }
 
 // heldLevels are the levels of one series, by load level group.
@@ -111,6 +114,7 @@ type runStates struct {
 // kind has a limit, at each load. It is linear in the points.
 func judgeStates(series []Series, levels []LoadLevel, params DetectParams) map[string]heldLevels {
 	groups := levelGroups(levels, params.LevelTolerance)
+	axis, _ := axisOf(levels, params.LevelTolerance)
 	limitSeries := map[[2]string][]Series{}
 	for _, s := range series {
 		if s.Measured != nil && s.Semantics.Metric != "" && s.Observation != ObservationCumulative {
@@ -138,7 +142,11 @@ func judgeStates(series []Series, levels []LoadLevel, params DetectParams) map[s
 		held := heldLevels{blended: s.Semantics.Blended}
 		for g, spans := 0, segments(s, levels); g < len(groups); g++ {
 			if e, ok := use.level(s, kind, limit, levels, spans, groups[g]); ok {
-				e.group = g
+				e.group, e.climbing = g, e.State
+				if i := slices.Index(axis.groups, g); i >= 0 && len(axis.members[i]) < len(groups[g]) {
+					up, _ := use.level(s, kind, limit, levels, spans, axis.members[i])
+					e.climbing = up.State
+				}
 				held.levels = append(held.levels, e)
 			}
 		}
@@ -554,7 +562,7 @@ func (h heldLevels) levelsFor(symptom steadySymptom, of signatures.State, levels
 		case elsewhere:
 			weak[most.ID] = s.ID + " was at its limit at the loads without the symptom too"
 		case limit.Usual:
-			weak[most.ID] = fmt.Sprintf("%s near its limit is common in healthy systems, whose caches and heaps fill what they are given", most.Kind)
+			weak[most.ID] = fmt.Sprintf("%s near its limit is common in healthy systems, whose caches and heaps fill what they are given", signatures.KindLabel(most.Kind))
 		}
 		into.Saturated = append(into.Saturated, most.signature(of))
 	case len(states) == 1 && states[StateHeadroom] > 0 && h.blended:
@@ -605,7 +613,7 @@ func unknownLimits(held map[string]heldLevels) (Limitation, bool) {
 	if len(names) == 0 {
 		return Limitation{}, false
 	}
-	return Limitation{Code: LimitationStateBoundUnknown, Detail: fmt.Sprintf("the limit of %d monitored series is not known, so neither is how near it they stayed: %s; an rca_metric_kind decision with a bound settles it", len(names), nameSome(names))}, true
+	return Limitation{Code: LimitationStateBoundUnknown, Detail: fmt.Sprintf("the limit of %d monitored series is not known, so neither is how near it they stayed: %s; a metric decision that gives the limit settles it", len(names), nameSome(names))}, true
 }
 
 // stateHypothesis is the explanation of a symptom that was there throughout,

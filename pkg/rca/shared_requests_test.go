@@ -209,6 +209,12 @@ func TestSharedRequestsMayBothBeFirst(t *testing.T) {
 			t.Errorf("%s: %v", requests, got)
 		}
 	}
+	// Those of another transaction or action are not its requests.
+	for _, pair := range [][2]string{{"transaction/search/throttle_rate", "transaction/checkout/p95_ms"}, {"action/search/throttle_rate", "action/pay/p95_ms"}} {
+		if got := MayBeFirst([]Anomaly{at(pair[0], 1), at(pair[1], 3)}); !slices.Equal(got, []bool{true, false}) {
+			t.Errorf("%s: %v", pair, got)
+		}
+	}
 	// The results of an action by network or place are of the same requests.
 	joint := SeriesJointPrefix + `["pay","","",""]/`
 	for _, results := range []string{joint + "p95_ms", joint + "error_rate"} {
@@ -236,13 +242,13 @@ func TestACausesEndedEpisodes(t *testing.T) {
 	for name, tc := range map[string]struct {
 		cause, earlier []episode // earlier are the symptom's own
 		relations      []string
-		confidence     string
-		ends           []int // how each of the cause's ended, recovered without
+		confidence     string // of the hypothesis, whose surest symptom may be the earlier one
+		ends           []int  // how each of the cause's ended, recovered without
 	}{
 		"a pulse over before the first symptom":       {[]episode{{7, 8}}, nil, []string{RelationPrecedes}, ConfidenceHigh, nil},
 		"two pulses, both over":                       {[]episode{{6, 6.5}, {7, 8}}, nil, []string{RelationPrecedes, RelationPrecedes}, ConfidenceHigh, nil},
 		"over, and another under way since before":    {[]episode{{6, 7}, {9, 15}}, nil, []string{RelationPrecedes}, ConfidenceHigh, nil},
-		"over with an earlier episode of the symptom": {[]episode{{6, 7}, {10, 15}}, []episode{{6.5, 7.5}}, []string{RelationUnordered}, ConfidenceMedium, nil},
+		"over with an earlier episode of the symptom": {[]episode{{6, 7}, {10, 15}}, []episode{{6.5, 7.5}}, []string{RelationUnordered}, ConfidenceHigh, nil},
 		"each symptom's own episode":                  {[]episode{{6, 7}, {9, 15}}, []episode{{6.5, 7.5}}, []string{RelationPrecedes}, ConfidenceHigh, nil},
 		"explained by the earlier episode alone":      {[]episode{{6, 7}}, []episode{{6.5, 7.5}}, nil, "", nil},
 		"a brief early effect of a long cause":        {[]episode{{6, 9.7}}, []episode{{6.2, 6.6}}, []string{RelationPrecedes}, ConfidenceHigh, nil},
@@ -251,7 +257,7 @@ func TestACausesEndedEpisodes(t *testing.T) {
 		"began after the symptom's earlier episode":   {[]episode{{7, 7.9}}, []episode{{5, 7.5}}, []string{RelationPrecedes}, ConfidenceHigh, nil},
 		"began within the uncertainty of it":          {[]episode{{7, 7.9}}, []episode{{6.9, 7.8}}, nil, "", nil},
 		"not seen to recover":                         {[]episode{{6, 7}}, []episode{{6.5, 7.5}}, []string{RelationPrecedes}, ConfidenceHigh, []int{lost}},
-		"not seen to recover, and again later":        {[]episode{{6, 7}, {10, 15}}, []episode{{6.5, 7.5}}, []string{RelationUnordered}, ConfidenceMedium, []int{lost, recovered}},
+		"not seen to recover, and again later":        {[]episode{{6, 7}, {10, 15}}, []episode{{6.5, 7.5}}, []string{RelationUnordered}, ConfidenceHigh, []int{lost, recovered}},
 		"grew, and recovered":                         {[]episode{{6, 7}, {7, 8}}, []episode{{6.3, 8}}, nil, "", []int{tookOver, recovered}},
 		"grew, and was not seen to recover":           {[]episode{{6, 7}, {7, 8}}, []episode{{6.3, 8}}, []string{RelationPrecedes, RelationPrecedes}, ConfidenceHigh, []int{tookOver, lost}},
 		"under way since before both":                 {[]episode{{6, 15}}, []episode{{6.5, 7.5}}, []string{RelationPrecedes}, ConfidenceHigh, nil},
@@ -293,9 +299,13 @@ func TestACausesEndedEpisodes(t *testing.T) {
 			}
 			if relations != nil {
 				confidence = h.Confidence
+				// An order that is not known earns none: it is the earlier episode's.
+				if relations[0] == RelationUnordered && h.ConfidenceSymptom == symptom.ID {
+					t.Errorf("%s: %s is of the later symptom", name, h.Confidence)
+				}
 			}
 		}
-		if !slices.Equal(relations, tc.relations) || tc.earlier == nil && confidence != tc.confidence {
+		if !slices.Equal(relations, tc.relations) || confidence != tc.confidence {
 			t.Errorf("%s: %v %s, want %v %s", name, relations, confidence, tc.relations, tc.confidence)
 		}
 	}

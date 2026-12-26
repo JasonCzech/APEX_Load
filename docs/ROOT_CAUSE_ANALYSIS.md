@@ -211,8 +211,9 @@ evidence.
   sources whose observation semantics are not known are skipped, and the sources
   are named with their packs and counts (`monitor_semantics_unknown`). A series longer
   than the point budget is judged on wider buckets over its whole span, not
-  cut at its start (`series_coarsened`); a rate or mean of requests is then the
-  mean over all of them, not over its buckets. Every
+  cut at its start (`series_coarsened`); where a value's results were
+  counted, a wider bucket's is the mean over all of them, not over the buckets
+  it joins. Every
   transaction and action series also carries the identity of its MetricPoint
   projection; its readable ID is unchanged. Equal identities name the same
   measurement but never by themselves authorize a baseline comparison, which
@@ -507,7 +508,10 @@ evidence.
   median, and one of five, as a provider sampled by the minute has, by its median
   deviation alone. A change may begin among so few buckets, and the 90th
   percentile of five is the second largest of them, which would then be the
-  change itself.
+  change itself. Where three to five of a baseline's last buckets, with at least
+  five before them, all lie more than 3 scales to one side of what those five or
+  more usually have, a change began there: they are no baseline, and within a run
+  they are judged like any later bucket, so the change is dated where it began.
   A p95 anomaly carries `shape`: the relative change of p50, p95 and p99
   between all results of its baseline windows and all of its own, the number
   of results, and a `kind`. `whole` is a p50 and p95 past detection's floor
@@ -828,7 +832,7 @@ evidence.
   the median of the runs' medians, on the scale by which one run varies. A run's
   place among the others is one draw, however many buckets it has, so only what
   lies more than two standard deviations of the runs' medians (robust, as below)
-  from the middle counts: what differs from run to run anyway is no change.
+  from the middle, and farther than two of the runs lay, counts: what differs from run to run anyway is no change.
   `baseline.runs` says how many there were. Runs that had the series on buckets of
   another width, as a much longer run may, do not compare; with fewer than three
   left the baseline run stands alone, and `rolling_baseline_insufficient` says so. Causes compare with the selected
@@ -926,7 +930,8 @@ evidence.
   Engineer exports and `apexctl rca show` say it as "Changes tested against
   chance". With parameters the table was not made
   for nothing is rejected (`fdr_not_applied`). Where a change kept is of a series
-  whose neighbouring buckets are as alike as 0.6, `fdr_correlated` says that chance
+  whose neighbouring buckets are seen to be as alike as 0.6 (too few buckets show
+  nothing), `fdr_correlated` says that chance
   explains such changes more often than the level. After a change of the detector
   or its parameters `TestNullTable` fails; make the table again with
   `APEXLOAD_RCA_NULL_TABLE=write go test ./pkg/rca -run TestNullTable -timeout 60m`
@@ -965,8 +970,8 @@ many, chance takes more of the changes away.
 |---|---|---|---|---|---|
 | Gaussian, latency | 0.066 | 0.014 | 0.004 | 0% | 0% |
 | Gaussian, provider | 0.23 | 0.003 | 0.001 | 0% | 0% |
-| Long-tailed (lognormal), latency | 0.19 | 0.088 | 0.018 | 0% | 0.8% |
-| Long-tailed (lognormal), provider | 1.18 | 0.033 | 0.001 | 0% | 0.8% |
+| Long-tailed (lognormal), latency | 0.19 | 0.092 | 0.018 | 0% | 0.8% |
+| Long-tailed (lognormal), provider | 1.18 | 0.037 | 0.001 | 0% | 0.8% |
 | Long-tailed downward, provider | | 0.039 | 0.005 | | 0.1% |
 
 At most 0.05 kept and 3% missed is what was asked for. An onset is within one
@@ -986,12 +991,17 @@ in its last two buckets.
 | Baseline buckets | False | False and kept | Missed | Missed, begun in the baseline |
 |---|---|---|---|---|
 | 5 | 0.58 | 0.030 | 1.5% | 2.3% |
-| 8 | 0.37 | 0.017 | 0.2% | 0% |
-| 10 | 0.25 | 0.013 | 0% | 0% |
-| 12 | 0.16 | 0.010 | 0% | 0% |
+| 8 | 0.38 | 0.018 | 0.3% | 0% |
+| 10 | 0.25 | 0.013 | 0% | 0.1% |
+| 12 | 0.16 | 0.009 | 0% | 0% |
+| 16 | 0.06 | 0.004 | 0% | 0% |
+| 20 | 0.02 | 0.003 | 0% | 0% |
 
-A change that began in the last three of five buckets is not found: more than half
-of such a baseline is the change. A step of 3σ after five buckets is found in about
+A change that began in the last three or four buckets of a baseline of 8 to 20 is
+found too, where five come before it: of 10σ and 20σ in over 99%, of 6σ in 86% to
+97%. One of 3σ there is mostly taken for the baseline's own spread. With fewer than
+five before it, as in the last three of five to seven, a change is not found: about
+half of such a baseline is the change. A step of 3σ after five buckets is found in about
 three of five.
 
 A spread four times the baseline's for 30 buckets after 60 is
@@ -1391,7 +1401,7 @@ device's launch and screen times.
     second slope is at least three times the first (for throughput, at most a
     third of it), the highest load is away from what the loads before predict
     by more than the unit's floor and 10%, and the squared error falls by at
-    least 6.6. At most about one straight series in a hundred passes all of that by
+    least 6.6. At most about three straight series in two hundred pass all of that by
     chance; bends are not among the changes that false-discovery control tests.
     It takes 4 different loads. It is `strong` with 5 or more when
     leaving out any one moves it by at most one load, and `adequate` otherwise.
@@ -1400,18 +1410,20 @@ device's launch and screen times.
     buckets. A run that held two or three loads, or whose loads share no unit,
     gives `load_levels_insufficient`.
   - `class` is `flat`, `expected_with_load`, `bends` or `reaches_bound` (it was
-    saturated from `bound_at_load` on and not at a lower load). What only grew
+    saturated from `bound_at_load` on, on the way up, and not at a lower load). What only grew
     with the load explains nothing.
   - A bend is an anomaly of scope `level`: it begins with the first degraded
     load, and its effect is how far the highest load is from what the loads
     before the bend predict.
   - `capacity_limit` explains a symptom's bend by the resources that reached
     their limit or bend at the same load or the one before: those at their
-    limit first, then the nearest, then by series ID (5 are named). Resources
+    limit first, then the nearest, then by series ID, and last what is doubted, such
+    as memory (5 are named, and only those decide the confidence). Resources
     connected to the symptom decide when any was fitted. The load moves both,
     so confidence is at most medium, and low when nothing connects them, the
     resource is memory, or the symptom also changed while that load was held.
-    With no such resource only the knee is reported.
+    A resource at its limit at every load neither explains the bend nor speaks
+    against it. With no such resource only the knee is reported.
 - **What changed.** With a comparable baseline, the assessment lists what
   differs in how the two runs were set up (`changes`, `pkg/api/rca_changes.go`;
   at most 64, `run_changes_truncated`), the likeliest cause first: `script`,
@@ -1480,7 +1492,9 @@ device's launch and screen times.
     and that nothing in the run explains. All of them get one hypothesis. It
     is medium when exactly one thing changed and a rolling baseline shows the
     shift, and low otherwise, as it is for a symptom that only other load groups
-    than the changed one ran. A shift from the rolling baseline that the newest
+    than the changed one ran (named in its limitations when the hypothesis is surer
+    for another). Data pool rows known only to have been loaded again do not count
+    beside a change that is certain. A shift from the rolling baseline that the newest
     run already had, at least half of it, came before these changes and is not
     explained by them. When the budget ran out before the hypotheses were
     judged, the changes are listed and explain nothing.
@@ -1568,9 +1582,12 @@ device's launch and screen times.
   not confirm, is at most `medium`. Only series detection judged in the symptom's scope
   count as measured: a series it cut, excluded or could not baseline says
   nothing by staying quiet. An indicator "stayed within its baseline" only if
-  it was judged through at least 90% of the symptom's window and did not move
+  it was judged through at least 90% of the symptom's window (from 5 minutes before the
+  onset, or from the end of its own baseline when that is at least 2.5 minutes before the
+  onset, as when the symptom began early in the run) and did not move
   in either direction in the 15 minutes before it; otherwise the reason says
-  it moved earlier, moved the other way or was not judged. Every signature's
+  it moved earlier, moved the other way or was not judged, and whether that is because
+  what is usual for it was still being learned. A report's charts use the same rule. Every signature's
   verdict for each symptom is kept in the assessment (`verdicts`, at most 50
   symptoms; `signature_verdicts_truncated`). A contradicted verdict's
   `contradiction` is `connected` when every kind of evidence the cause could show
@@ -1602,7 +1619,7 @@ device's launch and screen times.
     the span, without a change; for a breach that held throughout, it means the
     transaction's own limits were kept. `share_pct` is the affected ones' part of
     what completed in the span, by their throughput series, where throughput that
-    fell counts as what it was; it is absent when one's throughput is not known.
+    fell counts as what it was for as long as it was down; it is absent when one's throughput is not known.
     A run that authored no transactions is counted by its actions, not the
     automatic transactions around them, and an automatic per-request transaction
     is not counted beside the script's own. A symptom only a mobile device has
@@ -1681,11 +1698,12 @@ device's launch and screen times.
   signatures that lacked their evidence for every symptom they can explain.
   Those competing with a hypothesis come first, the best ranked's before the
   others'; then the device signatures that a symptom measured on a device lacked
-  (the device that ran the step is the nearest place to look, and on iOS the
-  entry says what cannot be read there); then the rest, with messaging
+  (the device that ran the step is the nearest place to look; at most three when
+  other symptoms were measured elsewhere); then the rest, with messaging
   signatures last in a run that used no broker, as are those only the run's own
-  requests, generators or devices can feed. At
-  most 8 are listed (`coverage_guidance_truncated`). Inference signatures are
+  requests, generators or devices can feed, and after those, in a run on iOS alone,
+  what cannot be read there. At
+  most 8 are listed (`coverage_guidance_truncated` names the rest). Inference signatures are
   left out unless something measured inference, and the device signatures unless
   the run drove devices. A kind some series measured is not missing, even when
   the series was too short to judge. Each entry has its `missing_kinds` (any one
@@ -1794,6 +1812,13 @@ device's launch and screen times.
   effect of a long cause does not. An episode that was over with neither still
   precedes: its effect may come later. So does one whose values stopped, or whose load
   level ended, while it was still changed: nothing shows that it was back.
+  Detection can take several such episodes for one change, as one noisy bucket
+  between them keeps it open. The change is then still compared by its episodes:
+  the one under way when the symptom began, or the last before it, gives the
+  onset that is compared (three buckets in a row near the baseline end an episode,
+  three away from it begin the next). Where the buckets of the cause are too wide
+  to show whether it was back between two episodes of the symptom, and it did not
+  begin before the first, their order is unknown.
   Events are over at once and keep their own rule.
 
   A cause that began later than its symptom is never compared, nor are discrete
@@ -1866,7 +1891,10 @@ device's launch and screen times.
     with `pool_exhaustion` and `garbage_collection`; wrong if idle threads
     remained.
 
-  A busy time or throttling whose bound is not known is `medium` at most: how
+  CPU, memory, a pool, a GPU or a KV cache that rose but was still below 70% of a
+  known limit as the symptom began is `low` evidence, and `medium` where the value
+  is an average of several, one of which may have run out. A busy time or throttling
+  whose bound is not known is `medium` at most: how
   near it came is not known either. The Prometheus presets that measure them are `pod_cpu_throttled_percent`,
   `host_disk_busy_percent`, `host_disk_queue`, `host_tcp_retransmits`,
   `host_network_receive_drops`, `pod_network_receive_drops`,
@@ -2060,7 +2088,9 @@ device's launch and screen times.
   to `downstream_errors`. The confidence reasons say so.
 - **Load generators.** `load_generator` explains every service symptom by the
   run's own generators running short, and competes with every cause in the
-  system. A rise counts from 80% of its validity limit (68% CPU, 72% memory,
+  system. While it is supported, a cause that shows only in how long the generators' own
+  requests took (a dependency's time, DNS, connecting, TLS) is `low`: a generator that is
+  short of something makes every service look slow. A rise counts from 80% of its validity limit (68% CPU, 72% memory,
   64% of ports, 8% garbage collection, 8% steal, 8% throttling), or at 10
   packets per second dropped or sent again; one below that, or back to normal
   before the symptom began, is a reason against it. What counts is the use
@@ -2190,7 +2220,8 @@ device's launch and screen times.
   `confidence_symptom` is the symptom a hypothesis's confidence and reasons are
   for, as the evidence may earn less for its others (a thin percentile, or a
   symptom in a suspect window): the most confident one, then one that validity
-  does not cap, then the highest scored. The narrative's headline names it,
+  does not cap, then the highest scored. Of the episodes of one symptom that give
+  the same confidence it is the first, as that is when the symptom began. The narrative's headline names it,
   and only counts the symptoms of an older analysis that lacks it and has several.
 - **What follows from what.** A signature declares those it leads to:
   `database_wait` to `pool_exhaustion` to `retries`, `rebalance` to
@@ -2481,7 +2512,10 @@ summary's view lists its own findings the same way, with no hypothesis.
   applies is covered by the archive manifest digest, and its revision is
   immutable), the signature set and the engine version. The
   engine version (`rca.EngineVersion`) carries the rules', parameters' and
-  signatures' versions and a fingerprint of every value the stages use: the
+  signatures' versions and a fingerprint of every named value the stages use (a test
+  finds those left out; a number written in a formula, like the method itself, is
+  covered by the version raised with it, and the golden assessments show a change of
+  either): the
   budget, detection parameters, validity rules, hypothesis, graph and
   capacity bounds, the metric table, signature weights and the classifier, and the
   confidence model when there is one, followed by the
@@ -2602,7 +2636,8 @@ summary's view lists its own findings the same way, with no hypothesis.
     SLA. A run without an SLA is accepted only when no run passed one. Ties go
     by run ID. A run that breached its SLA is never one.
   - Up to 4,096 runs are listed (`baseline_inventory_incomplete`) and 16
-    opened, manifests first, within 60 seconds. The first four more that
+    opened, manifests first, within 60 seconds. Up to 256 that ran in another
+    environment are passed over besides. The first four more that
     qualify the same way make the rolling baseline; with fewer than three runs
     in all it is not used (`rolling_baseline_insufficient`).
   - `baseline_selection` is the receipt (`baseline_selection.v1`): the runs
@@ -2796,7 +2831,10 @@ summary's view lists its own findings the same way, with no hypothesis.
   of device (never one serial), a dependency or other infrastructure. Without a place
   it is the series, without its source and labels. A cause that names what changed
   since the baseline is keyed by the changes themselves, each with what it was before
-  and after: another build is another cause, and accepting one accepts no other.
+  and after, also where only that it changed is shown: another build is another cause,
+  and accepting one accepts no other. How many generators or devices ran, what may be
+  of no consequence and what a run did not record are left out of the key, unless
+  there is nothing else.
   `pkg/api/rca_history.go` compares each run, by its latest completed analysis, with
   the newest earlier run whose workload the baseline qualification does not refuse.
   A cause in both is `recurring`. One in only one of them is `new` or `resolved`

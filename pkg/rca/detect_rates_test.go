@@ -113,6 +113,36 @@ var shortBaselines = []struct {
 	{8, .45, .05, .03, .02},
 	{10, .35, .05, .03, .02},
 	{12, .3, .05, .03, .02},
+	{16, .3, .05, .03, .02},
+	{20, .3, .05, .03, .02},
+}
+
+// A change that began before the baseline was full is not taken in with it, and is
+// dated where it began. Two buckets are too few to be sure of one.
+func TestAChangeInTheFirstBucketsIsFound(t *testing.T) {
+	for _, kind := range []string{SeriesLatency, SeriesProvider} {
+		for at := 5; at <= 10; at++ {
+			for _, high := range []float64{300, 1200} {
+				found := 0
+				for seed := range int64(100) {
+					rng := rand.New(rand.NewSource(seed))
+					s := detectSeries("transaction/checkout/p95_ms", stepped(rng, 90, at, 200, high, 5))
+					s.Kind, s.Role = kind, RoleSymptom
+					anomalies, _, _ := Detect(DetectionInput{Levels: oneLevel(90), Series: []Series{s}}, DefaultDetectParams, nil)
+					for _, a := range anomalies {
+						dated := bucketOf(a.Onset) == at || at > 10-3 && bucketOf(a.Onset) == 10
+						if a.Direction == DirectionIncrease && !a.FDRRejected && !a.Recovered && dated {
+							found++
+							break
+						}
+					}
+				}
+				if found < 98 {
+					t.Errorf("%s from bucket %d to %g: found and dated in %d of 100", kind, at, high, found)
+				}
+			}
+		}
+	}
 }
 
 func TestShortBaselineErrorRates(t *testing.T) {
@@ -182,12 +212,21 @@ func TestShortBaselineErrorRates(t *testing.T) {
 					}
 					return 1. / steps
 				}
+				// Steps that began three or four buckets before the baseline's end, where
+				// it has five more: large ones, and those of 6 sigma.
+				var large, moderate float64
 				for seed := range int64(steps) {
 					missed += miss(seed, 0, 6)
 					missedDirty += miss(seed, 2, 20)
+					for _, dirty := range []int{3, 4} {
+						if n-dirty >= DefaultDetectParams.MinBaselineBucketsFloor {
+							large += (miss(seed, dirty, 20) + miss(seed, dirty, 10)) / 4
+							moderate += miss(seed, dirty, 6) / 2
+						}
+					}
 				}
-				t.Logf("%s %s, %d buckets: false %.3f an hour, kept %.3f, missed %.3f, begun in the baseline %.3f", shape.name, kind, n, raw, kept, missed, missedDirty)
-				if raw > short.raw || kept > short.kept || missed > short.missed || missedDirty > short.missedDirty {
+				t.Logf("%s %s, %d buckets: false %.3f an hour, kept %.3f, missed %.3f, begun in the baseline %.3f, three or four before its end %.3f and of 6 sigma %.3f", shape.name, kind, n, raw, kept, missed, missedDirty, large, moderate)
+				if raw > short.raw || kept > short.kept || missed > short.missed || missedDirty > short.missedDirty || large > .01 || moderate > .15 {
 					t.Errorf("%s %s, %d buckets: beyond %+v", shape.name, kind, n, short)
 				}
 			}

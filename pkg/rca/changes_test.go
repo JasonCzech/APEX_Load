@@ -1,6 +1,7 @@
 package rca
 
 import (
+	"fmt"
 	"math/rand"
 	"slices"
 	"strings"
@@ -46,12 +47,17 @@ func TestChangeIntroduced(t *testing.T) {
 		"two changes":                        {[]RunChange{scriptChange("shop"), runtime}, steady, ConfidenceLow},
 		"one change, another not recorded":   {[]RunChange{scriptChange("shop"), unsaid}, steady, ConfidenceLow},
 		"one that may be of no consequence":  {[]RunChange{doubtful}, steady, ConfidenceLow},
+		"one change, and data loaded again":  {[]RunChange{scriptChange("shop"), {Kind: ChangeData, Scope: "shop", Subject: "users", Uncertain: true}}, steady, ConfidenceMedium},
+		"only data loaded again":             {[]RunChange{{Kind: ChangeData, Scope: "shop", Subject: "users", Uncertain: true}}, steady, ConfidenceLow},
 		"nothing known to have changed":      {[]RunChange{unsaid}, steady, ""},
 		"identical runs":                     {nil, steady, ""},
 		"no slower than earlier runs varied": {[]RunChange{scriptChange("shop")}, []float64{200, 290, 230, 260}, ""},
 		"no slower than one of them":         {[]RunChange{scriptChange("shop")}, []float64{200, 260, 210, 235}, ""},
 		"steady at the edge of them":         {[]RunChange{scriptChange("shop")}, []float64{170, 260, 200, 230}, ""},
 		"no slower than the baseline":        {[]RunChange{scriptChange("shop")}, []float64{260, 261, 259}, ""},
+		"no slower than two of five":         {[]RunChange{scriptChange("shop")}, []float64{200, 200, 200, 260, 261}, ""},
+		"slower than two of five":            {[]RunChange{scriptChange("shop")}, []float64{200, 200, 200, 225, 226}, ConfidenceMedium},
+		"no slower than the odd one of five": {[]RunChange{scriptChange("shop")}, []float64{200, 200, 200, 201, 260}, ConfidenceMedium},
 		// The change before the baseline slowed it; this one did not.
 		"as slow as the baseline already was":  {[]RunChange{scriptChange("shop")}, []float64{260, 200, 201, 199, 202}, ""},
 		"as slow as the last two already were": {[]RunChange{scriptChange("shop")}, []float64{260, 260, 200, 201, 199}, ""},
@@ -251,5 +257,54 @@ func TestAFullListSaysThatChangesWereLeftOut(t *testing.T) {
 	a.introduce([]Series{detectSeries(checkoutP95, nil)}, nil)
 	if len(a.Hypotheses) != MaxHypotheses || !hasLimitation(a.Limitations, LimitationHypothesesTruncated) {
 		t.Fatalf("%d %+v", len(a.Hypotheses), a.Limitations)
+	}
+}
+
+// It is placed below all that is more certain, also below a dependency that a less
+// certain cause is put before.
+func TestChangeIntroducedRanksByItsConfidence(t *testing.T) {
+	for name, tc := range map[string]struct {
+		confidences []string
+		at          int
+	}{
+		"a less certain cause put first": {[]string{ConfidenceLow, ConfidenceHigh, ConfidenceMedium, ConfidenceLow}, 3},
+		"in order":                       {[]string{ConfidenceHigh, ConfidenceMedium, ConfidenceLow}, 2},
+		"all less certain":               {[]string{ConfidenceLow, ConfidenceLow}, 0},
+		"nothing else":                   {nil, 0},
+	} {
+		a := comparedRun(t, []RunChange{scriptChange("shop")}, 200, 201, 199, 202)
+		added := a.Hypotheses[0]
+		if added.Confidence != ConfidenceMedium {
+			t.Fatalf("%+v", added)
+		}
+		a.Hypotheses = nil
+		for i, c := range tc.confidences {
+			a.Hypotheses = append(a.Hypotheses, Hypothesis{ID: fmt.Sprint(i), Confidence: c, Rank: i + 1})
+		}
+		a.introduce([]Series{detectSeries(checkoutP95, nil)}, nil)
+		if len(a.Hypotheses) != len(tc.confidences)+1 || a.Hypotheses[tc.at].Signature != signatures.ChangeIntroduced.Name || a.Hypotheses[tc.at].Rank != tc.at+1 {
+			t.Errorf("%s: %+v", name, a.Hypotheses)
+		}
+	}
+}
+
+// One hypothesis covers both groups' symptoms, and says for which it is not as sure.
+func TestAChangeInOneGroupSaysItIsUnsureOfTheOthers(t *testing.T) {
+	rng := rand.New(rand.NewSource(29))
+	both := func(ms float64) []Series {
+		return []Series{detectSeries(checkoutP95, noisy(rng, 60, ms, 5)), detectSeries("transaction/search/p95_ms", noisy(rng, 60, ms, 5))}
+	}
+	baseline := &DetectionBaseline{TestID: "base", Qualification: BaselineQualified, Levels: oneLevel(60), Series: both(200)}
+	for _, ms := range []float64{201, 199, 202} {
+		baseline.History = append(baseline.History, SummarizeRun("earlier", oneLevel(60), both(ms), DefaultDetectParams))
+	}
+	a := Analyze(AnalysisInput{Changes: []RunChange{scriptChange("shop")}, Detection: DetectionInput{Levels: oneLevel(60), Series: both(260), Baseline: baseline}}, NewBudgeter(DefaultBudget, nil, nil))
+	if len(a.Hypotheses) != 1 || len(a.Hypotheses[0].Symptoms) != 2 || a.Hypotheses[0].Confidence != ConfidenceMedium || len(a.Hypotheses[0].Limitations) != 0 {
+		t.Fatalf("%+v", a.Hypotheses)
+	}
+	a.Hypotheses = nil
+	a.introduce(both(260), map[string][]string{"transaction/checkout": {"shop"}, "transaction/search": {"other"}})
+	if len(a.Hypotheses) != 1 || a.Hypotheses[0].Confidence != ConfidenceMedium || !slices.Equal(a.Hypotheses[0].Limitations, []string{"for search the confidence is low: nothing changed in the load groups that ran it"}) {
+		t.Fatalf("%+v", a.Hypotheses)
 	}
 }

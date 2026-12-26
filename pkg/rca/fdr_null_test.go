@@ -65,7 +65,8 @@ func nullTest(rng *rand.Rand, scope string, baseline, length int, correlation fl
 }
 
 func simulateNullCell(params DetectParams, cell, simulations int, scope string, baseline, length int, correlation float64) nullRow {
-	params.SpreadWindow = 0 // patterns have their own chances
+	params.SpreadWindow = 0  // patterns have their own chances
+	params.RelativeFloor = 0 // of noise around nothing there is no share
 	rng := rand.New(rand.NewSource(int64(cell) + 1))
 	scores := make([]float64, simulations)
 	for i := range scores {

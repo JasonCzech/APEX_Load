@@ -214,6 +214,17 @@ func TestAttributionSaysWhenItCannot(t *testing.T) {
 			t.Errorf("%d a window: %+v", n, out.Limitations)
 		}
 	}
+	// Of a mean of which too little is known, that the slowest are all known says
+	// nothing.
+	mixed := instanceRun(4, 0, func(w, i int) []callTime {
+		return []callTime{{payCall, 1, stepAfter(w, 100, 300) + 5*float64(i)}}
+	})
+	for i := range mixed.Transactions[0].Instances {
+		mixed.Transactions[0].Instances[i].Joined = i%4 != 0
+	}
+	if out := Analyze(attributionInput(t, mixed), nil); len(out.Attributions) != 0 || !hasLimitation(out.Limitations, LimitationAttributionThin) {
+		t.Errorf("%+v %+v", out.Attributions, out.Limitations)
+	}
 	// A healthy run has nothing to divide and nothing to excuse.
 	healthy := attributionInput(t, instanceRun(10, 0, steady))
 	healthy.Detection.Series = []Series{detectSeries("transaction/checkout/p95_ms", noisy(rand.New(rand.NewSource(1)), 200, 300, 8))}

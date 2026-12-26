@@ -1,6 +1,7 @@
 package api
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -107,20 +109,24 @@ func TestRCAiPadRunFromTheArchive(t *testing.T) {
 	if !ran {
 		t.Fatalf("%+v", assessment.Graph.Edges)
 	}
-	pressure := false
+	// The places go to what somebody can connect, and what iOS never says is named
+	// as left out.
+	guided := map[string]bool{}
 	for _, g := range assessment.CoverageGuidance {
-		if g.Signature != "device_resource_pressure" {
-			continue
-		}
-		pressure = true
-		for _, s := range g.Suggestions {
-			if !strings.Contains(s.Text, "not available on iOS") || strings.Contains(s.Text, "recorded none") {
-				t.Fatalf("%+v", s)
-			}
-		}
+		guided[g.Signature] = true
 	}
-	if !pressure {
+	if len(guided) != rca.MaxCoverageGuidance || !guided["resource_pressure"] || !guided["pool_exhaustion"] || guided["device_resource_pressure"] || guided["device_ui_jank"] {
 		t.Fatalf("%+v", assessment.CoverageGuidance)
+	}
+	if !slices.ContainsFunc(assessment.Limitations, func(l rca.Limitation) bool {
+		return l.Code == rca.LimitationCoverageGuidanceTruncated && strings.Contains(l.Detail, rcaSignatureTitle("device_resource_pressure"))
+	}) {
+		t.Fatalf("%+v", assessment.Limitations)
+	}
+	for _, others := range []bool{false, true} {
+		if text := runEvidenceOn(signatures.KindDeviceCPU, true, others); !strings.Contains(text, "not available on iOS") || strings.Contains(text, "recorded none") != others {
+			t.Errorf("%q", text)
+		}
 	}
 }
 

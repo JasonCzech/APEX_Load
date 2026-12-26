@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -195,7 +196,7 @@ func TestRCADeviceMixChanges(t *testing.T) {
 			t.Errorf("%q", got)
 		}
 		of := k.byLabel()
-		if want := (rca.DeviceKind{Cohort: "Pixel 8 · Android 14", Groups: "phones", Unit: "aaaaaa Android 14"}); len(of) != 2 || of["Android 14 · aaaaaa"] != want {
+		if want := (rca.DeviceKind{Cohort: "Pixel 8 · Android 14", Groups: "phones", Unit: "Android 14 · aaaaaa"}); len(of) != 2 || of["Android 14 · aaaaaa"] != want {
 			t.Errorf("%+v", of)
 		}
 	}
@@ -287,7 +288,7 @@ func TestRCADeviceAppIsNoRuntimeSetting(t *testing.T) {
 		"both do, and another setting changed":                {row("a", "info"), row("b", "debug"), "log.level"},
 		"one names nothing else":                              {nil, appBuildManifest("b").Provenance.Groups[0].RuntimeSettings, ""},
 	} {
-		if got := strings.Join(changedRuntimeSettings(tc.before, tc.after), ","); got != tc.want {
+		if got := strings.Join(slices.Sorted(maps.Keys(runtimeSettingChanges(tc.before, tc.after))), ","); got != tc.want {
 			t.Errorf("%s: %q", name, got)
 		}
 	}

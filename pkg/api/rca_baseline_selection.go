@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"slices"
 	"strings"
@@ -330,33 +329,46 @@ var (
 	errRCABaselineRunInterrupted = errors.New("the run could not be read just now")
 )
 
+// rcaBaselineReadFailure is what a failed read of a run's archive means for the
+// rolling baseline: nil is an archive that is not there.
+func rcaBaselineReadFailure(err error) error {
+	if isTransientArchiveError(err) {
+		return errRCABaselineRunInterrupted
+	}
+	return errRCABaselineRunUnusable
+}
+
 func (s *Server) summarizeRCABaselineRun(ctx context.Context, run rca.BaselineRun, budget rca.Budget) (rca.RunHistory, error) {
 	record, ok := s.archiveDomainService().GetRunArchiveContext(ctx, run.TestID)
 	if !ok {
-		return rca.RunHistory{}, errRCABaselineRunUnusable
+		var err error
+		if s.runner != nil {
+			// Which says why there was none.
+			record, ok, err = s.runner.LookupRunArchiveContext(ctx, run.TestID)
+		}
+		if err != nil || !ok {
+			return rca.RunHistory{}, rcaBaselineReadFailure(err)
+		}
 	}
 	lease, err := acquireArchiveMaterialized(ctx, record)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return rca.RunHistory{}, errRCABaselineRunInterrupted
-	}
 	if err != nil {
-		return rca.RunHistory{}, errRCABaselineRunUnusable
+		return rca.RunHistory{}, rcaBaselineReadFailure(err)
 	}
 	defer lease.Release()
 	manifest, err := loadRunArchiveManifestFromRecord(record)
 	if err != nil {
-		return rca.RunHistory{}, errRCABaselineRunUnusable
+		return rca.RunHistory{}, rcaBaselineReadFailure(err)
 	}
 	if digest, err := rcaEvidenceDigest(manifest); err != nil || digest != run.Digest {
 		return rca.RunHistory{}, errRCABaselineRunUnusable
 	}
 	summaries, err := readAllArchiveSummariesContext(ctx, record)
 	if err != nil {
-		return rca.RunHistory{}, errRCABaselineRunUnusable
+		return rca.RunHistory{}, rcaBaselineReadFailure(err)
 	}
 	transactions, _, _, limitations, err := readTransactionSeries(ctx, record, manifest, rca.NewBudgeter(budget, nil, rca.LiveHeapBytes), budget.MaxSeries, budget.MaxSeriesPoints, nil, "")
 	if err != nil {
-		return rca.RunHistory{}, errRCABaselineRunUnusable
+		return rca.RunHistory{}, rcaBaselineReadFailure(err)
 	}
 	if err := rcaHistoryCut(limitations); err != nil {
 		return rca.RunHistory{}, err

@@ -113,14 +113,15 @@ func newTemporalJudge(anomalies []Anomaly, all []Series, graph Graph, levels []L
 		series[s.ID] = s
 	}
 	j := &temporalJudge{lead: lead, levels: levels, budgeter: budgeter, series: series, bounded: map[string]Series{}, allowed: map[string]int{}, judged: map[temporalPair]*Temporal{}}
-	var symptoms, causes []Anomaly
+	var symptoms []Anomaly
+	causes := map[string]bool{}
 	for _, a := range anomalies {
 		if s := series[a.Series]; a.Scope == ScopeLevel {
 			continue
 		} else if symptomKind(a, s) != "" {
 			symptoms = append(symptoms, a)
 		} else if s.role() == RoleCause && s.eventRule() == "" {
-			causes = append(causes, a)
+			causes[a.ID] = true
 		}
 	}
 	slices.SortStableFunc(symptoms, func(a, b Anomaly) int {
@@ -134,8 +135,8 @@ func newTemporalJudge(anomalies []Anomaly, all []Series, graph Graph, levels []L
 			reached[symptom.Series] = walker.from(seriesNodes(series[symptom.Series])).reach()
 		}
 		offered := 0
-		for _, cause := range causes {
-			if cause.Scope != symptom.Scope || onsetOrder(cause, symptom) != signatures.Unordered {
+		for _, cause := range newEarlierEpisodes(symptom, anomalies, series).changes {
+			if !causes[cause.ID] || cause.Scope != symptom.Scope || onsetOrder(cause, symptom) != signatures.Unordered {
 				continue
 			}
 			// grade leaves out what is measured on the symptom's own requests.

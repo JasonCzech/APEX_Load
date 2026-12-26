@@ -364,7 +364,7 @@ func (k *deviceKinds) add(group string, vuser int, evidence any) (named string) 
 	if record.DeviceTag != "" {
 		k.tags[label] = true
 		if major, _, _ := strings.Cut(record.PlatformVersion, "."); major != "" {
-			k.units[label] = record.DeviceTag + " " + record.Platform + " " + major
+			k.units[label] = record.Platform + " " + major + " · " + record.DeviceTag
 		}
 	}
 	return named
@@ -408,15 +408,16 @@ func (k *deviceKinds) byLabel() map[string]rca.DeviceKind {
 	return out
 }
 
-// cohorts names the kind of device each label stands for, where one is known.
+// cohorts names the kind of device each label stands for, or, where none is known,
+// the one device it is, whichever minor version of its system it runs.
 func (k *deviceKinds) cohorts() map[string]string {
 	if k == nil {
 		return nil
 	}
 	out := map[string]string{}
 	for label, kind := range k.byLabel() {
-		if kind.Cohort != "" {
-			out[label] = kind.Cohort
+		if name := firstNonEmpty(kind.Cohort, kind.Unit); name != "" {
+			out[label] = name
 		}
 	}
 	return out
@@ -458,7 +459,7 @@ func deviceMixChanges(current, baseline *deviceKinds, groups []string) []rca.Run
 		if slices.Equal(before, after) {
 			continue
 		}
-		c := rca.RunChange{Kind: rca.ChangeWorkload, Scope: group, Subject: "devices", Before: text(before), After: text(after), Uncertain: !knownBefore || !knownAfter}
+		c := rca.RunChange{Kind: rca.ChangeWorkload, Scope: group, Subject: rca.ChangeSubjectDevices, Before: text(before), After: text(after), Uncertain: !knownBefore || !knownAfter}
 		if c.Before == c.After {
 			c.Before, c.After = "", ""
 		}

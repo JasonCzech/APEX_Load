@@ -198,9 +198,18 @@ func MayBeFirst(changes []Anomaly) []bool {
 
 // mayBeRequestsOf reports whether one series is measured on the run's own requests
 // (ownRequests), and the other of a transaction or an action that may have made them,
-// or a time that a device's user waited for one.
+// or a time that a device's user waited for one. Those of a transaction are not of
+// another transaction, nor those of an action of another action; whether an action, or
+// a request to a dependency, is part of a transaction is not known here.
 func mayBeRequestsOf(requests, results string) bool {
 	_, metric, device := deviceMetricOf(results)
+	of, other := seriesNodes(Series{ID: requests}), seriesNodes(Series{ID: results})
+	if len(of) == 1 && len(other) == 1 && of[0] != other[0] {
+		kind, _, _ := strings.Cut(of[0], ":")
+		if otherKind, _, _ := strings.Cut(other[0], ":"); kind == otherKind {
+			return false
+		}
+	}
 	return ofRequests(requests) && !strings.Contains(requests, "/"+SeriesBroker+"/") &&
 		(strings.HasPrefix(results, NodeTransaction+"/") || strings.HasPrefix(results, NodeAction+"/") ||
 			strings.HasPrefix(results, SeriesJointPrefix) || device && metric.Kind == "")

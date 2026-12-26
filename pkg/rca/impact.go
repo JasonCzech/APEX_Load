@@ -532,7 +532,7 @@ func (r *impactReacher) of(changes []Anomaly, states []Target) *ImpactReach {
 	total, reached, known := 0.0, 0.0, true
 	for _, m := range class.members {
 		key := class.dimension() + "/" + m.name
-		count, counted := m.completed(span, r.changed[key])
+		count, counted := m.completed(span, r.changed[key], r.a.Detection.Levels)
 		known, total = known && counted, total+count
 		switch {
 		case affected[key]:
@@ -582,26 +582,53 @@ func (r *impactReacher) judged(scope, series string, span timeSpan) bool {
 	return r.a.Detection.Judged.JudgedThrough(scope, series, span.from, span.to, r.a.Detection.Levels, FlatMinJudged)
 }
 
-// completed is how many instances a member completed in a span, or would have
-// at the throughput it fell from, and whether that is known.
-func (m impactMember) completed(span timeSpan, changes []Anomaly) (float64, bool) {
+// completed is how many instances a member completed in a span, or while its
+// throughput was down would have at the one it fell from, and whether that is known.
+func (m impactMember) completed(span timeSpan, changes []Anomaly, levels []LoadLevel) (float64, bool) {
 	s := m.series[impactThroughput]
 	if s == nil {
 		return 0, false
 	}
-	usual := 0.0
-	for _, x := range changes {
-		if x.Series == s.ID && x.ReferenceMedian != nil && x.Onset.Before(span.to) && x.End.After(span.from) {
-			usual = max(usual, *x.ReferenceMedian)
+	loadAt := func(at time.Time) LoadLevel {
+		if i := slices.IndexFunc(levels, func(l LoadLevel) bool { return l.Holds(at) }); i >= 0 {
+			return levels[i]
 		}
+		return LoadLevel{}
 	}
-	count, seconds := 0.0, 0.0
+	var highest LoadLevel
+	for _, l := range levels {
+		highest.VUsers, highest.Rate = max(highest.VUsers, l.VUsers), max(highest.Rate, l.Rate)
+	}
+	usual := func(from, to time.Time) float64 {
+		out := 0.0
+		for _, x := range changes {
+			if x.Series != s.ID || x.ReferenceMedian == nil || x.Direction != DirectionDecrease || !x.Onset.Before(to) || !x.End.After(from) {
+				continue
+			}
+			was := *x.ReferenceMedian
+			if x.Scope == ScopeLevel {
+				// What the loads before it predict of the highest one; a lower
+				// load would have had its part of that.
+				switch l := loadAt(from); {
+				case l.VUsers > 0:
+					was *= l.VUsers / highest.VUsers
+				case l.Rate > 0:
+					was *= l.Rate / highest.Rate
+				default:
+					continue
+				}
+			}
+			out = max(out, was)
+		}
+		return out
+	}
+	count := 0.0
 	for _, p := range s.Points {
 		if p.At.Before(span.from) || !p.At.Before(span.to) || !usable(p) {
 			continue
 		}
-		width := s.BucketAt(p.At).Seconds()
-		count, seconds = count+p.Value*width, seconds+width
+		width := s.BucketAt(p.At)
+		count += max(p.Value, usual(p.At, p.At.Add(width))) * width.Seconds()
 	}
-	return max(count, usual*seconds), true
+	return count, true
 }

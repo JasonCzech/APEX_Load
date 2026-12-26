@@ -198,7 +198,7 @@ func TestHealthyGeneratorsDuringASlowdownWeakenTheirHypothesis(t *testing.T) {
 	}
 	a := r.analyze()
 	h := hypothesisFor(a.Hypotheses, "load_generator")
-	if a.Validity.Verdict != ValidityValid || len(a.Validity.Anomalies) == 0 || h == nil || h.Confidence != ConfidenceMedium || !strings.Contains(strings.Join(h.ConfidenceReasons, " "), AnomalyClosedModelSlowdown) {
+	if a.Validity.Verdict != ValidityValid || len(a.Validity.Anomalies) == 0 || h == nil || h.Confidence != ConfidenceMedium || !strings.Contains(strings.Join(h.ConfidenceReasons, " "), "loss of throughput while responses slowed") {
 		t.Fatalf("%s %+v %+v", a.Validity.Verdict, a.Validity.Anomalies, a.Hypotheses)
 	}
 }
@@ -462,6 +462,35 @@ func TestIntervalsThatNearlyMeetAreOneTimeOfDoubt(t *testing.T) {
 		}
 		if _, reason, _ := v.doubtDuring(symptom, "resource_pressure"); reason.Window == nil || strings.Contains(reason.Reason, "separate times") != c.apart {
 			t.Errorf("%s: %+v", name, reason)
+		}
+	}
+}
+
+// While a generator is short of something every service looks slow to it: what shows
+// only in how long its requests took is lowered, and what was measured apart is not.
+func TestASlowDependencyBehindAShortGeneratorIsLowered(t *testing.T) {
+	own := signatures.Observation{Kind: signatures.KindDownstreamLatency, SameRequests: true, Connected: true}
+	apart, failed := own, own
+	apart.SameRequests, failed.Kind = false, signatures.KindDownstreamErrors
+	short := signatures.Result{Verdict: signatures.Supported, Supporting: []signatures.Observation{{Kind: signatures.KindGeneratorPressure}}}
+	slight := signatures.Result{Verdict: signatures.Supported, Supporting: []signatures.Observation{{Kind: signatures.KindGeneratorPressure, Minor: true}}}
+	for name, tc := range map[string]struct {
+		signature  string
+		supporting []signatures.Observation
+		generators signatures.Result
+		lowered    bool
+	}{
+		"timed by it":             {"downstream_slowdown", []signatures.Observation{own}, short, true},
+		"also measured apart":     {"downstream_slowdown", []signatures.Observation{own, apart}, short, false},
+		"failures":                {"downstream_errors", []signatures.Observation{failed}, short, false},
+		"a healthy generator":     {"downstream_slowdown", []signatures.Observation{own}, signatures.Result{Verdict: signatures.Contradicted}, false},
+		"a slight use of it":      {"downstream_slowdown", []signatures.Observation{own}, slight, false},
+		"the generator's own one": {"load_generator", []signatures.Observation{own}, short, false},
+	} {
+		h := Hypothesis{Signature: tc.signature, Confidence: ConfidenceMedium}
+		h.behindGenerators(signatures.Result{Supporting: tc.supporting}, tc.generators, signatures.DefaultWeights)
+		if lowered := h.Confidence == ConfidenceLow; lowered != tc.lowered || lowered != slices.Contains(h.ConfidenceReasons, ReasonTimedByGenerator) {
+			t.Errorf("%s: %+v", name, h)
 		}
 	}
 }

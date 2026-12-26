@@ -74,6 +74,10 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 	add := func(kind, scope, subject, before, after string) {
 		changes = append(changes, rca.RunChange{Kind: kind, Scope: scope, Subject: subject, Before: before, After: after})
 	}
+	// unsaid adds what differs in a way that is not printed.
+	unsaid := func(kind, scope, subject string, before, after any) {
+		changes = append(changes, rca.RunChange{Kind: kind, Scope: scope, Subject: subject, Versions: changeVersions(before, after)})
+	}
 	run := rca.ChangeScopeRun
 
 	// Only a mobile app's build is recorded (deviceAppChanges). Of any other
@@ -111,7 +115,7 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 	// What a group applies is the scenario's settings with its own over them:
 	// one that only moved between the two, or that every group overrides, did
 	// not change.
-	settings, everywhere := map[string][]string{}, map[string]int{}
+	settings, everywhere := map[string]map[string]string{}, map[string]int{}
 	common := 0
 	for _, name := range names {
 		a, had := was[name]
@@ -120,8 +124,8 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 			continue
 		}
 		common++
-		settings[name] = changedRuntimeSettings(mergeRuntimeSettings(before.RuntimeSettings, a.RuntimeSettings), mergeRuntimeSettings(after.RuntimeSettings, b.RuntimeSettings))
-		for _, path := range settings[name] {
+		settings[name] = runtimeSettingChanges(mergeRuntimeSettings(before.RuntimeSettings, a.RuntimeSettings), mergeRuntimeSettings(after.RuntimeSettings, b.RuntimeSettings))
+		for path := range settings[name] {
 			everywhere[path]++
 		}
 	}
@@ -130,15 +134,16 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 		return networkShapingPath(path) && runHasDeviceObserver([]TestGroup{is[name]})
 	}
 	shared := map[string]bool{}
-	for _, path := range changedRuntimeSettings(before.RuntimeSettings, after.RuntimeSettings) {
+	ofRun := runtimeSettingChanges(before.RuntimeSettings, after.RuntimeSettings)
+	for _, path := range slices.Sorted(maps.Keys(ofRun)) {
 		if everywhere[path] == common && !slices.ContainsFunc(names, func(name string) bool { return ofDevices(name, path) }) {
 			shared[path] = true
-			add(rca.ChangeRuntimeSetting, run, path, "", "")
+			changes = append(changes, rca.RunChange{Kind: rca.ChangeRuntimeSetting, Scope: run, Subject: path, Versions: ofRun[path]})
 		}
 	}
 	builds, _ := deviceAppChanges(current, baseline)
 	changes = append(changes, builds...)
-	addLoadPlan(add, before, after, was, is)
+	addLoadPlan(add, unsaid, before, after, was, is)
 	inputsBefore, inputsAfter := inputsByGroup(before.Inputs), inputsByGroup(after.Inputs)
 	if (before.Inputs == nil) != (after.Inputs == nil) {
 		add(rca.ChangeData, run, "", rca.ChangeUnrecorded, rca.ChangeUnrecorded)
@@ -151,10 +156,10 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 			add(rca.ChangeWorkload, name, "", present[had], present[has])
 			continue
 		}
-		for _, path := range settings[name] {
+		for _, path := range slices.Sorted(maps.Keys(settings[name])) {
 			explained[name] = true
 			if !shared[path] {
-				changes = append(changes, rca.RunChange{Kind: rca.ChangeRuntimeSetting, Scope: name, Subject: path, Context: ofDevices(name, path)})
+				changes = append(changes, rca.RunChange{Kind: rca.ChangeRuntimeSetting, Scope: name, Subject: path, Context: ofDevices(name, path), Versions: settings[name][path]})
 			}
 		}
 		old, now := beforeKey.Groups[name], afterKey.Groups[name]
@@ -164,7 +169,7 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 				// One was read from the run's script, the other could not be.
 				add(rca.ChangePacing, name, "", rca.ChangeUnrecorded, rca.ChangeUnrecorded)
 			} else {
-				add(rca.ChangePacing, name, "", "", "")
+				unsaid(rca.ChangePacing, name, "", old.Pacing, now.Pacing)
 			}
 		}
 		data := changedData(a, b)
@@ -199,7 +204,7 @@ func networkShapingPath(path string) bool {
 
 // addLoadPlan adds what differs in when and how the load was offered: what a
 // comparable workload may still differ in.
-func addLoadPlan(add func(kind, scope, subject, before, after string), before, after RunArchiveProvenance, was, is map[string]TestGroup) {
+func addLoadPlan(add func(kind, scope, subject, before, after string), unsaid func(kind, scope, subject string, before, after any), before, after RunArchiveProvenance, was, is map[string]TestGroup) {
 	run := rca.ChangeScopeRun
 	workload := func(scope, subject, old, now string) {
 		if old != now {
@@ -209,7 +214,7 @@ func addLoadPlan(add func(kind, scope, subject, before, after string), before, a
 	// What is too long to print is only named.
 	named := func(scope, subject string, old, now any) {
 		if comparisonDigest(old) != comparisonDigest(now) {
-			add(rca.ChangeWorkload, scope, subject, "", "")
+			unsaid(rca.ChangeWorkload, scope, subject, old, now)
 		}
 	}
 	if len(was) == 0 || len(is) == 0 {
@@ -225,7 +230,7 @@ func addLoadPlan(add func(kind, scope, subject, before, after string), before, a
 	}
 	named(run, "goal", goal(before.GoalConfig), goal(after.GoalConfig))
 	for _, scope := range movedPlacements(before.Assignment, after.Assignment, was, is) {
-		add(rca.ChangeWorkload, scope, "generator placement", "", "")
+		unsaid(rca.ChangeWorkload, scope, "generator placement", loadPlacements(before.Assignment, was, scope), loadPlacements(after.Assignment, is, scope))
 	}
 	for _, name := range slices.Sorted(maps.Keys(was)) {
 		a, b := was[name], is[name]
@@ -282,6 +287,25 @@ func movedPlacements(before, after *GeneratorAssignmentSettings, was, is map[str
 		return []string{rca.ChangeScopeRun}
 	}
 	return moved
+}
+
+// loadPlacements is where the load of what movedPlacements names is placed.
+func loadPlacements(run *GeneratorAssignmentSettings, groups map[string]TestGroup, scope string) GeneratorAssignmentSettings {
+	if group, ok := groups[scope]; ok {
+		return groupPlacement(group, run)
+	}
+	return loadPlacement(run)
+}
+
+// changeVersions tells what differs before and after from the next difference in the
+// same, without saying either: so little of each digest is kept that many values
+// share it, and none can be told by trying.
+func changeVersions(before, after any) string {
+	short := func(value any) string {
+		digest := shortScriptDigest(comparisonDigest(value))
+		return digest[:min(4, len(digest))]
+	}
+	return short(before) + ">" + short(after)
 }
 
 // loadPlacement is where an assignment puts a run's load. What is to happen
@@ -420,10 +444,10 @@ func changedScript(old, now rca.WorkloadGroup, otherwise bool) (rca.RunChange, b
 	return rca.RunChange{Before: shortScriptDigest(old.ScriptDigest), After: shortScriptDigest(now.ScriptDigest), Uncertain: true}, true
 }
 
-// changedRuntimeSettings lists the paths of the settings two override rows do
-// not apply alike, but for pacing and think time, which are compared as
+// runtimeSettingChanges are the settings two override rows do
+// not apply alike, by path with their versions, but for pacing and think time, which are compared as
 // pacing. Secrets are masked in an archive, so a new secret is not found.
-func changedRuntimeSettings(a, b *RuntimeSettingsOverride) []string {
+func runtimeSettingChanges(a, b *RuntimeSettingsOverride) map[string]string {
 	if comparisonDigest(workloadRuntimeProjection(a)) == comparisonDigest(workloadRuntimeProjection(b)) {
 		return nil
 	}
@@ -449,21 +473,20 @@ func changedRuntimeSettings(a, b *RuntimeSettingsOverride) []string {
 		return out
 	}
 	before, after := applied(a), applied(b)
-	var out []string
+	out := map[string]string{}
 	for path, digest := range before {
 		if after[path] != digest {
-			out = append(out, path)
+			out[path] = changeVersions(digest, after[path])
 		}
 	}
-	for path := range after {
+	for path, digest := range after {
 		if _, ok := before[path]; !ok {
-			out = append(out, path)
+			out[path] = changeVersions("", digest)
 		}
 	}
-	if len(out) == 0 {
-		return []string{""} // Something differs that no path tells apart.
+	if len(out) == 0 { // Something differs that no path tells apart.
+		out[""] = changeVersions(workloadRuntimeProjection(a), workloadRuntimeProjection(b))
 	}
-	slices.Sort(out)
 	return out
 }
 
@@ -526,7 +549,7 @@ func changedData(a, b TestGroup) []rca.RunChange {
 		case old.RowsRevision != now.RowsRevision:
 			// The revision is of the rows' own IDs and states too, so loading
 			// the same data again changes it.
-			out = append(out, rca.RunChange{Subject: name, Uncertain: true})
+			out = append(out, rca.RunChange{Subject: name, Uncertain: true, Versions: changeVersions(old.RowsRevision, now.RowsRevision)})
 		}
 	}
 	for name, now := range after {
@@ -556,12 +579,12 @@ func changedInputs(a, b EffectiveInputsGroup) []rca.RunChange {
 	var out []rca.RunChange
 	for name, digest := range before {
 		if after[name] != digest {
-			out = append(out, rca.RunChange{Subject: name})
+			out = append(out, rca.RunChange{Subject: name, Versions: changeVersions(digest, after[name])})
 		}
 	}
-	for name := range after {
+	for name, digest := range after {
 		if _, ok := before[name]; !ok {
-			out = append(out, rca.RunChange{Subject: name})
+			out = append(out, rca.RunChange{Subject: name, Versions: changeVersions("", digest)})
 		}
 	}
 	return out

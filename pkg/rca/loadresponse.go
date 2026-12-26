@@ -24,8 +24,8 @@ const (
 	// KneeMinImprovement is how much less the squared error, in standard
 	// errors, must be with the bend than along one line. Chance passes it one time
 	// in a hundred at one load, and more often at the best of several; with the
-	// slopes and the rise a bend also needs, at most about one straight series in a
-	// hundred is taken to bend (TestFitLoadResponseSeldomBendsALine).
+	// slopes and the rise a bend also needs, at most about three straight series in
+	// two hundred are taken to bend (TestFitLoadResponseSeldomBendsALine).
 	KneeMinImprovement = 6.6
 	// KneeLevelError is how well a load's median is known at best, as a part
 	// of it: two holds of one load differ by more than their buckets show.
@@ -279,8 +279,10 @@ type LoadResponse struct {
 
 	// bent and bound are the places, in order of load, of the first load it is
 	// degraded at and of that it reached its limit at; -1 for none. bend is
-	// its anomaly, with its evidence.
+	// its anomaly, with its evidence. pressed says it was at its limit at every
+	// load it was judged at.
 	bent, bound int
+	pressed     bool
 	bend        string
 	evidence    []EvidenceRef
 	held        StateEvidence
@@ -468,15 +470,18 @@ func (x loadAxis) fit(s Series, levels []LoadLevel, held heldLevels, tuned Param
 }
 
 // reach finds the load from which on a resource stayed at its limit, having
-// not been at a lower one. One that was full at any load reached nothing.
+// not been at a lower one. One that was full at any load reached nothing. What
+// it was on the way down says nothing: it may have been slow to recover.
 func (x loadAxis) reach(r *LoadResponse, held heldLevels) {
+	r.pressed = true
 	for i := len(x.groups) - 1; i >= 0; i-- {
 		at := slices.IndexFunc(held.levels, func(e StateEvidence) bool { return e.group == x.groups[i] })
 		switch {
 		case at < 0:
-		case held.levels[at].State == StateSaturated:
+		case held.levels[at].State == StateSaturated && held.levels[at].climbing == StateSaturated:
 			r.bound, r.held = i, held.levels[at]
 		default:
+			r.pressed = false
 			if r.bound >= 0 {
 				load := x.loads[r.bound]
 				r.BoundAtLoad, r.State = &load, r.held.ID
@@ -484,6 +489,7 @@ func (x loadAxis) reach(r *LoadResponse, held heldLevels) {
 			return
 		}
 	}
+	r.pressed = r.bound >= 0
 	r.bound, r.held = -1, StateEvidence{}
 }
 
@@ -581,7 +587,8 @@ func (b bentResource) text(symptom Anomaly, unit string) string {
 }
 
 // near finds the resources that ran out or bend at a symptom's first degraded
-// load, or one before: what ran out first, then the nearest. Those connected to
+// load, or one before: what ran out first, then the nearest, and last what is
+// doubted. Those connected to
 // the symptom decide, when any was fitted. The levels say what they did
 // otherwise.
 func (l loadResponses) near(symptom Anomaly, byID map[string]Series, walker graphWalker, walk symptomWalk, named entities) ([]bentResource, signatures.Levels) {
@@ -589,6 +596,7 @@ func (l loadResponses) near(symptom Anomaly, byID map[string]Series, walker grap
 	reached := walk.reach()
 	apart := walk.apart(reached)
 	var found []bentResource
+	var full []string
 	said := signatures.Levels{}
 	for _, r := range l.resources {
 		s := byID[r.Series]
@@ -601,14 +609,18 @@ func (l loadResponses) near(symptom Anomaly, byID map[string]Series, walker grap
 		b.ranOut = within(r.bound)
 		bends := b.ranOut || r.bend != "" && within(r.bent)
 		if limit, _ := signatures.LimitOf(r.Kind); b.ranOut && limit.Usual {
-			b.doubt = fmt.Sprintf("%s near its limit is common in healthy systems, whose caches and heaps fill what they are given", r.Kind)
+			b.doubt = fmt.Sprintf("%s near its limit is common in healthy systems, whose caches and heaps fill what they are given", signatures.KindLabel(r.Kind))
 		}
 		if connected {
 			said.Connected = true
 			if loose, is := walker.looselyConnected(s, r.Kind, reached, apart); is && b.doubt == "" {
 				b.doubt = loose
 			}
-			if !bends {
+			switch {
+			case bends:
+			case r.pressed:
+				full = append(full, r.Series+" was at its limit at every load, so nothing says from which one on that mattered")
+			default:
 				said.Clear = append(said.Clear, r.apart())
 			}
 		}
@@ -623,7 +635,10 @@ func (l loadResponses) near(symptom Anomaly, byID map[string]Series, walker grap
 	}
 	slices.SortStableFunc(found, func(a, b bentResource) int {
 		first := func(b bentResource) int {
-			if b.ranOut {
+			switch {
+			case b.doubt != "":
+				return 2
+			case b.ranOut:
 				return 0
 			}
 			return 1
@@ -632,6 +647,10 @@ func (l loadResponses) near(symptom Anomaly, byID map[string]Series, walker grap
 	})
 	for _, b := range found {
 		said.Saturated = append(said.Saturated, b.state(named.of(b.series)))
+	}
+	if len(full) > 0 {
+		// What may have run out all along is not cleared by what did not.
+		said.Connected, said.Unsettled, said.Clear = false, someReasons(append(full, said.Clear...)), nil
 	}
 	said.Clear = someReasons(said.Clear)
 	return found, said
@@ -660,16 +679,14 @@ func (l loadResponses) capacityHypothesis(r signatures.Result, symptom Anomaly, 
 	h.ConfidenceReasons = append(h.ConfidenceReasons, fmt.Sprintf("%s bends between %g and %g %s", symptom.Series, *knee.LastGoodLoad, *knee.FirstDegradedLoad, knee.LoadUnit))
 	var doubts []string
 	for i, b := range found {
+		if i == MaxCapacityResources {
+			h.Limitations = append(h.Limitations, fmt.Sprintf("%d more resources ran out or bend there", len(found)-i))
+			break
+		}
 		if b.doubt != "" {
 			doubts = append(doubts, b.doubt)
 		} else if b.connected && !shifted {
 			h.Confidence = ConfidenceMedium
-		}
-		if i == MaxCapacityResources {
-			h.Limitations = append(h.Limitations, fmt.Sprintf("%d more resources ran out or bend there", len(found)-i))
-		}
-		if i >= MaxCapacityResources {
-			continue
 		}
 		h.ConfidenceReasons = append(h.ConfidenceReasons, b.text(symptom, knee.LoadUnit))
 		h.Nodes = append(h.Nodes, named.nodesOf(b.series)...)

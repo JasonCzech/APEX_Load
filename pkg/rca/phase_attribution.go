@@ -39,8 +39,6 @@ const (
 	// PhaseHandshakeShiftPct is the percentage-point change in connection
 	// reuse or TLS-observed share that says handshakes became more frequent.
 	PhaseHandshakeShiftPct = 10.0
-	// MaxPhaseAttributions bounds the attributions one assessment reads.
-	MaxPhaseAttributions = 512
 )
 
 // LimitationPhaseTransfer: a symptom transaction's extra time went mostly
@@ -155,9 +153,6 @@ func (p PhaseAttribution) Shift() (signatures.PhaseShift, bool) {
 // node: the baseline comparison when one qualifies, else the tail.
 func phaseShifts(attributions []PhaseAttribution) (map[string]signatures.PhaseShift, map[string]EvidenceRef) {
 	shifts, refs := map[string]signatures.PhaseShift{}, map[string]EvidenceRef{}
-	if len(attributions) > MaxPhaseAttributions {
-		attributions = attributions[:MaxPhaseAttributions]
-	}
 	for _, a := range attributions {
 		shift, ok := a.Shift()
 		if !ok {

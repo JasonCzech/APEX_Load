@@ -142,7 +142,7 @@ func TestCauseKeyOfAChangeSinceTheBaseline(t *testing.T) {
 		a := Assessment{Changes: OrderRunChanges(changes)}
 		h := Hypothesis{Signature: signatures.ChangeIntroduced.Name}
 		// A hypothesis names only the likeliest of them.
-		for _, c := range a.Changes[:min(2, len(a.Changes))] {
+		for _, c := range a.Changes[:min(5, len(a.Changes))] {
 			h.Supporting = append(h.Supporting, c.Evidence...)
 		}
 		a.Hypotheses = []Hypothesis{h}
@@ -158,6 +158,33 @@ func TestCauseKeyOfAChangeSinceTheBaseline(t *testing.T) {
 	next := script
 	next.Before, next.After = "b", "c"
 	unnamed := RunChange{Kind: ChangePacing, Scope: ChangeScopeRun, Before: "1", After: "2"}
+	// What comes and goes by itself is no other cause, unless it is all there is.
+	generators := RunChange{Kind: ChangeGenerators, Scope: ChangeScopeRun, Before: "2", After: "3"}
+	doubtful, unsaid := RunChange{Kind: ChangeData, Scope: "shop", Subject: "users", Uncertain: true}, RunChange{Kind: ChangeBuild, Scope: ChangeScopeRun, Before: ChangeUnrecorded, After: "c"}
+	devices := RunChange{Kind: ChangeWorkload, Scope: "shop", Subject: ChangeSubjectDevices, Before: "2 Pixel 8", After: "3 Pixel 8"}
+	if same, at := key(app, script, generators, devices, doubtful, unsaid); same != first || at != locus {
+		t.Errorf("incidental differences made it another cause: %s", at)
+	}
+	alone, _ := key(generators)
+	if _, at := key(generators); at != "change:generators" {
+		t.Error(at)
+	}
+	more := generators
+	more.After = "4"
+	if other, _ := key(more); other == alone {
+		t.Error("three generators are four")
+	}
+	// Two changes of a setting whose values are not said are told apart.
+	setting := func(versions string) RunChange {
+		return RunChange{Kind: ChangeRuntimeSetting, Scope: "shop", Subject: "http.timeout_ms", Versions: versions}
+	}
+	one, _ := key(setting("a>b"))
+	if same, _ := key(setting("a>b")); same != one {
+		t.Error("the same change of a setting is another cause")
+	}
+	if next, _ := key(setting("b>c")); next == one {
+		t.Error("the next change of a setting is the same cause")
+	}
 	for name, changes := range map[string][]RunChange{"another script": {app, next}, "one more change": {app, script, unnamed}, "one alone": {script}} {
 		if other, _ := key(changes...); other == first {
 			t.Errorf("%s is the same cause", name)

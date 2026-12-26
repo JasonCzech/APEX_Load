@@ -31,7 +31,7 @@ func cpuChange(onset, end time.Duration, direction string) Anomaly {
 func TestOnlyAJudgedUnmovedIndicatorStayedFlat(t *testing.T) {
 	_, series, _ := hypothesisFixture(7*time.Minute, 10*time.Second, true)
 	flat := cpuVerdict(t, allJudged(series))
-	if flat.Verdict != signatures.Contradicted || flat.Score >= 0 || !strings.Contains(strings.Join(flat.Reasons, " "), "cpu stayed within its baseline") {
+	if flat.Verdict != signatures.Contradicted || flat.Score >= 0 || !strings.Contains(strings.Join(flat.Reasons, " "), "CPU stayed within its baseline") {
 		t.Fatalf("flat: %+v", flat)
 	}
 	// It rose seven minutes before the symptom, ahead of the lead window.
@@ -40,7 +40,7 @@ func TestOnlyAJudgedUnmovedIndicatorStayedFlat(t *testing.T) {
 		t.Fatalf("earlier: %+v", earlier)
 	}
 	other := cpuVerdict(t, allJudged(series), cpuChange(9*time.Minute, 20*time.Minute, DirectionDecrease))
-	if other.Verdict != signatures.Contradicted || other.Score != 0 || !strings.Contains(strings.Join(other.Reasons, " "), "cpu moved the other way") {
+	if other.Verdict != signatures.Contradicted || other.Score != 0 || !strings.Contains(strings.Join(other.Reasons, " "), "CPU moved the other way") {
 		t.Fatalf("other way: %+v", other)
 	}
 	// Judged only from the symptom's onset: half the window is unseen.
@@ -114,5 +114,34 @@ func TestFallingFreeMemorySupportsResourcePressure(t *testing.T) {
 	hypotheses, _, _ = Hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultDetectParams)
 	if h := hypothesisFor(hypotheses, "resource_pressure"); h != nil {
 		t.Fatalf("rising free memory supported: %+v", h)
+	}
+}
+
+// A quiet indicator is judged from where its baseline was built when the symptom began
+// early in the run, and says nothing when that was just before it.
+func TestSilenceIsJudgedFromTheBaselineOn(t *testing.T) {
+	at := func(minutes float64) time.Time { return detectStart.Add(time.Duration(minutes * float64(time.Minute))) }
+	levels := []LoadLevel{{Start: at(0), End: at(20), VUsers: 10}}
+	for name, tc := range map[string]struct {
+		from, to, onset   float64 // judged from and to, and the symptom's onset
+		missing           float64
+		through, learning bool
+	}{
+		"judged all through the window":    {2, 20, 10, 0, true, false},
+		"its baseline ended in the window": {2, 20, 6, 0, true, false},
+		"and just early enough":            {3, 20, 5.5, 0, true, false},
+		"and too late":                     {4, 20, 6, 0, false, true},
+		"not judged to the end":            {2, 9, 6, 0, false, false},
+		"with samples missing":             {2, 20, 10, .2, false, false},
+		"only judged once it was over":     {13, 20, 6, 0, false, false},
+	} {
+		var judged JudgedSeries
+		for from := tc.from; from < tc.to; from += .5 {
+			judged.markSpan(ScopeTime, "s", at(from), at(from+.5))
+		}
+		symptom := Anomaly{Scope: ScopeTime, Onset: at(tc.onset), End: at(12)}
+		if through, learning := judged.quietThrough(Series{ID: "s", MissingShare: tc.missing}, symptom, symptom.Onset.Add(-LeadMargin), levels); through != tc.through || learning != tc.learning {
+			t.Errorf("%s: %v %v", name, through, learning)
+		}
 	}
 }

@@ -256,9 +256,14 @@ func (l *chainLinker) follows(causes, effects []evidencePiece) (steps []ChainSte
 		comparable, maybe := false, false
 		var first *ChainStep
 		var unordered []evidencePiece
+		before := effect.earlier(effects)
 		for _, cause := range causes {
-			if cause.change != nil && effect.change != nil && cause.change.Scope != effect.change.Scope {
-				continue
+			if cause.change != nil && effect.change != nil {
+				if cause.change.Scope != effect.change.Scope {
+					continue
+				}
+				seen := cause.change.asOf(*effect.change, before)
+				cause = evidencePiece{cause.series, &seen, seen.Onset, seen.End}
 			}
 			comparable = true
 			tie := l.graph.tie(l.series[cause.series], l.series[effect.series])
@@ -301,6 +306,18 @@ func (l *chainLinker) follows(causes, effects []evidencePiece) (steps []ChainSte
 		}
 	}
 	return steps, all && compared
+}
+
+// earlier are the episodes of a piece's own series that were over before it.
+func (p evidencePiece) earlier(all []evidencePiece) []Anomaly {
+	var out []Anomaly
+	for _, other := range all {
+		if p.change != nil && other.change != nil && other.series == p.series && other.change.Scope == p.change.Scope && other.change.Direction == p.change.Direction &&
+			!other.change.Superseded && other.change.ID != p.change.ID && !other.end.After(p.start) {
+			out = append(out, *other.change)
+		}
+	}
+	return out
 }
 
 // pieceOrder orders a cause's evidence against an effect's. One that had ended,

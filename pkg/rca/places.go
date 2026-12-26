@@ -214,7 +214,9 @@ func (b *graphBuilder) bindSources(sources []GraphSource, observations []GraphOb
 			func(d *GraphNode) bool {
 				return d.Label == CanonicalDependency(service) && bindsPort(service, d.Type, b.targets[d.ID])
 			},
-			func(d *GraphNode) bool { return slices.Contains(b.targets[d.ID], service) },
+			func(d *GraphNode) bool {
+				return slices.ContainsFunc(b.targets[d.ID], func(target string) bool { return sameTarget(service, target, d.Type) })
+			},
 			func(d *GraphNode) bool { return bindsHost(service, d, b.targets[d.ID]) },
 		} {
 			for _, id := range dependencies {
@@ -307,12 +309,27 @@ func bindsPort(service, kind string, targets []string) bool {
 	})
 }
 
-// untyped is a binding without the dependency type it may begin with.
+// untyped is a binding without the dependency type it may begin with. The scheme
+// of a URL is none.
 func untyped(service, kind string) string {
-	if kind == "" {
-		return service
+	if rest, typed := strings.CutPrefix(service, kind+":"); typed && kind != "" && !strings.HasPrefix(rest, "//") {
+		return rest
 	}
-	return strings.TrimPrefix(service, kind+":")
+	return service
+}
+
+// sameTarget reports whether a binding is a target as a call named it. The case of
+// a web host does not count; that of an operation, a topic or a queue does.
+func sameTarget(service, target, kind string) bool {
+	if service == target {
+		return true
+	}
+	if !webDependency(kind) && kind != "grpc" {
+		return false
+	}
+	bound, operation, _ := strings.Cut(service, "#")
+	called, of, _ := strings.Cut(target, "#")
+	return operation == of && strings.EqualFold(bound, called)
 }
 
 // targetPort is the port a target names, or "".

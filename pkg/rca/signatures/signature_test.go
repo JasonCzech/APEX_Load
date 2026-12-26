@@ -112,16 +112,16 @@ func TestOneKindDoesNotRuleOutAnother(t *testing.T) {
 	}{
 		"both flat":                      {flat, nil, true, ""},
 		"one flat, one late":             {flat, []Observation{late}, true, ""},
-		"not measured":                   {Availability{}, nil, false, "cpu was not measured on what"},
-		"measured only elsewhere":        {Availability{Any: true}, nil, false, "cpu was not measured on what"},
-		"not measured, the other late":   {Availability{}, []Observation{late}, false, "cpu was not measured on what"},
-		"not judged through the window":  {with(func(a *Availability) { a.Unjudged = true }), nil, false, "cpu was not judged"},
+		"not measured":                   {Availability{}, nil, false, "CPU was not measured on what"},
+		"measured only elsewhere":        {Availability{Any: true}, nil, false, "CPU was not measured on what"},
+		"not measured, the other late":   {Availability{}, []Observation{late}, false, "CPU was not measured on what"},
+		"not judged through the window":  {with(func(a *Availability) { a.Unjudged = true }), nil, false, "CPU was not judged"},
 		"partly cut":                     {with(func(a *Availability) { a.Partial = true }), nil, false, ""},
-		"only counted":                   {with(func(a *Availability) { a.Counted = true }), nil, false, "cpu was only counted"},
-		"a dependency nothing measured":  {with(func(a *Availability) { a.Unmeasured = "db" }), nil, false, "cpu was not measured for db"},
+		"only counted":                   {with(func(a *Availability) { a.Counted = true }), nil, false, "CPU was only counted"},
+		"a dependency nothing measured":  {with(func(a *Availability) { a.Unmeasured = "db" }), nil, false, "CPU was not measured for db"},
 		"at its limit all along":         {with(func(a *Availability) { a.Held = "cpu stayed at 95%" }), nil, false, "cpu stayed at 95%"},
 		"flat, its limit unknown":        {with(func(a *Availability) { a.NoLimit = true }), nil, false, ""},
-		"another replica moved too late": {with(func(a *Availability) { a.Unjudged = true }), []Observation{late}, false, "cpu was not judged"},
+		"another replica moved too late": {with(func(a *Availability) { a.Unjudged = true }), []Observation{late}, false, "CPU was not judged"},
 	} {
 		r := ResourcePressure.Judge(Context{Symptom: latencySymptom(), Available: map[string]Availability{KindCPU: tc.cpu, KindMemory: flat}, Observations: tc.observed})
 		if r.Verdict != Contradicted || r.Refuted != tc.refuted || !strings.Contains(strings.Join(r.Reasons, "; "), tc.reason) {
@@ -143,6 +143,20 @@ func TestOneKindDoesNotRuleOutAnother(t *testing.T) {
 	}
 	if r := CapacityLimit.JudgeBend(DefaultWeights, Levels{Connected: true, Clear: []string{"cpu stayed flat"}}, true); r.Refuted {
 		t.Errorf("one resource with room rules out every limit: %+v", r)
+	}
+}
+
+// Every kind is named in words, and an unknown one as well as it can be.
+func TestKindLabels(t *testing.T) {
+	for _, s := range All() {
+		for _, kind := range s.checkedKinds() {
+			if label := KindLabel(kind); label == "" || strings.Contains(label, "_") {
+				t.Errorf("%s: %q", kind, label)
+			}
+		}
+	}
+	if got := KindLabels([]string{KindGC, KindReplicasReady, "new_kind"}); !slices.Equal(got, []string{"garbage collection", "the ready replica count", "new kind"}) {
+		t.Errorf("%q", got)
 	}
 }
 

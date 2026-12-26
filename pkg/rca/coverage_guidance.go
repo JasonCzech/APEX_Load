@@ -14,6 +14,9 @@ const (
 	// MaxCoverageSuggestions what is suggested for each.
 	MaxCoverageGuidance    = 8
 	MaxCoverageSuggestions = 3
+	// maxNearGuidance bounds the device signatures put first where symptoms were
+	// measured elsewhere too.
+	maxNearGuidance = 3
 )
 
 // LimitationCoverageGuidanceTruncated: more signatures lacked their evidence
@@ -82,7 +85,7 @@ func RunMeasuredKind(kind string) bool {
 // unmeasuredSignatures lists the signatures that lacked their evidence for
 // every symptom they can explain: those competing with a hypothesis first, the
 // best ranked's before the others', then the device signatures a symptom
-// measured on a device lacked, then the rest, with those the run gives little
+// measured on a device lacked (a few, when others were measured elsewhere), then the rest, with those the run gives little
 // reason to look for last. A kind some series measured is not missing,
 // even when that series could not be judged. It suggests nothing: what is
 // connected is the caller's to know.
@@ -107,8 +110,10 @@ func unmeasuredSignatures(verdicts []SymptomVerdicts, hypotheses []Hypothesis, s
 		}
 	}
 	lacking, judged, onDevice := map[string]int{}, map[string]bool{}, map[string]bool{}
+	elsewhere, nearby := false, 0
 	for _, symptom := range verdicts {
 		device := strings.HasPrefix(symptom.Series, NodeDevice+"/")
+		elsewhere = elsewhere || !device
 		for _, v := range symptom.Signatures {
 			if v.Verdict == signatures.MissingEvidence {
 				lacking[v.Signature]++
@@ -148,7 +153,10 @@ func unmeasuredSignatures(verdicts []SymptomVerdicts, hypotheses []Hypothesis, s
 		if len(missing) == 0 || !sig.RequiresAll && slices.ContainsFunc(sig.Required, func(kind string) bool { return have[kind] }) {
 			continue
 		}
-		near := signatures.AboutDevice(sig.Name) && onDevice[sig.Name]
+		near := signatures.AboutDevice(sig.Name) && onDevice[sig.Name] && (!elsewhere || nearby < maxNearGuidance)
+		if near {
+			nearby++
+		}
 		competes := slices.IndexFunc(hypotheses, func(h Hypothesis) bool {
 			return slices.Contains(sig.Competing, h.Signature) || slices.Contains(byName[h.Signature].Competing, sig.Name)
 		})

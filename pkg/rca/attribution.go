@@ -282,7 +282,7 @@ const (
 	attributionTailThin
 )
 
-// divide compares two sides by their mean instance or, when that did not rise
+// divide compares two sides by their mean instance or, when that was compared and did not rise
 // measurably, by the mean of the slowest of each. Percentiles do not add up;
 // the means of a set of instances do.
 func divide(after, before instanceSide) (*Attribution, attributed) {
@@ -299,10 +299,11 @@ func divide(after, before instanceSide) (*Attribution, attributed) {
 		now, enough := a.means(basis.least, basis.share)
 		then, enoughBefore := b.means(basis.least, basis.share)
 		if !enough || !enoughBefore {
+			// Of a mean that was not compared, the slowest say nothing.
 			if result == attributionSmall {
 				result = attributionTailThin
 			}
-			continue
+			return nil, result
 		}
 		change, deviation := now.duration-then.duration, math.Sqrt(now.variance+then.variance)
 		if change < PhaseMinDeltaMs || change < PhaseMinDeltaRatio*then.duration || change < AttributionMinErrors*deviation {

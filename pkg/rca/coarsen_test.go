@@ -180,7 +180,10 @@ func TestCoarseningWeighsRatesByTheirRequests(t *testing.T) {
 	for i := range s.Points {
 		s.Points[i].Count = []int32{40, 1}[i%2]
 	}
-	for name, got := range map[string]Series{"to a budget": coarsened(s, 4), "to a width": coarsenTo(s, 4*time.Second)} {
+	// So is a percentile of a quiet interval's one result among many of a busy one.
+	percentile := s
+	percentile.Kind, percentile.Unit, percentile.Dispersion = SeriesLatency, "ms", 0
+	for name, got := range map[string]Series{"to a budget": coarsened(s, 4), "to a width": coarsenTo(s, 4*time.Second), "percentiles to a budget": coarsened(percentile, 4), "percentiles to a width": coarsenTo(percentile, 4*time.Second)} {
 		for _, p := range got.Points {
 			if n := p.Count / 41; p.Count%41 != 0 || n == 0 || p.Value < 100/41.-1e-9 || p.Value > 100/41.+1e-9 {
 				t.Errorf("%s: %+v", name, p)

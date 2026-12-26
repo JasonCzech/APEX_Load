@@ -580,6 +580,7 @@ func (t *transactionSeries) templatesFor(name string, bucket time.Duration) (*tr
 	}
 	// A failure is as rare here as in a dependency's error rate.
 	created.errorRate.Dispersion = 100
+	created.throttleRate.Dispersion = 100
 	t.templates[name] = created
 	index, _ := slices.BinarySearch(t.names, name)
 	t.names = slices.Insert(t.names, index, name)
@@ -619,7 +620,7 @@ func (t *transactionSeries) add(r IntervalDistributionRecord, current distributi
 			t.reader.add(&templates.ttft, rca.SeriesPoint{At: current.start, Value: ttftP95, Valid: streamed && finiteNonNegative(ttftP95), Count: streamedCount(metric.LLM)})
 			t.reader.add(&templates.tpot, rca.SeriesPoint{At: current.start, Value: tpotP95, Valid: streamed && finiteNonNegative(tpotP95), Count: streamedCount(metric.LLM)})
 			t.reader.add(&templates.outputTokensPerSec, rca.SeriesPoint{At: current.start, Value: outTokSec, Valid: finiteNonNegative(outTokSec)})
-			t.reader.add(&templates.throttleRate, rca.SeriesPoint{At: current.start, Value: throttlePct, Valid: finiteNonNegative(throttlePct)})
+			t.reader.add(&templates.throttleRate, rca.SeriesPoint{At: current.start, Value: throttlePct, Valid: finiteNonNegative(throttlePct), Count: addCount(0, metric.LLM.IntervalSummary.Requests)})
 		}
 	}
 }
@@ -746,7 +747,7 @@ func addSummaryLLMSeries(reader *rcaSeriesReader, scope rcaIdentityScope, summar
 		reader.add(&templates.ttft, rca.SeriesPoint{At: w.start, Value: ttftP95, Valid: streamed && finiteNonNegative(ttftP95), Count: streamedCount(s.LLM)})
 		reader.add(&templates.tpot, rca.SeriesPoint{At: w.start, Value: tpotP95, Valid: streamed && finiteNonNegative(tpotP95), Count: streamedCount(s.LLM)})
 		reader.add(&templates.outputTokensPerSec, rca.SeriesPoint{At: w.start, Value: outTokSec, Valid: finiteNonNegative(outTokSec)})
-		reader.add(&templates.throttleRate, rca.SeriesPoint{At: w.start, Value: throttlePct, Valid: finiteNonNegative(throttlePct)})
+		reader.add(&templates.throttleRate, rca.SeriesPoint{At: w.start, Value: throttlePct, Valid: finiteNonNegative(throttlePct), Count: addCount(0, s.LLM.IntervalSummary.Requests)})
 	}
 }
 

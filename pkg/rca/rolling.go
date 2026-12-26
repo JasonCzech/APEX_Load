@@ -75,7 +75,8 @@ func (h RunHistory) find(s Series, load LoadLevel, tolerance float64) (found ref
 }
 
 // RunApartSDs is how many standard deviations of the runs' usual values a value
-// of another run may lie from their middle and say nothing.
+// of another run may lie from their middle and say nothing. Nor does one no
+// farther from it than two of the runs were.
 const RunApartSDs = 2.0
 
 // rolling is a reference over several runs: the middle of their usual values,
@@ -100,7 +101,8 @@ func (o *detectOutput) rolling(refs []reference) (reference, int) {
 		between[i] = math.Abs(c - out.median)
 	}
 	sort.Float64s(between)
-	out.scale, out.apart = medianSorted(within), RunApartSDs*o.params.MADScale*medianSorted(between)
+	// Two runs far from the others say that runs do that; one may be the odd one.
+	out.scale, out.apart = medianSorted(within), math.Max(RunApartSDs*o.params.MADScale*medianSorted(between), between[len(between)-2])
 	out.spread = math.Min(out.spread, out.scale)
 	return out, len(refs)
 }

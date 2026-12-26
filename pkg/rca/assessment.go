@@ -92,12 +92,12 @@ func (p Params) ScoringFingerprint() string {
 		Metrics    string
 	}{
 		DefaultBudget, p.Detect, p.Validity,
-		[]any{p.LeadMargin, MaxGraphHops, MaxHypotheses, MaxCausesApart, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, arrivalShare, maxDeviceBursts,
+		[]any{p.LeadMargin, MaxGraphHops, MaxHypotheses, MaxCausesApart, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, FlatMinLead, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, arrivalShare, maxDeviceBursts,
 			EventLead, eventHabitStretches, eventHabitMin, eventHabitSize, eventScheduleBuckets, eventScheduleBursts, maxEventCitations, maxUnconnectedEvents, bonusProviderEvent, MaxEventSeries, MaxEventRecords, EventPollUncertainty, EventMinBucket,
 			generatorMetrics(p.Validity), maxFindingDevices, GeneratorPressureShare, GeneratorUseLookback, GeneratorRiseShare, GeneratorRefusedPct, MaxGenerators, maxSlightGenerators, ThreadsNearBound, QueueNearBound, ReplicasShortShare, DeviceMetrics, MaxDeviceTimeLabels, DeviceMinSpread, DeviceApartSDs},
-		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct, MaxPhaseAttributions},
+		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct},
 		[]any{p.KneeSlopeRatio, MinKneeLevels, KneeMinImprovement, KneeLevelError, KneeMinRise, KneeStrongLevels, MaxLoadResponses, MaxCapacityResources, LittlesFlatFraction, LittlesMinPoints, MaxCapacityResults},
-		[]any{MaxGraphBytes, MaxValidityWindows, MaxBoundSourcePlaces, MaxMappingOpportunities, MaxCoverageGuidance, MaxCoverageSuggestions},
+		[]any{MaxGraphBytes, MaxValidityWindows, MaxBoundSourcePlaces, MaxMappingOpportunities, MaxCoverageGuidance, MaxCoverageSuggestions, maxNearGuidance},
 		[]any{MaxDependencies, MaxDependencyCandidates, DependencyMinRequests, MaxRowWindow, RowWindowMinShare, RatePoolRequests, RatePoolBaselineShare, MaxRowSeriesPoints, MaxRowDetailPoints, RowWindowRoom, DependencyMinShare, DependencyMaterialShare, DependencyAssumedCalls},
 		[]any{MaxStepPairs, MaxContributions, ContributionMinSharePct, ContributionMinDeltaMs, ContributionMinFailures, ContributionMinRestMs, ContributionMinRestPct},
 		[]any{MaxErrorTransactions, ErrorClassMinFailures, SuccessMinInstances, ErrorDominantShare, SuccessShiftMinInstances, SuccessShiftMinMs, SuccessShiftMinRatio, SuccessMovedShare, SuccessStillShare, SuccessShiftFailurePct, ErrorOnsetMinFailures},
@@ -106,11 +106,11 @@ func (p Params) ScoringFingerprint() string {
 		[]any{MaxAnomalyTargets, MaxTargetDevices, MaxStateSymptoms, TargetLoadChange, StateMinShare, StateMinBuckets, StateLimitAge, MaxStateEvidence},
 		[]any{P50MinSamples, P95MinSamples, P99MinSamples, ThinSeriesShare, MaxPercentileTransactions, PercentileMinRowShare, ShapeWholeShare, ShapeStillRatio, ShapeModeRatio, ShapeModeShare, ShapeModeMinSamples,
 			ShapeValleyShare, shapeBinRatio, shapeValleySigmas},
-		[]any{BaselineSelectionVersion, MaxBaselineInventory, MaxBaselineInspections, RollingRuns, RollingMinRuns, RunApartSDs, changeOrder, MaxRunChanges, MaxChangesNamed, scoreOneChange, scoreManyChange},
+		[]any{BaselineSelectionVersion, MaxBaselineInventory, MaxBaselineInspections, MaxBaselineElsewhere, RollingRuns, RollingMinRuns, RunApartSDs, changeOrder, MaxRunChanges, MaxChangesNamed, scoreOneChange, scoreManyChange},
 		[]any{LagMinPairs, LagMinCorrelation, LagMinSigmas, LagPeakWidth, LagMinSideShare, LagStretches, MaxLevelShifts, LagMaxShifts, LagMinCoverage, CoRecoveryBuckets, MaxTemporalCauses, MaxTemporalPairs},
 		[]any{AttributionTailShare, AttributionMinTail, AttributionMinErrors, MaxAttributions, MaxAttributionComponents, MaxAttributedTransactions, MaxAttributedCalls},
 		[]any{MaxChainHops, SecondaryFactor, ClusterOverlap, MaxChainEvidence, MaxChainComparisons, MaxUnexplainedSymptoms},
-		[]any{chanceCorrelated, minChance, spreadFreedom, tailSuspect, maxCurveWeight, p.nullTableDigest()},
+		[]any{chanceCorrelated, wanderSigmas, leastKept, outlyingSigmas, minChance, spreadFreedom, tailSuspect, maxCurveWeight, p.nullTableDigest()},
 		[]any{ImpactCriticalSharePct, ImpactMaterialPct, ImpactMaterialPoints, MaxImpactNames},
 		[]any{DiskBusyMaterial, ThrottleMaterial, ReplicationLagMaterial, evictionFloor, waitFloor, GeneratorPacketRate, maxJudgedSlices, minJudgedSlice, MaxMeasuredLoci,
 			maxNamedDependencies, maxNamedBindings, browserBaselineUnscoredDetailLimit, MaxBrowserSelectionCandidates, OfferedLoadTolerance, MixDistanceTolerance},
@@ -283,6 +283,11 @@ type Anomaly struct {
 	// asBaseline says that against the baseline run alone, not the usual of
 	// several, it is less than half as large.
 	asBaseline bool
+	// episodes are the stretches it consists of, where it came and went
+	// (episodesOf), dated how far off a time of its series may be, and resolves
+	// the shortest time back that its buckets are sure to show.
+	episodes        []timeSpan
+	dated, resolves time.Duration
 	// PeakZ is the largest robust z-score in the anomaly, signed.
 	PeakZ    float64       `json:"peak_z"`
 	Baseline BaselineRef   `json:"baseline"`
@@ -422,6 +427,8 @@ type Hypothesis struct {
 	doubted bool
 	// confidenceScore is the score of ConfidenceSymptom's own instance.
 	confidenceScore float64
+	// instances are what it was for each symptom, before they were merged.
+	instances []Hypothesis
 }
 
 // ChainStep is one link in a hypothesis's causal chain: from a change behind it
@@ -434,6 +441,9 @@ type ChainStep struct {
 	// Temporal is what else the two show of their order, when their onsets
 	// alone do not say.
 	Temporal *Temporal `json:"temporal,omitempty"`
+
+	// follows says From began after To, whatever Relation says of the load.
+	follows bool
 }
 
 // EvidenceRef points at the evidence a claim rests on. Kind is archive_row,

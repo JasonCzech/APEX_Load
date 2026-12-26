@@ -59,6 +59,13 @@ func TestInferenceDetailSaysWhichHalfGrew(t *testing.T) {
 	if h == nil || !slices.ContainsFunc(h.ConfidenceReasons, func(r string) bool { return strings.HasSuffix(r, "the prefill half of the slow requests grew") }) {
 		t.Errorf("%+v", h)
 	}
+	// Nor does what another server the symptom calls did describe this one.
+	second := gpuSeries("second_prefill_ms", signatures.KindInferencePhaseTime, "ms", stepped(rng, 200, 100, 100, 500, 3))
+	second.Nodes = []string{TransactionNodeID("checkout")}
+	h = hypothesisFor(judge(t, []Series{slow, gpu, decode, second}, downstreamGraph(t)), "gpu_compute_saturation")
+	if h == nil || reasonWith(h.ConfidenceReasons, "second_prefill_ms") {
+		t.Errorf("%+v", h)
+	}
 	// They support nothing alone.
 	if got := judge(t, []Series{slow, prefill, hot}, downstreamGraph(t)); len(got) != 0 {
 		t.Errorf("%+v", got)

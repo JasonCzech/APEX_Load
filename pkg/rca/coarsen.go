@@ -12,12 +12,12 @@ const LimitationSeriesCoarsened = "series_coarsened"
 
 // Coarsening keeps one series within a point budget by widening its bucket,
 // so a long run is judged to its end at lower resolution rather than only at
-// its start. Buckets merge by the mean of their valid points, a rate or mean of
-// counted requests by its counts, by sum for event counts, and by the later sample for cumulative counters. The zero
+// its start. Buckets merge by the mean of their valid points, by their
+// counts where those are known, by sum for event counts, and by the later sample for cumulative counters. The zero
 // value is ready to use.
 type Coarsening struct {
 	origin time.Time
-	// weights are how many native points each kept bucket averages, or requests
+	// weights are how many native points each kept bucket averages, or results
 	// (weightOf).
 	weights []int32
 }
@@ -50,27 +50,25 @@ func (c *Coarsening) Append(s *Series, p SeriesPoint, limit int) {
 			if point.At.Before(c.origin) {
 				c.origin = point.At
 			}
-			c.weights[i] = weightOf(*s, point)
+			c.weights[i] = weightOf(point)
 		}
 		// Kept in slot order from here, so a late point finds its bucket.
 		c.widen(s, bucket)
 	}
-	c.add(s, p, weightOf(*s, p))
+	c.add(s, p, weightOf(p))
 	for limit > 0 && len(s.Points) > limit {
 		c.widen(s, 2*s.Bucket)
 	}
 }
 
-// weightOf is what a point counts for in a mean of buckets: its requests, where
-// the value is a rate or mean of them.
-func weightOf(s Series, p SeriesPoint) int32 {
-	switch {
-	case !p.Valid:
+// weightOf is what a point counts for in a mean of buckets: the results behind it,
+// where that is known. The merged bucket is taken to rest on all of them, so one
+// that held a single slow result must not make half of it.
+func weightOf(p SeriesPoint) int32 {
+	if !p.Valid {
 		return 0
-	case s.sampled():
-		return max(p.Count, 1)
 	}
-	return 1
+	return max(p.Count, 1)
 }
 
 // add merges a point into its bucket, else starts one in slot order.
@@ -167,7 +165,7 @@ func coarsenTo(s Series, bucket time.Duration) Series {
 	s.Widths = nil
 	c := Coarsening{origin: s.Points[0].At, weights: make([]int32, len(s.Points))}
 	for i, p := range s.Points {
-		c.weights[i] = weightOf(s, p)
+		c.weights[i] = weightOf(p)
 	}
 	if s.Native == 0 {
 		s.Native = s.Bucket

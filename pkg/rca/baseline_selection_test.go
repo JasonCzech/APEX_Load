@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -18,6 +19,7 @@ func TestSelectRunBaseline(t *testing.T) {
 		sla, validity string
 		workload      WorkloadQualification
 		reasons       []string
+		elsewhere     bool
 	}
 	ok := func(id string, hours int) run {
 		return run{id: id, hoursBefore: hours, sla: AcceptancePassed, validity: ValidityValid, workload: WorkloadQualification{Status: BaselineQualified}}
@@ -75,6 +77,13 @@ func TestSelectRunBaseline(t *testing.T) {
 		"opens so many and no more": {
 			runs: append(many(MaxBaselineInspections, func(r *run) { r.sla = AcceptanceBreached }), ok("zz", 99)), inspected: MaxBaselineInspections, limits: []string{LimitationNoQualifiedBaseline},
 		},
+		"many runs of another environment before one of its own": {
+			runs: append(many(MaxBaselineInspections+1, func(r *run) { r.elsewhere = true }), ok("zz", 99)), selected: "zz", rolling: []string{"zz"},
+			rejected: map[string][]string{"r01": {ReasonEnvironmentChanged}}, inspected: MaxBaselineInspections + 2, limits: []string{LimitationRollingInsufficient},
+		},
+		"those have a bound too": {
+			runs: append(many(MaxBaselineElsewhere, func(r *run) { r.elsewhere = true }), ok("zz", 9999)), inspected: MaxBaselineElsewhere, limits: []string{LimitationNoQualifiedBaseline},
+		},
 		"runs that ended after it began": {runs: []run{ok("later", -2), ok("current", 3)}, limits: []string{LimitationNoQualifiedBaseline}},
 		"more than were listed":          {runs: many(3, func(*run) {}), more: true, selected: "r01", rolling: []string{"r01", "r02", "r03"}, inspected: 3, limits: []string{LimitationBaselineInventoryIncomplete}},
 	} {
@@ -85,10 +94,11 @@ func TestSelectRunBaseline(t *testing.T) {
 				inventory = append(inventory, BrowserSelectionCandidate{TestID: r.id, CompletedAt: started.Add(-time.Duration(r.hoursBefore) * time.Hour)})
 			}
 			validities := 0
+			elsewhere := slices.ContainsFunc(tc.runs, func(r run) bool { return r.elsewhere })
 			inspector := RunBaselineInspector{
 				Inspect: func(_ context.Context, c BrowserSelectionCandidate) (RunBaselineInspection, error) {
 					r := byID[c.TestID]
-					return RunBaselineInspection{CompletedAt: c.CompletedAt, Digest: "digest-" + r.id, Acceptance: r.sla, Qualification: r.workload, Reasons: r.reasons}, nil
+					return RunBaselineInspection{CompletedAt: c.CompletedAt, Digest: "digest-" + r.id, Acceptance: r.sla, Qualification: r.workload, Reasons: r.reasons, OtherEnvironment: r.elsewhere}, nil
 				},
 				Validity: func(_ context.Context, c BrowserSelectionCandidate) (string, error) {
 					validities++
@@ -105,6 +115,9 @@ func TestSelectRunBaseline(t *testing.T) {
 			}
 			for _, l := range got.Limitations() {
 				limits = append(limits, l.Code)
+				if l.Code == LimitationNoQualifiedBaseline && strings.Contains(l.Detail, "environment") != elsewhere {
+					t.Error(l.Detail)
+				}
 			}
 			if got.SelectedTestID != tc.selected || !slices.Equal(rolling, tc.rolling) || got.Inspected != tc.inspected || !slices.Equal(limits, tc.limits) || (got.Status == BaselineSelected) != (tc.selected != "") ||
 				tc.selected != "" && got.SelectedDigest != "digest-"+tc.selected {
