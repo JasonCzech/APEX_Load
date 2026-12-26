@@ -16,7 +16,7 @@ import (
 
 // Bounds of the charts stored with an analysis.
 const (
-	// maxRCAChartHypotheses is how many hypotheses, best first, get a chart.
+	// maxRCAChartHypotheses is how many hypotheses, the leading one first, get a chart.
 	maxRCAChartHypotheses = 5
 	// maxRCAChartSeries is how many series one draws beside the load.
 	maxRCAChartSeries = 6
@@ -33,7 +33,8 @@ const rcaUnexplainedChartID = "unexplained"
 // rcaChartHypotheses are what an analysis has charts of: its leading hypotheses,
 // and last, as if it were one, what none of them explains.
 func rcaChartHypotheses(a *rca.Assessment) []rca.Hypothesis {
-	out := slices.Clone(a.Hypotheses[:min(len(a.Hypotheses), maxRCAChartHypotheses)])
+	leading := rcaLeadingFirst(a)
+	out := slices.Clone(leading[:min(len(leading), maxRCAChartHypotheses)])
 	if len(a.UnexplainedSymptoms) > 0 {
 		out = append(out, rca.Hypothesis{ID: rcaUnexplainedChartID, Symptoms: a.UnexplainedSymptoms, ConfidenceSymptom: a.UnexplainedSymptoms[0]})
 	}
@@ -258,7 +259,7 @@ func rcaChartChanges(a *rca.Assessment, h rca.Hypothesis) map[string]*rca.Anomal
 	}
 	for _, among := range [][]string{h.Symptoms, causes} {
 		for _, id := range among {
-			if course, ok := rcaCourseOf(a.Anomalies, among, id); ok {
+			if course, ok := rcaCourseOf(a, among, id); ok {
 				change := course.change()
 				changes[id] = &change
 			}
@@ -551,7 +552,7 @@ func rcaChartOnset(a *rca.Assessment, h rca.Hypothesis, changes map[string]*rca.
 		onset := first.Onset.UTC()
 		s.Onset, s.OnsetUncertaintyMs, s.ChangedThroughout = &onset, first.OnsetUncertainty.Milliseconds(), rcaChangedThroughout(a, *first)
 		if slices.Contains(h.Symptoms, x.ID) {
-			if course, ok := rcaCourseOf(a.Anomalies, h.Symptoms, x.ID); ok {
+			if course, ok := rcaCourseOf(a, h.Symptoms, x.ID); ok {
 				s.Episodes = course.episodes()
 				return
 			}

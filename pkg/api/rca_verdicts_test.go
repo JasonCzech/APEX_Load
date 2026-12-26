@@ -197,7 +197,10 @@ func TestRCAAcceptedCauseIsLabelledUntilItExpires(t *testing.T) {
 		t.Errorf("%s", strength)
 	}
 	// It is a label: the assessment, its summary and the breach stay.
-	got.View.Hypotheses[0].Accepted = nil
+	if got.View.AttentionHypothesisID != "h2" {
+		t.Errorf("attention %q", got.View.AttentionHypothesisID)
+	}
+	got.View.Hypotheses[0].Accepted, got.View.AttentionHypothesisID = nil, ""
 	if !reflect.DeepEqual(got, before) || got.View.Acceptance != rca.AcceptanceBreached {
 		t.Fatalf("accepting a cause changed the analysis")
 	}

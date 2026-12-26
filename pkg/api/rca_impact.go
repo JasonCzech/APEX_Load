@@ -70,13 +70,13 @@ func rcaImpactLines(a *rca.Assessment, h rca.Hypothesis, i *rca.Impact, symptom 
 // rcaLastedLine says how long what a hypothesis explains lasted: the symptom its
 // onset is of and, when that is not all it explains, whether the rest outlasted it.
 func rcaLastedLine(a *rca.Assessment, h rca.Hypothesis, i *rca.Impact) string {
-	course, ok := rcaCourseOf(a.Anomalies, h.Symptoms, rcaOnsetSymptom(a.Anomalies, h))
+	course, ok := rcaCourseOf(a, h.Symptoms, rcaOnsetSymptom(a.Anomalies, h))
 	if !ok || course.end().IsZero() {
 		// The changes were cut to fit the size limit.
 		if ok || i.Start == nil || i.End == nil {
 			return ""
 		}
-		course.spans = []rcaSpan{{*i.Start, *i.End, !i.Ongoing && !i.Superseded, i.Superseded}}
+		course.spans = []rcaSpan{{start: *i.Start, end: *i.End, recovered: !i.Ongoing && !i.Superseded, superseded: i.Superseded}}
 	}
 	explained := rcaSymptomsOf(a, h)
 	what := "It"
@@ -90,19 +90,15 @@ func rcaLastedLine(a *rca.Assessment, h rca.Hypothesis, i *rca.Impact) string {
 	case course.last().recovered:
 		text = fmt.Sprintf("%s had recovered %s after it began.", what, rcaLastedText(course.end().Sub(course.spans[0].start)))
 	}
-	// Another that ended earlier may have been left changed, too.
-	bySeries := map[string][]rca.Anomaly{}
-	for _, x := range explained {
-		bySeries[x.Series] = append(bySeries[x.Series], x)
-	}
-	delete(bySeries, course.first.Series)
-	left := false
-	for _, changes := range bySeries {
-		if all := rcaSpansOf(changes); len(all) > 0 {
-			last := all[len(all)-1]
-			left = left || !last.recovered && !last.end.IsZero()
+	// Another may have been left changed: another series, or this one measured against
+	// something else.
+	left := slices.ContainsFunc(explained, func(x rca.Anomaly) bool {
+		if rcaSameChange(x, course.first) {
+			return false
 		}
-	}
+		other, ok := rcaCourseOf(a, h.Symptoms, x.ID)
+		return ok && !other.end().IsZero() && !other.last().recovered
+	})
 	if left && course.last().recovered {
 		text += " Something else it explains had not."
 	}

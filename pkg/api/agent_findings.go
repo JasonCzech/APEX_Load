@@ -653,7 +653,12 @@ func agentRCAFindings(runID string, report *RunArchiveReport) []AgentFinding {
 			said = fmt.Sprintf("Possible %s #%d: %s", role, hypothesis.Rank, title) + impact
 		}
 		if hypothesis.ChangedThroughout {
-			said += "; what it explains already differed from the baseline run when first judged"
+			what := "what it explains"
+			if hypothesis.OnsetSymptom == "" {
+				// The analysis no longer has what it explains, so the onset is of its cause.
+				what = "what it rests on"
+			}
+			said += "; " + what + " already differed from the baseline run when first judged"
 		}
 		findings = append(findings, AgentFinding{
 			Scope: AgentScope{Window: window},

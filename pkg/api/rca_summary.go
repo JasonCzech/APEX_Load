@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -44,7 +45,7 @@ type ReportRootCauseSummary struct {
 	// Headline is the completed analysis's narrative headline.
 	Headline      string                     `json:"headline,omitempty"`
 	TopHypothesis *ReportRootCauseHypothesis `json:"top_hypothesis,omitempty"`
-	// AttentionHypothesis is the best ranked hypothesis whose cause the project
+	// AttentionHypothesis is the hypothesis that leads those whose cause the project
 	// does not accept, given only when it accepts TopHypothesis's.
 	AttentionHypothesis *ReportRootCauseHypothesis `json:"attention_hypothesis,omitempty"`
 	HypothesisCount     int                        `json:"hypothesis_count"`
@@ -82,7 +83,9 @@ type rcaVerdict struct {
 	// it, and Impact what the leading hypothesis cost the run.
 	Line   string
 	Impact []string
-	// Hypotheses are in brief, by rank.
+	// ranked are the hypotheses as the choice of a leading one reads them, and
+	// Hypotheses are in brief, the leading one first and then by rank.
+	ranked          []rca.Hypothesis
 	Hypotheses      []ReportRootCauseHypothesis
 	HypothesisCount int
 	AnomalyCount    int
@@ -124,7 +127,7 @@ func rcaCompletedVerdict(store storage.RCAStore, analysis *storage.RCAAnalysis) 
 	}
 	view := reportRootCauseFromV2(payload.Assessment, nil)
 	headline, hypotheses := rcaBriefAnswer(&view)
-	verdict := &rcaVerdict{Line: rcaAnswerLine(payload.Assessment, full.CompletedAt), Outcome: payload.Assessment.Outcome, Validity: payload.Assessment.Validity.Verdict, Headline: headline, Hypotheses: hypotheses,
+	verdict := &rcaVerdict{Line: rcaAnswerLine(payload.Assessment, full.CompletedAt), Outcome: payload.Assessment.Outcome, Validity: payload.Assessment.Validity.Verdict, Headline: headline, Hypotheses: hypotheses, ranked: view.ranked,
 		HypothesisCount: len(payload.Assessment.Hypotheses), AnomalyCount: rcaChangeCount(payload.Assessment.Anomalies), FailedTargets: len(rcaFailedStates(payload.Assessment))}
 	if len(view.Hypotheses) > 0 {
 		verdict.Impact = view.Hypotheses[0].Impact
@@ -212,20 +215,23 @@ func rcaBriefAnswer(view *ReportRootCause) (string, []ReportRootCauseHypothesis)
 	return view.Summary, brief
 }
 
-// leading are the leading hypothesis and, when its cause is accepted, the best
-// ranked one whose is not. The verdict is shared, so both are copies.
+// leading are the leading hypothesis and, when its cause is accepted, the one that
+// leads those whose is not. The verdict is shared, so both are copies.
 func (v *rcaVerdict) leading(accepted map[string]*ReportAcceptedCause) (top, attention *ReportRootCauseHypothesis) {
-	for i, h := range v.Hypotheses {
+	named := func(id string) *ReportRootCauseHypothesis {
+		at := slices.IndexFunc(v.Hypotheses, func(h ReportRootCauseHypothesis) bool { return h.ID == id })
+		if at < 0 {
+			return nil
+		}
+		h := v.Hypotheses[at]
 		h.Accepted = accepted[h.CauseKey]
-		if i == 0 {
-			top = &h
-		}
-		if h.Accepted == nil {
-			if i > 0 {
-				attention = &h
-			}
-			break
-		}
+		return &h
 	}
-	return top, attention
+	if len(v.Hypotheses) == 0 {
+		return nil, nil
+	}
+	return named(v.Hypotheses[0].ID), named(rcaAttention(v.ranked, func(id string) bool {
+		h := named(id)
+		return h != nil && h.Accepted != nil
+	}))
 }

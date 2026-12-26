@@ -37,7 +37,7 @@ func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportPr
 	for _, h := range view.Hypotheses {
 		kept := ReportRootCauseHypothesis{ID: h.ID, Rank: h.Rank, Title: h.Title, Confidence: h.Confidence, Severity: h.Severity, Impact: h.Impact, Accepted: h.Accepted,
 			OnsetSymptom: h.OnsetSymptom, Onset: h.Onset, OnsetUncertaintyMs: h.OnsetUncertaintyMs, ChangedThroughout: h.ChangedThroughout, Episodes: h.Episodes, Recovery: h.Recovery, EndedAt: h.EndedAt, Owner: h.Owner,
-			PlaceOnly: h.PlaceOnly, DisproofStatus: h.DisproofStatus}
+			Relation: h.leadsAhead, PlaceOnly: h.PlaceOnly, DisproofStatus: h.DisproofStatus}
 		// Without these a cause would read as surer than the headline makes it.
 		if h.DisproofStatus == signatures.FalsificationFails {
 			kept.Limitations = append(kept.Limitations, rcaDisprovedText)
@@ -134,8 +134,8 @@ func reportRootCauseHypotheses(view *ReportRootCause, profile RunArchiveReportPr
 }
 
 // rcaDecision says what the run leaves to be decided, from its validity and its
-// acceptance. A breach is decided on by the best ranked hypothesis an SLA breach is
-// surely linked to, for fixing another cause would not clear it; a pass by the
+// acceptance. A breach is decided on by the first of the hypotheses, the leading one
+// first and then by rank, that an SLA breach is surely linked to, for fixing another cause would not clear it; a pass by the
 // leading one's impact.
 func rcaDecision(a *rca.Assessment, hypotheses []ReportRootCauseHypothesis, unexplained []string) string {
 	if a.Validity.Verdict == rca.ValidityInvalid {

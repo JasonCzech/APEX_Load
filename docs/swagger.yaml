@@ -22773,6 +22773,10 @@ paths:
                                 type: string
                             confidence:
                               type: string
+                            confidence_limit:
+                              type: object
+                              additionalProperties: true
+                              nullable: true
                             consequence:
                               type: boolean
                             contradicting:
@@ -22975,6 +22979,10 @@ paths:
                                 type: string
                             confidence:
                               type: string
+                            confidence_limit:
+                              type: object
+                              additionalProperties: true
+                              nullable: true
                             consequence:
                               type: boolean
                             contradicting:
@@ -23099,6 +23107,8 @@ paths:
                         acceptance:
                           type: string
                         analysis_id:
+                          type: string
+                        attention_hypothesis_id:
                           type: string
                         attributions:
                           type: array
@@ -23393,6 +23403,11 @@ paths:
                                   type: string
                               confidence:
                                 type: string
+                              confidence_limit:
+                                type: object
+                                description: 'Go type: ReportConfidenceLimit'
+                                additionalProperties: true
+                                nullable: true
                               consequence:
                                 type: boolean
                               contradicting:
@@ -589212,6 +589227,39 @@ paths:
                               type: string
                           confidence:
                             type: string
+                          confidence_limit:
+                            type: object
+                            properties:
+                              reason:
+                                type: integer
+                                format: int64
+                              times:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    at:
+                                      type: string
+                                      format: date-time
+                                      nullable: true
+                                    field:
+                                      type: string
+                                    reference:
+                                      type: string
+                                    text:
+                                      type: string
+                                    unit:
+                                      type: string
+                                    value:
+                                      type: number
+                                      format: double
+                                      nullable: true
+                                  required:
+                                    - field
+                                    - reference
+                            required:
+                              - reason
+                            nullable: true
                           consequence:
                             type: boolean
                           contradicting:
@@ -589430,6 +589478,39 @@ paths:
                               type: string
                           confidence:
                             type: string
+                          confidence_limit:
+                            type: object
+                            properties:
+                              reason:
+                                type: integer
+                                format: int64
+                              times:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    at:
+                                      type: string
+                                      format: date-time
+                                      nullable: true
+                                    field:
+                                      type: string
+                                    reference:
+                                      type: string
+                                    text:
+                                      type: string
+                                    unit:
+                                      type: string
+                                    value:
+                                      type: number
+                                      format: double
+                                      nullable: true
+                                  required:
+                                    - field
+                                    - reference
+                            required:
+                              - reason
+                            nullable: true
                           consequence:
                             type: boolean
                           contradicting:
@@ -589566,6 +589647,8 @@ paths:
                       acceptance:
                         type: string
                       analysis_id:
+                        type: string
+                      attention_hypothesis_id:
                         type: string
                       attributions:
                         type: array
@@ -589912,6 +589995,39 @@ paths:
                                 type: string
                             confidence:
                               type: string
+                            confidence_limit:
+                              type: object
+                              properties:
+                                reason:
+                                  type: integer
+                                  format: int64
+                                times:
+                                  type: array
+                                  items:
+                                    type: object
+                                    properties:
+                                      at:
+                                        type: string
+                                        format: date-time
+                                        nullable: true
+                                      field:
+                                        type: string
+                                      reference:
+                                        type: string
+                                      text:
+                                        type: string
+                                      unit:
+                                        type: string
+                                      value:
+                                        type: number
+                                        format: double
+                                        nullable: true
+                                    required:
+                                      - field
+                                      - reference
+                              required:
+                                - reason
+                              nullable: true
                             consequence:
                               type: boolean
                             contradicting:
@@ -596070,6 +596186,8 @@ paths:
                         type: string
                       analysis_id:
                         type: string
+                      attention_hypothesis_id:
+                        type: string
                       attributions:
                         type: array
                         items:
@@ -596415,6 +596533,39 @@ paths:
                                 type: string
                             confidence:
                               type: string
+                            confidence_limit:
+                              type: object
+                              properties:
+                                reason:
+                                  type: integer
+                                  format: int64
+                                times:
+                                  type: array
+                                  items:
+                                    type: object
+                                    properties:
+                                      at:
+                                        type: string
+                                        format: date-time
+                                        nullable: true
+                                      field:
+                                        type: string
+                                      reference:
+                                        type: string
+                                      text:
+                                        type: string
+                                      unit:
+                                        type: string
+                                      value:
+                                        type: number
+                                        format: double
+                                        nullable: true
+                                    required:
+                                      - field
+                                      - reference
+                              required:
+                                - reason
+                              nullable: true
                             consequence:
                               type: boolean
                             contradicting:
@@ -602904,6 +603055,8 @@ paths:
                         type: string
                       analysis_id:
                         type: string
+                      attention_hypothesis_id:
+                        type: string
                       attributions:
                         type: array
                         items:
@@ -603249,6 +603402,39 @@ paths:
                                 type: string
                             confidence:
                               type: string
+                            confidence_limit:
+                              type: object
+                              properties:
+                                reason:
+                                  type: integer
+                                  format: int64
+                                times:
+                                  type: array
+                                  items:
+                                    type: object
+                                    properties:
+                                      at:
+                                        type: string
+                                        format: date-time
+                                        nullable: true
+                                      field:
+                                        type: string
+                                      reference:
+                                        type: string
+                                      text:
+                                        type: string
+                                      unit:
+                                        type: string
+                                      value:
+                                        type: number
+                                        format: double
+                                        nullable: true
+                                    required:
+                                      - field
+                                      - reference
+                              required:
+                                - reason
+                              nullable: true
                             consequence:
                               type: boolean
                             contradicting:
@@ -604214,6 +604400,8 @@ paths:
                     items:
                       type: string
                   disproof:
+                    type: string
+                  disproof_status:
                     type: string
                   evidence:
                     type: array
@@ -608303,6 +608491,8 @@ paths:
                         type: string
                       analysis_id:
                         type: string
+                      attention_hypothesis_id:
+                        type: string
                       attributions:
                         type: array
                         items:
@@ -608648,6 +608838,39 @@ paths:
                                 type: string
                             confidence:
                               type: string
+                            confidence_limit:
+                              type: object
+                              properties:
+                                reason:
+                                  type: integer
+                                  format: int64
+                                times:
+                                  type: array
+                                  items:
+                                    type: object
+                                    properties:
+                                      at:
+                                        type: string
+                                        format: date-time
+                                        nullable: true
+                                      field:
+                                        type: string
+                                      reference:
+                                        type: string
+                                      text:
+                                        type: string
+                                      unit:
+                                        type: string
+                                      value:
+                                        type: number
+                                        format: double
+                                        nullable: true
+                                    required:
+                                      - field
+                                      - reference
+                              required:
+                                - reason
+                              nullable: true
                             consequence:
                               type: boolean
                             contradicting:
