@@ -46,4 +46,15 @@ func TestThreadsAreHeldAgainstTheirBound(t *testing.T) {
 	if h, v := threadHypothesis(20, of(0, signatures.LowerIsWorse)); h != nil || v.Verdict != signatures.Contradicted {
 		t.Errorf("half still idle: %+v %+v", h, v)
 	}
+	// Several pools' in one value: one of them may have had none left.
+	for name, tc := range map[string]struct {
+		reached, bound float64
+		polarity       string
+	}{"in use": {120, 200, signatures.HigherIsWorse}, "idle": {20, 0, signatures.LowerIsWorse}} {
+		blended := of(tc.bound, tc.polarity)
+		blended.Blended = true
+		if h, v := threadHypothesis(tc.reached, blended); h == nil || h.Confidence != ConfidenceMedium || !reasonWith(h.ConfidenceReasons, "unless one of those it stands for ran out") {
+			t.Errorf("an average of threads %s: %+v %+v", name, h, v)
+		}
+	}
 }

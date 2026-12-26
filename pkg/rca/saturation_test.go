@@ -62,34 +62,40 @@ func judgeSharedPresets(t *testing.T, signature string, shared []string, series 
 
 func TestSaturationNeedsAResourceRunningOut(t *testing.T) {
 	const before = 45
+	averaged := func(s Series) Series {
+		s.Semantics.Blended = true
+		return s
+	}
 	for name, c := range map[string]struct {
 		signature  string
 		series     Series
 		confidence string
 	}{
-		"a busy disk":          {"disk_io_saturation", presetSeries(signatures.KindDiskBusy, "%", "db", 100, 12, 97, before), ConfidenceHigh},
-		"an idle disk":         {"disk_io_saturation", presetSeries(signatures.KindDiskBusy, "%", "db", 100, 2, 6, before), ConfidenceLow},
-		"a disk with no bound": {"disk_io_saturation", presetSeries(signatures.KindDiskBusy, "%", "db", 0, 2, 6, before), ConfidenceMedium},
-		"a pool filled":        {"pool_exhaustion", presetSeries(signatures.KindPool, "%", "db", 100, 20, 98, before), ConfidenceHigh},
-		"a pool hardly used":   {"pool_exhaustion", presetSeries(signatures.KindPool, "connections", "db", 100, 2, 10, before), ConfidenceLow},
-		"a pool with no bound": {"pool_exhaustion", presetSeries(signatures.KindPool, "connections", "db", 0, 2, 10, before), ConfidenceHigh},
-		"an average of pools": {"pool_exhaustion", func() Series {
-			s := presetSeries(signatures.KindPool, "%", "db", 100, 10, 40, before)
-			s.Semantics.Blended = true
-			return s
-		}(), ConfidenceMedium},
-		"a busy CPU":                {"resource_pressure", presetSeries(signatures.KindCPU, "%", "db", 100, 30, 92, before), ConfidenceHigh},
-		"an idle CPU":               {"resource_pressure", presetSeries(signatures.KindCPU, "%", "db", 100, 3, 25, before), ConfidenceLow},
-		"held back":                 {"cpu_throttling", presetSeries(signatures.KindCPUThrottle, "%", "api", 100, 0, 60, before), ConfidenceHigh},
-		"hardly held back":          {"cpu_throttling", presetSeries(signatures.KindCPUThrottle, "%", "api", 100, 0, 3, before), ConfidenceLow},
-		"replicas behind":           {"replication_lag", presetSeries(signatures.KindDBReplicationLag, "seconds", "db", 0, 0.02, 30, before), ConfidenceHigh},
-		"replicas hardly behind":    {"replication_lag", presetSeries(signatures.KindDBReplicationLag, "seconds", "db", 0, 0.02, 0.1, before), ConfidenceLow},
-		"hardly behind, in ms":      {"replication_lag", presetSeries(signatures.KindDBReplicationLag, "ms", "db", 0, 20, 300, before), ConfidenceLow},
-		"behind by bytes":           {"replication_lag", presetSeries(signatures.KindDBReplicationLag, "bytes", "db", 0, 20, 3000, before), ConfidenceMedium},
-		"one evicted pod":           {"node_pressure", presetSeries(signatures.KindEviction, "pods", "shop", 0, 0, 1, before), ConfidenceHigh},
-		"a cache's misses trebled":  {"cache_miss_storm", presetSeries(signatures.KindCacheHit, "%", "cache", 0, 99, 97, before), ConfidenceHigh},
-		"the same as a ratio":       {"cache_miss_storm", presetSeries(signatures.KindCacheHit, "ratio", "cache", 0, 0.99, 0.97, before), ConfidenceHigh},
-		"a cache that hardly moved": {"cache_miss_storm", presetSeries(signatures.KindCacheHit, "%", "cache", 0, 99, 98.8, before), ""},
+		"a busy disk":                {"disk_io_saturation", presetSeries(signatures.KindDiskBusy, "%", "db", 100, 12, 97, before), ConfidenceHigh},
+		"an idle disk":               {"disk_io_saturation", presetSeries(signatures.KindDiskBusy, "%", "db", 100, 2, 6, before), ConfidenceLow},
+		"a disk with no bound":       {"disk_io_saturation", presetSeries(signatures.KindDiskBusy, "%", "db", 0, 2, 6, before), ConfidenceMedium},
+		"a pool filled":              {"pool_exhaustion", presetSeries(signatures.KindPool, "%", "db", 100, 20, 98, before), ConfidenceHigh},
+		"a pool hardly used":         {"pool_exhaustion", presetSeries(signatures.KindPool, "connections", "db", 100, 2, 10, before), ConfidenceLow},
+		"a pool with no bound":       {"pool_exhaustion", presetSeries(signatures.KindPool, "connections", "db", 0, 2, 10, before), ConfidenceHigh},
+		"an average of pools":        {"pool_exhaustion", averaged(presetSeries(signatures.KindPool, "%", "db", 100, 10, 40, before)), ConfidenceMedium},
+		"an average of disks":        {"disk_io_saturation", averaged(presetSeries(signatures.KindDiskBusy, "%", "db", 100, 2, 12, before)), ConfidenceMedium},
+		"an average of containers":   {"cpu_throttling", averaged(presetSeries(signatures.KindCPUThrottle, "%", "api", 100, 0, 8, before)), ConfidenceMedium},
+		"an average of thread pools": {"thread_exhaustion", averaged(presetSeries(signatures.KindThreads, "%", "api", 100, 20, 35, before)), ConfidenceMedium},
+		"an average of replicas":     {"replication_lag", averaged(presetSeries(signatures.KindDBReplicationLag, "seconds", "db", 0, 0.02, 0.8, before)), ConfidenceMedium},
+		"disks all busy on average":  {"disk_io_saturation", averaged(presetSeries(signatures.KindDiskBusy, "%", "db", 100, 12, 97, before)), ConfidenceHigh},
+		"one pool of threads":        {"thread_exhaustion", presetSeries(signatures.KindThreads, "%", "api", 100, 20, 35, before), ""},
+		"a busy CPU":                 {"resource_pressure", presetSeries(signatures.KindCPU, "%", "db", 100, 30, 92, before), ConfidenceHigh},
+		"an idle CPU":                {"resource_pressure", presetSeries(signatures.KindCPU, "%", "db", 100, 3, 25, before), ConfidenceLow},
+		"held back":                  {"cpu_throttling", presetSeries(signatures.KindCPUThrottle, "%", "api", 100, 0, 60, before), ConfidenceHigh},
+		"hardly held back":           {"cpu_throttling", presetSeries(signatures.KindCPUThrottle, "%", "api", 100, 0, 3, before), ConfidenceLow},
+		"replicas behind":            {"replication_lag", presetSeries(signatures.KindDBReplicationLag, "seconds", "db", 0, 0.02, 30, before), ConfidenceHigh},
+		"replicas hardly behind":     {"replication_lag", presetSeries(signatures.KindDBReplicationLag, "seconds", "db", 0, 0.02, 0.1, before), ConfidenceLow},
+		"hardly behind, in ms":       {"replication_lag", presetSeries(signatures.KindDBReplicationLag, "ms", "db", 0, 20, 300, before), ConfidenceLow},
+		"behind by bytes":            {"replication_lag", presetSeries(signatures.KindDBReplicationLag, "bytes", "db", 0, 20, 3000, before), ConfidenceMedium},
+		"one evicted pod":            {"node_pressure", presetSeries(signatures.KindEviction, "pods", "shop", 0, 0, 1, before), ConfidenceHigh},
+		"a cache's misses trebled":   {"cache_miss_storm", presetSeries(signatures.KindCacheHit, "%", "cache", 0, 99, 97, before), ConfidenceHigh},
+		"the same as a ratio":        {"cache_miss_storm", presetSeries(signatures.KindCacheHit, "ratio", "cache", 0, 0.99, 0.97, before), ConfidenceHigh},
+		"a cache that hardly moved":  {"cache_miss_storm", presetSeries(signatures.KindCacheHit, "%", "cache", 0, 99, 98.8, before), ""},
 	} {
 		h, v := judgePresets(t, c.signature, c.series)
 		if got := confidenceOf(h); got != c.confidence {
