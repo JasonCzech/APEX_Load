@@ -324,7 +324,7 @@ func TestExporterSaysWhatItCouldNotRead(t *testing.T) {
 	kubernetes := func(_ context.Context, path string, into any) error {
 		answer := `{"items":[{"metadata":{"name":"service","namespace":"rca-lab"},"spec":{"replicas":1},"status":{}}]}`
 		if strings.HasSuffix(path, "/pods") {
-			answer = `{"items":[{"metadata":{"name":"service-1","namespace":"rca-lab"},"status":{"containerStatuses":[{"name":"app","restartCount":2}]}}]}`
+			answer = `{"items":[{"metadata":{"name":"service-1","namespace":"rca-lab"},"status":{"startTime":"2026-12-01T10:00:00Z","containerStatuses":[{"name":"app","restartCount":2}]}},{"metadata":{"name":"service-2","namespace":"rca-lab"},"status":{}}]}`
 		}
 		return json.Unmarshal([]byte(answer), into)
 	}
@@ -340,10 +340,14 @@ func TestExporterSaysWhatItCouldNotRead(t *testing.T) {
 		`kube_deployment_spec_replicas{deployment="service",namespace="rca-lab"} 1`,
 		`kube_deployment_status_replicas_available{deployment="service",namespace="rca-lab"} 0`,
 		`kube_pod_container_status_restarts_total{container="app",namespace="rca-lab",pod="service-1"} 2`,
+		`kube_pod_start_time{namespace="rca-lab",pod="service-1"} 1.7961192e+09`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("metrics lack %q", want)
 		}
+	}
+	if strings.Contains(text, `pod="service-2"`) {
+		t.Error("a pod that has not started has a start time")
 	}
 	if strings.Contains(text, "kafka_consumergroup_lag") {
 		t.Error("a lag that was not read is reported")

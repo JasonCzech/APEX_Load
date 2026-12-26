@@ -48,6 +48,10 @@ class Discard(Exception):
         self.reason, self.detail = reason, detail
 
 
+class ControllerError(LabError):
+    """The controller failed, which says nothing about a fault."""
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *_args, **_kwargs):
         return None  # The credentials are for the controller that was named.
@@ -71,9 +75,9 @@ class Controller:
             with self.opener.open(request, timeout=60) as response:
                 return json.load(response)
         except urllib.error.HTTPError as err:
-            raise LabError(f"the controller refused {method} {path} ({err.code}): {err.read(600).decode(errors='replace')}") from None
+            raise ControllerError(f"the controller refused {method} {path} ({err.code}): {err.read(600).decode(errors='replace')}") from None
         except (OSError, ValueError) as err:
-            raise LabError(f"the controller did not answer {method} {path}: {err}") from None
+            raise ControllerError(f"the controller did not answer {method} {path}: {err}") from None
 
     def create(self, request: dict) -> str:
         return self.call("POST", "/tests", request)["id"]
@@ -117,6 +121,8 @@ class Collection:
                     raise LabError(f"{trial['id']}: {fault['kind']} says that the system is well, so it goes with no other fault")
                 rcafaults.parameters(fault["kind"], self.changes(fault))
             self.request(trial, 1)
+        if any(fault["kind"] == "generator" for trial in self.left() for fault in trial["faults"]):
+            lab.generator()  # Whether one is named and runs is said now, and not in the middle of a run.
 
     @staticmethod
     def changes(fault: dict) -> list[str]:
@@ -308,12 +314,24 @@ class Collection:
         try:
             for fault in faults:
                 entries.append(rcafaults.apply(self.lab, fault["kind"], self.changes(fault), with_others=bool(entries), before_it=ready, unfelt=fault.get("unfelt", False)))
+        except ControllerError:
+            raise
         except LabError as err:
             raise Discard("fault_unverified", str(err)) from None
         # A restart ends by itself, so its end is watched for at once. With other faults it
         # cannot be told from theirs, and counts until they are out.
         if [entry["kind"] for entry in entries] == ["restart"]:
             self.clear(entries.pop())
+        if any(rcafaults.FAULTS[entry["kind"]].in_run for entry in entries):
+            # Once what the probes sent has passed.
+            self.stay(run_id, min(QUIET, max(0, seconds["fault"] - (time.monotonic() - began[0])) / 2), "with the fault in force")
+            for entry in entries:
+                try:
+                    met = rcafaults.meets_run(self.lab, entry)
+                except LabError as err:
+                    raise Discard("fault_unverified", str(err)) from None
+                if not met:
+                    raise Discard("fault_unverified", f"{entry['kind']}: {entry['error']}")
         self.stay(run_id, seconds["fault"] - (time.monotonic() - began[0]), "with the fault in force")
         for entry in reversed(entries):
             self.clear(entry)
