@@ -230,21 +230,28 @@ func TestEarlierRunsOnOtherBucketsAreMissed(t *testing.T) {
 // group that slowed.
 func TestAChangeOfAnotherLoadGroupIsLow(t *testing.T) {
 	symptom := Anomaly{ID: "load", Series: checkoutP95, Scope: ScopeLoad, Direction: DirectionIncrease, Onset: detectStart, End: detectStart.Add(time.Hour), PeakZ: 9, Baseline: BaselineRef{Runs: RollingMinRuns}}
+	reloaded := func(group string) RunChange {
+		return RunChange{Kind: ChangeData, Scope: group, Subject: "users", Uncertain: true}
+	}
 	for name, tc := range map[string]struct {
 		changes    []RunChange
 		ran        []string
 		confidence string
+		says       string
 	}{
-		"its own":           {[]RunChange{scriptChange("shop")}, []string{"shop"}, ConfidenceMedium},
-		"one of its own":    {[]RunChange{scriptChange("shop"), scriptChange("search")}, []string{"api", "search"}, ConfidenceMedium},
-		"another's":         {[]RunChange{scriptChange("shop")}, []string{"api", "search"}, ConfidenceLow},
-		"the run's":         {[]RunChange{scriptChange(ChangeScopeRun)}, []string{"api"}, ConfidenceMedium},
-		"no group recorded": {[]RunChange{scriptChange("shop")}, nil, ConfidenceMedium},
+		"its own":        {[]RunChange{scriptChange("shop")}, []string{"shop"}, ConfidenceMedium, ""},
+		"one of its own": {[]RunChange{scriptChange("shop"), scriptChange("search")}, []string{"api", "search"}, ConfidenceMedium, ""},
+		"another's":      {[]RunChange{scriptChange("shop")}, []string{"api", "search"}, ConfidenceLow, "nothing changed in the load groups that ran checkout"},
+		"another's, and its own rows loaded again": {[]RunChange{scriptChange("shop"), reloaded("api")}, []string{"api"}, ConfidenceLow, "nothing but data that was loaded again changed in the load groups that ran checkout"},
+		"its own, and another's rows loaded again": {[]RunChange{scriptChange("shop"), reloaded("api")}, []string{"shop"}, ConfidenceMedium, ""},
+		"only its own rows loaded again":           {[]RunChange{reloaded("api")}, []string{"api"}, ConfidenceLow, ""},
+		"the run's":                                {[]RunChange{scriptChange(ChangeScopeRun)}, []string{"api"}, ConfidenceMedium, ""},
+		"no group recorded":                        {[]RunChange{scriptChange("shop")}, nil, ConfidenceMedium, ""},
 	} {
 		a := Assessment{Anomalies: []Anomaly{symptom}, Validity: Validity{Verdict: ValidityValid}}
 		a.listChanges(tc.changes)
 		a.introduce([]Series{detectSeries(checkoutP95, nil)}, map[string][]string{"transaction/checkout": tc.ran})
-		if h := hypothesisFor(a.Hypotheses, signatures.ChangeIntroduced.Name); h == nil || h.Confidence != tc.confidence || reasonWith(h.ConfidenceReasons, "nothing changed in the load groups that ran checkout") != (name == "another's") {
+		if h := hypothesisFor(a.Hypotheses, signatures.ChangeIntroduced.Name); h == nil || h.Confidence != tc.confidence || reasonWith(h.ConfidenceReasons, "changed in the load groups that ran") != (tc.says != "") || !reasonWith(h.ConfidenceReasons, tc.says) {
 			t.Errorf("%s: %+v", name, h)
 		}
 	}
