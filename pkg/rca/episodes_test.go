@@ -104,3 +104,69 @@ func TestACauseIsComparedAsOfTheSymptom(t *testing.T) {
 		}
 	}
 }
+
+// What climbs slowly has not gone far when it is dated, and was never back. One that
+// did go back was, though it climbs slowly after, or its first pulse was the lower.
+func TestASlowClimbIsOneEpisode(t *testing.T) {
+	const from, buckets, runs = 60, 160, 40
+	climb := func(slope float64) func(int) float64 {
+		return func(i int) float64 { return slope * float64(i) }
+	}
+	// after is a pulse of six buckets, then five almost back, then what follows.
+	after := func(pulse float64, then func(int) float64) func(int) float64 {
+		return func(i int) float64 {
+			switch {
+			case i < 6:
+				return pulse
+			case i < 11:
+				return 1.2
+			}
+			return then(i - 11)
+		}
+	}
+	level := func(z float64) func(int) float64 { return func(int) float64 { return z } }
+	for name, tc := range map[string]struct {
+		value func(i int) float64
+		noise float64
+		apart bool
+	}{
+		"0.1 a bucket":              {climb(.1), .2, false},
+		"0.2 a bucket":              {climb(.2), .2, false},
+		"0.35 a bucket":             {climb(.35), .2, false},
+		"0.5 a bucket":              {climb(.5), .2, false},
+		"2 a bucket":                {climb(2), .2, false},
+		"0.1 a bucket, noisy":       {climb(.1), 1, false},
+		"0.2 a bucket, noisy":       {climb(.2), 1, false},
+		"0.5 a bucket, noisy":       {climb(.5), 1, false},
+		"a climb, then held":        {func(i int) float64 { return min(.3*float64(i), 15) }, 1, false},
+		"a climb in stairs":         {func(i int) float64 { return 2.5 * float64(1+i/12) }, 1, false},
+		"a pulse, then another":     {after(30, level(30)), .2, true},
+		"a pulse, then a higher":    {after(10, level(60)), .2, true},
+		"a pulse, then a climb":     {after(20, climb(.5)), .2, true},
+		"a pulse, then long and up": {after(60, level(12)), .2, true},
+	} {
+		split, seen := 0, 0
+		for seed := int64(1); seed <= runs; seed++ {
+			rng := rand.New(rand.NewSource(seed))
+			values := make([]float64, buckets)
+			for i := range values {
+				// The scale of a level of 100 is 5 at least.
+				values[i] = 100 + 5*tc.noise*rng.NormFloat64()
+				if i >= from {
+					values[i] += 5 * tc.value(i-from)
+				}
+			}
+			anomalies, _, _ := detect(t, DetectionInput{Levels: oneLevel(buckets), Series: []Series{detectSeries(cpuSeries, values)}})
+			seen += len(anomalies)
+			if slices.ContainsFunc(anomalies, func(a Anomaly) bool { return len(a.episodes) > 0 }) {
+				split++
+			}
+		}
+		if seen < runs {
+			t.Fatalf("%s: %d changes in %d runs", name, seen, runs)
+		}
+		if !tc.apart && split > 0 || tc.apart && split < runs*3/4 {
+			t.Errorf("%s: a change of %d of %d runs came and went", name, split, runs)
+		}
+	}
+}
