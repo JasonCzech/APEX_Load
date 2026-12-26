@@ -60,7 +60,13 @@ func MatchDeviceCohorts(run []Series, ran map[string]DeviceKind, base []Series, 
 		of     DeviceKind
 		metric string
 	}
-	pools, units := map[measured][]Series{}, map[measured]Series{}
+	// One tag stands for two emulators of the same serial: where the kind of both is
+	// known, it says so.
+	type one struct {
+		cohort string
+		series Series
+	}
+	pools, units := map[measured][]Series{}, map[measured]one{}
 	own := map[string]bool{}
 	for _, s := range base {
 		label, m, ok := deviceMetricOf(s.ID)
@@ -79,7 +85,7 @@ func MatchDeviceCohorts(run []Series, ran map[string]DeviceKind, base []Series, 
 			pools[of] = append(pools[of], s)
 		}
 		if then.Unit != "" {
-			units[measured{DeviceKind{Unit: then.Unit, Groups: then.Groups}, m.Name}] = s
+			units[measured{DeviceKind{Unit: then.Unit, Groups: then.Groups}, m.Name}] = one{then.Cohort, s}
 		}
 	}
 	for _, s := range run {
@@ -87,9 +93,9 @@ func MatchDeviceCohorts(run []Series, ran map[string]DeviceKind, base []Series, 
 		if !ok || m.Harness || s.role() != RoleSymptom || own[s.ID] {
 			continue
 		}
-		if itself, had := units[measured{DeviceKind{Unit: ran[label].Unit, Groups: ran[label].Groups}, m.Name}]; had {
-			itself.ID = s.ID
-			out = append(out, itself)
+		if itself, had := units[measured{DeviceKind{Unit: ran[label].Unit, Groups: ran[label].Groups}, m.Name}]; had && (itself.cohort == "" || ran[label].Cohort == "" || itself.cohort == ran[label].Cohort) {
+			itself.series.ID = s.ID
+			out = append(out, itself.series)
 			continue
 		}
 		if pool := pools[measured{ran[label].alike(), m.Name}]; len(pool) > 0 {

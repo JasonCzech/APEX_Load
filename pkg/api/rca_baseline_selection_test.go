@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -501,6 +502,37 @@ func TestRCARunChangesComparesEffectiveSettings(t *testing.T) {
 	}
 }
 
+// Where only that something changed is said, the next change of it is told from this
+// one all the same.
+func TestRCARunChangesTellsOneChangeOfASettingFromTheNext(t *testing.T) {
+	manifest := func(value string, vusers int) *RunArchiveManifest {
+		return &RunArchiveManifest{Provenance: RunArchiveProvenance{
+			Groups: []TestGroup{{Name: "shop", Stages: []storage.LoadStage{{TargetVUsers: vusers, Duration: "1m"}},
+				RuntimeSettings: &RuntimeSettingsOverride{Env: map[string]string{"MODE": value}, OverrideFields: []string{"env.MODE"}}}},
+			Workload: &rca.WorkloadKey{Version: 1, Source: rca.WorkloadKeyFrozen, Groups: map[string]rca.WorkloadGroup{"shop": {Pacing: value, ScriptDigest: "v1:a", FlowDigest: "v1:a"}}},
+		}}
+	}
+	ids := func(before, after *RunArchiveManifest) map[string]string {
+		out := map[string]string{}
+		for _, c := range rca.OrderRunChanges(rcaRunChanges(after, before)) {
+			if c.Before != "" || c.After != "" {
+				t.Fatalf("%+v", c)
+			}
+			out[c.Kind+" "+c.Subject] = c.Evidence[0].ID
+		}
+		return out
+	}
+	first, again, next := ids(manifest("a", 1), manifest("b", 2)), ids(manifest("a", 1), manifest("b", 2)), ids(manifest("b", 2), manifest("c", 3))
+	if len(first) != 3 || !maps.Equal(first, again) {
+		t.Fatalf("%v %v", first, again)
+	}
+	for of, id := range first {
+		if next[of] == "" || next[of] == id {
+			t.Errorf("%s: %s, then %s", of, id, next[of])
+		}
+	}
+}
+
 // A baseline that cannot be read now costs one analysis its comparison, not
 // every later one.
 func TestRCAAFailedSelectionIsMadeAgain(t *testing.T) {
@@ -691,6 +723,17 @@ func TestRCABaselineHistoryLeavesOutWhatWasCut(t *testing.T) {
 	for detail, want := range map[string]error{detailIntervalsStopped: errRCABaselineRunInterrupted, detailIntervalsTruncated: errRCABaselineRunUnusable, "": nil} {
 		if got := rcaHistoryCut([]rca.Limitation{{Detail: detail}}); got != want {
 			t.Fatalf("%q: %v", detail, got)
+		}
+	}
+	// Nor one whose archive is gone; one that a passing failure hid is.
+	for want, errs := range map[error][]error{
+		errRCABaselineRunUnusable:    {nil, os.ErrNotExist, markRunArchiveUnreadable(errors.New("corrupt"))},
+		errRCABaselineRunInterrupted: {context.DeadlineExceeded, errors.New("disk I/O error"), markRunArchiveLookupTransient(errors.New("database is locked"))},
+	} {
+		for _, err := range errs {
+			if got := rcaBaselineReadFailure(err); got != want {
+				t.Errorf("%v: %v", err, got)
+			}
 		}
 	}
 	// What a run lost for good is no reason to read it again.

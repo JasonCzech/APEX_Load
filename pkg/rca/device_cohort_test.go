@@ -27,10 +27,11 @@ func TestDeviceCohort(t *testing.T) {
 
 func TestMatchDeviceCohorts(t *testing.T) {
 	launches := func(label string, ms float64) Series { return deviceSamples(label, "launch_cold_ms", ms, ms, 0) }
+	const emulator = "Android 14 · eeeeee" // The tag of every first emulator of a host.
 	had := map[string]DeviceKind{"a": {"Pixel 8", "shop", ""}, "b": {"Pixel 8", "shop", ""}, "s24": {"Galaxy S24", "shop", ""}, "x": {"", "shop", ""},
-		"pay": {"Pixel 8", "pay", ""}, "moved": {"Pixel 8", "pay", ""}, "ipad 18.1": {"", "shop", "aaaaaa iOS 18"}}
+		"pay": {"Pixel 8", "pay", ""}, "moved": {"Pixel 8", "pay", ""}, "ipad 18.1": {"", "shop", "aaaaaa iOS 18"}, "emulator": {"Pixel 4", "shop", emulator}}
 	ran := map[string]DeviceKind{"a": {"Pixel 8", "shop", ""}, "b": {"Pixel 8", "shop", ""}, "c": {"Pixel 8", "shop", ""}, "y": {"", "shop", ""}, "moved": {"Pixel 8", "shop", ""},
-		"ipad 18.2": {"", "shop", "aaaaaa iOS 18"}, "ipad 19.0": {"", "shop", "aaaaaa iOS 19"}, "ipad pay": {"", "pay", "aaaaaa iOS 18"}}
+		"ipad 18.2": {"", "shop", "aaaaaa iOS 18"}, "ipad 19.0": {"", "shop", "aaaaaa iOS 19"}, "ipad pay": {"", "pay", "aaaaaa iOS 18"}, "emulated 8": {"Pixel 8", "shop", emulator}, "emulated": {"", "shop", emulator}}
 	for name, tc := range map[string]struct {
 		run, base []Series
 		// value is the median the device is compared with, 0 for none.
@@ -53,6 +54,8 @@ func TestMatchDeviceCohorts(t *testing.T) {
 		"itself, after a minor update": {[]Series{launches("ipad 18.2", 9)}, []Series{launches("ipad 18.1", 1000)}, 1000, "", ""},
 		"itself, after a major one":    {[]Series{launches("ipad 19.0", 9)}, []Series{launches("ipad 18.1", 1000)}, 0, "", "ipad 19.0"},
 		"updated, and another script":  {[]Series{launches("ipad pay", 9)}, []Series{launches("ipad 18.1", 1000)}, 0, "", "ipad pay"},
+		"another emulator, one serial": {[]Series{launches("emulated 8", 9)}, []Series{launches("emulator", 1000)}, 0, "", "emulated 8"},
+		"perhaps the same emulator":    {[]Series{launches("emulated", 9)}, []Series{launches("emulator", 1000)}, 1000, "", ""},
 		"driven, but measured too few": {[]Series{launches("b", 9)}, []Series{deviceSamples("b", "launch_warm_ms", 5, 5, 0), launches("a", 1000)}, 1000, "b", ""},
 	} {
 		base, matched, unmatched := MatchDeviceCohorts(tc.run, ran, tc.base, had)

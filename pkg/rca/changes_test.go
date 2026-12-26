@@ -1,6 +1,7 @@
 package rca
 
 import (
+	"fmt"
 	"math/rand"
 	"slices"
 	"strings"
@@ -52,6 +53,9 @@ func TestChangeIntroduced(t *testing.T) {
 		"no slower than one of them":         {[]RunChange{scriptChange("shop")}, []float64{200, 260, 210, 235}, ""},
 		"steady at the edge of them":         {[]RunChange{scriptChange("shop")}, []float64{170, 260, 200, 230}, ""},
 		"no slower than the baseline":        {[]RunChange{scriptChange("shop")}, []float64{260, 261, 259}, ""},
+		"no slower than two of five":         {[]RunChange{scriptChange("shop")}, []float64{200, 200, 200, 260, 261}, ""},
+		"slower than two of five":            {[]RunChange{scriptChange("shop")}, []float64{200, 200, 200, 225, 226}, ConfidenceMedium},
+		"no slower than the odd one of five": {[]RunChange{scriptChange("shop")}, []float64{200, 200, 200, 201, 260}, ConfidenceMedium},
 		// The change before the baseline slowed it; this one did not.
 		"as slow as the baseline already was":  {[]RunChange{scriptChange("shop")}, []float64{260, 200, 201, 199, 202}, ""},
 		"as slow as the last two already were": {[]RunChange{scriptChange("shop")}, []float64{260, 260, 200, 201, 199}, ""},
@@ -251,5 +255,33 @@ func TestAFullListSaysThatChangesWereLeftOut(t *testing.T) {
 	a.introduce([]Series{detectSeries(checkoutP95, nil)}, nil)
 	if len(a.Hypotheses) != MaxHypotheses || !hasLimitation(a.Limitations, LimitationHypothesesTruncated) {
 		t.Fatalf("%d %+v", len(a.Hypotheses), a.Limitations)
+	}
+}
+
+// It is placed below all that is more certain, also below a dependency that a less
+// certain cause is put before.
+func TestChangeIntroducedRanksByItsConfidence(t *testing.T) {
+	for name, tc := range map[string]struct {
+		confidences []string
+		at          int
+	}{
+		"a less certain cause put first": {[]string{ConfidenceLow, ConfidenceHigh, ConfidenceMedium, ConfidenceLow}, 3},
+		"in order":                       {[]string{ConfidenceHigh, ConfidenceMedium, ConfidenceLow}, 2},
+		"all less certain":               {[]string{ConfidenceLow, ConfidenceLow}, 0},
+		"nothing else":                   {nil, 0},
+	} {
+		a := comparedRun(t, []RunChange{scriptChange("shop")}, 200, 201, 199, 202)
+		added := a.Hypotheses[0]
+		if added.Confidence != ConfidenceMedium {
+			t.Fatalf("%+v", added)
+		}
+		a.Hypotheses = nil
+		for i, c := range tc.confidences {
+			a.Hypotheses = append(a.Hypotheses, Hypothesis{ID: fmt.Sprint(i), Confidence: c, Rank: i + 1})
+		}
+		a.introduce([]Series{detectSeries(checkoutP95, nil)}, nil)
+		if len(a.Hypotheses) != len(tc.confidences)+1 || a.Hypotheses[tc.at].Signature != signatures.ChangeIntroduced.Name || a.Hypotheses[tc.at].Rank != tc.at+1 {
+			t.Errorf("%s: %+v", name, a.Hypotheses)
+		}
 	}
 }

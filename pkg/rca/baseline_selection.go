@@ -17,6 +17,10 @@ const (
 	// considered, and MaxBaselineInspections how many of them are opened.
 	MaxBaselineInventory   = 4096
 	MaxBaselineInspections = 16
+	// MaxBaselineElsewhere is how many runs of another environment are opened
+	// besides. A scenario run on every commit in one environment and nightly in
+	// another has many of the first between two of the second.
+	MaxBaselineElsewhere = 256
 	// RollingRuns is how many runs a rolling baseline is taken over, and
 	// RollingMinRuns the fewest that say how much runs differ by themselves.
 	RollingRuns    = 5
@@ -109,7 +113,8 @@ type RunBaselineInspector struct {
 // is a fair comparison: a valid run of the same load that passed its SLA, or
 // failing any, one that had none to pass. inventory holds only completed runs
 // of the run's project, application and scenario. It goes on past the one it
-// selects for those of the rolling baseline, within the same inspections.
+// selects for those of the rolling baseline, within the same inspections. Runs of
+// another environment have a bound of their own (MaxBaselineElsewhere).
 func SelectRunBaseline(ctx context.Context, currentID string, started time.Time, inventory []BrowserSelectionCandidate, more bool, inspector RunBaselineInspector) (*RunBaselineSelection, error) {
 	receipt := &RunBaselineSelection{Version: BaselineSelectionVersion, Status: BaselineNoneQualified}
 	candidates := make([]BrowserSelectionCandidate, 0, len(inventory))
@@ -149,8 +154,9 @@ func SelectRunBaseline(ctx context.Context, currentID string, started time.Time,
 		return verdict == ValidityValid, nil
 	}
 	var passed, unjudged, taken []accepted
-	for _, candidate := range candidates[:min(len(candidates), MaxBaselineInspections)] {
-		if len(passed) == RollingRuns {
+	elsewhere := 0
+	for _, candidate := range candidates {
+		if len(passed) == RollingRuns || receipt.Inspected-elsewhere == MaxBaselineInspections || elsewhere == MaxBaselineElsewhere {
 			break
 		}
 		receipt.Inspected++
@@ -164,6 +170,9 @@ func SelectRunBaseline(ctx context.Context, currentID string, started time.Time,
 		c := accepted{candidate, found.Digest}
 		if reasons := found.refusals(started); len(reasons) > 0 {
 			refuse(c, reasons...)
+			if found.OtherEnvironment {
+				elsewhere++
+			}
 			continue
 		}
 		if found.Acceptance == AcceptanceNotConfigured {
@@ -257,8 +266,17 @@ func (s *RunBaselineSelection) Limitations() []Limitation {
 			detail = "the earlier runs of the scenario could not be read, so the run was compared with none"
 		default:
 			detail = fmt.Sprintf("none of the %d newest of %d earlier runs of the scenario was a valid run of the same load that met its SLA", s.Inspected, s.InventoryCount)
-			if s.InventoryCount == 0 {
+			elsewhere := 0
+			for _, r := range s.Rejected {
+				if slices.Contains(r.Reasons, ReasonEnvironmentChanged) {
+					elsewhere++
+				}
+			}
+			switch {
+			case s.InventoryCount == 0:
 				detail = "the scenario has no earlier completed run"
+			case elsewhere > 0:
+				detail += fmt.Sprintf(" in the same environment (%d ran in another)", elsewhere)
 			}
 		}
 		if len(s.Reasons) > 0 {

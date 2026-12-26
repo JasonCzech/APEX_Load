@@ -41,26 +41,41 @@ func (a *Assessment) keyCauses(nodes map[string][]string, cohorts map[string]str
 
 // changedWhat tells what a hypothesis says changed since the baseline from other
 // changes of the same kinds, and is empty for any other hypothesis: another build
-// is another cause. It covers every change that may be behind it, also those the
-// hypothesis does not name.
+// is another cause.
 func (a *Assessment) changedWhat(h Hypothesis) string {
 	if h.Signature != signatures.ChangeIntroduced.Name {
 		return ""
 	}
-	refs := slices.Clone(h.Supporting)
-	for _, c := range a.Changes {
-		if !c.Context {
-			refs = append(refs, c.Evidence...)
-		}
-	}
 	var ids []string
-	for _, ref := range refs {
+	for _, ref := range a.changesBehind(h) {
 		// Its ID is a digest of the change's kind, scope, subject, before and after.
 		if strings.Contains(ref.Locator, "#provenance/") && ref.ID != "" {
 			ids = append(ids, ref.ID)
 		}
 	}
 	return "|" + strings.Join(uniqueSorted(ids), "+")
+}
+
+// changesBehind are the changes that tell what a hypothesis says changed: all that
+// may be behind it, also those it does not name, but for those that come and go by
+// themselves. The same build on one generator or phone more, or beside a difference that may
+// be of no consequence or that a run did not record, is the same cause. Where there
+// is nothing else, those tell it.
+func (a *Assessment) changesBehind(h Hypothesis) []EvidenceRef {
+	var certain, all []EvidenceRef
+	for _, c := range a.Changes {
+		if c.Context {
+			continue
+		}
+		all = append(all, c.Evidence...)
+		if !c.Uncertain && !c.unrecorded() && c.Kind != ChangeGenerators && c.Subject != ChangeSubjectDevices {
+			certain = append(certain, c.Evidence...)
+		}
+	}
+	if len(certain) > 0 {
+		return certain
+	}
+	return append(all, h.Supporting...)
 }
 
 // KeyCauses names the causes of an analysis stored without keys.
@@ -83,7 +98,7 @@ type locatedEvidence struct {
 func (a *Assessment) causeLocus(h Hypothesis, places lastingPlaces, nodes map[string][]string) string {
 	if h.Signature == signatures.ChangeIntroduced.Name {
 		var kinds []string
-		for _, ref := range h.Supporting {
+		for _, ref := range a.changesBehind(h) {
 			// manifest.json#provenance/<kind>/<scope>[/<subject>]
 			if _, change, ok := strings.Cut(ref.Locator, "#provenance/"); ok {
 				kind, _, _ := strings.Cut(change, "/")
