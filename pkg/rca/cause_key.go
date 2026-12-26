@@ -58,22 +58,24 @@ func (a *Assessment) changedWhat(h Hypothesis) string {
 
 // changesBehind are the changes that tell what a hypothesis says changed: all that
 // may be behind it, also those it does not name, but for those that come and go by
-// themselves. The same build on one generator or phone more, or beside a difference that may
-// be of no consequence or that a run did not record, is the same cause. Where there
-// is nothing else, those tell it.
+// themselves. The same build on other generators or phones, or with data loaded again,
+// is the same cause. So is one beside what the run itself did not record, for that
+// names no change; a build that only the baseline did not record is told from the
+// next. Where there is nothing else, those tell it.
 func (a *Assessment) changesBehind(h Hypothesis) []EvidenceRef {
-	var certain, all []EvidenceRef
+	var telling, all []EvidenceRef
 	for _, c := range a.Changes {
 		if c.Context {
 			continue
 		}
 		all = append(all, c.Evidence...)
-		if !c.Uncertain && !c.unrecorded() && c.Kind != ChangeGenerators && c.Subject != ChangeSubjectDevices {
-			certain = append(certain, c.Evidence...)
+		reloaded := c.Kind == ChangeData && c.Uncertain
+		if !reloaded && c.After != ChangeUnrecorded && c.Kind != ChangeGenerators && c.Subject != ChangeSubjectDevices {
+			telling = append(telling, c.Evidence...)
 		}
 	}
-	if len(certain) > 0 {
-		return certain
+	if len(telling) > 0 {
+		return telling
 	}
 	return append(all, h.Supporting...)
 }

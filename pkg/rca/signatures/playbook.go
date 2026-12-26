@@ -388,11 +388,12 @@ var playbooks = map[string]Playbook{
 	"replicas_lost": {
 		Owner: "Platform or cluster team",
 		Checks: []PlaybookCheck{
-			{Text: "find out why the replicas stopped being ready: failed readiness checks, crashes, evictions or a node that went away", Kind: KindReplicasReady, Role: RoleEvidence},
+			{Text: "check whether a new version was being rolled out, which takes replicas away while it runs", Kind: KindReplicasReady, Role: RoleEvidence},
+			{Text: "if not, find out why the replicas stopped being ready: failed readiness checks, crashes, evictions or a node that went away", Kind: KindReplicasReady, Role: RoleEvidence},
 			{Text: "compare the time a readiness check may take with how long the service answers under this load", Kind: KindReplicasReady, Role: RoleEvidence},
 		},
 		Fixes: []string{
-			"Fix what made the replicas fail",
+			"Let a rollout take fewer replicas away at once, or fix what made the replicas fail",
 			"Run enough replicas that the rest can carry the load when some fail",
 		},
 	},

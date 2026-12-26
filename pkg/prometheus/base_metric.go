@@ -29,8 +29,34 @@ type BaseMetric struct {
 	Window time.Duration
 
 	matchers []*labels.Matcher
-	// pooled says a plain sum was read and no ratio of it yet.
-	pooled bool
+	// pooled says a plain sum was read and no ratio of it yet, by which labels.
+	pooled   bool
+	pooledBy []string
+	// averagedBy are the labels an average kept: what each averaged value is of,
+	// also where an outer aggregation then picked one of them.
+	averagedBy []string
+}
+
+// AveragedBy reports whether each average in the expression is of one value of a
+// label alone, whether or not the result still carries that label.
+func (b BaseMetric) AveragedBy(label string) bool {
+	return b.Averaged && slices.Contains(b.averagedBy, label)
+}
+
+// average notes an average that kept some labels, of what may be averages already.
+func (b *BaseMetric) average(kept []string) {
+	if b.Averaged {
+		kept = both(b.averagedBy, kept)
+	}
+	b.Averaged, b.averagedBy = true, kept
+}
+
+// keptLabels are the labels an aggregation is known to keep: none for "without".
+func keptLabels(v *parser.AggregateExpr) []string {
+	if v.Without {
+		return nil
+	}
+	return v.Grouping
 }
 
 // Only reports whether the expression selects one value of a label alone.
@@ -119,7 +145,9 @@ func followedMetric(expr parser.Expr) (BaseMetric, bool) {
 			base, ok := followedMetric(v.Expr)
 			base.Reshaped = base.Reshaped || v.Op == parser.SUM
 			base.Summed = base.Summed || v.Op == parser.SUM
-			base.Averaged = base.Averaged || v.Op == parser.AVG
+			if v.Op == parser.AVG {
+				base.average(keptLabels(v))
+			}
 			base.Lowest = base.Lowest || v.Op == parser.MIN
 			base.Highest = base.Highest || v.Op == parser.MAX
 			return base, ok
@@ -215,11 +243,28 @@ func (l leading) with(other leading) leading {
 	case l.sign != other.sign:
 		l.sign = 0
 	}
+	switch {
+	case !l.base.Averaged:
+		l.base.averagedBy = other.base.averagedBy
+	case other.base.Averaged:
+		l.base.averagedBy = both(l.base.averagedBy, other.base.averagedBy)
+	}
+	switch {
+	case !l.base.pooled:
+		l.base.pooledBy = other.base.pooledBy
+	case other.base.pooled:
+		l.base.pooledBy = both(l.base.pooledBy, other.base.pooledBy)
+	}
 	l.base.Averaged = l.base.Averaged || other.base.Averaged
 	l.base.Lowest = l.base.Lowest || other.base.Lowest
 	l.base.Highest = l.base.Highest || other.base.Highest
 	l.base.pooled = l.base.pooled || other.base.pooled
 	return l
+}
+
+// both are the labels in each of two lists.
+func both(a, b []string) []string {
+	return slices.DeleteFunc(slices.Clone(a), func(label string) bool { return !slices.Contains(b, label) })
 }
 
 func leadIn(expr parser.Expr, wanted []string) leading {
@@ -249,8 +294,12 @@ func leadIn(expr parser.Expr, wanted []string) leading {
 	case *parser.AggregateExpr:
 		lead := leadIn(v.Expr, wanted)
 		lead.base.Summed = lead.base.Summed || v.Op == parser.SUM && hasRatio(v.Expr)
-		lead.base.pooled = lead.base.pooled || v.Op == parser.SUM && !hasRatio(v.Expr)
-		lead.base.Averaged = lead.base.Averaged || v.Op == parser.AVG || v.Op == parser.QUANTILE
+		switch {
+		case v.Op == parser.SUM && !hasRatio(v.Expr):
+			lead.base.pooled, lead.base.pooledBy = true, keptLabels(v)
+		case v.Op == parser.AVG || v.Op == parser.QUANTILE:
+			lead.base.average(keptLabels(v))
+		}
 		lead.base.Lowest = lead.base.Lowest || v.Op == parser.MIN
 		lead.base.Highest = lead.base.Highest || v.Op == parser.MAX
 		switch v.Op {
@@ -292,7 +341,8 @@ func leadIn(expr parser.Expr, wanted []string) leading {
 				lead = right.turned()
 			}
 			if lead.base.pooled && !isConstant(v.LHS) && !isConstant(v.RHS) {
-				lead.base.Averaged, lead.base.pooled = true, false
+				lead.base.average(lead.base.pooledBy)
+				lead.base.pooled = false
 			}
 			if negativeConstant(v.LHS) != negativeConstant(v.RHS) {
 				return lead.turned()

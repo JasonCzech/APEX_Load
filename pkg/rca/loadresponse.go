@@ -471,13 +471,14 @@ func (x loadAxis) fit(s Series, levels []LoadLevel, held heldLevels, tuned Param
 
 // reach finds the load from which on a resource stayed at its limit, having
 // not been at a lower one. One that was full at any load reached nothing. What
-// it was on the way down says nothing: it may have been slow to recover.
+// it was on the way down says nothing of one that was not clear there: it may have
+// been slow to recover. A load that only the way down judged so is passed over.
 func (x loadAxis) reach(r *LoadResponse, held heldLevels) {
 	r.pressed = true
 	for i := len(x.groups) - 1; i >= 0; i-- {
 		at := slices.IndexFunc(held.levels, func(e StateEvidence) bool { return e.group == x.groups[i] })
 		switch {
-		case at < 0:
+		case at < 0 || held.levels[at].climbing == "" && held.levels[at].State != StateHeadroom:
 		case held.levels[at].State == StateSaturated && held.levels[at].climbing == StateSaturated:
 			r.bound, r.held = i, held.levels[at]
 		default:
@@ -620,6 +621,8 @@ func (l loadResponses) near(symptom Anomaly, byID map[string]Series, walker grap
 			case bends:
 			case r.pressed:
 				full = append(full, r.Series+" was at its limit at every load, so nothing says from which one on that mattered")
+			case s.Semantics.Blended && canRunOut(r.Kind) && r.Class != ResponseReachesBound:
+				full = append(full, r.apart()+", but it stands for several, one of which may have run out")
 			default:
 				said.Clear = append(said.Clear, r.apart())
 			}
@@ -649,11 +652,17 @@ func (l loadResponses) near(symptom Anomaly, byID map[string]Series, walker grap
 		said.Saturated = append(said.Saturated, b.state(named.of(b.series)))
 	}
 	if len(full) > 0 {
-		// What may have run out all along is not cleared by what did not.
+		// What may have run out, all along or unseen, is not cleared by what did not.
 		said.Connected, said.Unsettled, said.Clear = false, someReasons(append(full, said.Clear...)), nil
 	}
 	said.Clear = someReasons(said.Clear)
 	return found, said
+}
+
+// canRunOut reports whether a kind of evidence has a limit.
+func canRunOut(kind string) bool {
+	_, limited := signatures.LimitOf(kind)
+	return limited
 }
 
 // apart says what a resource did that does not go with a symptom's bend.

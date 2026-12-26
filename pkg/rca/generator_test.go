@@ -469,9 +469,11 @@ func TestIntervalsThatNearlyMeetAreOneTimeOfDoubt(t *testing.T) {
 // While a generator is short of something every service looks slow to it: what shows
 // only in how long its requests took is lowered, and what was measured apart is not.
 func TestASlowDependencyBehindAShortGeneratorIsLowered(t *testing.T) {
-	own := signatures.Observation{Kind: signatures.KindDownstreamLatency, SameRequests: true, Connected: true}
-	apart, failed := own, own
-	apart.SameRequests, failed.Kind = false, signatures.KindDownstreamErrors
+	own := signatures.Observation{Series: "dependency/http:a/server_ms", Kind: signatures.KindDownstreamLatency, SameRequests: true, Connected: true}
+	apart, failed, unplaced := own, own, own
+	apart.Series, apart.SameRequests, failed.Kind = "monitor/dynatrace/dt/response_time/a", false, signatures.KindDownstreamErrors
+	// The archive does not say which transaction called it.
+	unplaced.Series, unplaced.SameRequests, unplaced.Connected = "dependency/http:b/server_ms", false, false
 	short := signatures.Result{Verdict: signatures.Supported, Supporting: []signatures.Observation{{Kind: signatures.KindGeneratorPressure}}}
 	slight := signatures.Result{Verdict: signatures.Supported, Supporting: []signatures.Observation{{Kind: signatures.KindGeneratorPressure, Minor: true}}}
 	for name, tc := range map[string]struct {
@@ -481,6 +483,7 @@ func TestASlowDependencyBehindAShortGeneratorIsLowered(t *testing.T) {
 		lowered    bool
 	}{
 		"timed by it":             {"downstream_slowdown", []signatures.Observation{own}, short, true},
+		"and one not placed":      {"downstream_slowdown", []signatures.Observation{own, unplaced}, short, true},
 		"also measured apart":     {"downstream_slowdown", []signatures.Observation{own, apart}, short, false},
 		"failures":                {"downstream_errors", []signatures.Observation{failed}, short, false},
 		"a healthy generator":     {"downstream_slowdown", []signatures.Observation{own}, signatures.Result{Verdict: signatures.Contradicted}, false},
@@ -488,7 +491,7 @@ func TestASlowDependencyBehindAShortGeneratorIsLowered(t *testing.T) {
 		"the generator's own one": {"load_generator", []signatures.Observation{own}, short, false},
 	} {
 		h := Hypothesis{Signature: tc.signature, Confidence: ConfidenceMedium}
-		h.behindGenerators(signatures.Result{Supporting: tc.supporting}, tc.generators, signatures.DefaultWeights)
+		h.behindGenerators(signatures.Result{Supporting: tc.supporting}, tc.generators, func(o signatures.Observation) bool { return ownRequests(Series{ID: o.Series}) })
 		if lowered := h.Confidence == ConfidenceLow; lowered != tc.lowered || lowered != slices.Contains(h.ConfidenceReasons, ReasonTimedByGenerator) {
 			t.Errorf("%s: %+v", name, h)
 		}

@@ -192,26 +192,50 @@ func TestAnAssessmentIsTheSameEachTime(t *testing.T) {
 	}
 }
 
-// Two kinds at their limit on what the symptom depends on are told in one order.
+// Two kinds at their limit on what the symptom depends on are told in one order, of a
+// breach that was there throughout and of a change that something else explains.
 func TestTheStatesOfSeveralKindsKeepTheirOrder(t *testing.T) {
 	pressed := func(kind string) Series { return stateSeries(kind, "%", 100, wobbling(99)) }
-	var want []EvidenceRef
-	for range 20 {
-		a := Analyze(stateRun(wobbling(900), TargetFail, oneLevel(stateBuckets), pressed(signatures.KindCPU), pressed(signatures.KindMemory), pressed(signatures.KindPool)), nil)
-		var got []EvidenceRef
-		for _, h := range a.Hypotheses {
-			if h.FalsificationResult != nil {
-				for _, id := range h.FalsificationResult.References {
-					got = append(got, EvidenceRef{ID: fmt.Sprint(id)})
+	from := func(at int, before, after float64) func(int) float64 {
+		return func(i int) float64 {
+			if i < at {
+				return wobbling(before)(i)
+			}
+			return wobbling(after)(i)
+		}
+	}
+	elsewhere := stateSeries(signatures.KindCPU, "%", 100, from(stateBuckets/2, 20, 95))
+	elsewhere.ID, elsewhere.Nodes = "monitor/prometheus/other/cpu/2", []string{SourceNodeID("other")}
+	elsewhere.Measured = &Measured{Source: "other", Metric: signatures.KindCPU, Unit: "%"}
+	for name, tc := range map[string]struct {
+		latency   func(int) float64
+		monitored []Series
+		cited     int // references of the first hypothesis
+	}{
+		"throughout": {wobbling(900), []Series{pressed(signatures.KindCPU), pressed(signatures.KindMemory), pressed(signatures.KindPool)}, 1},
+		"a change":   {from(stateBuckets/2, 300, 900), []Series{pressed(signatures.KindCPU), pressed(signatures.KindMemory), elsewhere}, 2},
+	} {
+		var want []string
+		for range 20 {
+			a := Analyze(stateRun(tc.latency, TargetFail, oneLevel(stateBuckets), tc.monitored...), nil)
+			var got []string
+			for _, h := range a.Hypotheses {
+				if h.FalsificationResult != nil {
+					got = append(got, h.FalsificationResult.References...)
+				}
+				for _, ref := range h.Supporting {
+					got = append(got, ref.ID)
 				}
 			}
-			got = append(got, h.Supporting...)
-		}
-		if want == nil {
-			want = got
-		}
-		if len(got) == 0 || !slices.EqualFunc(got, want, func(a, b EvidenceRef) bool { return a.ID == b.ID }) {
-			t.Fatalf("%v, then %v", want, got)
+			if want == nil {
+				want = got
+				if h := hypothesisFor(a.Hypotheses, signatures.ResourcePressure.Name); h == nil || h.FalsificationResult == nil || len(h.FalsificationResult.References) < tc.cited {
+					t.Errorf("%s: this shows nothing: %+v", name, h)
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("%s: %v, then %v", name, want, got)
+			}
 		}
 	}
 }

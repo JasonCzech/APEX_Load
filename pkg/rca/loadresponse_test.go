@@ -143,6 +143,33 @@ func upAndDown() []LoadLevel {
 	return out
 }
 
+// brieflyUp are the levels of a way up whose first load was held too shortly to
+// judge, and of a way down that held it long.
+func brieflyUp() []LoadLevel {
+	var out []LoadLevel
+	from := 0
+	for i, n := range []int{StateMinBuckets - 2, 10, 10, 10, 10, 10, 10, 10, 20} {
+		start := detectStart.Add(time.Duration(from) * detectBucket)
+		from += n
+		out = append(out, LoadLevel{Start: start, End: detectStart.Add(time.Duration(from) * detectBucket), VUsers: float64(10 * (1 + min(i, 8-i)))})
+	}
+	return out
+}
+
+// briefly holds one value for each load of brieflyUp, from the lowest.
+func briefly(values ...float64) func(int) float64 {
+	levels := brieflyUp()
+	return func(i int) float64 {
+		at := detectStart.Add(time.Duration(i) * detectBucket)
+		for _, l := range levels {
+			if at.Before(l.End) {
+				return values[int(l.VUsers)/10-1] * (1 + float64(i*7%5-2)/500)
+			}
+		}
+		return values[0]
+	}
+}
+
 // byLevel holds one value per load, with a little noise.
 func byLevel(values ...float64) func(int) float64 {
 	n := stateBuckets / len(values)
@@ -191,6 +218,12 @@ func TestCapacityLimitNamesWhatRanOutAtTheBend(t *testing.T) {
 		"full on the way down too": {func(i int) float64 { return []float64{100, 102, 104, 300}[min(i/6, 3)] * (1 + float64(i*7%5-2)/500) }, upAndDown(), []Series{stateSeries(signatures.KindPool, "%", 100, func(i int) float64 {
 			return []float64{20, 40, 60, 100}[min(i/6, 3)]
 		})}, ResponseReachesBound, ConfidenceMedium, signatures.Supported, "reached its limit at 40"},
+		"only grew on average": {knee, five, []Series{func() Series { s := cpu(10, 20, 30, 40, 50); s.Semantics.Blended = true; return s }()}, ResponseExpected, "", signatures.MissingEvidence, ""},
+		"all full on average":  {knee, five, []Series{func() Series { s := pool(20, 101, 101, 101, 101); s.Semantics.Blended = true; return s }()}, ResponseReachesBound, "", signatures.Contradicted, ""},
+		"too short at the first load to tell, and full from the next": {briefly(100, 100, 102, 104, 300), brieflyUp(), []Series{stateSeries(signatures.KindPool, "%", 100, briefly(100, 100, 100, 100, 100))},
+			ResponseFlat, "", signatures.MissingEvidence, ""},
+		"too short at the first load, and clear there on the way down": {briefly(100, 100, 102, 104, 300), brieflyUp(), []Series{stateSeries(signatures.KindPool, "%", 100, briefly(20, 20, 30, 40, 100))},
+			ResponseReachesBound, ConfidenceMedium, signatures.Supported, "reached its limit at 50"},
 		"memory":                     {knee, five, []Series{stateSeries(signatures.KindMemory, "%", 100, byLevel(20, 40, 60, 97, 98))}, ResponseReachesBound, ConfidenceLow, signatures.Supported, ""},
 		"unconnected":                {knee, five, []Series{func() Series { s := pool(20, 40, 60, 101, 101); s.Nodes = nil; return s }()}, ResponseReachesBound, ConfidenceLow, signatures.Supported, ""},
 		"nothing measured":           {knee, five, nil, "", "", signatures.MissingEvidence, ""},

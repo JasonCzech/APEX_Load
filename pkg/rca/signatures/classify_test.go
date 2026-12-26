@@ -38,7 +38,7 @@ func TestClassifyCorrections(t *testing.T) {
 		"mysql_replica_lag_seconds":                 KindDBReplicationLag,
 		"hpa_desired_replicas":                      KindReplicasDesired,
 		"kube_deployment_status_replicas_available": KindReplicasReady,
-		"deployment_replicas_unavailable":           KindScaling,
+		"deployment_replicas_unavailable":           "",
 		"kube_node_status_condition":                KindNodeCondition,
 		"pod_evicted_percent":                       KindEviction,
 		"redis_evicted_keys_total":                  "",

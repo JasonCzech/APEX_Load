@@ -22,7 +22,7 @@ func threadFit(a, symptom Anomaly, s Series, confirm int) dependencyFit {
 			return dependencyFit{ceiling: ConfidenceLow, reason: "how many threads " + s.ID + " may leave idle is not known"}
 		}
 		if share := (reached - bound.Value) / (a.from - bound.Value); share > 1-ThreadsNearBound {
-			return dependencyFit{slight: true, reason: fmt.Sprintf("%s fell only to %.3g, %.0f%% of what it was: idle threads remained", s.ID, reached, math.Round(share*100))}
+			return idleThreads(s, fmt.Sprintf("%s fell only to %.3g, %.0f%% of what it was: idle threads remained", s.ID, reached, math.Round(share*100)))
 		}
 		return dependencyFit{}
 	}
@@ -33,7 +33,17 @@ func threadFit(a, symptom Anomaly, s Series, confirm int) dependencyFit {
 		return dependencyFit{ceiling: ConfidenceLow, reason: "how many threads " + s.ID + " counts at most is not known, so more of them is weak evidence that none was left"}
 	}
 	if reached < ThreadsNearBound*bound.Value {
-		return dependencyFit{slight: true, reason: fmt.Sprintf("%s was only at %.3g of at most %.3g when the symptom began: idle threads remained", s.ID, reached, bound.Value)}
+		return idleThreads(s, fmt.Sprintf("%s was only at %.3g of at most %.3g when the symptom began: idle threads remained", s.ID, reached, bound.Value))
 	}
 	return dependencyFit{}
+}
+
+// idleThreads is what the threads left idle make of a rise: no part of the cause,
+// but for a value that stands for several pools, of which one may have had none left.
+func idleThreads(s Series, reason string) dependencyFit {
+	if s.Semantics.Blended {
+		ceiling, said := roomSaid(s, reason)
+		return dependencyFit{ceiling: ceiling, reason: said}
+	}
+	return dependencyFit{slight: true, reason: reason}
 }

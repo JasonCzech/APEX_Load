@@ -3,6 +3,7 @@ package rca
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,10 +161,34 @@ func TestCauseKeyOfAChangeSinceTheBaseline(t *testing.T) {
 	unnamed := RunChange{Kind: ChangePacing, Scope: ChangeScopeRun, Before: "1", After: "2"}
 	// What comes and goes by itself is no other cause, unless it is all there is.
 	generators := RunChange{Kind: ChangeGenerators, Scope: ChangeScopeRun, Before: "2", After: "3"}
-	doubtful, unsaid := RunChange{Kind: ChangeData, Scope: "shop", Subject: "users", Uncertain: true}, RunChange{Kind: ChangeBuild, Scope: ChangeScopeRun, Before: ChangeUnrecorded, After: "c"}
+	doubtful, unsaid := RunChange{Kind: ChangeData, Scope: "shop", Subject: "users", Uncertain: true}, RunChange{Kind: ChangeBuild, Scope: ChangeScopeRun, Before: "c", After: ChangeUnrecorded}
 	devices := RunChange{Kind: ChangeWorkload, Scope: "shop", Subject: ChangeSubjectDevices, Before: "2 Pixel 8", After: "3 Pixel 8"}
 	if same, at := key(app, script, generators, devices, doubtful, unsaid); same != first || at != locus {
 		t.Errorf("incidental differences made it another cause: %s", at)
+	}
+	// A build that nothing confirms, or that the baseline did not record, still names
+	// the build: the next is another cause.
+	for name, change := range map[string]func(string) RunChange{
+		"an app build no device confirmed": func(v string) RunChange {
+			return RunChange{Kind: ChangeAppBuild, Scope: "Phones", Before: "40", After: v, Uncertain: true}
+		},
+		"an app build of an unrecorded one": func(v string) RunChange {
+			return RunChange{Kind: ChangeAppBuild, Scope: "Phones", Before: ChangeUnrecorded, After: v}
+		},
+		"a commit after an unrecorded one": func(v string) RunChange {
+			return RunChange{Kind: ChangeBuild, Scope: ChangeScopeRun, Before: ChangeUnrecorded, After: v}
+		},
+		"a script that may only differ in a note": func(v string) RunChange {
+			return RunChange{Kind: ChangeScript, Scope: "shop", Before: "aaaa", After: v, Uncertain: true}
+		},
+	} {
+		tonight, _ := key(unnamed, change("41"))
+		if again, _ := key(change("41"), unnamed); again != tonight {
+			t.Errorf("%s: the same one is another cause", name)
+		}
+		if tomorrow, _ := key(unnamed, change("42")); tomorrow == tonight {
+			t.Errorf("%s: the next one is the same cause", name)
+		}
 	}
 	alone, _ := key(generators)
 	if _, at := key(generators); at != "change:generators" {
@@ -184,6 +209,22 @@ func TestCauseKeyOfAChangeSinceTheBaseline(t *testing.T) {
 	}
 	if next, _ := key(setting("b>c")); next == one {
 		t.Error("the next change of a setting is the same cause")
+	}
+	// One setting changed in several groups is one change, told by what it was in each.
+	of := func(group, versions string) RunChange {
+		c := setting(versions)
+		c.Scope = group
+		return c
+	}
+	groups, _ := key(of("a", "1>2"), of("b", "3>4"))
+	if same, _ := key(of("b", "3>4"), of("a", "1>2")); same != groups {
+		t.Error("the order of the groups makes it another cause")
+	}
+	if other, _ := key(of("a", "1>2"), of("b", "3>5")); other == groups {
+		t.Error("another change in the second group is the same cause")
+	}
+	if body, err := json.Marshal(OrderRunChanges([]RunChange{of("a", "1>2")})); err != nil || strings.Contains(string(body), "1>2") || strings.Contains(string(body), `1\u003e2`) || strings.Contains(strings.ToLower(string(body)), "versions") {
+		t.Errorf("what the setting was is told: %s %v", body, err)
 	}
 	for name, changes := range map[string][]RunChange{"another script": {app, next}, "one more change": {app, script, unnamed}, "one alone": {script}} {
 		if other, _ := key(changes...); other == first {

@@ -118,29 +118,52 @@ func TestFallingFreeMemorySupportsResourcePressure(t *testing.T) {
 }
 
 // A quiet indicator is judged from where its baseline was built when the symptom began
-// early in the run, and says nothing when that was just before it.
+// early at a load, and says nothing when that was just before it or while nothing
+// measured it.
 func TestSilenceIsJudgedFromTheBaselineOn(t *testing.T) {
 	at := func(minutes float64) time.Time { return detectStart.Add(time.Duration(minutes * float64(time.Minute))) }
-	levels := []LoadLevel{{Start: at(0), End: at(20), VUsers: 10}}
+	type spans [][2]float64
+	one, stepped := []LoadLevel{{Start: at(0), End: at(30), VUsers: 10}}, []LoadLevel{{Start: at(0), End: at(10), VUsers: 10}, {Start: at(10), End: at(30), VUsers: 20}}
+	whole := spans{{0, 30}}
 	for name, tc := range map[string]struct {
-		from, to, onset   float64 // judged from and to, and the symptom's onset
+		levels            []LoadLevel
+		measured, judged  spans
+		onset, end        float64
 		missing           float64
 		through, learning bool
 	}{
-		"judged all through the window":    {2, 20, 10, 0, true, false},
-		"its baseline ended in the window": {2, 20, 6, 0, true, false},
-		"and just early enough":            {3, 20, 5.5, 0, true, false},
-		"and too late":                     {4, 20, 6, 0, false, true},
-		"not judged to the end":            {2, 9, 6, 0, false, false},
-		"with samples missing":             {2, 20, 10, .2, false, false},
-		"only judged once it was over":     {13, 20, 6, 0, false, false},
+		"judged all through the window":    {one, whole, spans{{2, 30}}, 10, 12, 0, true, false},
+		"its baseline ended in the window": {one, whole, spans{{2, 30}}, 6, 12, 0, true, false},
+		"and just early enough":            {one, whole, spans{{3, 30}}, 5.5, 12, 0, true, false},
+		"and too late":                     {one, whole, spans{{4, 30}}, 6, 12, 0, false, true},
+		"not measured to the end":          {one, spans{{0, 9}}, spans{{2, 9}}, 6, 12, 0, false, false},
+		"with samples missing":             {one, whole, spans{{2, 30}}, 10, 12, .2, false, false},
+		"learning until it was over":       {one, whole, spans{{13, 30}}, 6, 12, 0, false, true},
+		"away until 3 minutes before":      {one, spans{{0, 12}, {17, 30}}, spans{{2, 12}, {17, 30}}, 20, 22, 0, false, false},
+		"and for a long symptom":           {one, spans{{0, 8}, {12, 30}}, spans{{2, 8}, {12, 30}}, 15, 29, 0, false, false},
+		"away until just before":           {one, spans{{0, 12}, {19, 30}}, spans{{2, 12}, {19, 30}}, 20, 22, 0, false, false},
+		"away inside the window":           {one, spans{{0, 16}, {18, 30}}, spans{{2, 16}, {18, 30}}, 20, 22, 0, false, false},
+		"measured only since, and learned": {one, spans{{12, 30}}, spans{{13, 30}}, 16, 18, 0, false, false},
+		"well after a load step":           {stepped, whole, spans{{2, 10}, {11.5, 30}}, 14.5, 17, 0, true, false},
+		"soon after a load step":           {stepped, whole, spans{{2, 10}, {11.5, 30}}, 13, 15, 0, false, true},
+		"at once after a load step":        {stepped, whole, spans{{2, 10}, {11.5, 30}}, 10.5, 11.5, 0, false, true},
+		"long, and just after a step":      {stepped, whole, spans{{2, 10}, {11.5, 30}}, 11.5, 13, 0, false, true},
+		"away until after the load step":   {stepped, spans{{0, 8}, {10.5, 30}}, spans{{2, 8}, {11.5, 30}}, 14, 16, 0, false, false},
 	} {
-		var judged JudgedSeries
-		for from := tc.from; from < tc.to; from += .5 {
-			judged.markSpan(ScopeTime, "s", at(from), at(from+.5))
+		s := Series{ID: "s", Bucket: 30 * time.Second, MissingShare: tc.missing}
+		for _, span := range tc.measured {
+			for from := span[0]; from < span[1]; from += .5 {
+				s.Points = append(s.Points, SeriesPoint{At: at(from), Valid: true})
+			}
 		}
-		symptom := Anomaly{Scope: ScopeTime, Onset: at(tc.onset), End: at(12)}
-		if through, learning := judged.quietThrough(Series{ID: "s", MissingShare: tc.missing}, symptom, symptom.Onset.Add(-LeadMargin), levels); through != tc.through || learning != tc.learning {
+		var judged JudgedSeries
+		for _, span := range tc.judged {
+			for from := span[0]; from < span[1]; from += .5 {
+				judged.markSpan(ScopeTime, "s", at(from), at(from+.5))
+			}
+		}
+		symptom := Anomaly{Scope: ScopeTime, Onset: at(tc.onset), End: at(tc.end)}
+		if through, learning := judged.quietThrough(s, symptom, symptom.Onset.Add(-LeadMargin), tc.levels); through != tc.through || learning != tc.learning {
 			t.Errorf("%s: %v %v", name, through, learning)
 		}
 	}

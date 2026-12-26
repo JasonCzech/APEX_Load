@@ -198,6 +198,11 @@ func (a *Assessment) introduce(series []Series, ranIn map[string][]string) {
 	// so of a run that also differs in something that is certain they hold nothing up.
 	weighed := slices.DeleteFunc(slices.Clone(changes), func(c RunChange) bool { return c.Kind == ChangeData && c.Uncertain })
 	alone := len(weighed) == 1 && !weighed[0].Uncertain
+	// The change that earns the confidence is the one that must be of what slowed.
+	counted := changes
+	if alone {
+		counted = weighed
+	}
 	sig, score, confidence := signatures.ChangeIntroduced, scoreManyChange, ConfidenceLow
 	if alone {
 		score = scoreOneChange
@@ -239,16 +244,23 @@ func (a *Assessment) introduce(series []Series, ranIn map[string][]string) {
 
 	merged, became := map[string]*Hypothesis{}, ""
 	seriesOf := map[string]string{}
-	var untouched []string // what ran only in load groups of which nothing changed
+	const nothingChanged, onlyReloaded = "nothing", "nothing but data that was loaded again"
+	// What ran only in load groups of which nothing changed, or only such data.
+	var untouched []string
+	reloaded := false
 	for _, symptom := range symptoms {
 		h := newHypothesis(sig, result, symptom.ID)
 		seriesOf[symptom.ID] = symptom.Series
 		h.Confidence, h.ConfidenceReasons, h.Supporting = confidence, slices.Clone(reasons), slices.Clone(evidence)
 		of, name, _ := splitSeriesID(symptom.Series)
-		if ran := ranIn[of+"/"+name]; !slices.ContainsFunc(changes, func(c RunChange) bool { return !c.elsewhere(ran) }) {
+		if ran := ranIn[of+"/"+name]; !slices.ContainsFunc(counted, func(c RunChange) bool { return !c.elsewhere(ran) }) {
 			// It may still have cost what the groups share.
 			h.Confidence, h.Score = ConfidenceLow, scoreManyChange
-			h.ConfidenceReasons = append(h.ConfidenceReasons, "nothing changed in the load groups that ran "+name+" ("+strings.Join(ran, ", ")+")")
+			what := nothingChanged
+			if slices.ContainsFunc(changes, func(c RunChange) bool { return !c.elsewhere(ran) }) {
+				what, reloaded = onlyReloaded, true
+			}
+			h.ConfidenceReasons = append(h.ConfidenceReasons, what+" changed in the load groups that ran "+name+" ("+strings.Join(ran, ", ")+")")
 			untouched = append(untouched, name)
 		}
 		h.capByValidity(&a.Validity, symptom)
@@ -261,7 +273,11 @@ func (a *Assessment) introduce(series []Series, ranIn map[string][]string) {
 		h.sayBreadth(seriesOf)
 		if len(untouched) > 0 && h.Confidence != ConfidenceLow {
 			// It is as sure as for the symptom that says most for it.
-			h.Limitations = append(h.Limitations, "for "+nameSome(uniqueSorted(untouched))+" the confidence is low: nothing changed in the load groups that ran it")
+			what := nothingChanged
+			if reloaded {
+				what = onlyReloaded
+			}
+			h.Limitations = append(h.Limitations, "for "+nameSome(uniqueSorted(untouched))+" the confidence is low: "+what+" changed in the load groups that ran it")
 		}
 	}
 	// After every one no less certain: a cause is put before the slow dependency it

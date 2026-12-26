@@ -1,8 +1,8 @@
 package rca
 
 import (
+	"math"
 	"slices"
-	"sort"
 
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
@@ -11,32 +11,34 @@ import (
 // the baseline, where it was clearly back at least once in between; nil otherwise.
 // A bucket or two beyond K keeps a change open, so that noise does not end it, and
 // one that came and went several times can then be one change with one onset. It was
-// back when ConfirmBuckets in a row were within SpikeReturn of how far it usually
-// went, and within what a baseline takes in, and away again once as many were not.
+// back when ConfirmBuckets in a row were within SpikeReturn of how far it had stayed
+// by then, and within what a baseline takes in, and away again once as many were not.
+// Before it had stayed beyond that it was not away: a slow climb is still near where
+// it began, and has not come back there.
 func (d *detector) episodesOf(sign float64, from, end int) []timeSpan {
 	p := d.o.params
-	var away []float64
-	for _, z := range d.zs[from:end] {
-		if x := sign * z; x > p.K {
-			away = append(away, x)
-		}
-	}
-	sort.Float64s(away)
-	back := max(p.K, min(baselineAdmitZ, p.SpikeReturn*medianSorted(away)))
-	first := d.points[from].At
-	out := []timeSpan{{from: first}}
-	inside, outside, open := 0, 0, true
+	out := []timeSpan{{from: d.points[from].At}}
+	// stayed is the farthest the episode under way was for ConfirmBuckets in a row.
+	inside, outside, open, stayed, back := 0, 0, true, 0.0, p.K
 	for i := from; i < end; i++ {
+		if open && i-from+1 >= p.ConfirmBuckets {
+			least := math.Inf(1)
+			for _, z := range d.zs[i+1-p.ConfirmBuckets : i+1] {
+				least = min(least, sign*z)
+			}
+			stayed = max(stayed, least)
+			back = max(p.K, min(baselineAdmitZ, p.SpikeReturn*stayed))
+		}
 		if sign*d.zs[i] > back {
 			inside, outside = 0, outside+1
 		} else {
 			inside, outside = inside+1, 0
 		}
 		switch {
-		case open && inside == p.ConfirmBuckets:
+		case open && inside >= p.ConfirmBuckets && stayed > baselineAdmitZ:
 			open, out[len(out)-1].to = false, d.points[i-inside+1].At
 		case !open && outside == p.ConfirmBuckets:
-			open, out = true, append(out, timeSpan{from: d.points[i-outside+1].At})
+			open, stayed, out = true, 0, append(out, timeSpan{from: d.points[i-outside+1].At})
 		}
 	}
 	if len(out) < 2 {

@@ -45,7 +45,8 @@ type rcaMetricKindDefinition struct {
 	Metric   string `json:"metric"`
 	// Kind is an evidence kind (metricsemantics.Kinds), or none.
 	Kind string `json:"kind"`
-	// Polarity is higher_is_worse or lower_is_worse; omitted, the kind's own.
+	// Polarity is higher_is_worse or lower_is_worse; omitted, the kind's own. A count
+	// of replicas is read as it moves, whatever this says: both ways are causes.
 	Polarity string `json:"polarity,omitempty"`
 	// Bound is the value the metric cannot pass, in Unit or, without one, in
 	// the metric's own unit.
@@ -110,6 +111,9 @@ func loadRCAMetricKinds(store any, project string) ([]rcaMetricKind, string, err
 
 func (m rcaMetricKind) semantics(unit string) signatures.Semantics {
 	kind, _ := metricsemantics.KindNamed(m.Kind)
+	if kind.Name == signatures.KindReplicasReady || kind.Name == signatures.KindReplicasDesired {
+		m.Polarity = ""
+	}
 	out := signatures.Semantics{Kind: kind.Name, Polarity: cmp.Or(m.Polarity, kind.Polarity), Unit: cmp.Or(unit, m.Unit), Source: signatures.SourceOverride}
 	if out.Kind == metricsemantics.KindNone {
 		out.Kind = ""
@@ -239,7 +243,12 @@ func (m *rcaMetricSemantics) provider(point analysis.MetricPoint) (signatures.Se
 		return decision, as
 	}
 	if words != "" {
-		return m.named(key, words)
+		semantics, role = m.named(key, words)
+		read := m.read[sourceMetric{point.Source, point.Provider.QueryID}]
+		if semantics.Kind == signatures.KindMemory && metricsemantics.CountsPageCache(read.names) {
+			role = metricsemantics.RoleDetail
+		}
+		return semantics, role
 	}
 	return over.of(semantics), role
 }
@@ -295,8 +304,13 @@ type combined struct {
 	// names reports whether the series' labels, or what was selected, name one
 	// value of a label.
 	names func(label string) bool
+	// averagedBy reports whether what was averaged is of one value of a label, though
+	// the result may no longer name it: the busiest of several hosts' averages.
+	averagedBy func(label string) bool
 	// place says one host, process or pod was selected in another way.
 	place bool
+	// ofContainers says the metric is measured for each container.
+	ofContainers bool
 }
 
 // byStatistic is how a statistic taken over several things combines them.
@@ -317,7 +331,9 @@ func byStatistic(statistic string, dimensions map[string]string) combined {
 
 func byExpression(base prometheus.BaseMetric, dimensions map[string]string) combined {
 	return combined{summed: base.Summed, averaged: base.Averaged, lowest: base.Lowest, highest: base.Highest,
-		names: func(label string) bool { return dimensions[label] != "" || base.Selects(label) }}
+		names:        func(label string) bool { return dimensions[label] != "" || base.Selects(label) },
+		averagedBy:   base.AveragedBy,
+		ofContainers: strings.HasPrefix(base.Name, "container_") || strings.HasPrefix(base.Name, "kube_pod_container_")}
 }
 
 // of is what a metric measures, with what its value stands for: several added
@@ -331,34 +347,56 @@ func (c combined) of(s signatures.Semantics) signatures.Semantics {
 		best = c.highest
 	}
 	s.Summed = c.summed
-	s.Blended = (c.averaged || best) && !c.ofOne(s.Kind)
+	if s.Blended = best && !c.ofOne(s.Kind, c.names); c.averaged && !s.Blended {
+		s.Blended = !c.ofOne(s.Kind, func(label string) bool {
+			return c.names != nil && c.names(label) || c.averagedBy != nil && c.averagedBy(label)
+		})
+	}
 	return s
 }
 
-// ofOne reports whether the value is of one thing of its kind. A host, a process
-// or a pod has one processor time and one memory to run out of, so the average
-// over a host's processors is the host's. It has several disks, pools and
-// devices, of which one may be full, so those need a name of their own.
-func (c combined) ofOne(kind string) bool {
+// ofOne reports whether the value is of one thing of its kind, by the labels that
+// names knows it by. A host, a process or a pod has one processor time and one memory
+// to run out of, so the average over a host's processors is the host's. It has several
+// disks, pools and devices, of which one may be full, so those need a name of their
+// own. So do a pod's containers, of which each has its own limits, and the engines of
+// a model server.
+func (c combined) ofOne(kind string, names func(label string) bool) bool {
 	if c.single {
 		return true
 	}
-	if c.names == nil {
+	if names == nil {
 		return false
 	}
 	if kind == signatures.KindQueueDepth {
 		for label, of := range rca.PlaceDimensions {
-			if of == rca.InfraQueue && c.names(label) {
+			if of == rca.InfraQueue && names(label) {
 				return true
 			}
 		}
 	}
-	place := c.place || slices.ContainsFunc(onePlaceEntities, c.names)
+	place := c.place || slices.ContainsFunc(onePlaceEntities, names)
 	for label, of := range rca.PlaceDimensions {
-		place = place || (of == rca.InfraPod || of == rca.InfraHost || of == rca.InfraNode) && c.names(label)
+		place = place || (of == rca.InfraPod || of == rca.InfraHost || of == rca.InfraNode) && names(label)
 	}
-	return place && (!severalInOnePlace[kind] || slices.ContainsFunc(thingLabels, c.names))
+	if !place {
+		return false
+	}
+	switch {
+	case kind == signatures.KindCPUThrottle || c.ofContainers && (kind == signatures.KindCPU || kind == signatures.KindMemory):
+		return slices.ContainsFunc(containerLabels, names)
+	case kind == signatures.KindKVCache:
+		return slices.ContainsFunc(engineLabels, names)
+	}
+	return !severalInOnePlace[kind] || slices.ContainsFunc(thingLabels, names)
 }
+
+// containerLabels name one container of a pod or a node, and engineLabels one
+// engine of a model server.
+var (
+	containerLabels = []string{"container", "container_name", "container.name", "container_id", "container.id", "k8s.container.name", "name", "id", "dt.entity.container_group_instance"}
+	engineLabels    = []string{"engine", "engine_id", "engine_index"}
+)
 
 // severalInOnePlace are the kinds a host, process or pod may have several of.
 var severalInOnePlace = map[string]bool{
@@ -373,8 +411,10 @@ var thingLabels = []string{
 	"name", "id", "gpu", "gpu_id", "uuid", "UUID", "minor_number", "index", "hw.id",
 }
 
-// onePlaceEntities are the Dynatrace entities that are one host, process or pod.
+// onePlaceEntities are the Dynatrace entities that are one host, process or pod, or a
+// cloud's instance.
 var onePlaceEntities = []string{
+	"dt.entity.ec2_instance", "dt.entity.relational_database_service", "dt.entity.azure_vm", "dt.entity.virtualmachine",
 	"dt.entity.host", "dt.entity.process_group_instance", "dt.entity.container_group_instance", "dt.entity.kubernetes_node", "dt.entity.cloud_application_instance",
 }
 
@@ -529,12 +569,13 @@ func importedDeclares(metric, unit string, dimensions map[string]string) (semant
 
 // importedCombines is how the value of an imported series of a cloud's or
 // Dynatrace's metric combines several instances, unless a label names the one it
-// is of.
+// is of. A Dynatrace entity may be a group of hosts, or a host with several disks, so
+// it is read as a monitored series' is.
 func importedCombines(dimensions map[string]string) combined {
 	over := byStatistic(dimensions["statistic"], dimensions)
-	over.names = nil
+	over.names = func(label string) bool { return strings.HasPrefix(label, "dt.entity.") && dimensions[label] != "" }
 	for label, value := range dimensions {
-		over.single = over.single || value != "" && (slices.Contains(collectoragent.CloudInstanceDimensions, label) || strings.HasPrefix(label, "dt.entity."))
+		over.single = over.single || value != "" && slices.Contains(collectoragent.CloudInstanceDimensions, label)
 	}
 	return over
 }

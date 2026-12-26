@@ -5,10 +5,11 @@ import (
 	"time"
 )
 
-// ReplicasLost: fewer of a workload's replicas could serve than were wanted, for
-// they failed, or failed their readiness check, so those left carried the load.
-// Replicas nobody wanted any more were not lost. A slow service fails its checks
-// too, so a loss that only followed the symptom is its effect.
+// ReplicasLost: fewer of a workload's replicas could serve than were wanted, so
+// those left carried the load. Why is not measured: a new version was rolled out,
+// they failed, or they failed their readiness check. Replicas nobody wanted any more
+// were not lost, also when they were wanted again later. A slow service fails its
+// checks too, so a loss that only followed the symptom is its effect.
 var ReplicasLost = Signature{
 	Name:          "replicas_lost",
 	Title:         "Lost replicas",
@@ -20,7 +21,11 @@ var ReplicasLost = Signature{
 	Disproof:      disproveLoss,
 	Phases:        []PhaseIndicator{{Phase: PhaseConnect}, {Phase: PhaseServer}},
 	Refuses: func(o Observation) (string, bool) {
-		if o.Replicas != nil && !o.Replicas.Short {
+		switch {
+		case o.Replicas == nil:
+		case o.Replicas.ScaledIn:
+			return "fewer replicas were ready by " + o.Series + " since no more were wanted then, so none was lost", false
+		case !o.Replicas.Short:
 			return "fewer replicas were ready by " + o.Series + ", but nearly all of those wanted were when the symptom began", false
 		}
 		return "", false

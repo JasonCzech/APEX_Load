@@ -1464,6 +1464,7 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 					ref = rebuild()
 				}
 			}
+			earlier := len(baseline) // of an earlier hold of this load
 			for _, point := range spans[index] {
 				if !usableForSeries(s, point) {
 					continue
@@ -1476,14 +1477,15 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 						continue
 					}
 					// What changed before the baseline was full is judged as any other
-					// bucket is.
+					// bucket is, but for what an earlier hold measured: this level's
+					// detector says nothing of that one.
 					before := o.beforeChange(baseline, s)
 					changed := slices.Clone(baseline[before:])
 					baseline, usual.first = baseline[:before], usual.first[:len(usual.first)-len(changed)]
 					ref, judged = rebuild(), true
 					d.baselineBuckets = len(baseline)
 					d.line(baseline)
-					for _, point := range changed {
+					for _, point := range changed[max(0, earlier-before):] {
 						judge(point)
 					}
 					continue

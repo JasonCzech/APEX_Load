@@ -83,6 +83,23 @@ func TestReplicasLostAreHeldAgainstThoseWanted(t *testing.T) {
 	if h, v := judge(wanted("api", 2)); h != nil || v.Verdict != signatures.Contradicted {
 		t.Errorf("scaled in: %+v", v)
 	}
+	// Six were wanted again, and not there yet, when latency rose: it lacked replicas,
+	// but had lost none.
+	wantedAgain := func(low float64, from, to int) Series {
+		s := wanted("api", 6)
+		for i := from; i < to; i++ {
+			s.Points[i].Value = low
+		}
+		return s
+	}
+	for name, from := range map[string]int{"with them": lostAt, "a little before them": lostAt - 1} {
+		if h, v := judge(wantedAgain(2, from, onset-2)); h != nil || v.Verdict != signatures.Contradicted || !reasonWith(v.Reasons, "no more were wanted then") {
+			t.Errorf("scaled in %s, and out again before the symptom: %+v", name, v)
+		}
+	}
+	if h, v := judge(wantedAgain(4, lostAt, 200)); h == nil || v.Verdict != signatures.Supported {
+		t.Errorf("scaled in to four, of which two were lost: %+v", v)
+	}
 	for name, h := range map[string]*Hypothesis{"not measured": first(judge()), "another workload's": first(judge(wanted("cart", 6)))} {
 		if h == nil || h.Confidence == ConfidenceHigh || !reasonWith(h.ConfidenceReasons, "how many replicas were wanted was not measured") {
 			t.Errorf("%s: %+v", name, h)

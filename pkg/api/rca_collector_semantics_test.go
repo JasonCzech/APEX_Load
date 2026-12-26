@@ -192,6 +192,22 @@ func TestRCACloudAveragesOfAGroupAreBlended(t *testing.T) {
 	}
 }
 
+// A collector that says what type of resource a point is of measures the series an
+// older one did, so runs on either side of its upgrade are compared.
+func TestRCAAzureResourceTypeIsNoIdentity(t *testing.T) {
+	point := analysis.MetricPoint{Source: "src", MetricName: "Percentage CPU", Kind: analysis.KindSummary, Dimensions: map[string]string{"statistic": "Average"}}
+	grid := analysis.SeriesObservation{Mode: rca.ObservationInterval, BucketNanos: int64(time.Minute)}
+	before, identity := measuredSeriesDigest(point, "shop", grid, nil)
+	point.Dimensions = map[string]string{"statistic": "Average", collectoragent.AzureResourceType: "microsoft.compute/virtualmachines"}
+	if after, now := measuredSeriesDigest(point, "shop", grid, nil); after != before || now != identity || identity == "" || len(point.Dimensions) != 2 {
+		t.Errorf("%s %s, before %s %s: %v", after, now, before, identity, point.Dimensions)
+	}
+	point.Dimensions["statistic"] = "Maximum"
+	if other, _ := measuredSeriesDigest(point, "shop", grid, nil); other == before {
+		t.Error("another statistic has the same identity")
+	}
+}
+
 // A new collector pack must say how its points are observed, unless it has
 // evidence of its own.
 func TestRCACollectorPacksAreComplete(t *testing.T) {

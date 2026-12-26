@@ -1012,6 +1012,11 @@ five before it, as in the last three of five to seven, a change is not found: ab
 half of such a baseline is the change. A step of 3σ after five buckets is found in about
 three of five.
 
+A level that starts slow is measured from that start: when its first five or more
+buckets are slow and even, as while a service warms up, they become its baseline.
+What follows is one improvement, and a later slowdown that stays below the start is not
+found within the run. A baseline run shows it.
+
 A spread four times the baseline's for 30 buckets after 60 is
 found in 95% of trials. One result in a hundred taking four times as long is found in 14 of 20
 runs of 180 buckets of 100 within the run, whose first 1,000 results are few
@@ -1531,7 +1536,9 @@ device's launch and screen times.
   bound?, unit?}`. `source_id` is the monitor source, or an imported dataset's
   source, and `metric` its metric's (for Prometheus, its query's) name. `kind`
   is one of the evidence kinds or `none`; `polarity` is `higher_is_worse` or
-  `lower_is_worse` and defaults to the kind's own. A decision that confirms the
+  `lower_is_worse` and defaults to the kind's own. For a count of replicas, ready or
+  wanted, it changes nothing: more and fewer of them are each evidence of a cause of
+  their own. A decision that confirms the
   kind and polarity a metric is declared with and gives no bound keeps its
   declared limit, and none stops a metric from being another's limit. `bound` is in
   `unit`, or without one in the metric's own. When `unit` is not the unit the metric
@@ -1555,8 +1562,10 @@ device's launch and screen times.
   KV cache and rate-limit evidence its fall supports the signature. Some declared
   metrics run low, or grow, in health, so they are detail and never a cause: free
   memory and memory in use with the page cache counted in (what is available, and
-  the working set, are the causes), and the CPU credits a burstable instance has
-  left. CPU
+  the working set, are the causes), also as a share in a query of your own that does
+  not take the page cache out, and the CPU credits a burstable instance has
+  left. The page cache itself is evidence of nothing, and so is a count of
+  unavailable replicas: measure those ready and those wanted. CPU
   throttling is a kind of its own (`cpu_throttle`), apart from CPU, a memory or
   buffer pool is memory, a GPU's
   memory is never the host's, and replication lag is not consumer lag. The
@@ -1617,7 +1626,8 @@ device's launch and screen times.
   nothing by staying quiet. An indicator "stayed within its baseline" only if
   it was judged through at least 90% of the symptom's window (from 5 minutes before the
   onset, or from the end of its own baseline when that is at least 2.5 minutes before the
-  onset, as when the symptom began early in the run) and did not move
+  onset, as when the symptom began early in the run or soon after a load step, if it
+  was measured from 5 minutes before the onset on all the same) and did not move
   in either direction in the 15 minutes before it; otherwise the reason says
   it moved earlier, moved the other way or was not judged, and whether that is because
   what is usual for it was still being learned. A report's charts use the same rule. Every signature's
@@ -1928,8 +1938,13 @@ device's launch and screen times.
     remained.
 
   CPU, memory, a pool, a GPU or a KV cache that rose but was still below 70% of a
-  known limit as the symptom began is `low` evidence, and `medium` where the value
-  is an average of several, one of which may have run out. A busy time or throttling
+  known limit as the symptom began is `low` evidence. Where a value is an average of
+  several, one of which may have run out, its room is `medium` evidence for each cause
+  here (a disk's idle time, a replica's lag and idle threads too) and rules none out.
+  A host has several disks, a pod several containers with their own CPU and memory
+  limits, and a model server several engines, so their average on one host or pod is
+  still of several unless a label names the disk, the container or the engine. A busy
+  time or throttling
   whose bound is not known is `medium` at most: how
   near it came is not known either. The Prometheus presets that measure them are `pod_cpu_throttled_percent`,
   `host_disk_busy_percent`, `host_disk_queue`, `host_tcp_retransmits`,
@@ -2053,9 +2068,11 @@ device's launch and screen times.
     as are restarts, kills and other replica counts that rose; replicas only wanted,
     or taken away, are not.
   - `replicas_lost`: the ready replicas of a workload fell, and over 10% of those
-    wanted were missing as the symptom began, because they failed or failed their
-    readiness check. Replicas that were no longer wanted were not lost, which is a
-    reason against it. Where the wanted ones were not measured on the same workload
+    wanted were missing as the symptom began. It says that they were missing, not
+    why: rule out a rollout of a new version first, then look for replicas that
+    failed or failed their readiness check. Replicas that were no longer wanted when
+    they went were not lost, which is a reason against it, also when they were wanted
+    again before the symptom. Where the wanted ones were not measured on the same workload
     by the same source it is at most `medium`, for fewer may have been wanted. A
     fall that only began after the symptom contradicts it: a slow service fails its
     checks too. A symptom that lasted over five minutes more once enough were ready
@@ -2900,9 +2917,11 @@ summary's view lists its own findings the same way, with no hypothesis.
   it is the series, without its source and labels. A cause that names what changed
   since the baseline is keyed by the changes themselves, each with what it was before
   and after, also where only that it changed is shown: another build is another cause,
-  and accepting one accepts no other. How many generators or devices ran, what may be
-  of no consequence and what a run did not record are left out of the key, unless
-  there is nothing else.
+  and accepting one accepts no other, also where nothing confirms the build or the
+  baseline did not record its own. The generators (how many, their version, pool and
+  size), which devices ran and how many, data that was only loaded again and what the
+  run itself did not record are left out of the key, unless there is nothing else: an
+  accepted cause stays accepted when only those differ.
   These keys are made with each analysis, so an analysis from before the engine told
   such changes apart holds another key for the same cause. That is so of causes that
   name a change since the baseline, and of some that rest on a device or on a

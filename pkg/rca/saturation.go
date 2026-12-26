@@ -20,7 +20,8 @@ const (
 
 // saturationFit is the confidence a rise of a saturation measure allows: low
 // while the resource was still far from running out as the symptom began, and
-// medium when how far is not known; "" for no limit.
+// medium when how far is not known, also of each of several that one value stands
+// for; "" for no limit.
 func saturationFit(a, symptom Anomaly, s Series, evidence string, confirm int) (ceiling, reason string) {
 	var part float64
 	switch evidence {
@@ -47,7 +48,7 @@ func saturationFit(a, symptom Anomaly, s Series, evidence string, confirm int) (
 		case !known:
 			return ConfidenceMedium, "how long the lag of " + s.ID + " was is not known from its unit"
 		case reached*scale < ReplicationLagMaterial:
-			return ConfidenceLow, fmt.Sprintf("%s was only %.3g s when the symptom began, which few reads would notice", s.ID, reached*scale)
+			return roomSaid(s, fmt.Sprintf("%s was only %.3g s when the symptom began, which few reads would notice", s.ID, reached*scale))
 		}
 		return "", ""
 	}
@@ -56,7 +57,7 @@ func saturationFit(a, symptom Anomaly, s Series, evidence string, confirm int) (
 	case bound.Source == "" || bound.Value <= 0:
 		return ConfidenceMedium, "what " + s.ID + " can reach at most is not known, so neither is how near it came"
 	case reached < part*bound.Value:
-		return ConfidenceLow, fmt.Sprintf("%s was only at %.3g of at most %.3g when the symptom began, so little of the time was lost to it", s.ID, reached, bound.Value)
+		return roomSaid(s, fmt.Sprintf("%s was only at %.3g of at most %.3g when the symptom began, so little of the time was lost to it", s.ID, reached, bound.Value))
 	}
 	return "", ""
 }
@@ -78,9 +79,14 @@ func roomLeft(a, symptom Anomaly, s Series, evidence string, confirm int) (ceili
 	if part >= limit.Clear {
 		return "", ""
 	}
-	reason = fmt.Sprintf("%s was at %.0f%% of its limit when the symptom began, so it had not run out", s.ID, 100*part)
+	return roomSaid(s, fmt.Sprintf("%s was at %.0f%% of its limit when the symptom began, so it had not run out", s.ID, 100*part))
+}
+
+// roomSaid is what the room a series had left makes of a cause: weak evidence, but
+// for a value that stands for several, of which one may have had none.
+func roomSaid(s Series, reason string) (ceiling, said string) {
 	if s.Semantics.Blended {
-		return ConfidenceMedium, reason + " unless one of those it stands for had"
+		return ConfidenceMedium, reason + ", unless one of those it stands for ran out"
 	}
 	return ConfidenceLow, reason
 }
