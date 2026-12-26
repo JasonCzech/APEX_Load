@@ -826,6 +826,11 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 			}
 		}
 	}
+	if err == nil && !created && !named && rcaBaselineGivenUp(analysis) {
+		if compared := comparedRCAAnalysis(store, project, testID, inputs); compared != nil {
+			analysis = compared
+		}
+	}
 	if errors.Is(err, storage.ErrRCALimit) {
 		return nil, false, &rcaRequestError{Status: http.StatusConflict, Message: err.Error()}
 	}
@@ -903,7 +908,10 @@ func (s *Server) handleCreateRCAAnalysis(w http.ResponseWriter, r *http.Request)
 const maxRCAReadAttempts = 3
 
 // rcaReadsSettled ends a limitation that maxRCAReadAttempts made final.
-const rcaReadsSettled = "so an identical request does not try again"
+//
+// It promises no more: when other evidence was cut short, or enrichment gave the run a
+// new evidence revision, the run is read again, and this evidence with it.
+const rcaReadsSettled = "so it alone does not make an identical request analyze the run again"
 
 // rcaRepeatedReads are the kinds of evidence that an identical request reads
 // again, each with the limitation that says so, how its detail begins, and the
@@ -949,7 +957,7 @@ func settleRCAReads(limitations []rca.Limitation, before map[string]int) []rca.L
 		i, ok := unread[read.what]
 		if times := before[read.what] + 1; ok && times >= maxRCAReadAttempts {
 			out[i].Code = read.standing
-			out[i].Detail += fmt.Sprintf(". This evidence could not all be read in %d analyses, %s", times, rcaReadsSettled)
+			out[i].Detail += fmt.Sprintf(". This evidence could not all be read in at least %d analyses, %s", times, rcaReadsSettled)
 		}
 	}
 	return out
@@ -962,10 +970,34 @@ func rcaBaselineGivenUp(analysis *storage.RCAAnalysis) bool {
 		return false
 	}
 	payload := rcaAnalysisPayloadOf(analysis)
-	return payload.BaselineSelection != nil && !payload.BaselineNamed && payload.Assessment != nil &&
-		slices.ContainsFunc(payload.Assessment.Coverage, func(c rca.Coverage) bool {
-			return c.Evidence == "baseline" && c.Status == rca.CoverageMissing && strings.HasPrefix(c.Detail, detailBaselineNotRead)
-		})
+	return payload.BaselineSelection != nil && !payload.BaselineNamed && payload.Assessment != nil && rcaBaselineMissing(payload.Assessment)
+}
+
+// rcaBaselineMissing says that an assessment lacks its baseline because it was not read.
+func rcaBaselineMissing(a *rca.Assessment) bool {
+	return slices.ContainsFunc(a.Coverage, func(c rca.Coverage) bool {
+		return c.Evidence == "baseline" && c.Status == rca.CoverageMissing && strings.HasPrefix(c.Detail, detailBaselineNotRead)
+	})
+}
+
+// comparedRCAAnalysis is the newest completed analysis of these inputs that has
+// its baseline and is an answer, or nil: a request that named the baseline may have
+// had it read after the automatic analyses gave it up.
+func comparedRCAAnalysis(store storage.RCAStore, project, testID string, inputs rca.InputDigests) *storage.RCAAnalysis {
+	reader, ok := store.(completedRCAAnalysesReader)
+	if !ok {
+		return nil
+	}
+	completed, err := reader.CompletedRCAAnalyses(project, testID)
+	if err != nil {
+		return nil
+	}
+	for _, analysis := range completed {
+		if payload := rcaAnalysisPayloadOf(analysis); payload.Inputs == inputs && payload.Assessment != nil && !rcaBaselineMissing(payload.Assessment) && !rca.CutByBudget(payload.Assessment.Limitations) {
+			return analysis
+		}
+	}
+	return nil
 }
 
 // lookupRunArchive is a run's archive record, false without one. An error says

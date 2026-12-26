@@ -3,12 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -97,9 +97,10 @@ func TestRCAShowFormats(t *testing.T) {
 	}
 }
 
-// Everything the controller's view says in words is shown, or is left out here
-// with the reason why.
-func TestRCAShowLeavesNoTextOut(t *testing.T) {
+// Everything the controller's view says changes what is shown, or is left out here
+// with the reason why. The view is made from the API's own document, one of each
+// property and of each list's items, and each is taken out in turn.
+func TestRCAShowLeavesNothingOut(t *testing.T) {
 	document, err := os.ReadFile(filepath.Join("..", "..", "docs", "swagger.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -112,6 +113,7 @@ func TestRCAShowLeavesNoTextOut(t *testing.T) {
 	own, _, _ := strings.Cut(after, "\n  /")
 	type schema struct {
 		Type       string             `yaml:"type"`
+		Format     string             `yaml:"format"`
 		Items      *schema            `yaml:"items"`
 		Properties map[string]*schema `yaml:"properties"`
 	}
@@ -131,34 +133,127 @@ func TestRCAShowLeavesNoTextOut(t *testing.T) {
 	if view == nil || view.Properties["hypotheses"] == nil || view.Properties["hypotheses"].Items == nil {
 		t.Fatal("the document has no view with hypotheses")
 	}
+	const (
+		program   = "a name or a count for programs"
+		engine    = "says which engine it is of"
+		response  = "shown from the response"
+		summary   = "the run summary's, which this route never gives"
+		reference = "where in the archive the evidence is, for the bundle"
+		ranks     = "which causes explain the change, as those say themselves"
+	)
 	leftOut := map[string]string{
-		"analysis_id": "shown from the response", "completed_at": "shown from the response",
-		"source": "says which engine it is of", "schema_version": "says which engine it is of", "engine": "says which engine it is of",
-		"confidence":   "the run summary's, which this route never gives",
-		"next_actions": "the leading cause's next steps, shown with it",
+		"analysis_id": response, "completed_at": response, "revision": response,
+		"source": engine, "schema_version": engine, "engine": engine,
+		"confidence":        summary,
+		"next_actions":      "the leading cause's next steps, shown with it",
+		"changes":           "changes_with_build says more, and is shown instead where it is given",
+		"considered":        "what each cause made of each symptom; causes says what became of it over all of them, as the reports do",
+		"coverage_guidance": "causes says what to connect for those that were not measured, as the reports do",
 
-		"hypotheses.id": "a name for programs", "hypotheses.cause_key": "a name for programs", "hypotheses.disproof_status": "said by disproof",
-		"hypotheses.detail":    "the run summary's, which this route never gives",
+		"narrative.headline": "the summary says it", "narrative.template": program, "narrative.version": program,
+		"narrative.claims.hypothesis_id": program, "narrative.claims.references": reference, "narrative.claims.values": "in the claim's text",
+
+		"hypotheses.id": program, "hypotheses.cause_key": program, "hypotheses.disproof_status": "said by disproof",
+		"hypotheses.detail":    summary,
 		"hypotheses.competing": "each is a cause of its own in the list", "hypotheses.path": "the evidence names its places",
-		"hypotheses.evidence":      "where in the archive the evidence is, for the bundle",
-		"hypotheses.onset_symptom": "one of those it explains", "hypotheses.window_end": "not said in words", "hypotheses.ended_at": "not said in words",
-		"hypotheses.recovery": "a code",
+		"hypotheses.evidence":             reference,
+		"hypotheses.window_end":           "when what is known of the change ends, for charts; the recovery says when it ended",
+		"hypotheses.probability":          "said by probability_text",
+		"hypotheses.onset_symptom":        "one of those it explains",
+		"hypotheses.accepted.accepted_by": "in its text", "hypotheses.accepted.expires_at": "in its text", "hypotheses.accepted.reason": "in its text",
+		"hypotheses.next_steps.kind": program, "hypotheses.next_steps.connection_id": program, "hypotheses.next_steps.provider": program,
+
+		"causes.signature": program, "causes.symptom_count": program, "causes.applicable_symptom_count": program, "causes.references": reference,
+		"attributions.hypotheses": ranks, "contributions.hypotheses": ranks, "errors.hypotheses": ranks,
+		"observations.category": program, "observations.evidence": reference,
+		"coverage.sources": "its detail says what is lacking",
+
+		"browser_baseline.version": program, "browser_baseline.status": "said by its summary", "browser_baseline.baseline": "said by its summary",
+		"browser_baseline.anomalies": "said by its summary", "browser_baseline.compared": "said by its summary", "browser_baseline.unscored": "said by its summary",
+		"browser_selection.version": program, "browser_selection.status": "said by its summary", "browser_selection.policy": "said by its summary", "browser_selection.inventory_count": "said by its summary",
+		"browser_selection.selected_test_id": "said by its summary", "browser_selection.selected_digest": program, "browser_selection.receipt_digest": program, "browser_selection.rejected.digest": program,
 	}
-	check := func(prefix string, says map[string]*schema, shown reflect.Type) {
-		fields := map[string]bool{}
-		for i := range shown.NumField() {
-			fields[shown.Field(i).Tag.Get("json")] = true
+	// What is shown of these goes by what they say.
+	values := map[string]string{"causes.status": "ruled_out", "coverage.status": "partial", "narrative.claims.kind": "missing", "hypotheses.next_steps.url": "https://apm.example/d"}
+	var sample func(at string, of *schema) any
+	sample = func(at string, of *schema) any {
+		switch {
+		case of.Type == "object":
+			out := map[string]any{}
+			for name, property := range of.Properties {
+				out[name] = sample(strings.TrimPrefix(at+"."+name, "."), property)
+			}
+			return out
+		case of.Type == "array":
+			return []any{sample(at, of.Items)}
+		case of.Type == "integer" || of.Type == "number":
+			return 7
+		case of.Type == "boolean":
+			return true
+		case values[at] != "":
+			return values[at]
+		case of.Format == "date-time":
+			return "2026-12-20T14:05:00Z"
 		}
-		for name, property := range says {
-			text := property.Type == "string" || property.Type == "array" && property.Items != nil && property.Items.Type == "string"
-			if why := leftOut[prefix+name]; text && fields[name] == (why != "") {
-				t.Errorf("%s%s: shown %v, left out because %q", prefix, name, fields[name], why)
+		return "the " + at
+	}
+	said := sample("", view).(map[string]any)
+	show := func() string {
+		body, err := json.Marshal(map[string]any{"state": "completed", "view": said})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := writeRCAShown(&out, body, "table"); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	whole, seen := show(), map[string]bool{}
+	var check func(at string, of *schema, in map[string]any)
+	check = func(at string, of *schema, in map[string]any) {
+		for name, property := range of.Properties {
+			at, had := strings.TrimPrefix(at+"."+name, "."), in[name]
+			delete(in, name)
+			shown := show() != whole
+			in[name] = had
+			why := leftOut[at]
+			seen[at] = true
+			if shown == (why != "") {
+				t.Errorf("%s: shown %v, left out because %q", at, shown, why)
+			}
+			if why != "" {
+				continue
+			}
+			if property.Type == "array" {
+				property, had = property.Items, had.([]any)[0]
+			}
+			if property.Type == "object" {
+				check(at, property, had.(map[string]any))
 			}
 		}
 	}
-	shown := reflect.TypeOf(rcaShown{}.View).Elem()
-	check("", view.Properties, shown)
-	check("hypotheses.", view.Properties["hypotheses"].Items.Properties, reflect.TypeOf(rcaShownCause{}))
+	check("", view, said)
+	for at := range leftOut {
+		if !seen[at] {
+			t.Errorf("%s is left out, and the view has none", at)
+		}
+	}
+}
+
+// How often a cause's symptom came, and whether it is over.
+func TestRCAShowSaysWhetherACauseIsOver(t *testing.T) {
+	for more, want := range map[string][2]string{
+		``: {"2026-12-20 14:05:00 UTC\n", ""},
+		`,"episodes":3,"recovery":"recovered each time","ended_at":"2026-12-20T14:09:00Z"`:        {"2026-12-20 14:05:00 UTC, in 3 episodes\n", "Recovery: Recovered each time by 2026-12-20 14:09:00 UTC\n"},
+		`,"recovery":"not recovered when its load level ended","ended_at":"2026-12-20T14:09:00Z"`: {"2026-12-20 14:05:00 UTC\n", "Recovery: Not recovered when its load level ended, at 2026-12-20 14:09:00 UTC\n"},
+		`,"recovery":"recovered"`: {"2026-12-20 14:05:00 UTC\n", "Recovery: Recovered\n"},
+	} {
+		got := rcaShowOutput(t, `{"state":"completed","view":{"hypotheses":[{"rank":1,"title":"Database wait","onset":"2026-12-20T14:05:00Z"`+more+`}]}}`, "--format", "table")
+		if !strings.Contains(got, want[0]) || !strings.Contains(got, want[1]) || strings.Contains(got, "Recovery") != (want[1] != "") {
+			t.Errorf("%s: no %q in\n%s", more, want, got)
+		}
+	}
 }
 
 func TestRCAShowFormatsOfOtherAnswers(t *testing.T) {

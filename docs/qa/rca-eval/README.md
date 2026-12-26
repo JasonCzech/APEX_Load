@@ -260,7 +260,10 @@ The same manifest and assessments always give byte-identical scores. A
 replay re-analyzes each controlled trial's frozen run archive. Its assessments are saved
 in the corpus together, once every trial is in and, for held-out trials, the ledger
 would take them. Until then the corpus is as it was. The ledger has them once they are
-saved, so a replay whose assessments could not be saved spends no evaluation. Field trials are left out, as their runs
+saved, so a replay whose assessments could not be saved spends no evaluation. When they were
+saved and the ledger was not, because it could not be written or the command was
+stopped in between, run the same command without `--replay`: that logs the result there
+is, which another replay would replace. Field trials are left out, as their runs
 may be on another controller: `--replay --field` replays them, and scores them alone. A
 replay fails when the run or its baseline is gone, when an
 archive no longer matches the hashes its manifest records, or when its evidence
@@ -352,7 +355,8 @@ which must be whole and hold the evidence the trials pin. Set
 `APEXLOAD_RCA_CALIBRATION_WORKDIR` to the directory the controller ran in when its
 archive directory was a relative path. All calibration evidence is held in memory.
 
-While the corpus is below its own minimums, the report says `"usable": false` and names
+While the corpus is below its own minimums, or its calibration split holds fewer than
+3 controlled trials of a class or 15 controls (half of its share of those minimums), the report says `"usable": false` and names
 what is lacking in `gaps`. It then compares every candidate with the defaults and
 chooses none, as one trial that falls otherwise by chance could decide a value.
 

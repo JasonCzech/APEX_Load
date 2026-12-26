@@ -94,16 +94,16 @@ func exerciseRCAHypothesisIndex(t *testing.T, s *SQLiteStore, now time.Time) {
 		}
 	}
 
-	good, err := s.LastGoodRCARun("rca-p", "rca-scenario", now.Add(time.Hour), "passed", "valid")
+	good, err := s.LastGoodRCARun("rca-p", "rca-scenario", now.Add(time.Hour), "", "passed", "valid")
 	if err != nil || good == nil || good.TestID != "rca-hist-0" {
 		t.Fatalf("%+v %v", good, err)
 	}
 	for _, at := range []time.Time{now, now.Add(-time.Hour)} {
-		if good, err := s.LastGoodRCARun("rca-p", "rca-scenario", at, "passed", "valid"); err != nil || good != nil {
+		if good, err := s.LastGoodRCARun("rca-p", "rca-scenario", at, "", "passed", "valid"); err != nil || good != nil {
 			t.Fatalf("%+v %v", good, err)
 		}
 	}
-	if good, err := s.LastGoodRCARun("rca-p", "rca-scenario", now.Add(time.Hour), "breached", "valid"); err != nil || good != nil {
+	if good, err := s.LastGoodRCARun("rca-p", "rca-scenario", now.Add(time.Hour), "", "breached", "valid"); err != nil || good != nil {
 		t.Fatalf("%+v %v", good, err)
 	}
 
@@ -127,6 +127,22 @@ func exerciseRCAHypothesisIndex(t *testing.T, s *SQLiteStore, now time.Time) {
 	}
 	if err := s.IndexRCAAnalysis("missing", concluded("d")); err == nil {
 		t.Fatal("an analysis that is not there was indexed")
+	}
+
+	// Runs that started together come one after the other, the last test ID first.
+	if err := s.SaveTest(&TestRecord{ID: "rca-hist-00", ProjectID: "rca-p", ScenarioID: "rca-scenario", Name: "run", Status: "COMPLETE", StartTime: now}); err != nil {
+		t.Fatal(err)
+	}
+	complete("rca-hist-00", RCAStateCompleted, concluded("a"))
+	before, beforeTest := now.Add(time.Hour), ""
+	for _, want := range []string{"rca-hist-00", "rca-hist-0", ""} {
+		good, err := s.LastGoodRCARun("rca-p", "rca-scenario", before, beforeTest, "passed", "valid")
+		if err != nil || (good == nil) != (want == "") || good != nil && good.TestID != want {
+			t.Fatalf("before %s: %+v %v, want %q", beforeTest, good, err, want)
+		}
+		if good != nil {
+			before, beforeTest = good.RunStartedAt, good.TestID
+		}
 	}
 
 	// An imported analysis brings its rows; they all go with the run.

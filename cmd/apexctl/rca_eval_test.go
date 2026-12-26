@@ -173,6 +173,36 @@ func TestRCAEvalReplaysTrialsThroughTheController(t *testing.T) {
 	}
 }
 
+// Once the replayed assessments are in the corpus they can be read, so an evaluation
+// that could not be logged says how to log it, and not to replay again.
+func TestRCAEvalSaysHowToLogWhatItSaved(t *testing.T) {
+	corpus := writeRCACorpus(t)
+	previous := rcaEvalPollInterval
+	rcaEvalPollInterval = time.Millisecond
+	defer func() { rcaEvalPollInterval = previous }()
+	// Saving this one puts a directory where the ledger goes.
+	path := filepath.Join(corpus, "manifest.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, bytes.Replace(raw, []byte("assessments/ok-1.json"), []byte("ledger.json/ok-1.json"), 1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"analysis_id": "a1", "state": "completed", "assessment": rca.Assessment{SchemaVersion: rca.AssessmentSchemaVersion, Outcome: rca.OutcomeNoSupportedHypothesis, Inputs: rca.InputDigests{Engine: "e2"}}})
+	}))
+	defer s.Close()
+	out, err := rcaEval(corpus, "--split", "all", "--unfinished", "--replay", "--api", s.URL)
+	if err == nil || out != "" || !strings.Contains(err.Error(), "not in its ledger") || !strings.Contains(err.Error(), "without --replay") {
+		t.Fatalf("%v %s", err, out)
+	}
+	if saved, err := os.ReadFile(filepath.Join(corpus, "assessments", "cpu-1.json")); err != nil || !strings.Contains(string(saved), `"e2"`) {
+		t.Fatalf("%v %s", err, saved)
+	}
+}
+
 // Targets, providers and origin are read from the manifest, and a bundle that was
 // cut is not scored on what detection found.
 func TestRCAEvalScoresDetection(t *testing.T) {

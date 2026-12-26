@@ -696,6 +696,10 @@ export interface RcaBaselineSelection {
   rolling?: { test_id: string; digest: string }[]
   reasons?: string[]
   rejected?: RcaBrowserCandidateRejection[]
+  // unread_test_id is the newest run that could not be read and may have been chosen
+  // instead; rolling_unread is how many more may have been in rolling.
+  unread_test_id?: string
+  rolling_unread?: number
 }
 
 // RcaRunChange names a setting, never its values. 'unrecorded' in before or

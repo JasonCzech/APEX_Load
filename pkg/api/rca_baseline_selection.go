@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -135,6 +136,9 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 	// unread are the runs that could not be read just now. One whose archive is
 	// gone or corrupt is as unusable the next time.
 	unread := map[string]bool{}
+	// unknown are those, and the runs of the scenario whose manifest is gone or
+	// corrupt: nothing says whether they qualify.
+	unknown := map[string]bool{}
 	missed := func(id string, err error) {
 		unread[id] = !errors.Is(err, errNoRCACandidate) && !storedRecordUnreadable(err) && isTransientArchiveError(err)
 	}
@@ -148,6 +152,7 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 				return err
 			}); err != nil {
 				missed(c.TestID, err)
+				unknown[c.TestID] = !errors.Is(err, errNoRCACandidate)
 				return rca.RunBaselineInspection{Reasons: []string{rca.ReasonArchiveUnreadable}}, ctx.Err()
 			}
 			return found, nil
@@ -189,7 +194,34 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 			}
 		}
 	}
+	if selection.Status == rca.BaselineSelected {
+		noteUnreadRCABaselines(selection, inventory, unread, unknown)
+	}
 	return selection, nil
+}
+
+// noteUnreadRCABaselines says in the receipt of a chosen baseline which run may
+// have been chosen instead, and how many may have been in its rolling baseline:
+// unread are the runs that could not be read just then, unknown those of which not
+// even the manifest was read.
+func noteUnreadRCABaselines(selection *rca.RunBaselineSelection, inventory []rca.BrowserSelectionCandidate, unread, unknown map[string]bool) {
+	completed := map[string]time.Time{}
+	for _, c := range inventory {
+		completed[c.TestID] = c.CompletedAt
+	}
+	for _, r := range selection.Rejected { // The newest first.
+		if !unread[r.TestID] && !unknown[r.TestID] {
+			continue
+		}
+		// Ties go by run ID, and one that met an SLA before any that had none.
+		before := cmp.Or(completed[selection.SelectedTestID].Compare(completed[r.TestID]), cmp.Compare(r.TestID, selection.SelectedTestID)) < 0
+		if selection.UnreadTestID == "" && (before || selection.Acceptance == rca.AcceptanceNotConfigured && unknown[r.TestID]) {
+			selection.UnreadTestID = r.TestID
+		}
+		if unread[r.TestID] && len(selection.Rolling) < rca.RollingRuns {
+			selection.RollingUnread++
+		}
+	}
 }
 
 // recordedEnvironment is the CI environment a run says it ran against, "" when it
@@ -217,7 +249,7 @@ func environmentsDiffer(a, b string) bool {
 // not complete, or that was made for the archive as it was before, is not kept to:
 // tried says there was one, and that it may be made again. One that chose a run is
 // kept to even if it could not read another it may have preferred: selecting again
-// could lose the comparison there is, and the receipt names the other.
+// could lose the comparison there is, and the receipt and its limitations name the other.
 func chosenRCABaseline(store storage.RCAStore, project, testID, archiveDigest, requested string) (chosen *rca.RunBaselineSelection, tried bool) {
 	var analyses []*storage.RCAAnalysis
 	if latest, err := store.LatestRCAAnalyses(project, []string{testID}); err == nil && latest[testID].Latest != nil {

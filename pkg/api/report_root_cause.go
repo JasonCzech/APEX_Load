@@ -323,12 +323,24 @@ func rcaBaselineSelectionText(s *rca.RunBaselineSelection) string {
 	case s == nil:
 		return ""
 	case s.Status == rca.BaselineSelected:
-		text := "Run " + s.SelectedTestID + " was chosen as the baseline: the newest valid earlier run of the scenario at this load that passed its SLA"
+		which := "the newest"
+		if s.UnreadTestID != "" || s.InventoryIncomplete {
+			which = "a"
+		}
+		text := "Run " + s.SelectedTestID + " was chosen as the baseline: " + which + " valid earlier run of the scenario at this load"
 		if s.Acceptance == rca.AcceptanceNotConfigured {
-			text = "Run " + s.SelectedTestID + " was chosen as the baseline: the newest valid earlier run of the scenario at this load, none of which passed an SLA"
+			text += ". None that was read had passed an SLA"
+		} else {
+			text += " that passed its SLA"
 		}
 		if n := len(s.Rolling); n >= rca.RollingMinRuns {
 			text += fmt.Sprintf(". Its levels are judged by how %d such runs differ", n)
+		}
+		if s.UnreadTestID != "" {
+			text += ". Run " + s.UnreadTestID + " could not be read then, so it is not known whether that one should have been chosen"
+		}
+		if s.InventoryIncomplete {
+			text += ". The scenario has more completed runs than were listed, so a newer one may qualify"
 		}
 		return text + "."
 	case s.Status == rca.BaselineScenarioUnrecorded:

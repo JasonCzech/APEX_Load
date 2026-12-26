@@ -593219,11 +593219,16 @@ paths:
                               required:
                                 - digest
                                 - test_id
+                          rolling_unread:
+                            type: integer
+                            format: int64
                           selected_digest:
                             type: string
                           selected_test_id:
                             type: string
                           status:
+                            type: string
+                          unread_test_id:
                             type: string
                           version:
                             type: string
@@ -597202,11 +597207,16 @@ paths:
                               required:
                                 - digest
                                 - test_id
+                          rolling_unread:
+                            type: integer
+                            format: int64
                           selected_digest:
                             type: string
                           selected_test_id:
                             type: string
                           status:
+                            type: string
+                          unread_test_id:
                             type: string
                           version:
                             type: string
@@ -600053,11 +600063,16 @@ paths:
                               required:
                                 - digest
                                 - test_id
+                          rolling_unread:
+                            type: integer
+                            format: int64
                           selected_digest:
                             type: string
                           selected_test_id:
                             type: string
                           status:
+                            type: string
+                          unread_test_id:
                             type: string
                           version:
                             type: string
@@ -605452,11 +605467,16 @@ paths:
                               required:
                                 - digest
                                 - test_id
+                          rolling_unread:
+                            type: integer
+                            format: int64
                           selected_digest:
                             type: string
                           selected_test_id:
                             type: string
                           status:
+                            type: string
+                          unread_test_id:
                             type: string
                           version:
                             type: string
