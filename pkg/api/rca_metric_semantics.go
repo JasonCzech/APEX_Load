@@ -45,7 +45,8 @@ type rcaMetricKindDefinition struct {
 	Metric   string `json:"metric"`
 	// Kind is an evidence kind (metricsemantics.Kinds), or none.
 	Kind string `json:"kind"`
-	// Polarity is higher_is_worse or lower_is_worse; omitted, the kind's own.
+	// Polarity is higher_is_worse or lower_is_worse; omitted, the kind's own. A count
+	// of replicas is read as it moves, whatever this says: both ways are causes.
 	Polarity string `json:"polarity,omitempty"`
 	// Bound is the value the metric cannot pass, in Unit or, without one, in
 	// the metric's own unit.
@@ -110,6 +111,9 @@ func loadRCAMetricKinds(store any, project string) ([]rcaMetricKind, string, err
 
 func (m rcaMetricKind) semantics(unit string) signatures.Semantics {
 	kind, _ := metricsemantics.KindNamed(m.Kind)
+	if kind.Name == signatures.KindReplicasReady || kind.Name == signatures.KindReplicasDesired {
+		m.Polarity = ""
+	}
 	out := signatures.Semantics{Kind: kind.Name, Polarity: cmp.Or(m.Polarity, kind.Polarity), Unit: cmp.Or(unit, m.Unit), Source: signatures.SourceOverride}
 	if out.Kind == metricsemantics.KindNone {
 		out.Kind = ""

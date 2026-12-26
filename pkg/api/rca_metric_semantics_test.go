@@ -344,6 +344,12 @@ func TestRCAMetricKindDecisionsComeFirst(t *testing.T) {
 	if got != want || role != "" || limitationCodes(m.limitations()) != limitationMetricSemanticsOverrideConflict || !strings.Contains(m.limitations()[0].Detail, "prom/host_cpu_percent") {
 		t.Fatalf("%+v %q %v", got, role, m.limitations())
 	}
+	// More replicas and fewer are causes of their own, so no way of them is the worse.
+	for _, kind := range []string{signatures.KindReplicasReady, signatures.KindReplicasDesired} {
+		if got, _, _ := promSemantics(shipped, nil, decision("a", rcaMetricKindDefinition{Kind: kind, Polarity: signatures.LowerIsWorse})); got.Kind != kind || got.Polarity != signatures.HigherIsWorse {
+			t.Errorf("%s: %+v", kind, got)
+		}
+	}
 	if got, role, _ := promSemantics(shipped, nil, decision("a", rcaMetricKindDefinition{Kind: metricsemantics.KindNone})); got.Kind != "" || got.Source != signatures.SourceOverride || role != rca.RoleContext {
 		t.Fatalf("none: %+v %q", got, role)
 	}

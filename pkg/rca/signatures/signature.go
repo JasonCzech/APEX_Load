@@ -244,6 +244,9 @@ type Observation struct {
 type ReplicaGap struct {
 	// Short means fewer were ready than wanted as the symptom began.
 	Short bool
+	// ScaledIn says of ready replicas that became fewer that no more were wanted
+	// when they did, whatever was wanted later.
+	ScaledIn bool
 	// ReadyFor is how long the symptom lasted once all were ready, 0 when
 	// they never were.
 	ReadyFor time.Duration

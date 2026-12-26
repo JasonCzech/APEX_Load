@@ -1,6 +1,7 @@
 package rca
 
 import (
+	"math"
 	"strings"
 	"time"
 
@@ -43,7 +44,7 @@ func replicaGap(desired Series, a, symptom Anomaly, ready Series) *signatures.Re
 	within := a.OnsetUncertainty + symptom.OnsetUncertainty + desired.Bucket
 	wanted, served := usableBetween(desired, at.Add(-within), symptom.End), usableBetween(ready, at.Add(-within-slack), symptom.End)
 	gap := signatures.ReplicaGap{}
-	compared, last, next := false, -1, 0
+	compared, last, next, fewest := false, -1, 0, math.Inf(1)
 	var complete time.Time
 	for _, w := range wanted {
 		for next < len(served) && !served[next].At.After(w.At) {
@@ -56,6 +57,7 @@ func replicaGap(desired Series, a, symptom Anomaly, ready Series) *signatures.Re
 		if !w.At.After(at.Add(within)) {
 			compared = true
 			gap.Short = gap.Short || short
+			fewest = min(fewest, served[last].Value)
 		}
 		switch {
 		case short:
@@ -69,6 +71,13 @@ func replicaGap(desired Series, a, symptom Anomaly, ready Series) *signatures.Re
 	}
 	if gap.Short && !complete.IsZero() {
 		gap.ReadyFor = symptom.End.Sub(complete)
+	}
+	if a.Series == ready.ID {
+		// The workload was scaled in if those still ready were as many as were wanted
+		// at some time since the others went.
+		for _, w := range usableBetween(desired, a.Onset.Add(-within-slack), at.Add(within)) {
+			gap.ScaledIn = gap.ScaledIn || w.Value-fewest <= ReplicasShortShare*w.Value
+		}
 	}
 	return &gap
 }

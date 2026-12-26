@@ -1531,7 +1531,9 @@ device's launch and screen times.
   bound?, unit?}`. `source_id` is the monitor source, or an imported dataset's
   source, and `metric` its metric's (for Prometheus, its query's) name. `kind`
   is one of the evidence kinds or `none`; `polarity` is `higher_is_worse` or
-  `lower_is_worse` and defaults to the kind's own. A decision that confirms the
+  `lower_is_worse` and defaults to the kind's own. For a count of replicas, ready or
+  wanted, it changes nothing: more and fewer of them are each evidence of a cause of
+  their own. A decision that confirms the
   kind and polarity a metric is declared with and gives no bound keeps its
   declared limit, and none stops a metric from being another's limit. `bound` is in
   `unit`, or without one in the metric's own. When `unit` is not the unit the metric
@@ -2059,9 +2061,11 @@ device's launch and screen times.
     as are restarts, kills and other replica counts that rose; replicas only wanted,
     or taken away, are not.
   - `replicas_lost`: the ready replicas of a workload fell, and over 10% of those
-    wanted were missing as the symptom began, because they failed or failed their
-    readiness check. Replicas that were no longer wanted were not lost, which is a
-    reason against it. Where the wanted ones were not measured on the same workload
+    wanted were missing as the symptom began. It says that they were missing, not
+    why: rule out a rollout of a new version first, then look for replicas that
+    failed or failed their readiness check. Replicas that were no longer wanted when
+    they went were not lost, which is a reason against it, also when they were wanted
+    again before the symptom. Where the wanted ones were not measured on the same workload
     by the same source it is at most `medium`, for fewer may have been wanted. A
     fall that only began after the symptom contradicts it: a slow service fails its
     checks too. A symptom that lasted over five minutes more once enough were ready
