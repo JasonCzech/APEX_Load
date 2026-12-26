@@ -22,20 +22,15 @@ import (
 // default; APEXLOAD_RCA_SYNTHETIC=1 runs fifty.
 //
 // Two kinds of assertion: a rule holds for every one of these seeds, while a
-// finding (the fault's onset and cause) may be missed on a bounded share of
-// them, which is none of the default three. That no unlabelled cause is stated
-// with high confidence is a rule for every shape.
+// finding (the fault's onset and cause) may be missed on as many of the fifty
+// as its shape says, and on none of the default three. That no unlabelled cause
+// is stated with high confidence is a rule for every shape.
 func syntheticSeeds() uint64 {
 	if os.Getenv("APEXLOAD_RCA_SYNTHETIC") == "1" {
 		return 50
 	}
 	return 3
 }
-
-// missShare is what today's engine may get wrong: the share of a shape's seeds
-// whose fault it misses. Fifty seeds miss at most 12% (the drift) and 2% of any
-// other shape. Lower it when that improves.
-const missShare = 0.13
 
 // strongZ separates an injected change from the weak false onsets healthy
 // noise gives.
@@ -52,14 +47,19 @@ type syntheticRun struct {
 // archives it under an ID of its own.
 func syntheticArchive(t *testing.T, server *Server, store *storage.SQLiteStore, shape rcafixture.Shape, seed uint64, mutate func(*rcafixture.Run)) syntheticRun {
 	t.Helper()
-	run, err := rcafixture.Generate(rcafixture.Config{Shape: shape, Seed: seed})
+	return syntheticArchiveOf(t, server, store, rcafixture.Config{Shape: shape, Seed: seed}, mutate)
+}
+
+func syntheticArchiveOf(t *testing.T, server *Server, store *storage.SQLiteStore, config rcafixture.Config, mutate func(*rcafixture.Run)) syntheticRun {
+	t.Helper()
+	run, err := rcafixture.Generate(config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if mutate != nil {
 		mutate(&run)
 	}
-	id := strings.NewReplacer("/", "-", "=", "-").Replace(t.Name() + "-" + string(shape))
+	id := strings.NewReplacer("/", "-", "=", "-").Replace(t.Name() + "-" + string(config.Shape))
 	writeSyntheticArchive(t, server, store, id, run)
 	return syntheticRun{Run: run, id: id, server: server, store: store}
 }
@@ -233,12 +233,17 @@ func hasHighConfidence(a *rca.Assessment) bool {
 	return slices.ContainsFunc(a.Hypotheses, func(h rca.Hypothesis) bool { return h.Confidence == rca.ConfidenceHigh })
 }
 
-// unexpectedHigh are the high-confidence hypotheses the label does not expect,
-// which neither name a labelled cause nor say where it is.
-func unexpectedHigh(run syntheticRun, a *rca.Assessment) []rca.Hypothesis {
+// unexpectedCauses are the hypotheses of a confidence that the label does not
+// expect, which neither name a labelled cause nor say where it is.
+func unexpectedCauses(run syntheticRun, a *rca.Assessment, confidence string) []rca.Hypothesis {
 	var out []rca.Hypothesis
 	for _, h := range a.Hypotheses {
-		if h.Confidence == rca.ConfidenceHigh && !namesPlace(run, h) && !slices.ContainsFunc(run.Truth.ExpectedSignatures, func(want rcafixture.ExpectedSignature) bool { return namesCause(a, h, want) }) {
+		// A saturated generator is the cause itself, and measures every service as
+		// slow, which is no service's cause.
+		if run.Truth.ExpectedValidity != "" && (h.Signature == signatures.LoadGenerator.Name || h.Signature == signatures.DownstreamSlowdown.Name) {
+			continue
+		}
+		if h.Confidence == confidence && !namesPlace(run, h) && !slices.ContainsFunc(run.Truth.ExpectedSignatures, func(want rcafixture.ExpectedSignature) bool { return namesCause(a, h, want) }) {
 			out = append(out, h)
 		}
 	}
@@ -273,8 +278,12 @@ type syntheticShape struct {
 	levels  int
 	noHigh  bool
 	reasons []string
-	// rule must hold for every seed; finding may be missed, see missShare.
+	// rule must hold for every seed; finding may be missed.
 	rule, finding func(*testing.T, syntheticRun, *rca.Assessment) error
+	// missed and misled are how many of fifty seeds may miss the finding, and
+	// name an unlabelled cause with medium confidence: as many as today's engine
+	// does. Lower them when it improves.
+	missed, misled int
 }
 
 func TestRCASyntheticShapes(t *testing.T) {
@@ -300,7 +309,7 @@ func TestRCASyntheticShapes(t *testing.T) {
 		}},
 		// A ramp is found once it has grown out of the noise, so its onset
 		// may lag its start by the evaluation's tolerance.
-		rcafixture.ShapeDrift: {levels: 1, finding: truth(rca.OnsetTolerance)},
+		rcafixture.ShapeDrift: {levels: 1, missed: 6, finding: truth(rca.OnsetTolerance)},
 		// A run saturated from its start has no healthy interval to compare
 		// with, so alone it shows nothing. Against a healthy run at the same
 		// load, cause and symptom stand out for the whole level. State
@@ -317,7 +326,7 @@ func TestRCASyntheticShapes(t *testing.T) {
 					problems = append(problems, fmt.Errorf("the %s does not differ from the baseline throughout: %+v", what, found))
 				}
 			}
-			if wrong := unexpectedHigh(run, a); len(wrong) > 0 {
+			if wrong := unexpectedCauses(run, a, rca.ConfidenceHigh); len(wrong) > 0 {
 				problems = append(problems, fmt.Errorf("against the baseline an unlabelled cause is high: %+v", wrong))
 			}
 			return errors.Join(append(problems, checkCauses(run, a), checkNothingElse(run, a, rca.ScopeLoad), checkNothingElse(run, a, rca.ScopeTime))...)
@@ -355,10 +364,10 @@ func TestRCASyntheticShapes(t *testing.T) {
 			}
 			return errors.Join(problems...)
 		}},
-		rcafixture.ShapeHealthy: {levels: 1, rule: quiet},
+		rcafixture.ShapeHealthy: {levels: 1, misled: 1, rule: quiet},
 		// A saturated generator makes the run suspect, which caps every
 		// confidence at medium, and it ranks first as the cause itself.
-		rcafixture.ShapeGeneratorSaturated: {levels: 1, noHigh: true, reasons: []string{rca.RuleGeneratorCPU}, finding: func(_ *testing.T, run syntheticRun, a *rca.Assessment) error {
+		rcafixture.ShapeGeneratorSaturated: {levels: 1, missed: 1, noHigh: true, reasons: []string{rca.RuleGeneratorCPU}, finding: func(_ *testing.T, run syntheticRun, a *rca.Assessment) error {
 			problems := []error{checkTruth(run, a, 0)}
 			if len(a.Hypotheses) == 0 || a.Hypotheses[0].Signature != signatures.LoadGenerator.Name {
 				problems = append(problems, errors.New("the load generator does not rank first"))
@@ -375,7 +384,7 @@ func TestRCASyntheticShapes(t *testing.T) {
 			t.Parallel()
 			server, store := syntheticRCAServer(t)
 			var missed []string
-			var missedSeeds, wrongHigh []uint64
+			var missedSeeds, wrongHigh, wrongMedium []uint64
 			supported := 0
 			for seed := uint64(1); seed <= syntheticSeeds(); seed++ {
 				// A subtest frees each run's archive when it ends.
@@ -412,18 +421,24 @@ func TestRCASyntheticShapes(t *testing.T) {
 					if a.Outcome == rca.OutcomeSupported {
 						supported++
 					}
-					if len(unexpectedHigh(run, a)) > 0 {
+					if len(unexpectedCauses(run, a, rca.ConfidenceHigh)) > 0 {
 						wrongHigh = append(wrongHigh, seed)
+					}
+					if len(unexpectedCauses(run, a, rca.ConfidenceMedium)) > 0 {
+						wrongMedium = append(wrongMedium, seed)
 					}
 				})
 			}
-			// Measures of today's engine, for comparing one version with the
-			// next; not asserted.
-			t.Logf("%s, %d seeds: %d with a supported cause; fault missed on seeds %v", shape, syntheticSeeds(), supported, missedSeeds)
+			// Measures of today's engine, for comparing one version with the next.
+			t.Logf("%s, %d seeds: %d with a supported cause; fault missed on seeds %v; an unlabelled cause of medium confidence on seeds %v", shape, syntheticSeeds(), supported, missedSeeds, wrongMedium)
 			if len(wrongHigh) > 0 {
 				t.Errorf("seeds %v state an unlabelled cause with high confidence", wrongHigh)
 			}
-			if float64(len(missed)) > missShare*float64(syntheticSeeds()) {
+			allowed := func(of50 int) int { return of50 * int(syntheticSeeds()/50) }
+			if len(wrongMedium) > allowed(expect.misled) {
+				t.Errorf("seeds %v name an unlabelled cause with medium confidence, more than %d", wrongMedium, allowed(expect.misled))
+			}
+			if len(missed) > allowed(expect.missed) {
 				t.Fatalf("%d of %d seeds missed the fault:\n%s", len(missed), syntheticSeeds(), strings.Join(missed, "\n"))
 			}
 		})
@@ -521,5 +536,36 @@ func TestRCASyntheticNoiseIsNoHighConfidenceCause(t *testing.T) {
 	a := completedRCAAssessment(t, server, run.id, map[string]any{})
 	if a.Validity.Verdict != rca.ValidityValid || len(strongIncreases(a, rca.ScopeTime, anySeries)) != 0 || hasHighConfidence(a) {
 		t.Fatal(describeSynthetic(run, a))
+	}
+}
+
+// The classic Dynatrace API gives a provider's samples by the minute. The cause's
+// onset is then known to a minute, which its symptom follows by less: the cause is
+// found, but which came first is not, so no confidence is high.
+func TestRCASyntheticMinuteSamples(t *testing.T) {
+	enableSyntheticRCA(t)
+	server, store := syntheticRCAServer(t)
+	for shape, allowed := range map[rcafixture.Shape]int{rcafixture.ShapeStep: 2, rcafixture.ShapeHealthy: 1} {
+		var wrong []string
+		for seed := uint64(1); seed <= syntheticSeeds(); seed++ {
+			t.Run(fmt.Sprintf("%s/seed=%d", shape, seed), func(t *testing.T) {
+				run := syntheticArchiveOf(t, server, store, rcafixture.Config{Shape: shape, Seed: seed, ProviderInterval: time.Minute}, nil)
+				a := completedRCAAssessment(t, server, run.id, map[string]any{})
+				if a.Validity.Verdict != rca.ValidityValid || hasHighConfidence(a) {
+					t.Fatal(describeSynthetic(run, a))
+				}
+				err := errors.Join(checkCauses(run, a), checkNothingElse(run, a, rca.ScopeTime))
+				if err == nil && len(unexpectedCauses(run, a, rca.ConfidenceMedium)) > 0 {
+					err = errors.New("an unlabelled cause has medium confidence")
+				}
+				if err != nil {
+					wrong = append(wrong, fmt.Sprintf("%v\n%s", err, describeSynthetic(run, a)))
+				}
+			})
+		}
+		t.Logf("%s by the minute, %d seeds: %d wrong", shape, syntheticSeeds(), len(wrong))
+		if len(wrong) > allowed*int(syntheticSeeds()/50) {
+			t.Errorf("%s: %d of %d seeds are wrong:\n%s", shape, len(wrong), syntheticSeeds(), strings.Join(wrong, "\n"))
+		}
 	}
 }

@@ -164,11 +164,17 @@ func syntheticSummaries(id string, run rcafixture.Run) ([]IntervalSummaryRecord,
 func syntheticMonitorPoints(t *testing.T, run rcafixture.Run) []analysis.MetricPoint {
 	t.Helper()
 	points := make([]analysis.MetricPoint, 0, len(run.Provider))
+	// The classic API is only ever asked for minutes; a Grail query may ask for
+	// ten seconds.
+	resolution, backend := run.Config.ProviderInterval, "grail"
+	if resolution >= time.Minute {
+		backend = "classic"
+	}
 	for _, sample := range run.Provider {
 		value := sample.Value
 		point := analysis.MetricPoint{SchemaVersion: analysis.SchemaVersion, ProjectID: storage.DefaultProjectID, Source: syntheticSource, MetricName: sample.Metric, Kind: analysis.KindGauge, Unit: "%", Quality: analysis.QualityValid, TimestampUTC: sample.At, Value: &value,
 			Dimensions: map[string]string{"service": sample.EntityID},
-			Provider: &analysis.ProviderMeasurement{Name: monitorprovider.ProviderDynatrace, Backend: "classic", MetricID: sample.Metric, BucketStart: sample.At, BucketEnd: sample.At.Add(rcafixture.Interval), Settled: true, ResolutionSeconds: int(rcafixture.Interval / time.Second), Statistic: "avg",
+			Provider: &analysis.ProviderMeasurement{Name: monitorprovider.ProviderDynatrace, Backend: backend, MetricID: sample.Metric, BucketStart: sample.At, BucketEnd: sample.At.Add(resolution), Settled: true, ResolutionSeconds: int(resolution / time.Second), Statistic: "avg",
 				EntityIDs: map[string]string{"dt.entity.service": sample.EntityID}}}
 		if err := point.Validate(); err != nil {
 			t.Fatal(err)

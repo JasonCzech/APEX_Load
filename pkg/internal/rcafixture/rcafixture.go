@@ -56,7 +56,8 @@ func Shapes() []Shape {
 
 // Run parameters.
 const (
-	// Interval is the archived interval and the providers' resolution.
+	// Interval is the archived interval, and the providers' resolution unless
+	// Config.ProviderInterval says another.
 	Interval = 10 * time.Second
 	// DefaultDuration is the duration a zero Config.Duration gives.
 	DefaultDuration = 10 * time.Minute
@@ -135,6 +136,9 @@ type Config struct {
 	// Duration is a whole number of intervals, at least MinDuration; zero is
 	// DefaultDuration.
 	Duration time.Duration
+	// ProviderInterval is how much time each provider sample averages, a whole
+	// number of intervals; zero is Interval. The run is otherwise the same.
+	ProviderInterval time.Duration
 }
 
 // Request is one completed request.
@@ -200,6 +204,12 @@ func Generate(config Config) (Run, error) {
 	if config.Duration < MinDuration || config.Duration%Interval != 0 {
 		return Run{}, fmt.Errorf("duration %s must be a whole number of %s intervals and at least %s", config.Duration, Interval, MinDuration)
 	}
+	if config.ProviderInterval == 0 {
+		config.ProviderInterval = Interval
+	}
+	if config.ProviderInterval < Interval || config.ProviderInterval%Interval != 0 || config.Duration%config.ProviderInterval != 0 {
+		return Run{}, fmt.Errorf("provider interval %s must be a whole number of %s intervals and divide the duration", config.ProviderInterval, Interval)
+	}
 	run := Run{Config: config, Start: Start, End: Start.Add(config.Duration)}
 	fx, truth, err := shapeEffects(config)
 	if err != nil {
@@ -235,7 +245,22 @@ func Generate(config Config) (Run, error) {
 			}
 		}
 	}
+	run.Provider = averaged(run.Provider, int(config.ProviderInterval/Interval))
 	return run, nil
+}
+
+// averaged makes one sample of each n, at the time of the first.
+func averaged(samples []ProviderSample, n int) []ProviderSample {
+	out := make([]ProviderSample, 0, len(samples)/n)
+	for i := 0; i < len(samples); i += n {
+		sample, sum := samples[i], 0.0
+		for _, s := range samples[i : i+n] {
+			sum += s.Value
+		}
+		sample.Value = sum / float64(n)
+		out = append(out, sample)
+	}
+	return out
 }
 
 // requests simulates the closed-model VUsers.
