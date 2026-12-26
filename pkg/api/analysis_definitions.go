@@ -46,10 +46,14 @@ func (s *Server) handleAnalysisDefinitions(w http.ResponseWriter, r *http.Reques
 		writeError(w, 503, "analysis definitions unavailable")
 		return
 	}
-	if kind == storage.AnalysisDefinitionKindRCAMapping {
+	switch kind {
+	case storage.AnalysisDefinitionKindRCAMapping:
 		// An approval would hide a rejection of the same pair, so a pair has
 		// one decision.
 		store = storage.OneDecisionPerSubject(store, rcaMappingSubject)
+	case storage.AnalysisDefinitionKindRCAMetricKind:
+		// Of two decisions about a metric only one would apply.
+		store = storage.OneDecisionPerSubject(store, rcaMetricKindSubject)
 	}
 	id := r.PathValue("id")
 	if r.Method == http.MethodGet {

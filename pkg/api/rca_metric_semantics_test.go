@@ -246,6 +246,10 @@ func TestRCAMetricKindDefinitionsAreValidatedAndGated(t *testing.T) {
 	if saved.Code != http.StatusOK || json.Unmarshal(saved.Body.Bytes(), &definition) != nil || definition.Kind != storage.AnalysisDefinitionKindRCAMetricKind {
 		t.Fatalf("%d %s", saved.Code, saved.Body.String())
 	}
+	// A metric has one decision: a second would have no effect.
+	if reply := timeslotRequest(t, server, http.MethodPost, path, map[string]any{"name": "again", "definition": map[string]any{"source_id": "prom", "metric": "m", "kind": "memory"}}); reply.Code != http.StatusConflict || !strings.Contains(reply.Body.String(), definition.ID) {
+		t.Fatalf("a second decision: %d %s", reply.Code, reply.Body.String())
+	}
 	// A decision of one kind is not another kind's.
 	if reply := timeslotRequest(t, server, http.MethodGet, "/api/v1/analysis/rca-mappings/"+definition.ID+"?project_id="+storage.DefaultProjectID, nil); reply.Code != http.StatusNotFound {
 		t.Fatalf("read as a mapping: %d", reply.Code)

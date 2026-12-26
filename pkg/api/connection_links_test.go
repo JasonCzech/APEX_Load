@@ -68,6 +68,34 @@ func TestConnectionLinkSettingsRejectUnsafeTemplates(t *testing.T) {
 	}
 }
 
+// A refusal names the template at fault, and saved templates say when they no
+// longer fit the connection.
+func TestConnectionLinkSettingsNameTheTemplateAtFault(t *testing.T) {
+	server, store := baselineTestServer(t)
+	linkFixtureConnections(t, store)
+	path := "/api/v1/projects/" + storage.DefaultProjectID + "/monitoring/connection-links/dynatrace/dt-links"
+	for field, value := range map[string]string{"trace_template": "{trace_id}", "window_template": "{from_utc}", "entity_template": "{entity_id}"} {
+		reply := timeslotRequest(t, server, http.MethodPut, path, map[string]any{"revision": 0, field: "https://evil.example.com/" + value})
+		if reply.Code != http.StatusBadRequest || !strings.Contains(reply.Body.String(), field+": link must point at") {
+			t.Errorf("%s: %d %s", field, reply.Code, reply.Body.String())
+		}
+	}
+	if reply := timeslotRequest(t, server, http.MethodPut, path, map[string]any{"revision": 0, "entity_template": "https://abc123.live.dynatrace.com/{entity_id}"}); reply.Code != http.StatusOK || strings.Contains(reply.Body.String(), "problem") {
+		t.Fatalf("%d %s", reply.Code, reply.Body.String())
+	}
+	connection, err := store.GetDynatraceConnection("dt-links")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection.EnvironmentURL = "https://xyz789.live.dynatrace.com"
+	if ok, err := store.UpdateDynatraceConnectionIfUnchanged(connection, connection.UpdatedAt); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if reply := timeslotRequest(t, server, http.MethodGet, path, nil); reply.Code != http.StatusOK || !strings.Contains(reply.Body.String(), `"problem":"entity_template: link must point at`) {
+		t.Fatalf("%d %s", reply.Code, reply.Body.String())
+	}
+}
+
 // failingJobsStore fails run monitor job listing on demand.
 type failingJobsStore struct {
 	SQLiteStore *storage.SQLiteStore

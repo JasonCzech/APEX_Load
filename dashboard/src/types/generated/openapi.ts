@@ -41468,6 +41468,7 @@ export interface operations {
             "effective_trace_template"?: string;
             "effective_window_template"?: string;
             "kind": string;
+            "problem"?: string;
             "revision": number;
             "settings": {
               "entity_template"?: string;
@@ -41545,6 +41546,7 @@ export interface operations {
             "effective_trace_template"?: string;
             "effective_window_template"?: string;
             "kind": string;
+            "problem"?: string;
             "revision": number;
             "settings": {
               "entity_template"?: string;
@@ -99681,6 +99683,7 @@ export interface operations {
             }>;
             "scenario_id": string;
             "schema": string;
+            "truncated"?: boolean;
           };
         };
       };
@@ -99848,6 +99851,11 @@ export interface operations {
               "text": string;
             }>;
             "notes": Array<string>;
+            "revisions": Array<{
+              "analysis_id": string;
+              "completed_at"?: (string) | null;
+              "revision": number;
+            }>;
             "schema": string;
             "summary": string;
             "test_id": string;
@@ -181156,6 +181164,7 @@ export interface operations {
                 "baseline_test_id"?: string;
                 "browser_symptoms"?: boolean;
                 "completed_at"?: (string) | null;
+                "dependencies"?: Array<string>;
                 "enrich"?: boolean;
                 "gain": number;
                 "impact"?: Array<Record<string, unknown>>;
@@ -181164,6 +181173,24 @@ export interface operations {
               }>;
               "target": string;
               "type"?: string;
+            }>;
+            "outdated"?: Array<{
+              "analysis_id": string;
+              "baseline_test_id"?: string;
+              "browser_symptoms"?: boolean;
+              "completed_at"?: (string) | null;
+              "dependencies"?: Array<string>;
+              "enrich"?: boolean;
+              "gain": number;
+              "impact"?: Array<{
+                "after"?: string;
+                "before"?: string;
+                "connects"?: boolean;
+                "hypothesis_id": string;
+                "signature": string;
+              }>;
+              "test_id": string;
+              "test_name"?: string;
             }>;
             "truncated"?: boolean;
           };

@@ -1189,13 +1189,16 @@ decisions frozen into the evidence revision.
   dependency approved since, are left out. `analyses_unjudged` counts analyses
   with undecided mappings that do not say what they would do, because an older
   engine made them or they were cut short; analyzing those runs again lists
-  them.
+  them. `outdated` lists those of the 50 runs whose analysis is older than a
+  decision about one of their dependencies, made, turned round or deleted, and
+  names the dependencies; an approval said to change nothing in a run does not
+  outdate it.
 - **Deciding.** The run report's Root cause panel (**Dependency mappings**, and
   **Review mapping** on a hypothesis) and Settings › Workspaces › Root-cause
   mappings (project administrators) list the candidates, those of one
   dependency together, and the decisions made. Approving or rejecting revises
-  the pair's decision, or makes its first, and offers the affected runs for
-  analysis again as they were asked before. **Review mapping** on a run too old
+  the pair's decision, or makes its first, and offers the outdated runs for
+  analysis again as they were asked before; so does deleting it. **Review mapping** on a run too old
   for the candidates offers the mapping from that run's own analysis (an
   analysis response carries its `request`). `apexctl rca mappings` and the MCP
   `rca_mapping_*` tools do the same.
@@ -1416,8 +1419,9 @@ device's launch and screen times.
   the bound as given. Decisions are revisioned
   and have their own allowance of 1,000 per project. They are frozen into the
   evidence revision with their digest, the analysis's `metric_kinds` input, so
-  a changed decision makes a new analysis. Of two that name one metric, the
-  one with the lowest ID applies (`metric_semantics_override_conflict`).
+  a changed decision makes a new analysis. A metric has one decision, and a
+  second is refused with 409. Of two saved before that was so, the one with the
+  lowest ID applies (`metric_semantics_override_conflict`).
 - **Evidence kinds.** A metric nothing declares is classified by keywords in
   its name (`signatures.Classify`), written with underscores or camel case,
   singular or plural. A measure of what is left (available, free, idle,
@@ -2331,8 +2335,8 @@ summary's view lists its own findings the same way, with no hypothesis.
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/bundle` | Viewer | `apexload.rca_bundle.v2`: the assessment (with its coverage and limitations), the evidence excerpts its reference IDs name and the evidence revision's inventory, at most 256 KiB (`truncated` when something was cut) |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/charts?hypothesis=` | Viewer | `{analysis_id, charts[]}`: the charts of the leading hypotheses, or of the one named (see Evidence charts); no chart when that one has none, 404 when the analysis has no such hypothesis, 409 until the analysis completes |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/handoff?hypothesis=&format=markdown\|json` | Viewer | One hypothesis (the leading one unless named) as a ticket, in Markdown or as `apexload.rca_handoff.v1` JSON (see Tickets below); 404 without such a hypothesis, 409 until the analysis completes |
-| `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/diff?against=` | Viewer | `apexload.rca_revision_diff.v1`: what differs from another analysis of the run, by default the one completed before it (see History below); 404 for an unknown `against`, 409 until both have completed |
-| `GET /api/v1/projects/{id}/scenarios/{scenario_id}/root-cause/history?run=&limit=` | Viewer | `apexload.rca_history.v1`: what the analyses of the scenario's runs found, the newest run first (10 unless `limit` says, at most 50), as of `run` when named (see History below) |
+| `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/diff?against=` | Viewer | `apexload.rca_revision_diff.v1`: what differs from another analysis of the run, by default the one completed before it (see History below), and `revisions`, the others it can be compared with; 404 for an unknown `against`, 409 until both have completed |
+| `GET /api/v1/projects/{id}/scenarios/{scenario_id}/root-cause/history?run=&limit=` | Viewer | `apexload.rca_history.v1`: what the analyses of the scenario's runs found, the newest run first (10 unless `limit` says, at most 50; `truncated` when the scenario has older ones, before which a cause may have been found first), as of `run` when named (see History below) |
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check` | Viewer | Whether a narrative `{narrative, check_version}` stays within the analysis's bundle (see Agents and critiques) |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques` | Viewer | The analysis's critiques, oldest first |
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques` | Editor | 201 with the stored critique; 422 with the check when the narrative fails it |
