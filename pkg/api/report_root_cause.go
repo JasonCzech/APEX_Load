@@ -41,7 +41,9 @@ type ReportRootCause struct {
 	// observedAll says that nothing was left out of Observations for their number.
 	observedAll bool
 	// detected says that detection judged the run's series.
-	detected      bool
+	detected bool
+	// answered is what answers told of the view this one was cut from.
+	answered      bool
 	Source        string     `json:"source"`
 	SchemaVersion string     `json:"schema_version"`
 	AnalysisID    string     `json:"analysis_id,omitempty"`
@@ -922,7 +924,7 @@ type ReportRootCauseHypothesis struct {
 	PlaceOnly bool `json:"place_only,omitempty"`
 	// windowStart is when the first of all its symptoms began.
 	windowStart *time.Time
-	// ChangedThroughout says that nothing began at Onset: the symptom already
+	// ChangedThroughout says that nothing began at Onset: what it is of already
 	// differed from the baseline run when its load level was first judged.
 	ChangedThroughout bool `json:"changed_throughout,omitempty"`
 }
@@ -968,8 +970,20 @@ var (
 	rcaUTCSpanPattern = regexp.MustCompile(`\bfrom (\d{2}:\d{2}:\d{2}) to (\d{2}:\d{2}:\d{2}) UTC\b`)
 )
 
+// rcaCapDated gives the span a confidence cap states as two times of day its dates,
+// from the cap's own window, so that a report can write it in its zone.
+func rcaCapDated(text string, limit *rca.ConfidenceCap) string {
+	if limit == nil || limit.Window == nil {
+		return text
+	}
+	from, to := limit.Window.Start.UTC(), limit.Window.End.UTC()
+	return strings.ReplaceAll(text, "from "+from.Format(time.TimeOnly)+" to "+to.Format(time.TimeOnly)+" UTC",
+		"from "+from.Format(rcaTextTimeLayout)+" to "+to.Format(rcaTextTimeLayout))
+}
+
 // rcaTimesIn writes the moments of a text as a report writes its others, in its
-// zone. A span has no date to find its times in another zone by, so it stays in UTC.
+// zone. A span without a date, which rcaCapDated could not give one, stays in UTC, and
+// a moment given to the minute gets no seconds.
 func rcaTimesIn(text string, location *time.Location) string {
 	text = rcaUTCSpanPattern.ReplaceAllStringFunc(text, func(match string) string {
 		times := rcaUTCSpanPattern.FindStringSubmatch(match)
@@ -982,13 +996,13 @@ func rcaTimesIn(text string, location *time.Location) string {
 	})
 	return rcaUTCTimePattern.ReplaceAllStringFunc(text, func(match string) string {
 		at, err := time.Parse(rcaTextTimeLayout, match)
-		if err != nil {
-			at, err = time.Parse(rcaTextMinuteLayout, match)
+		if err == nil {
+			return formatReportDateTimeIn(at, location)
 		}
-		if err != nil {
+		if at, err = time.Parse(rcaTextMinuteLayout, match); err != nil {
 			return match
 		}
-		return formatReportDateTimeIn(at, location)
+		return at.In(cmp.Or(location, time.UTC)).Format("Jan 2, 2006, 3:04 PM") + " " + reportZoneAbbreviation(location, at)
 	})
 }
 
@@ -1076,7 +1090,7 @@ func (h *ReportRootCauseHypothesis) setSpan(a *rca.Assessment, source rca.Hypoth
 			if onset := anomaly.Onset.UTC(); !anomaly.Onset.IsZero() && (i == 0 || h.OnsetSymptom == "" && !undated) && (h.windowStart == nil || onset.Before(*h.windowStart)) {
 				h.windowStart = &onset
 				if i > 0 {
-					h.Onset, h.OnsetUncertaintyMs = &onset, anomaly.OnsetUncertainty.Milliseconds()
+					h.Onset, h.OnsetUncertaintyMs, h.ChangedThroughout = &onset, anomaly.OnsetUncertainty.Milliseconds(), rcaChangedThroughout(a, anomaly)
 				}
 			}
 			if end := anomaly.End.UTC(); !anomaly.End.IsZero() && (h.WindowEnd == nil || end.After(*h.WindowEnd)) {
@@ -1293,9 +1307,10 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 	facts := rcaCauseFactsOf(rcaAnalysisPayload{Assessment: a})
 	view.facts = facts
 	view.detected = a.Detection.Status == rca.DetectionComplete || a.Detection.Status == rca.DetectionPartial
-	for i, h := range a.Hypotheses {
+	for _, h := range rcaLeadingFirst(a) {
+		cause, _ := facts.of(h.ID)
 		out := ReportRootCauseHypothesis{
-			ID: h.ID, CauseKey: facts.causes[i].CauseKey, Rank: h.Rank, Title: rcaSignatureTitle(h.Signature), Confidence: h.Confidence, Probability: h.Probability, ProbabilityText: rcaProbabilityText(h.Probability),
+			ID: h.ID, CauseKey: cause.CauseKey, Rank: h.Rank, Title: rcaSignatureTitle(h.Signature), Confidence: h.Confidence, Probability: h.Probability, ProbabilityText: rcaProbabilityText(h.Probability),
 			Falsification: rcaDisproofCondition(a, h), PlaceOnly: rcaIsPlace(h), AddedTime: rcaAddedTimeText(h), Relation: rcaHypothesisRelations(h, a.Hypotheses), Consequence: h.SecondaryTo != "",
 		}
 		out.setSpan(a, h, anomalies, breached)
@@ -1314,7 +1329,7 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 			}
 		}
 		for _, reason := range rcaConfidenceReasons(a, h) {
-			out.Reasons = append(out.Reasons, words.say(reason, rcaReasonText))
+			out.Reasons = append(out.Reasons, rcaCapDated(words.say(reason, rcaReasonText), h.ConfidenceCap))
 		}
 		if out.PlaceOnly {
 			out.Limitations = append(out.Limitations, rcaLocatesOnlyText)
@@ -1939,16 +1954,20 @@ func seriesWordsOf(ids []string) rcaSeriesWords {
 // phrase: it ends in its digest.
 var rcaDigestSeriesPattern = regexp.MustCompile(`\b(?:monitor|imported)/[^/\s]+/.+?/[0-9a-f]{12}\b`)
 
-// say presents an engine phrase with say, its series in words. A phrase that
-// begins with a series keeps that name's own first letter.
+// say presents an engine phrase with say, its series in words. A series' name is put
+// in afterwards, so say changes nothing of it: neither its first letter nor a word in
+// it that is also one of the engine's codes.
 func (w rcaSeriesWords) say(text string, say func(string) string) string {
-	text = strings.TrimSpace(text)
-	named := w.ids.ReplaceAllStringFunc(text, w.title)
-	if at := w.ids.FindStringIndex(text); at == nil || at[0] > 0 {
-		return say(named)
-	}
 	const mark = "\x00"
-	return strings.TrimPrefix(say(mark+named), mark)
+	var names []string
+	text = say(w.ids.ReplaceAllStringFunc(strings.TrimSpace(text), func(id string) string {
+		names = append(names, w.title(id))
+		return mark + strconv.Itoa(len(names)-1) + mark
+	}))
+	for i, name := range names {
+		text = strings.ReplaceAll(text, mark+strconv.Itoa(i)+mark, name)
+	}
+	return text
 }
 
 // rcaValidityPhrasePattern matches the engine's phrases that list a run's
@@ -1996,13 +2015,17 @@ func rcaKindsInWords(text string) string {
 		}
 		return parts[1] + strings.Join(codes, ", ") + parts[3]
 	})
-	return rcaCodeWordPattern.ReplaceAllStringFunc(text, func(match string) string {
-		parts := rcaCodeWordPattern.FindStringSubmatch(match)
-		if name, ok := named(parts[2]); ok {
-			return parts[1] + name + parts[3]
-		}
-		return match
-	})
+	// A match takes in what parts it from the next code, which the second pass finds.
+	for range 2 {
+		text = rcaCodeWordPattern.ReplaceAllStringFunc(text, func(match string) string {
+			parts := rcaCodeWordPattern.FindStringSubmatch(match)
+			if name, ok := named(parts[2]); ok {
+				return parts[1] + name + parts[3]
+			}
+			return match
+		})
+	}
+	return text
 }
 
 // rcaReasonCodesInWords says the validity reason codes and the metric codes in

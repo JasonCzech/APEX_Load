@@ -118,6 +118,15 @@ export const rcaImpactLabel = (severity: string) => RCA_IMPACT_TITLES[severity] 
 // rcaToldHypothesis is a hypothesis as the server words it for every surface.
 export const rcaToldHypothesis = (response: Pick<RcaAnalysisResponse, 'view'> | null | undefined, id: string): ReportRootCauseHypothesis | undefined => response?.view?.hypotheses?.find(h => h.id === id)
 
+// rcaHypothesesInOrder are an analysis's hypotheses as the server orders them for
+// every surface: the leading one first, then by rank (Go rcaLeadingFirst). Without
+// the server's view they are by rank.
+export function rcaHypothesesInOrder(response: Pick<RcaAnalysisResponse, 'view' | 'assessment'> | null | undefined): RcaHypothesis[] {
+  const hypotheses = response?.assessment?.hypotheses || []
+  const at = new Map((response?.view?.hypotheses || []).map((h, i) => [h.id, i]))
+  return [...hypotheses].sort((a, b) => (at.get(a.id) ?? at.size) - (at.get(b.id) ?? at.size))
+}
+
 // rcaCauseStatusLabel is what became of a cause over the run's symptoms.
 export const rcaCauseStatusLabel = (status: string) => RCA_CAUSE_STATUS_TITLES[status] || humanize(status)
 

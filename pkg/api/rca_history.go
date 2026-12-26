@@ -95,6 +95,15 @@ func rcaCauseFactsOf(payload rcaAnalysisPayload) rcaCauseFacts {
 	return out
 }
 
+// of is the cause of the hypothesis id.
+func (f rcaCauseFacts) of(id string) (rcaCause, bool) {
+	at := slices.IndexFunc(f.causes, func(c rcaCause) bool { return c.ID == id })
+	if at < 0 {
+		return rcaCause{}, false
+	}
+	return f.causes[at], true
+}
+
 // missed says why an analysis could not have found a cause another one did, or
 // "" when it could: only then does its absence say anything. by is the analysis
 // that found it, and what names this one's run.
@@ -642,6 +651,13 @@ type RCADiffRevision struct {
 	Outcome     string     `json:"outcome"`
 }
 
+// What a RCADiffHypothesis says of a hypothesis.
+const (
+	rcaDiffAdded   = "added"
+	rcaDiffRemoved = "removed"
+	rcaDiffChanged = "changed"
+)
+
 // RCADiffHypothesis is a hypothesis that only one analysis has, or whose rank or
 // confidence differs.
 type RCADiffHypothesis struct {
@@ -668,6 +684,14 @@ type RCADiffInput struct {
 func newRCARevisionDiff(before, after rcaAnalysisPayload) RCARevisionDiff {
 	out := RCARevisionDiff{Schema: rcaDiffSchema, Hypotheses: []RCADiffHypothesis{}, Inputs: rcaDiffInputs(before.Inputs, after.Inputs), Notes: []string{}}
 	was, now := rcaCauseFactsOf(before), rcaCauseFactsOf(after)
+	// The one asked about may be the older of the two, so each is told by its revision.
+	named := func(p rcaAnalysisPayload, fallback string) string {
+		if p.Assessment == nil || p.Assessment.Revision == 0 {
+			return fallback
+		}
+		return fmt.Sprintf("revision %d", p.Assessment.Revision)
+	}
+	earlier, later := named(before, "the earlier analysis"), named(after, "the later analysis")
 	// The same cause has the same key, and may be there twice; the best ranked
 	// of each go together. What is left is told by its own ID.
 	taken := make([]bool, len(was.causes))
@@ -694,10 +718,10 @@ func newRCARevisionDiff(before, after rcaAnalysisPayload) RCARevisionDiff {
 	for i, c := range now.causes {
 		item := RCADiffHypothesis{CauseKey: c.CauseKey, Title: c.Title, Place: c.Place, RankAfter: c.Rank, ConfidenceAfter: c.Confidence}
 		if pair[i] < 0 {
-			item.Change, item.Text = "added", fmt.Sprintf("Added at #%d with %s confidence", c.Rank, c.Confidence)
+			item.Change, item.Text = rcaDiffAdded, fmt.Sprintf("Added at #%d with %s confidence", c.Rank, c.Confidence)
 			if cut(before) {
 				unknown++
-				item.Text = fmt.Sprintf("Listed at #%d with %s confidence; the earlier analysis does not list all it found, so it may not be new", c.Rank, c.Confidence)
+				item.Text = fmt.Sprintf("Listed at #%d with %s confidence; %s does not list all it found, so it may not be new", c.Rank, c.Confidence, earlier)
 			} else {
 				added++
 			}
@@ -716,7 +740,7 @@ func newRCARevisionDiff(before, after rcaAnalysisPayload) RCARevisionDiff {
 			continue
 		}
 		changed++
-		item.Change, item.RankBefore, item.ConfidenceBefore = "changed", old.Rank, old.Confidence
+		item.Change, item.RankBefore, item.ConfidenceBefore = rcaDiffChanged, old.Rank, old.Confidence
 		text := strings.Join(said, "; ")
 		item.Text = strings.ToUpper(text[:1]) + text[1:]
 		out.Hypotheses = append(out.Hypotheses, item)
@@ -726,11 +750,11 @@ func newRCARevisionDiff(before, after rcaAnalysisPayload) RCARevisionDiff {
 			text := fmt.Sprintf("Removed; it was #%d with %s confidence", old.Rank, old.Confidence)
 			if cut(after) {
 				unknown++
-				text = fmt.Sprintf("Not listed; it was #%d with %s confidence, and this analysis does not list all it found, so it may still be there", old.Rank, old.Confidence)
+				text = fmt.Sprintf("Not listed; it was #%d with %s confidence, and %s does not list all it found, so it may still be there", old.Rank, old.Confidence, later)
 			} else {
 				removed++
 			}
-			out.Hypotheses = append(out.Hypotheses, RCADiffHypothesis{CauseKey: old.CauseKey, Title: old.Title, Place: old.Place, Change: "removed", RankBefore: old.Rank, ConfidenceBefore: old.Confidence, Text: text})
+			out.Hypotheses = append(out.Hypotheses, RCADiffHypothesis{CauseKey: old.CauseKey, Title: old.Title, Place: old.Place, Change: rcaDiffRemoved, RankBefore: old.Rank, ConfidenceBefore: old.Confidence, Text: text})
 		}
 	}
 	out.Summary = fmt.Sprintf("%s added, %d removed, %d changed in rank or confidence.", reportCountNoun(int64(added), "hypothesis", "hypotheses"), removed, changed)
@@ -863,9 +887,10 @@ func agentUncomparedCauses(current, baseline *ReportRootCause) map[string]bool {
 		return out
 	}
 	mark := func(of, in *ReportRootCause) {
-		for i, h := range of.Hypotheses {
+		for _, h := range of.Hypotheses {
+			cause, known := of.facts.of(h.ID)
 			// A summary of the first version has no causes to compare with.
-			if of.Source != in.Source || i < len(of.facts.causes) && !in.facts.has(h.CauseKey) && in.facts.missed(of.facts.causes[i], of.facts, "") != "" {
+			if of.Source != in.Source || known && !in.facts.has(h.CauseKey) && in.facts.missed(cause, of.facts, "") != "" {
 				out[agentRCAFindingID(h.CauseKey, agentSafeText(h.Title, agentTitleMaxRunes))] = true
 			}
 		}

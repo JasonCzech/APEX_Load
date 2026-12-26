@@ -43,6 +43,13 @@ describe('useRootCauseSummary', () => {
     act(() => root.unmount())
   })
 
+  it('names the hypothesis the server leads with', () => {
+    const response = rcaTestResponse({ analysis_id: 'rca-2', revision: 3 })
+    const [first, second] = response.view!.hypotheses
+    response.view!.hypotheses = [second, first]
+    expect(rcaSummaryWithLatest(rcaTestSummary(), response)!.top_hypothesis).toMatchObject({ id: second.id, rank: second.rank })
+  })
+
   it('does not go back to a queued analysis it saw end when an older one is accepted', async () => {
     vi.useFakeTimers()
     // The page: a pinned older analysis whose cause was accepted since the report was

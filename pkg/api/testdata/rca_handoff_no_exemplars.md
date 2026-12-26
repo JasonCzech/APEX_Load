@@ -32,7 +32,7 @@
 
 ## Evidence
 
-- cpu.time · Dynatrace \(+60 pts, changed at 2026-10-04 12:01:00 UTC\) began before Checkout · p95 latency
+- cpu.time · Dynatrace \(+60 pts, changed at Oct 4, 2026, 12:01:00 PM UTC\) began before Checkout · p95 latency
 - **Contradicting evidence:** none found
 - **Would disprove it:** CPU stays below saturation
 

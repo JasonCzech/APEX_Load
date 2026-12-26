@@ -111,6 +111,13 @@ describe('RcaHistory', () => {
     expect(container.textContent).toContain('Revision 2 against revision 1: ')
   })
 
+  it('offers the only other revision when nothing was compared with it', async () => {
+    mocks.api.getRootCauseRevisionDiff.mockResolvedValue({ ...rcaTestRevisionDiff(), against: undefined, revisions: [{ analysis_id: 'rca-third', revision: 3 }] })
+    await render()
+    await open()
+    expect(Array.from(container.querySelectorAll('select option')).map(option => option.textContent)).toEqual(['Choose a revision', 'Revision 3'])
+  })
+
   it('keeps one part when the other fails, and a run of no scenario its revisions', async () => {
     mocks.api.getRootCauseHistory.mockRejectedValue(new Error('scenario not found'))
     await render()

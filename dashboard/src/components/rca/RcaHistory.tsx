@@ -109,7 +109,7 @@ export default function RcaHistory({ testId, analysisId, projectId, scenarioId }
       {told.notes.map(note => <p key={note} className="run-report-muted" role="note">{note}</p>)}
     </>}
     <h4>Analyses of this run</h4>
-    {others.length > 1 && <label>Compare with <select value={other || diff.value?.against?.analysis_id || ''} onChange={event => setAgainst({ of: analysisId, id: event.target.value })}>
+    {(others.length > 1 || others.length === 1 && (other || !diff.value?.against)) && <label>Compare with <select value={other || diff.value?.against?.analysis_id || ''} onChange={event => setAgainst({ of: analysisId, id: event.target.value })}>
       {!other && !diff.value?.against && <option value="">Choose a revision</option>}
       {others.map(r => <option key={r.analysis_id} value={r.analysis_id}>Revision {r.revision}{r.completed_at ? ` · ${formatRcaTime(r.completed_at)}` : ''}</option>)}
     </select></label>}
