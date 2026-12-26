@@ -575,7 +575,7 @@ func (s *Server) handleGetRCAHistory(w http.ResponseWriter, r *http.Request) {
 		if environment := entries[0].workload.Environment; environment != "" {
 			out.LastGoodText = "No earlier analyzed run in the environment " + environment + " was valid and met its acceptance criteria."
 			if older {
-				out.LastGoodText = "No earlier analyzed run in the environment " + environment + " that was valid and met its acceptance criteria was found among those looked at. Older runs were not looked at."
+				out.LastGoodText = "No earlier analyzed run in the environment " + environment + " that was valid and met its acceptance criteria was found among those looked at. Older runs, if there are any, were not looked at."
 			}
 		}
 		if good != nil {
@@ -594,7 +594,8 @@ func (s *Server) handleGetRCAHistory(w http.ResponseWriter, r *http.Request) {
 // lastGoodRCARun is the newest run before the first of entries that was valid and
 // met its acceptance criteria, but for those that say they were against another
 // environment. Beyond the entries, the newest first, it looks past as many of
-// them as a history looks back; older says that there are more that it did not look at.
+// them as a history looks back, and one more; older says that it stopped there, so
+// that there may be older ones.
 func lastGoodRCARun(store storage.RCAHistoryStore, project, scenario string, entries []rcaHistoryEntry) (good *storage.RCAAnalysisIndex, older bool, err error) {
 	of := entries[0]
 	before, beforeTest := of.index.RunStartedAt, ""
@@ -612,11 +613,11 @@ func lastGoodRCARun(store storage.RCAHistoryStore, project, scenario string, ent
 		if err != nil || good == nil {
 			return nil, false, err
 		}
-		if looked == rcaHistoryLookback { // One more, to know that there is one.
-			return nil, true, nil
-		}
 		if !environmentsDiffer(of.workload.Environment, rcaHistoryEntryOf(*good).workload.Environment) {
 			return good, false, nil
+		}
+		if looked == rcaHistoryLookback {
+			return nil, true, nil
 		}
 		before, beforeTest = good.RunStartedAt, good.TestID
 	}

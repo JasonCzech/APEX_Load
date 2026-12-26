@@ -133,15 +133,17 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 		}
 		return read(candidate, of)
 	}
-	// unread are the runs that could not be read just now. One whose archive is
-	// gone or corrupt is as unusable the next time.
-	unread := map[string]bool{}
-	// unknown are those, and the runs of the scenario whose manifest is gone or
-	// corrupt: nothing says whether they qualify.
-	unknown := map[string]bool{}
-	missed := func(id string, err error) {
-		unread[id] = !errors.Is(err, errNoRCACandidate) && !storedRecordUnreadable(err) && isTransientArchiveError(err)
+	// unread are the runs that nothing could be concluded of: those that could not be
+	// read just then, or not whole, and those whose manifest is gone or corrupt. One
+	// whose manifest was read and whose intervals never can be (they were not
+	// recorded, or are too many) is judged: it is not known to be valid.
+	unread := map[string]rca.UnreadBaselineRun{}
+	missed := func(id, acceptance string, err error) {
+		if !errors.Is(err, errNoRCACandidate) {
+			unread[id] = rca.UnreadBaselineRun{TestID: id, Acceptance: acceptance, Gone: storedRecordUnreadable(err) || !isTransientArchiveError(err)}
+		}
 	}
+	acceptances := map[string]string{}
 	selection, err := rca.SelectRunBaseline(ctx, testID, archiveRunStarted(manifest), inventory, more, rca.RunBaselineInspector{
 		Inspect: func(ctx context.Context, c rca.BrowserSelectionCandidate) (found rca.RunBaselineInspection, err error) {
 			if err := open(ctx, c.TestID, func(_ *storage.RunArchiveRecord, of *RunArchiveManifest) (err error) {
@@ -151,10 +153,10 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 				found.Digest, err = rcaEvidenceDigest(of)
 				return err
 			}); err != nil {
-				missed(c.TestID, err)
-				unknown[c.TestID] = !errors.Is(err, errNoRCACandidate)
+				missed(c.TestID, "", err)
 				return rca.RunBaselineInspection{Reasons: []string{rca.ReasonArchiveUnreadable}}, ctx.Err()
 			}
+			acceptances[c.TestID] = found.Acceptance
 			return found, nil
 		},
 		Validity: func(ctx context.Context, c rca.BrowserSelectionCandidate) (string, error) {
@@ -177,7 +179,9 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 			})
 			if err != nil {
 				// What cannot be read is not known to be valid.
-				missed(c.TestID, err)
+				if !storedRecordUnreadable(err) && isTransientArchiveError(err) {
+					missed(c.TestID, acceptances[c.TestID], err)
+				}
 				verdict = rca.ValidityUnknown
 			}
 			return verdict, ctx.Err()
@@ -187,38 +191,42 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 		return nil, err
 	}
 	for i := range selection.Rejected {
-		if r := &selection.Rejected[i]; unread[r.TestID] {
+		r := &selection.Rejected[i]
+		if missed, ok := unread[r.TestID]; ok {
 			r.Reasons = []string{rca.ReasonArchiveUnreadable}
-			if selection.Status == rca.BaselineNoneQualified {
+			if !missed.Gone && selection.Status == rca.BaselineNoneQualified {
 				selection.Status, selection.Reasons = rca.BaselineSelectionIncomplete, []string{rca.ReasonArchiveUnreadable}
 			}
 		}
 	}
 	if selection.Status == rca.BaselineSelected {
-		noteUnreadRCABaselines(selection, inventory, unread, unknown)
+		noteUnreadRCABaselines(selection, inventory, unread)
 	}
 	return selection, nil
 }
 
-// noteUnreadRCABaselines says in the receipt of a chosen baseline which run may
-// have been chosen instead, and how many may have been in its rolling baseline:
-// unread are the runs that could not be read just then, unknown those of which not
-// even the manifest was read.
-func noteUnreadRCABaselines(selection *rca.RunBaselineSelection, inventory []rca.BrowserSelectionCandidate, unread, unknown map[string]bool) {
+// noteUnreadRCABaselines says in the receipt of a chosen baseline which of the
+// runs that could not be read may have been chosen instead, and how many may
+// belong to its rolling baseline. A run that passed its SLA comes before any that
+// had none, and then the newest; ties go by run ID.
+func noteUnreadRCABaselines(selection *rca.RunBaselineSelection, inventory []rca.BrowserSelectionCandidate, unread map[string]rca.UnreadBaselineRun) {
 	completed := map[string]time.Time{}
 	for _, c := range inventory {
 		completed[c.TestID] = c.CompletedAt
 	}
 	for _, r := range selection.Rejected { // The newest first.
-		if !unread[r.TestID] && !unknown[r.TestID] {
+		run, ok := unread[r.TestID]
+		if !ok {
 			continue
 		}
-		// Ties go by run ID, and one that met an SLA before any that had none.
 		before := cmp.Or(completed[selection.SelectedTestID].Compare(completed[r.TestID]), cmp.Compare(r.TestID, selection.SelectedTestID)) < 0
-		if selection.UnreadTestID == "" && (before || selection.Acceptance == rca.AcceptanceNotConfigured && unknown[r.TestID]) {
-			selection.UnreadTestID = r.TestID
+		// One that passed belongs to no set of runs without an SLA: it would
+		// have replaced that set.
+		preferred := selection.Acceptance == rca.AcceptanceNotConfigured && run.Acceptance == rca.AcceptancePassed
+		if before || preferred || selection.Acceptance == rca.AcceptanceNotConfigured && run.Acceptance == "" {
+			selection.Unread = append(selection.Unread, run)
 		}
-		if unread[r.TestID] && len(selection.Rolling) < rca.RollingRuns {
+		if !run.Gone && !preferred && len(selection.Rolling) < rca.RollingRuns {
 			selection.RollingUnread++
 		}
 	}

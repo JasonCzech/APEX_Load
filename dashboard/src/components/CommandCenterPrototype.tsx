@@ -1127,7 +1127,7 @@ export default function CommandCenterPrototype({
     : undefined
   const { localMetricsHistory, latestMetrics, calibrationProgress, provisionalReading, streamEpoch } = useExecutionMetricsStream(testId || '', streamStatus)
   // Display only: no run control, SLA, alert or export on this page reads it.
-  const provisional = useProvisionalReadings({ testId: activeLiveTest ? testId : undefined, status: streamStatus, startedAt: activeLiveTest?.started_at, endedAt: activeLiveTest?.ended_at, streamed: provisionalReading, streamEpoch })
+  const provisional = useProvisionalReadings({ testId: activeLiveTest ? testId : undefined, status: streamStatus, startedAt: activeLiveTest?.started_at, endedAt: activeLiveTest?.ended_at, streamed: provisionalReading, streamEpoch, heard: latestMetrics || activeLiveTest || undefined })
   const liveMetrics = latestMetrics || activeLiveTest?.live_metrics
   const hasLiveRoute = Boolean(testId)
   const liveMode = Boolean(testId && activeLiveTest)

@@ -37155,7 +37155,11 @@ export interface operations {
                 "selected_digest"?: string;
                 "selected_test_id"?: string;
                 "status": string;
-                "unread_test_id"?: string;
+                "unread"?: Array<{
+                  "acceptance"?: string;
+                  "gone"?: boolean;
+                  "test_id": string;
+                }>;
                 "version": string;
               }) | null;
               "browser_baseline"?: ({
@@ -97517,7 +97521,11 @@ export interface operations {
                 "selected_digest"?: string;
                 "selected_test_id"?: string;
                 "status": string;
-                "unread_test_id"?: string;
+                "unread"?: Array<{
+                  "acceptance"?: string;
+                  "gone"?: boolean;
+                  "test_id": string;
+                }>;
                 "version": string;
               }) | null;
               "browser_baseline"?: ({
@@ -98787,7 +98795,11 @@ export interface operations {
                 "selected_digest"?: string;
                 "selected_test_id"?: string;
                 "status": string;
-                "unread_test_id"?: string;
+                "unread"?: Array<{
+                  "acceptance"?: string;
+                  "gone"?: boolean;
+                  "test_id": string;
+                }>;
                 "version": string;
               }) | null;
               "browser_baseline"?: ({
@@ -100059,7 +100071,11 @@ export interface operations {
                 "selected_digest"?: string;
                 "selected_test_id"?: string;
                 "status": string;
-                "unread_test_id"?: string;
+                "unread"?: Array<{
+                  "acceptance"?: string;
+                  "gone"?: boolean;
+                  "test_id": string;
+                }>;
                 "version": string;
               }) | null;
               "browser_baseline"?: ({
@@ -100900,7 +100916,7 @@ export interface operations {
             "confidence": "high" | "medium" | "low";
             "contradicting"?: Array<string>;
             "disproof"?: string;
-            "disproof_status"?: string;
+            "disproof_status"?: "holds" | "fails" | "not_checked";
             "evidence": Array<string>;
             "exemplar_note"?: string;
             "exemplars": Array<{

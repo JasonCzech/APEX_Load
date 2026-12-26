@@ -259,9 +259,21 @@ var (
 	narrationNoMove         = regexp.MustCompile(`(?:^| )(?:(?:not|never|\S+n't) (?:\S+ )?(?:change|changed|move|moved|shift|shifted|vary|varied|budge)|no change)(?: |$)` +
 		// "To reduce" is a word for what is done to a thing too, so it is read here alone.
 		`|(?:not|\S*n't) (?:\p{L}+ly )?reduce(?: (?:by|to|from|at|in|for|during|after|since|because|,)(?: |$)|$)`)
-	// What comes after such a lead did not happen: "failed to rise", "was unable to go up".
-	narrationFellShort = regexp.MustCompile(`(?:^| )(?:fail(?:s|ed|ing)? to|yet to|(?:unable|unwilling|not able) to|refus(?:es|ed|ing) to|struggl(?:es|ed|ing) to|stop(?:s|ped|ping)? short of|avoid(?:s|ed|ing)?|refrain(?:s|ed|ing)? from)` +
-		`(?: (?:an?|any|the|even|ever|once|go|going|get|getting|become|becoming|be|being|have|been|show|see|\p{L}+ly))* (\S+)`)
+	// The words that say of a change that it did not happen, or only might have
+	// (unhappened). Between them and the change stand only words of these.
+	narrationBetween = narrationWordSet("the a an any its their it this that they to is are was were be been being has have had even ever once go goes going get gets getting become becoming show see at all by about around")
+	// "To rise" says what was meant or feared, unless a word such as these is before it:
+	// it began to, was seen to, was made to.
+	narrationInfinitive = narrationWordSet("rise grow climb jump spike surge soar increase escalate explode leap fall drop decrease decline lower reduce shrink dip plummet plunge sink tumble slide slump collapse slow degrade worsen improve change move shift vary budge go get become be have show see")
+	narrationDidSo      = narrationWordSet("began begin begins beginning started start starts starting continued continue continues went on proceeded came cause caused causes causing make makes let lead led leads leading drove drives forced forces forcing pushed pushes made seen observed found seemed seems appeared appears due owing contributed contributes")
+	// What is done to a change so that there is none.
+	narrationAverts  = narrationWordSet("avoid avoids avoided avoiding avert averts averted averting prevent prevents prevented preventing escape escapes escaped escaping resist resists resisted resisting evade evades evaded evading refrain refrains refrained refraining forestall forestalled threatened threatens threatening risked risks risking")
+	narrationKeeps   = narrationWordSet("far away kept keep keeps keeping held holds stopped stops stop saved saves spared spares protected protects shielded shields")
+	narrationInstead = narrationWordSet("instead short place lieu verge brink edge risk danger threat fear")
+	narrationAverted = regexp.MustCompile(`(?:^| )(?:was|were|is|are|been|being|got|gets) (?:\p{L}+ly )?(?:avoided|averted|prevented|forestalled|escaped)(?: |$)`)
+	// A sentence that recommends begins with what to do, or says who should.
+	narrationRecommends = regexp.MustCompile(`^(?:(?:next|then|first|please|also|so|consider|try|instead)(?: ,)? )*(?:(?:we|i) (?:recommend|suggest|advise|propose) |it (?:is|may be|might be|would be) (?:worth|better|best) )?(?:scal(?:e|ing)|add(?:ing)?|rais(?:e|ing)|increas(?:e|ing)|reduc(?:e|ing)|lower(?:ing)?|limit(?:ing)?|cap(?:ping)?|tun(?:e|ing)|set(?:ting)?|mov(?:e|ing)|enabl(?:e|ing)|disabl(?:e|ing)|restart(?:ing)?|roll(?:ing)?|revert(?:ing)?|split(?:ting)?|shard(?:ing)?|cach(?:e|ing)|index(?:ing)?|resiz(?:e|ing)|upgrad(?:e|ing)|provision(?:ing)?|allocat(?:e|ing)|giv(?:e|ing)|keep(?:ing)?|us(?:e|ing)|review(?:ing)?|fix(?:ing)?|optimi[sz](?:e|ing)|throttl(?:e|ing)|batch(?:ing)?|warm(?:ing)?|extend(?:ing)?|shorten(?:ing)?|chang(?:e|ing)|replac(?:e|ing)|remov(?:e|ing)|run(?:ning)?|check(?:ing)?|profil(?:e|ing)|inspect(?:ing)?|compar(?:e|ing)|monitor(?:ing)?|alert(?:ing)?)` +
+		` (?:(?:out|up|back|down|in|for|on|to|with) )?(?:the|a|an|its|your|our|more|fewer|another|each|every|this|that|these|those|§[knosd]) `)
 	narrationMoveWord   = narrationWordSet("change changing move moving shift shifting vary varying budge worsen improve")
 	narrationStillMoved = regexp.MustCompile(`(?:^| )(?:remains?|stays?|still|keeps?) (?:\S+ )?(?:up|elevated|high|higher|slow|slower|longer|worse|degraded|down|lower|low|reduced)(?: |$)`)
 	// narrationSure are the words that call a cause proven, whatever the sentence says
@@ -808,7 +820,9 @@ func (j *narrationJudge) words() {
 		switch {
 		case narrationUp[t.text], narrationDown[t.text], narrationSlow[t.text], narrationFast[t.text], narrationWorse[t.text], narrationBetter[t.text]:
 			if t.text != "up" || j.word(i+1) != "to" {
-				directions = append(directions, t)
+				if !j.recommended(i) {
+					directions = append(directions, t)
+				}
 			}
 		case narrationMetrics[t.text], narrationPercentile.MatchString(t.text):
 			metrics = append(metrics, t)
@@ -870,7 +884,7 @@ func (j *narrationJudge) words() {
 			j.tokenIssue(narrationWrongBinding, t, "the claim cites a change of "+title)
 		}
 	}
-	if (narrationNoMove.MatchString(j.form) || j.fellShort()) && !x.FDRRejected {
+	if (narrationNoMove.MatchString(j.form) || j.neverMoved()) && !x.FDRRejected {
 		j.claimIssue(narrationWrongBinding, title+" "+rcaChangeWords(x))
 	}
 	if m := narrationVaried.FindStringSubmatch(j.form); m != nil && (x.Pattern != rca.PatternDispersion || (m[1] == "less") != (x.Effect < 0)) {
@@ -2188,12 +2202,109 @@ func (j *narrationJudge) deniesNothing(i int) bool {
 	return false
 }
 
-// fellShort reports a claim that something failed to change or to move some way.
-func (j *narrationJudge) fellShort() bool {
-	return slices.ContainsFunc(narrationFellShort.FindAllStringSubmatch(j.form, -1), func(m []string) bool {
-		return slices.ContainsFunc([]map[string]bool{narrationUp, narrationDown, narrationSlow, narrationFast, narrationWorse, narrationBetter, narrationChanged, narrationMoveWord},
-			func(set map[string]bool) bool { return set[m[1]] })
-	})
+// neverMoved reports a claim that says of a change or a move, or of the recovery,
+// that it did not happen.
+func (j *narrationJudge) neverMoved() bool {
+	recommends, moved := narrationRecommends.MatchString(j.form+" "), false
+	for i, t := range j.c.tokens {
+		if t.kind != narrationWord {
+			continue
+		}
+		move := slices.ContainsFunc([]map[string]bool{narrationUp, narrationDown, narrationSlow, narrationFast, narrationWorse, narrationBetter, narrationChanged, narrationMoveWord},
+			func(set map[string]bool) bool { return set[t.text] })
+		moved = moved || move
+		if !move && !narrationOver[t.text] {
+			continue
+		}
+		// What a recommendation is to prevent, or is for if it comes, is no claim. Of a
+		// recovery that never came there are rules of their own (recovery).
+		if by := j.unhappened(i); by != "" && !(recommends && (by == "to" || by == "if")) && (move || by != "to") {
+			return true
+		}
+	}
+	return moved && narrationAverted.MatchString(j.form)
+}
+
+// recommended reports a word for what a recommendation is to do ("reduce the pool",
+// "to lower it"), which says nothing of what happened.
+func (j *narrationJudge) recommended(i int) bool {
+	return narrationRecommends.MatchString(j.form+" ") && narrationInfinitive[j.word(i)] && (j.word(i-1) == "to" || i == 0 && !strings.HasPrefix(j.form, j.word(i)+" §"))
+}
+
+// unhappened is what governs the change at token i and says that it did not happen,
+// or not that it did: "to" ("failed to rise", "to avoid the rise"), "if" ("had it
+// risen"), or another word ("instead of rising", "nearly rose", "would have risen").
+// It is "" where nothing does. One rule reads them all: it goes back from the change
+// over the words that only join it to what governs it, and no further.
+func (j *narrationJudge) unhappened(i int) string {
+	of := j.word(i)
+	// "Of rising latency" describes the latency, "of rising by 300 ms" does not.
+	describes := i+1 < len(j.c.tokens) && (j.c.tokens[i+1].kind == narrationName || narrationMetrics[j.word(i+1)] || narrationPercentile.MatchString(j.word(i+1)))
+	gerund := strings.HasSuffix(of, "ing") && !describes
+	// before is the nearest word before token k that is no name, filler or adverb.
+	before := func(k int) string {
+		for k--; k >= 0; k-- {
+			if word := j.word(k); j.c.tokens[k].kind != narrationName && !narrationFiller[word] && !strings.HasSuffix(word, "ly") && word != "it" && word != "even" {
+				return word
+			}
+		}
+		return ""
+	}
+	next := of // The verb or thing right after token k.
+	for k := i - 1; k >= 0; k-- {
+		word := j.word(k)
+		previous := j.word(k - 1)
+		switch kind := j.c.tokens[k].kind; {
+		case kind == narrationName || kind == narrationNumber:
+			next = ""
+		case word == "nearly", word == "almost", word == "practically", word == "virtually", word == "but" && previous == "all":
+			return word
+		case narrationAverts[word]:
+			if previous == "to" {
+				return "to"
+			}
+			return word
+		case word == "if", word == "unless", word == "lest", word == "as" && next == "though":
+			return "if"
+		case (word == "had" || word == "were" || word == "should") && !narrationNames(previous) && k+1 < len(j.c.tokens) && (j.c.tokens[k+1].kind == narrationName || slices.Contains([]string{"it", "this", "that", "they", "the"}, j.word(k+1))):
+			return "if"
+		case word == "would", (word == "could" || word == "should") && j.word(k+1) == "have":
+			return word
+		case word == "than":
+			if previous == "rather" || previous == "sooner" || gerund {
+				return word
+			}
+			return ""
+		case word == "of":
+			if narrationInstead[before(k)] || gerund {
+				return word
+			}
+			return ""
+		case word == "from":
+			if narrationKeeps[before(k)] || narrationAverts[before(k)] || gerund {
+				return word
+			}
+			return ""
+		case word == "to":
+			if gerund || slices.Contains([]string{"close", "near", "next"}, previous) {
+				return word + " "
+			}
+			if narrationInfinitive[next] && !narrationDidSo[before(k)] {
+				return word
+			}
+			return ""
+		case narrationBetween[word] || narrationHelping[word] || narrationFiller[word]:
+			if !slices.Contains([]string{"even", "ever", "once"}, word) {
+				next = word
+			}
+		case word == "though":
+			next = word
+		case strings.HasSuffix(word, "ly"):
+		default:
+			return ""
+		}
+	}
+	return ""
 }
 
 // recovery is what a claim says of a recovery: that there was none ("had not

@@ -41,6 +41,9 @@ type rcaShown struct {
 		ValidityReasons []string        `json:"validity_reasons"`
 		Acceptance      string          `json:"acceptance"`
 		Hypotheses      []rcaShownCause `json:"hypotheses"`
+		// Attention is the ID of the cause that leads those not accepted, when the
+		// leading one is accepted.
+		Attention string `json:"attention_hypothesis_id"`
 		// Faults say which causes follow from which.
 		Faults          []string `json:"faults"`
 		Unexplained     []string `json:"unexplained"`
@@ -121,6 +124,7 @@ type rcaShownFate struct {
 }
 
 type rcaShownCause struct {
+	ID         string `json:"id"`
 	Rank       int    `json:"rank"`
 	Title      string `json:"title"`
 	Confidence string `json:"confidence"`
@@ -130,15 +134,19 @@ type rcaShownCause struct {
 	} `json:"accepted"`
 	// PlaceOnly says that it is where the symptom's own requests changed, and not
 	// why; Consequence that it follows from another of the causes.
-	PlaceOnly     bool     `json:"place_only"`
-	Consequence   bool     `json:"consequence"`
-	Relation      []string `json:"relation"`
-	Limitations   []string `json:"limitations"`
-	AddedTime     string   `json:"added_time"`
-	Explains      []string `json:"explains"`
-	Impact        []string `json:"impact"`
-	Chain         []string `json:"chain"`
-	Reasons       []string `json:"reasons"`
+	PlaceOnly   bool     `json:"place_only"`
+	Consequence bool     `json:"consequence"`
+	Relation    []string `json:"relation"`
+	Limitations []string `json:"limitations"`
+	AddedTime   string   `json:"added_time"`
+	Explains    []string `json:"explains"`
+	Impact      []string `json:"impact"`
+	Chain       []string `json:"chain"`
+	Reasons     []string `json:"reasons"`
+	// Limit points at the one of Reasons that holds the confidence down.
+	Limit *struct {
+		Reason *int `json:"reason"`
+	} `json:"confidence_limit"`
 	Falsification string   `json:"falsification"`
 	Disproof      string   `json:"disproof"`
 	Probability   string   `json:"probability_text"`
@@ -160,6 +168,15 @@ type rcaShownCause struct {
 	// DurationNote says how long it was seen, where it is not known whether it lasted in
 	// between: Episodes are then the fewest there were.
 	DurationNote string `json:"duration_note"`
+}
+
+// reasons are why the confidence is what it is, with the one that holds it down marked.
+func (h rcaShownCause) reasons() []string {
+	out := slices.Clone(h.Reasons)
+	if h.Limit != nil && h.Limit.Reason != nil && *h.Limit.Reason >= 0 && *h.Limit.Reason < len(out) {
+		out[*h.Limit.Reason] = "Holds the confidence down: " + out[*h.Limit.Reason]
+	}
+	return out
 }
 
 // since says when the cause's symptom began, how exactly that is known and how often
@@ -440,6 +457,9 @@ func (p *rcaPage) view(shown *rcaShown) {
 			if h.Consequence {
 				title += " (follows from another)"
 			}
+			if h.ID != "" && h.ID == view.Attention {
+				title += " (needs attention next)"
+			}
 			rows = append(rows, []string{strconv.Itoa(h.Rank), title, orDash(h.Confidence), orDash(h.Severity), h.since()})
 		}
 		p.table([]string{"Rank", "Cause", "Confidence", "Severity", "Since"}, rows)
@@ -466,7 +486,7 @@ func (p *rcaPage) view(shown *rcaShown) {
 		p.list("Evidence for it", h.Chain)
 		p.list("Evidence against it", h.Contradicting)
 		// What raised the confidence, and the doubts that lowered it.
-		p.list("Confidence", h.Reasons)
+		p.list("Confidence", h.reasons())
 		p.list("Limits of this finding", h.Limitations)
 		if h.Falsification != "" {
 			p.line("Would disprove it: " + h.Falsification)
@@ -501,10 +521,6 @@ func (p *rcaPage) view(shown *rcaShown) {
 		p.list("How confidence was measured", view.ConfidenceModel)
 		p.list("Changes tested against chance", view.ChangeTests)
 	}
-	if missing := shown.claims("missing"); len(missing) > 0 {
-		p.heading(3, "Missing")
-		p.list("What the analysis did not have", missing)
-	}
 	var gaps []string
 	for _, c := range view.Coverage {
 		if c.Status == rca.CoverageComplete || c.Status == rca.CoverageNotUsed {
@@ -515,6 +531,14 @@ func (p *rcaPage) view(shown *rcaShown) {
 			text += ", " + c.Detail
 		}
 		gaps = append(gaps, text)
+	}
+	// Its claim of what evidence had gaps names only the first of the rows below.
+	missing := slices.DeleteFunc(shown.claims("missing"), func(text string) bool {
+		return len(gaps) > 0 && strings.HasPrefix(text, "Evidence with gaps: ")
+	})
+	if len(missing) > 0 {
+		p.heading(3, "Missing")
+		p.list("What the analysis did not have", missing)
 	}
 	if len(gaps) > 0 {
 		p.heading(3, "Evidence coverage gaps")

@@ -328,21 +328,21 @@ func rcaBaselineSelectionText(s *rca.RunBaselineSelection) string {
 	case s == nil:
 		return ""
 	case s.Status == rca.BaselineSelected:
-		which := "the newest"
-		if s.UnreadTestID != "" || s.InventoryIncomplete {
-			which = "a"
-		}
-		text := "Run " + s.SelectedTestID + " was chosen as the baseline: " + which + " valid earlier run of the scenario at this load"
+		// Said of the runs that were found to be so: others may not have been
+		// read, or not listed.
+		text := "Run " + s.SelectedTestID + " was chosen as the baseline: the newest earlier run of the scenario at this load that was found valid"
 		if s.Acceptance == rca.AcceptanceNotConfigured {
-			text += ". None that was read had passed an SLA"
+			text += ". None of those found valid had passed an SLA"
 		} else {
-			text += " that passed its SLA"
+			text += " and passed its SLA"
 		}
 		if n := len(s.Rolling); n >= rca.RollingMinRuns {
 			text += fmt.Sprintf(". Its levels are judged by how %d such runs differ", n)
 		}
-		if s.UnreadTestID != "" {
-			text += ". Run " + s.UnreadTestID + " could not be read then, so it is not known whether that one should have been chosen"
+		for _, gone := range []bool{false, true} {
+			if unread := s.UnreadText(gone); unread != "" {
+				text += ". R" + unread[1:]
+			}
 		}
 		if s.InventoryIncomplete {
 			text += ". The scenario has more completed runs than were listed, so a newer one may qualify"
@@ -351,9 +351,9 @@ func rcaBaselineSelectionText(s *rca.RunBaselineSelection) string {
 	case s.Status == rca.BaselineScenarioUnrecorded:
 		return "No baseline was chosen: the run is of no saved scenario."
 	case s.Status == rca.BaselineSelectionIncomplete:
-		return "No baseline was chosen: the scenario's earlier runs could not be judged."
+		return "No baseline was chosen: the scenario's earlier runs could not all be judged."
 	}
-	return fmt.Sprintf("No baseline was chosen: none of the scenario's earlier runs qualified (%d listed, %d opened).", s.InventoryCount, s.Inspected)
+	return fmt.Sprintf("No baseline was chosen: none of the scenario's earlier runs was found to qualify (%d listed, %d opened).", s.InventoryCount, s.Inspected)
 }
 
 // rcaLoadResponseText says where a series ran out or bends as the load grew, ""

@@ -197,6 +197,28 @@ describe('useProvisionalReadings', () => {
     expect(latest.readings).toEqual([])
   })
 
+  it('does not take a status from before the page slept for news of the run', async () => {
+    fetchMock.mockResolvedValue(answer('not_held_here'))
+    const [metrics, streamed] = [{}, reading()]
+    await render({ streamed, heard: metrics })
+    await wait(2 * PROVISIONAL_KEPT_MS)
+    // The stream reopens before anything tells that the run has ended.
+    await render({ streamed, heard: metrics, streamEpoch: 1 })
+    const endedAt = new Date(Date.now() - PROVISIONAL_KEPT_MS).toISOString()
+    await render({ streamed, heard: metrics, streamEpoch: 1, status: 'COMPLETE', endedAt })
+    expect(latest.readings).toEqual([])
+  })
+
+  it('counts from the last it heard of a run under way', async () => {
+    fetchMock.mockResolvedValue(answer('not_held_here'))
+    await render({ streamed: reading(), heard: {} })
+    await wait(2 * PROVISIONAL_KEPT_MS)
+    await render({ streamed: reading(), heard: {} })
+    // The controller's clock is far behind this one.
+    await render({ streamed: reading(), status: 'COMPLETE', endedAt: new Date(Date.now() - 2 * PROVISIONAL_KEPT_MS).toISOString() })
+    expect(sequences()).toEqual([1])
+  })
+
   it('keeps the readings of a run it saw end, though its clock is ahead of the controller\'s', async () => {
     fetchMock.mockResolvedValue(answer('not_held_here'))
     await render({ streamed: reading() })

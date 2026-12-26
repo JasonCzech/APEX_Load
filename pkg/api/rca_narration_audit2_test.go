@@ -171,6 +171,37 @@ func TestNarrationClaimsWhatIsDeniedBesideAChange(t *testing.T) {
 		// It had not recovered at all.
 		cart("fell by 20/s and recovered "+said, false)
 	}
+	// Whatever governs the change and says that it did not come, or only would have.
+	for _, said := range []string{"recovered instead of rising by 300 ms", "recovered rather than rising by 300 ms", "recovered rather than rise by 300 ms", "was far from rising by 300 ms and recovered", "was far from a rise of 300 ms and recovered",
+		"nearly rose by 300 ms and recovered", "almost rose by 300 ms and recovered", "very nearly rose by 300 ms", "all but rose by 300 ms", "came close to rising by 300 ms", "was close to a rise of 300 ms", "was on the verge of a rise of 300 ms",
+		"would have risen by 300 ms", "could have risen by 300 ms and recovered", "should have risen by 300 ms", "would rise by 300 ms", "was expected to rise by 300 ms", "was about to rise by 300 ms", "threatened to rise by 300 ms", "tended to rise by 300 ms",
+		"was kept from rising by 300 ms", "was prevented from rising by 300 ms and recovered", "escaped a rise of 300 ms", "resisted a rise of 300 ms", "recovered in place of rising by 300 ms", "recovered as if it had risen by 300 ms",
+		"would have recovered if it had risen by 300 ms", "would have recovered had it risen by 300 ms", "rose by 300 ms and nearly recovered", "rose by 300 ms and would have recovered", "would have changed", "nearly changed", "recovered instead of changing"} {
+		slowed(said, false)
+	}
+	free := func(text string, valid bool) {
+		sentences = append(sentences, narrationSentence{cited(text, narrationSlowed), valid})
+	}
+	for _, text := range []string{"If it had risen by 300 ms, Checkout p95 latency would have recovered", "Had it risen by 300 ms, Checkout p95 latency would have recovered", "Had Checkout p95 latency risen by 300 ms, it would have recovered",
+		"If Checkout p95 latency rose by 300 ms, it recovered", "Unless Checkout p95 latency rose by 300 ms, it recovered", "A rise of 300 ms in Checkout p95 latency was avoided", "The slowdown of Checkout p95 latency was narrowly averted",
+		"The team scaled out and avoided the slowdown of Checkout p95 latency", "The team managed to avoid the slowdown of Checkout p95 latency"} {
+		free(text, false)
+	}
+	// That it did happen, in the forms the rule looks at.
+	for _, said := range []string{"began to rise by 300 ms", "started to slowly rise", "was seen to rise by 300 ms", "went on rising", "began rising", "recovered after rising by 300 ms", "recovered from a rise", "recovered from the slowdown",
+		"rose by 300 ms before it recovered", "had risen by 300 ms", "had already risen by 300 ms and recovered", "showed a rise", "saw a rise", "showed a 300 ms rise", "was up by 300 ms and it had recovered"} {
+		slowed(said, true)
+	}
+	// A recommendation is no claim of what happened; what it says beside is.
+	for _, text := range []string{"Scale the service out to avoid the slowdown of Checkout p95 latency", "Scale out the service to avoid a 300 ms rise in Checkout p95 latency", "Add more replicas to prevent the slowdown of Checkout p95 latency",
+		"Raise the connection limit to avoid a rise in Checkout p95 latency", "Reduce the pool wait to avoid the slowdown of Checkout p95 latency", "Add an index to reduce Checkout p95 latency", "Consider adding a replica to lower Checkout p95 latency",
+		"We recommend scaling the service out to avoid the slowdown of Checkout p95 latency", "Next, add a replica to keep Checkout p95 latency", "Scale the service out if Checkout p95 latency rises by 300 ms again"} {
+		free(text, true)
+	}
+	for _, text := range []string{"Scale the service out to avoid the 500 ms slowdown of Checkout p95 latency", "Scale the service out to avoid the drop in Checkout p95 latency", "Scale the service out, as Checkout p95 latency fell by 300 ms",
+		"Scale the service out, as Checkout p95 latency avoided rising by 300 ms", "Scale the service out, as Checkout p95 latency recovered instead of rising by 300 ms", "Reduce the pool, as Checkout p95 latency did not rise"} {
+		free(text, false)
+	}
 	slowed("rose by 300 ms and did not fail to recover", true)
 	slowed("rose by 300 ms and recovered", true)
 	cart("fell by 20/s and was unable to recover", true)

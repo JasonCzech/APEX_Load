@@ -57,7 +57,7 @@ func rcaContractEnums() map[string]map[string][]string {
 		"RCAHistoryFinding":         {"confidence": confidence, "status": {rcaCauseNew, rcaCauseRecurring, rcaCauseResolved, rcaCauseUnknown}},
 		"RCADiffHypothesis":         {"change": {rcaDiffAdded, rcaDiffRemoved, rcaDiffChanged}, "confidence_before": confidence, "confidence_after": confidence},
 		"RCADiffRevision":           {"outcome": outcome},
-		"RCAHandoff":                {"confidence": confidence},
+		"RCAHandoff":                {"confidence": confidence, "disproof_status": disproof},
 		"ReportRootCauseCause":      {"status": cause},
 		"ReportConsideredCause":     {"status": cause},
 		"RunLinkProblem":            {"setting": {linkSettingUIURL, linkSettingTraceTemplate, linkSettingWindowTemplate, linkSettingEntityTemplate}},
