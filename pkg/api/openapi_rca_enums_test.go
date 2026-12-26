@@ -93,6 +93,7 @@ var rcaEnumSources = map[string]struct {
 	"RCADiffHypothesis.confidence_after":        {rcaConfidenceSource, nil},
 	"RCADiffRevision.outcome":                   {rcaOutcomeSource, nil},
 	"RCAHandoff.confidence":                     {rcaConfidenceSource, nil},
+	"RCAHandoff.disproof_status":                {rcaDisproofSource, nil},
 	"RCAVerdict.verdict":                        {rcaVerdictSource, nil},
 	"rcaVerdictRequest.verdict":                 {rcaVerdictSource, nil},
 	"rcaMappingDefinition.decision":             {rcaEnumSource{"../rca", `beside MappingApproved`, nil}, nil},

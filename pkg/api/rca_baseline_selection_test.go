@@ -700,47 +700,88 @@ func TestRCAChosenBaselineOutlivesAnUnreadableNewerRun(t *testing.T) {
 	}
 }
 
-// What is said of a chosen baseline is what the selection knew: with an earlier run
-// unread, or not listed, it is not known to be the newest that qualifies, nor that
-// none passed an SLA. The run that was not read is named, for a request to name.
+// What is said of a chosen baseline is what the selection knew. It is the newest
+// run that was found valid, which says nothing of one that was not read; each of
+// those that may have been chosen instead is named, with what its manifest said, and
+// is offered for a request only when it may still be read.
 func TestRCABaselineSaysWhatCouldNotBeRead(t *testing.T) {
 	noSLA := func(m *RunArchiveManifest) { m.SLAEvaluated, m.SLADetails = false, nil }
+	otherLoad := func(m *RunArchiveManifest) {
+		group := m.Provenance.Workload.Groups["shop"]
+		group.Levels = []float64{50}
+		m.Provenance.Workload.Groups["shop"] = group
+	}
+	notMeasured := func(m *RunArchiveManifest) { m.ResourceSamplesFile, m.ResourceSampleCount = "", 0 }
 	type earlier struct {
 		id     string
 		set    func(*RunArchiveManifest)
 		unread string
 	}
-	const newest, askFor, short = "the newest valid earlier run", "an analysis can be requested with run ", "the rolling baseline has "
+	const (
+		passed = "found valid and passed its SLA"
+		none   = "found valid. None of those found valid had passed an SLA"
+		then   = " could not be read when the baseline was chosen, so it is not known whether "
+		never  = " can no longer be read, so it is not known whether "
+		it     = "it should have been the baseline"
+		one    = "one of them should have been the baseline"
+	)
 	for name, tc := range map[string]struct {
-		runs   []earlier // The newest first; b is chosen.
-		unread string    // The run to name, "" where b is known to be the newest.
-		short  string
+		runs    []earlier // The newest first; b is chosen.
+		which   string
+		unread  string // What is said of the runs that may still be read.
+		gone    string // What is said of those that will not.
+		rolling string
 	}{
-		"all read":                              {[]earlier{{id: "b"}, {id: "c"}}, "", ""},
-		"a newer manifest":                      {[]earlier{{"a", nil, "manifest"}, {id: "b"}}, "a", short + "1 run, and 1 more could not be read"},
-		"a newer run's intervals":               {[]earlier{{"a", nil, "summaries"}, {id: "b"}}, "a", short + "1 run, and 1 more could not be read"},
-		"the newest of two":                     {[]earlier{{"a", nil, "manifest"}, {"a2", nil, "manifest"}, {id: "b"}}, "a", short + "1 run, and 2 more could not be read"},
-		"one that is gone for good":             {[]earlier{{"a", nil, "gone"}, {id: "b"}}, "a", ""},
-		"an older one":                          {[]earlier{{id: "b"}, {id: "c"}, {id: "d"}, {"e", nil, "manifest"}}, "", short + "3 runs, and 1 more could not be read"},
-		"an older one, past a full set":         {[]earlier{{id: "b"}, {id: "c"}, {id: "d"}, {id: "e"}, {id: "f"}, {"g", nil, "manifest"}}, "", ""},
-		"an older one that may have met an SLA": {[]earlier{{id: "b", set: noSLA}, {"c", nil, "manifest"}}, "c", short + "1 run, and 1 more could not be read"},
-		"an older one known to have no SLA":     {[]earlier{{id: "b", set: noSLA}, {"c", noSLA, "summaries"}}, "", short + "1 run, and 1 more could not be read"},
+		"all read": {[]earlier{{id: "b"}, {id: "c"}}, passed, "", "", ""},
+		// The baseline passed its SLA: only a newer one comes before it.
+		"passed; a newer manifest":              {[]earlier{{"a", nil, "manifest"}, {id: "b"}}, passed, "run a" + then + it, "", "1 run, and 1 more"},
+		"passed; a newer run's intervals":       {[]earlier{{"a", nil, "summaries"}, {id: "b"}}, passed, "run a (which passed its SLA)" + then + it, "", "1 run, and 1 more"},
+		"passed; two newer":                     {[]earlier{{"a", nil, "manifest"}, {"a2", nil, "summaries"}, {id: "b"}}, passed, "runs a and a2 (which passed its SLA)" + then + one, "", "1 run, and 2 more"},
+		"passed; more newer than are named":     {[]earlier{{"a", nil, "manifest"}, {"a2", nil, "manifest"}, {"a3", nil, "manifest"}, {"a4", nil, "manifest"}, {"a5", nil, "manifest"}, {id: "b"}}, passed, "runs a, a2, a3 and 2 more" + then + one, "", "1 run, and 5 more"},
+		"passed; a newer manifest gone":         {[]earlier{{"a", nil, "manifest gone"}, {id: "b"}}, passed, "", "run a" + never + it, ""},
+		"passed; a newer archive deleted":       {[]earlier{{"a", nil, "deleted"}, {id: "b"}}, passed, "", "run a" + never + it, ""},
+		"passed; a newer run's intervals gone":  {[]earlier{{"a", nil, "summaries gone"}, {id: "b"}}, passed, "", "", ""},
+		"passed; one gone and one not":          {[]earlier{{"a", nil, "manifest gone"}, {"a2", nil, "manifest"}, {id: "b"}}, passed, "run a2" + then + it, "run a" + never + it, "1 run, and 1 more"},
+		"passed; an older manifest":             {[]earlier{{id: "b"}, {id: "c"}, {id: "d"}, {"e", nil, "manifest"}}, passed, "", "", "3 runs, and 1 more"},
+		"passed; an older manifest gone":        {[]earlier{{id: "b"}, {"c", nil, "manifest gone"}}, passed, "", "", ""},
+		"passed; an older one, past a full set": {[]earlier{{id: "b"}, {id: "c"}, {id: "d"}, {id: "e"}, {id: "f"}, {"g", nil, "manifest"}}, passed, "", "", ""},
+		"passed; a newer one had no SLA":        {[]earlier{{"a", noSLA, "summaries"}, {id: "b"}}, passed, "", "", ""},
+		// The baseline had no SLA: one that passed comes before it at any age.
+		"no SLA; an older manifest":                      {[]earlier{{id: "b", set: noSLA}, {"c", nil, "manifest"}}, none, "run c" + then + it, "", "1 run, and 1 more"},
+		"no SLA; an older manifest gone":                 {[]earlier{{id: "b", set: noSLA}, {"c", nil, "manifest gone"}}, none, "", "run c" + never + it, ""},
+		"no SLA; an older one that passed":               {[]earlier{{id: "b", set: noSLA}, {"c", nil, "summaries"}}, none, "run c (which passed its SLA)" + then + it, "", ""},
+		"no SLA; an older one that passed is gone":       {[]earlier{{id: "b", set: noSLA}, {"c", nil, "summaries gone"}}, none, "", "", ""},
+		"no SLA; a newer one that passed":                {[]earlier{{"a", nil, "summaries"}, {id: "b", set: noSLA}}, none, "run a (which passed its SLA)" + then + it, "", ""},
+		"no SLA; an older one that had none either":      {[]earlier{{id: "b", set: noSLA}, {"c", noSLA, "summaries"}}, none, "", "", "1 run, and 1 more"},
+		"no SLA; an older one that had none is gone":     {[]earlier{{id: "b", set: noSLA}, {"c", noSLA, "summaries gone"}}, none, "", "", ""},
+		"no SLA; a newer one that had none either":       {[]earlier{{"a", noSLA, "summaries"}, {id: "b", set: noSLA}}, none, "run a (which had no SLA)" + then + it, "", "1 run, and 1 more"},
+		"no SLA; a newer manifest and an older one":      {[]earlier{{"a", nil, "manifest"}, {id: "b", set: noSLA}, {"c", nil, "summaries"}}, none, "runs a and c (which passed its SLA)" + then + one, "", "1 run, and 1 more"},
+		"no SLA; one that passed another load was read":  {[]earlier{{"a", otherLoad, ""}, {id: "b", set: noSLA}}, none, "", "", ""},
+		"no SLA; one that passed has no samples":         {[]earlier{{"a", notMeasured, ""}, {id: "b", set: noSLA}}, none, "", "", ""},
+		"no SLA; one of another load whose rest is gone": {[]earlier{{"a", otherLoad, "summaries gone"}, {id: "b", set: noSLA}}, none, "", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			server, store := baselineTestServer(t)
 			scenarioRun(t, server, store, "rca-run", "scenario", 0, 100, changeFlow)
 			for i, r := range tc.runs {
 				scenarioRun(t, server, store, r.id, "scenario", 2+i, 0, r.set)
-				path := server.runner.archives[r.id].ManifestPath
+				manifest := server.runner.archives[r.id].ManifestPath
+				summaries := filepath.Join(filepath.Dir(manifest), "interval_summaries.jsonl")
+				var err error
 				switch r.unread {
 				case "manifest":
-					unreadableFile(t, path)
+					unreadableFile(t, manifest)
 				case "summaries":
-					unreadableFile(t, filepath.Join(filepath.Dir(path), "interval_summaries.jsonl"))
-				case "gone":
-					if err := os.Remove(path); err != nil {
-						t.Fatal(err)
-					}
+					unreadableFile(t, summaries)
+				case "manifest gone":
+					err = os.Remove(manifest)
+				case "summaries gone":
+					err = os.Remove(summaries)
+				case "deleted":
+					err = store.DeleteRunArchive(r.id)
+				}
+				if err != nil {
+					t.Fatal(err)
 				}
 			}
 			_, payload := automaticAnalysis(t, server, store)
@@ -748,15 +789,33 @@ func TestRCABaselineSaysWhatCouldNotBeRead(t *testing.T) {
 				t.Fatalf("%+v", payload.BaselineSelection)
 			}
 			view := reportRootCauseFromV2(payload.Assessment, nil)
-			said, limits := view.BaselineSelection, strings.Join(view.Limitations, "\n")
-			if !strings.HasPrefix(said, "Run b was chosen") || strings.Contains(said, newest) != (tc.unread == "") || strings.Contains(said, "Run "+tc.unread+" could not be read") != (tc.unread != "") {
-				t.Errorf("%s", said)
+			want := "Run b was chosen as the baseline: the newest earlier run of the scenario at this load that was " + tc.which
+			if n := len(payload.BaselineSelection.Rolling); n >= rca.RollingMinRuns {
+				want += fmt.Sprintf(". Its levels are judged by how %d such runs differ", n)
 			}
-			if strings.Contains(limits, askFor) != (tc.unread != "") || tc.unread != "" && !strings.Contains(limits, askFor+tc.unread+" as its baseline") {
-				t.Errorf("%s", limits)
+			var limits []string
+			if tc.unread != "" {
+				want += ". R" + tc.unread[1:]
+				limits = append(limits, tc.unread+". Once a run can be read, an analysis can be requested with it as the baseline")
 			}
-			if strings.Contains(limits, short) != (tc.short != "") || !strings.Contains(limits, tc.short) {
-				t.Errorf("%s", limits)
+			if tc.gone != "" {
+				want += ". R" + tc.gone[1:]
+				limits = append(limits, tc.gone)
+			}
+			if tc.rolling != "" {
+				limits = append(limits, "the rolling baseline has "+tc.rolling+" that may belong to it could not be read when it was chosen. Later analyses that keep this baseline keep to the same runs")
+			}
+			if got := view.BaselineSelection; got != want+"." {
+				t.Errorf("got  %s\nwant %s.", got, want)
+			}
+			var got []string
+			for _, l := range payload.Assessment.Limitations {
+				if l.Code == rca.LimitationEarlierRunsUnread {
+					got = append(got, l.Detail)
+				}
+			}
+			if !slices.Equal(got, limits) {
+				t.Errorf("got  %q\nwant %q", got, limits)
 			}
 			// It is as true of the next answer, which keeps the baseline, and does not
 			// make the request analyze the run again.
@@ -766,7 +825,7 @@ func TestRCABaselineSaysWhatCouldNotBeRead(t *testing.T) {
 		})
 	}
 	unlisted := rcaBaselineSelectionText(&rca.RunBaselineSelection{Status: rca.BaselineSelected, SelectedTestID: "b", Acceptance: rca.AcceptancePassed, InventoryIncomplete: true})
-	if strings.Contains(unlisted, newest) || !strings.Contains(unlisted, "more completed runs") {
+	if !strings.Contains(unlisted, "that was found valid") || !strings.Contains(unlisted, "more completed runs") {
 		t.Errorf("%s", unlisted)
 	}
 }
@@ -895,6 +954,34 @@ func TestRCABaselineUnreadableWhileAnalyzed(t *testing.T) {
 		// Who does not name it is given that comparison too.
 		if again, created := automatic(t, server, store); created || len(again.Assessment.Changes) == 0 {
 			t.Fatalf("%v %+v", created, again.Assessment.Limitations)
+		}
+	})
+	t.Run("who names none is given a comparison that lacks something else", func(t *testing.T) {
+		server, store, path := setup(t)
+		scenarioRun(t, server, store, "good-2", "scenario", 4, 0, nil)
+		scenarioRun(t, server, store, "good-3", "scenario", 5, 0, nil)
+		restore := unreadableFile(t, path)
+		for range maxRCAReadAttempts {
+			automatic(t, server, store)
+		}
+		restore()
+		// The baseline is read, but not a run of its rolling baseline.
+		again := unreadableFile(t, filepath.Join(server.runner.archives["good-2"].ArchivePath, "transactions.jsonl"))
+		named, payload, created := analyze(t, server, store, rcaAnalysisRequest{BaselineTestID: "good"})
+		if !created || !rcaLimitation(payload.Assessment, rca.LimitationRollingInterrupted) || len(payload.Assessment.Changes) == 0 {
+			t.Fatalf("%v %+v", created, payload.Assessment.Limitations)
+		}
+		if got, _, created := analyze(t, server, store, rcaAnalysisRequest{}); created || got.ID != named.ID {
+			t.Fatalf("%v: %s, not %s", created, got.ID, named.ID)
+		}
+		// One that lacks nothing comes before it.
+		again()
+		whole, payload, created := analyze(t, server, store, rcaAnalysisRequest{BaselineTestID: "good"})
+		if !created || rca.CutByBudget(payload.Assessment.Limitations) {
+			t.Fatalf("%v %+v", created, payload.Assessment.Limitations)
+		}
+		if got, _, created := analyze(t, server, store, rcaAnalysisRequest{}); created || got.ID != whole.ID {
+			t.Fatalf("%v: %s, not %s", created, got.ID, whole.ID)
 		}
 	})
 	t.Run("its first failure is not final after the engine's budget cut others", func(t *testing.T) {
@@ -1185,14 +1272,14 @@ func TestReportSaysWhatChangedSinceTheBaseline(t *testing.T) {
 	if own := rcaAnalysisResponse(&storage.RCAAnalysis{State: storage.RCAStateCompleted, Payload: payload}, AnalysisGates{}).View; !slices.Equal(own.ChangesWithBuild, want) || own.Changes[1] != "Build changed" {
 		t.Fatalf("%q %q", own.ChangesWithBuild, own.Changes)
 	}
-	const chosen = "Run base was chosen as the baseline: the newest valid earlier run of the scenario at this load that passed its SLA. Its levels are judged by how 3 such runs differ."
+	const chosen = "Run base was chosen as the baseline: the newest earlier run of the scenario at this load that was found valid and passed its SLA. Its levels are judged by how 3 such runs differ."
 	var printed []string
 	pdfRootCauseLines(&printed, &view, view.Hypotheses, time.UTC)
 	lines := strings.Join(printed, "\n")
 	if view.BaselineSelection != chosen || !strings.Contains(lines, chosen) || !strings.Contains(lines, "Changed since the baseline:\n  Script of shop changed") || !strings.Contains(lines, "\n  Build changed\n") || strings.Contains(lines, "cafe") {
 		t.Fatalf("%q\n%s", view.BaselineSelection, lines)
 	}
-	for status, want := range map[string]string{rca.BaselineNoneQualified: "(0 listed, 0 opened)", rca.BaselineScenarioUnrecorded: "no saved scenario", rca.BaselineSelectionIncomplete: "could not be judged"} {
+	for status, want := range map[string]string{rca.BaselineNoneQualified: "(0 listed, 0 opened)", rca.BaselineScenarioUnrecorded: "no saved scenario", rca.BaselineSelectionIncomplete: "could not all be judged"} {
 		if got := rcaBaselineSelectionText(&rca.RunBaselineSelection{Status: status}); !strings.Contains(got, want) {
 			t.Errorf("%s: %q", status, got)
 		}

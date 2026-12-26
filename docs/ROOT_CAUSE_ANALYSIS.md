@@ -2734,11 +2734,17 @@ summary's view lists its own findings the same way, with no hypothesis.
     that one, keeps it. A selection that failed is no choice to keep to: the
     next request goes by the last one that completed, or makes it again. One that
     chose none while an earlier run could not be read just then failed too. One that
-    chose a run is kept to even if a newer one could not be read. The baseline's
-    description then does not call it the newest, and `earlier_runs_unread` names the
-    run that could not be read (`unread_test_id`), which a request can name as its
-    baseline once it can be read. The same limitation says how many runs the rolling
-    baseline may lack (`rolling_unread`); later analyses keep to the runs it has.
+    chose a run is kept to even if another could not be read. The baseline's
+    description says that it is the newest that was found valid, and
+    `earlier_runs_unread` names the runs that could not be read and may have been
+    chosen instead (`unread`, up to three by name, with whether they passed an SLA
+    where that was read): a newer one, or, when the chosen run had no SLA, one of any
+    age that passed its SLA or may have. A request can name one as its baseline once
+    it can be read. One whose archive record or manifest is gone or damaged (`gone`)
+    is named without that offer. A run whose intervals were never recorded, are gone
+    or are too many to read is refused as not known to be valid (`run_not_valid`).
+    The same limitation says how many runs that could not be read just then may belong
+    to the rolling baseline (`rolling_unread`); later analyses keep to the runs it has.
     Once the run's archive has changed, the next request that names none makes the
     selection again.
     An analysis whose baseline was chosen, here or by a browser policy in mode
@@ -2982,8 +2988,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   its causes, as `cause_record`; analyses from before it have no
   record of the places, so they give `recurring` or `unknown` only. The last good
   run is the newest earlier one that was valid and passed its acceptance criteria.
-  When only older runs than those looked at are left, the text says so and not that
-  there is none.
+  When the search stopped before it found one, the text says that older runs were not
+  looked at and not that there is none.
   Runs without a scenario have no history. The history is read from
   `rca_hypothesis_index` (migration 124), written in the transaction that completes
   or imports an analysis and deleted with the run's other analysis rows; older
@@ -3154,7 +3160,12 @@ summary's view lists its own findings the same way, with no hypothesis.
     prolonged them`), and so is a clause joined by `and` or `but`. The change may be named by its series
     and what was seen of it (`the Login errors`, `the errors on Login`); `the Login
     restart` is another effect. A denial of the change itself (`did not increase`,
-    `failed to rise`) is refused beside the change it cites. A sentence with a change
+    `failed to rise`, `recovered instead of rising`, `nearly rose`) is refused beside
+    the change it cites, and so is a change that is only supposed (`if it had risen`,
+    `would have risen`). A sentence that begins with what to do is advice, and what it
+    is to prevent or bring about is no claim (`Scale the service out to avoid the
+    slowdown of …`). The check does not know every wording of a denial, so one that it
+    lets pass is not shown to be true. A sentence with a change
     in it may deny only the recovery (`had not recovered`), that somebody stepped in
     (`recovered without intervention`) or a cause; any other denial goes in a sentence
     of its own. Where an analysis with several symptoms

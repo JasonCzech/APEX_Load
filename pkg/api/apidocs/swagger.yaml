@@ -593344,8 +593344,19 @@ paths:
                             type: string
                           status:
                             type: string
-                          unread_test_id:
-                            type: string
+                          unread:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                acceptance:
+                                  type: string
+                                gone:
+                                  type: boolean
+                                test_id:
+                                  type: string
+                              required:
+                                - test_id
                           version:
                             type: string
                         required:
@@ -597367,8 +597378,19 @@ paths:
                             type: string
                           status:
                             type: string
-                          unread_test_id:
-                            type: string
+                          unread:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                acceptance:
+                                  type: string
+                                gone:
+                                  type: boolean
+                                test_id:
+                                  type: string
+                              required:
+                                - test_id
                           version:
                             type: string
                         required:
@@ -600223,8 +600245,19 @@ paths:
                             type: string
                           status:
                             type: string
-                          unread_test_id:
-                            type: string
+                          unread:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                acceptance:
+                                  type: string
+                                gone:
+                                  type: boolean
+                                test_id:
+                                  type: string
+                              required:
+                                - test_id
                           version:
                             type: string
                         required:
@@ -604418,6 +604451,10 @@ paths:
                     type: string
                   disproof_status:
                     type: string
+                    enum:
+                      - holds
+                      - fails
+                      - not_checked
                   evidence:
                     type: array
                     items:
@@ -605664,8 +605701,19 @@ paths:
                             type: string
                           status:
                             type: string
-                          unread_test_id:
-                            type: string
+                          unread:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                acceptance:
+                                  type: string
+                                gone:
+                                  type: boolean
+                                test_id:
+                                  type: string
+                              required:
+                                - test_id
                           version:
                             type: string
                         required:

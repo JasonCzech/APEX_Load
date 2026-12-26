@@ -84,13 +84,61 @@ type RunBaselineSelection struct {
 	Reasons []string      `json:"reasons,omitempty"`
 	// Rejected are the runs opened and not taken, newest first.
 	Rejected []BrowserCandidateRejection `json:"rejected,omitempty"`
-	// UnreadTestID is the newest run that could not be read and would have been
-	// chosen instead had it qualified. Without one, and with a complete inventory,
-	// the selected run is the newest that qualifies.
-	UnreadTestID string `json:"unread_test_id,omitempty"`
-	// RollingUnread is how many runs that could not be read just then may have
-	// been in Rolling, which has room for them.
+	// Unread are the runs that could not be read and that nothing read of them
+	// keeps from having been chosen instead, newest first.
+	Unread []UnreadBaselineRun `json:"unread,omitempty"`
+	// RollingUnread is how many runs that could not be read just then may belong
+	// to Rolling, which has room for them.
 	RollingUnread int `json:"rolling_unread,omitempty"`
+}
+
+// UnreadBaselineRun is an earlier run that could not be read, or not whole.
+type UnreadBaselineRun struct {
+	TestID string `json:"test_id"`
+	// Acceptance is what its manifest says (passed or not_configured), "" when
+	// that was not read either.
+	Acceptance string `json:"acceptance,omitempty"`
+	// Gone says its archive is deleted or damaged, so it will not be read later.
+	Gone bool `json:"gone,omitempty"`
+}
+
+// maxUnreadNamed is how many of the unread runs a text names.
+const maxUnreadNamed = 3
+
+// UnreadText says which runs could not be read and may have been the baseline
+// instead: those gone for good, or those that may still be read. It is "" for
+// none, and begins in lower case.
+func (s *RunBaselineSelection) UnreadText(gone bool) string {
+	var names []string
+	for _, r := range s.Unread {
+		if r.Gone != gone {
+			continue
+		}
+		name := r.TestID
+		switch r.Acceptance {
+		case AcceptancePassed:
+			name += " (which passed its SLA)"
+		case AcceptanceNotConfigured:
+			name += " (which had no SLA)"
+		}
+		names = append(names, name)
+	}
+	total := len(names)
+	if total == 0 {
+		return ""
+	}
+	if total > maxUnreadNamed {
+		names = append(names[:maxUnreadNamed], fmt.Sprintf("%d more", total-maxUnreadNamed))
+	}
+	who, one := "run "+names[0], "it"
+	if last := len(names) - 1; last > 0 {
+		who, one = "runs "+strings.Join(names[:last], ", ")+" and "+names[last], "one of them"
+	}
+	could := "could not be read when the baseline was chosen"
+	if gone {
+		could = "can no longer be read"
+	}
+	return who + " " + could + ", so it is not known whether " + one + " should have been the baseline"
 }
 
 // BaselineRun is a run at the archive evidence it was judged by.
@@ -273,9 +321,9 @@ func (s *RunBaselineSelection) Limitations() []Limitation {
 		case BaselineScenarioUnrecorded:
 			detail = "the run belongs to no scenario, so no earlier run is known to be of the same test"
 		case BaselineSelectionIncomplete:
-			detail = "the earlier runs of the scenario could not be read, so the run was compared with none"
+			detail = "the earlier runs of the scenario could not all be judged, so the run was compared with none"
 		default:
-			detail = fmt.Sprintf("none of the %d newest of %d earlier runs of the scenario was a valid run of the same load that met its SLA", s.Inspected, s.InventoryCount)
+			detail = fmt.Sprintf("none of the %d newest of %d earlier runs of the scenario was found to be a valid run of the same load that met its SLA", s.Inspected, s.InventoryCount)
 			elsewhere := 0
 			for _, r := range s.Rejected {
 				if slices.Contains(r.Reasons, ReasonEnvironmentChanged) {
@@ -297,15 +345,18 @@ func (s *RunBaselineSelection) Limitations() []Limitation {
 	if len(s.Rolling) < RollingMinRuns {
 		out = append(out, Limitation{Code: LimitationRollingInsufficient, Detail: fmt.Sprintf("%d earlier runs qualified; it takes %d to tell a change from how much runs differ by themselves", len(s.Rolling), RollingMinRuns)})
 	}
-	if s.UnreadTestID != "" {
-		out = append(out, Limitation{Code: LimitationEarlierRunsUnread, Detail: fmt.Sprintf("run %s could not be read when the baseline was chosen, so it is not known whether it should have been the baseline. Once its archive can be read, an analysis can be requested with run %[1]s as its baseline", s.UnreadTestID)})
+	if text := s.UnreadText(false); text != "" {
+		out = append(out, Limitation{Code: LimitationEarlierRunsUnread, Detail: text + ". Once a run can be read, an analysis can be requested with it as the baseline"})
+	}
+	if text := s.UnreadText(true); text != "" {
+		out = append(out, Limitation{Code: LimitationEarlierRunsUnread, Detail: text})
 	}
 	if s.RollingUnread > 0 {
 		runs := "runs"
 		if len(s.Rolling) == 1 {
 			runs = "run"
 		}
-		out = append(out, Limitation{Code: LimitationEarlierRunsUnread, Detail: fmt.Sprintf("the rolling baseline has %d %s, and %d more could not be read when it was chosen. Later analyses that keep this baseline keep to the same runs", len(s.Rolling), runs, s.RollingUnread)})
+		out = append(out, Limitation{Code: LimitationEarlierRunsUnread, Detail: fmt.Sprintf("the rolling baseline has %d %s, and %d more that may belong to it could not be read when it was chosen. Later analyses that keep this baseline keep to the same runs", len(s.Rolling), runs, s.RollingUnread)})
 	}
 	return out
 }
