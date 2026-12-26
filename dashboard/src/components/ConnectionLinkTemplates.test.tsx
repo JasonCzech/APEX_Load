@@ -68,6 +68,28 @@ describe('ConnectionLinkTemplates', () => {
     expect(button('Save link templates').disabled).toBe(true)
   })
 
+  it('marks and focuses the template a refusal names', async () => {
+    await open()
+    await type('Entity link', 'https://elsewhere.example.test/{entity_id}')
+    mocks.request.mockRejectedValueOnce(new Error("entity_template: link must point at its connection's own host"))
+    await act(async () => button('Save link templates').click())
+    const alert = container.querySelector('[role="alert"]')!
+    expect(alert.textContent).toBe("Entity link: link must point at its connection's own host")
+    expect(input('Entity link')!.getAttribute('aria-invalid')).toBe('true')
+    expect(input('Entity link')!.getAttribute('aria-describedby')).toBe(alert.id)
+    expect(document.activeElement).toBe(input('Entity link'))
+    expect(input('Trace link')!.hasAttribute('aria-invalid')).toBe(false)
+    await type('Entity link', ENTITY)
+    expect(input('Entity link')!.hasAttribute('aria-invalid')).toBe(false)
+  })
+
+  it('says when saved templates no longer fit the connection', async () => {
+    mocks.request.mockResolvedValue({ revision: 3, settings: { window_template: WINDOW }, problem: "window_template: link must point at its connection's own host" })
+    await open()
+    expect(container.querySelector('[role="note"]')!.textContent).toContain("no longer fit the connection, so reports have no such links until this is fixed. Time window link: link must point at its connection's own host")
+    expect(input('Time window link')!.getAttribute('aria-invalid')).toBe('true')
+  })
+
   it('says why a template was refused, and when another person changed them', async () => {
     await open('elk')
     expect(input('Kibana URL')).toBeDefined()

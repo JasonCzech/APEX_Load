@@ -12,9 +12,11 @@ import { rcaTestReportView, rcaTestResponse } from './rcaTestFixture'
 // The controller's part, so that what is given here is read back here.
 const mocks = vi.hoisted(() => ({
   verdicts: { list: vi.fn(), give: vi.fn(), accepted: vi.fn(), accept: vi.fn(), removeAccepted: vi.fn() },
+  confirm: vi.fn(),
   api: { getRootCauseCritiques: vi.fn(async () => ({ critiques: [] })), getRootCauseWindowLinks: vi.fn(async () => ({ links: [] })), getRootCauseCharts: vi.fn(async () => ({ charts: [] })) },
 }))
 vi.mock('../../hooks/api/rcaVerdictsApi', () => ({ rcaVerdictsApi: mocks.verdicts }))
+vi.mock('../ux/confirmAction', () => ({ confirmAction: mocks.confirm }))
 vi.mock('../../hooks/useApi', () => ({ useApi: () => mocks.api }))
 
 const DEVICE = 'Pixel 8 · Android 15'
@@ -31,6 +33,7 @@ describe('RcaVerdicts', () => {
     root = createRoot(container)
     given = []
     accepted = []
+    mocks.confirm.mockReset().mockResolvedValue(true)
     mocks.verdicts.list.mockReset().mockImplementation(async () => [...given])
     mocks.verdicts.give.mockReset().mockImplementation(async (_test: string, analysis: string, body: RcaVerdictRequest) => {
       const at = `2026-10-06T10:0${given.length}:00Z`
@@ -146,12 +149,51 @@ describe('RcaVerdicts', () => {
     expect(card(1).querySelector('.rca-hypothesis-heading')?.textContent).not.toContain('Accepted')
   })
 
+  it('asks before an acceptance ends for the project, and changes one without ending it', async () => {
+    const until = new Date('2026-11-01T09:00').toISOString()
+    accepted = [{ cause_key: 'k1', title: 'Resource pressure', reason: 'the old gateway', accepted_by: 'Ann', accepted_at: '2026-10-06T10:00:00Z', expires_at: until, active: true, text: 'Accepted' }]
+    await render()
+    mocks.confirm.mockResolvedValue(false)
+    await click(card(1), 'Stop accepting this cause')
+    expect(mocks.confirm.mock.calls[0][0]).toContain('in every run of the project')
+    expect(mocks.verdicts.removeAccepted).not.toHaveBeenCalled()
+
+    const change = card(1).querySelector<HTMLDetailsElement>('.rca-acceptance details')!
+    expect(change.querySelector('summary')!.textContent).toBe('Change reason or expiry')
+    await act(async () => {
+      change.open = true
+      change.dispatchEvent(new Event('toggle'))
+    })
+    expect([field(change, 'Reason')!.value, field(change, 'Accept until')!.value]).toEqual(['the old gateway', '2026-11-01T09:00'])
+    await set(change, 'Accept until', '2026-12-01T09:00')
+    await click(change, 'Save change')
+    expect(mocks.verdicts.accept).toHaveBeenCalledWith('shop', expect.objectContaining({ cause_key: 'k1', reason: 'the old gateway', expires_at: new Date('2026-12-01T09:00').toISOString() }))
+    mocks.confirm.mockResolvedValue(true)
+    await click(card(1), 'Stop accepting this cause')
+    expect(mocks.verdicts.removeAccepted).toHaveBeenCalledWith('shop', 'k1')
+  })
+
+  it('lists a cause accepted on its card while the list is open, and names the zone times are given in', async () => {
+    await render()
+    const list = section('rca-accepted-causes')!
+    await act(async () => {
+      list.open = true
+      list.dispatchEvent(new Event('toggle'))
+    })
+    expect(list.textContent).toContain('The project accepts no cause.')
+    const form = card(1).querySelector('.rca-acceptance form')!
+    expect(form.querySelector('label:last-of-type')!.textContent).toMatch(/^Accept until \(\S+\)$/)
+    await set(form, 'Reason', 'the old gateway')
+    await click(form, 'Accept')
+    expect(items(list, 'Accepted causes')).toHaveLength(1)
+  })
+
   it('shows a viewer what was said and accepted, and nothing to change it', async () => {
     given = [{ id: 'v', analysis_id: 'rca-1', revision: 2, hypothesis_id: 'hypothesis-gc', verdict: 'rejected', created_at: '2026-10-06T10:00:00Z', author: 'Bob', text: 'Rejected: Garbage collection' }]
     accepted = [{ cause_key: 'k2', title: 'Garbage collection', reason: 'known', accepted_by: 'Ann', accepted_at: '2026-10-06T10:00:00Z', expires_at: '2026-11-01T09:00:00Z', active: true, text: 'Accepted until 2026-11-01 09:00 UTC by Ann: known' }]
     await render({ canAnalyze: false, canAcceptCauses: false })
     expect(items(card(2), 'Analyst verdicts')).toEqual(['Rejected: Garbage collection, says Bob'])
-    expect(card(2).textContent).toContain('Accepted until 2026-11-01 09:00 UTC by Ann: known')
+    expect(card(2).textContent).toContain(`Accepted until ${formatRcaTime('2026-11-01T09:00:00Z')} by Ann: known`)
     expect(section('rca-verdicts')!.querySelector('form')).toBeNull()
     expect(container.querySelector('.rca-acceptance button, .rca-acceptance form')).toBeNull()
   })

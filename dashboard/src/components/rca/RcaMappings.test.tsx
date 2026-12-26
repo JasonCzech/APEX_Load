@@ -98,6 +98,57 @@ describe('RcaMappings', () => {
     expect(container.textContent).not.toContain('changed since it was loaded')
   })
 
+  it('offers the runs a reversed or deleted decision outdated, those asked for before it too', async () => {
+    const current = decided('m1', 4, { ...cart, decision: 'approved' })
+    const [candidate] = rcaTestMappingCandidates().candidates
+    const outdated = { ...candidate.runs[0], impact: undefined, dependencies: [cart.dependency] }
+    mocks.api.list.mockResolvedValue([current])
+    mocks.api.candidates.mockResolvedValue({ candidates: [], outdated: [outdated], analyses_read: 50 })
+    mocks.api.analyzeAgain.mockResolvedValue({ analysis_id: 'rca-2', state: 'queued' })
+    // Listed when the page is opened, whoever decided and whenever.
+    await render()
+    expect(region('Runs to analyze again')!.textContent).toContain('Checkout soak · decided since: http:cart.shop.local')
+    expect(region('Runs to analyze again')!.textContent).toContain('Only the latest 50 analyzed runs are looked at')
+    await click(named('Analyze Checkout soak again')[0])
+    expect(mocks.api.analyzeAgain).toHaveBeenCalledWith(expect.objectContaining({ test_id: 'run-1', baseline_test_id: 'run-0' }))
+    expect(region('Runs to analyze again')!.textContent).toContain('Analysis queued.')
+    await click(named('Reject: http:cart.shop.local is cart-service (Dynatrace)')[0])
+    expect(mocks.api.update).toHaveBeenCalled()
+    // The queued analysis reads the approval that was just withdrawn.
+    expect(region('Runs to analyze again')!.textContent).not.toContain('Analysis queued.')
+    expect(named('Analyze Checkout soak again')).toHaveLength(1)
+  })
+
+  it('moves the focus to what is decided next, and to the heading after the last', async () => {
+    const all = rcaTestMappingCandidates()
+    mocks.api.candidates.mockResolvedValueOnce(all).mockResolvedValueOnce({ ...all, candidates: all.candidates.slice(1) }).mockResolvedValue({ ...all, candidates: [] })
+    await render()
+    await click(named(`Reject: ${CART}`)[0])
+    expect((document.activeElement as HTMLElement).dataset.mappingFocus).toBe('mapping-cart-old')
+    await click(document.activeElement!.querySelector('button')!)
+    expect(document.activeElement!.textContent).toBe('Undecided (0)')
+  })
+
+  it('says how many of the runs that saw a mapping are named', async () => {
+    const all = rcaTestMappingCandidates()
+    all.candidates[0].run_count = 40
+    mocks.api.candidates.mockResolvedValue(all)
+    await render()
+    expect(container.querySelector('.rca-mapping-candidate summary')!.textContent).toBe('Confidence before and after (1 run, among the 2 of 40 runs it would help most)')
+  })
+
+  it('asks before a second component is approved for a dependency', async () => {
+    mocks.confirm.mockResolvedValue(false)
+    mocks.api.list.mockResolvedValue([decided('m1', 1, cart), decided('m2', 1, { ...cart, entity_id: 'SERVICE-2', entity_name: 'cart-db', decision: 'approved' })])
+    await render()
+    await click(named('Approve: http:cart.shop.local is cart-service (Dynatrace)')[0])
+    expect(mocks.confirm.mock.calls[0][0]).toContain('http:cart.shop.local is already approved as cart-db (Dynatrace).')
+    expect(mocks.api.update).not.toHaveBeenCalled()
+    mocks.confirm.mockResolvedValue(true)
+    await click(named('Approve: http:cart.shop.local is cart-service (Dynatrace)')[0])
+    expect(mocks.api.update).toHaveBeenCalled()
+  })
+
   it('says when an approval hides a rejection of the same pair', async () => {
     mocks.api.list.mockResolvedValue([decided('m1', 1, cart), decided('m2', 1, { ...cart, decision: 'approved' })])
     await render()

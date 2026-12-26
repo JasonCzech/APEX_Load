@@ -13,6 +13,10 @@ const STATUS: Record<RcaCauseStatus, { label: string; tone: RcaTone }> = {
   unknown: { label: 'Not known', tone: 'info' },
 }
 
+// The runs a history tells of at first, and at most (Go rcaHistoryRuns and
+// maxRCAHistoryRuns).
+const MORE_RUNS = 50
+
 const causeName = (cause: { title: string; place?: string }) => cause.place ? `${cause.title}: ${cause.place}` : cause.title
 
 // useLoaded reads what a key names, once it is not null, and again when it
@@ -65,9 +69,19 @@ function RevisionDiff({ diff }: { diff: RcaRevisionDiff }) {
 export default function RcaHistory({ testId, analysisId, projectId, scenarioId }: { testId: string; analysisId: string; projectId?: string; scenarioId?: string }) {
   const api = useApi()
   const [open, setOpen] = useState(false)
+  const [limit, setLimit] = useState<number | undefined>()
+  const [against, setAgainst] = useState<{ of: string; id: string } | null>(null)
+  const other = against?.of === analysisId ? against.id : ''
   const scenario = projectId && scenarioId ? { projectId, scenarioId } : null
-  const history = useLoaded<History>(open && scenario ? JSON.stringify([scenario, testId, analysisId]) : null, options => api.getRootCauseHistory(scenario!.projectId, scenario!.scenarioId, { run: testId }, options))
-  const diff = useLoaded<RcaRevisionDiff>(open ? JSON.stringify([testId, analysisId]) : null, options => api.getRootCauseRevisionDiff(testId, analysisId, options))
+  const history = useLoaded<History>(open && scenario ? JSON.stringify([scenario, testId, analysisId, limit]) : null, options => api.getRootCauseHistory(scenario!.projectId, scenario!.scenarioId, { run: testId, ...(limit ? { limit } : {}) }, options))
+  const diff = useLoaded<RcaRevisionDiff>(open ? JSON.stringify([testId, analysisId, other]) : null, options => other ? api.getRootCauseRevisionDiff(testId, analysisId, options, other) : api.getRootCauseRevisionDiff(testId, analysisId, options))
+  // The revisions stay to choose from while the next comparison is read.
+  const [choices, setChoices] = useState<{ of: string; revisions: NonNullable<RcaRevisionDiff['revisions']> } | null>(null)
+  const read = diff.value?.revisions
+  useEffect(() => {
+    if (read) setChoices({ of: analysisId, revisions: read })
+  }, [analysisId, read])
+  const others = choices?.of === analysisId ? choices.revisions : []
   const told = history.value
   const [current, ...earlier] = told?.runs || []
   return <details data-report-focus="rca-history" onToggle={event => setOpen(event.currentTarget.open)}>
@@ -81,13 +95,18 @@ export default function RcaHistory({ testId, analysisId, projectId, scenarioId }
       {current ? <ul className="rca-history"><Run run={current} testId={testId} /></ul> : <p>No run of this scenario has a completed analysis.</p>}
       <p>{told.last_good_text}{told.last_good && <> <strong>{told.last_good.test_name || told.last_good.test_id}</strong> · {formatRcaTime(told.last_good.started_at)}</>}</p>
       {told.causes.length > 0 && <div className="table-viewport-wrap"><table className="rca-table" data-table-pagination="off" aria-label="Causes across runs">
-        <thead><tr><th scope="col">Cause</th><th scope="col">Found</th><th scope="col">First</th><th scope="col">Last</th></tr></thead>
+        <thead><tr><th scope="col">Cause</th><th scope="col">Found</th><th scope="col">{told.truncated ? 'First in these runs' : 'First'}</th><th scope="col">Last</th></tr></thead>
         <tbody>{told.causes.map(c => <tr key={c.cause_key}><th scope="row">{causeName(c)}{c.accepted ? ' (accepted)' : ''}</th><td>{c.text}</td><td>{formatRcaTime(c.first_found)}</td><td>{formatRcaTime(c.last_found)}</td></tr>)}</tbody>
       </table></div>}
       {earlier.length > 0 && <details><summary>Earlier runs ({earlier.length})</summary><ul className="rca-history">{earlier.map(run => <Run key={run.test_id} run={run} testId={testId} />)}</ul></details>}
+      {told.truncated && <p className="run-report-muted" role="note">The scenario has analyzed runs older than these {told.runs.length}, in which a cause may have been found before.{!limit && <> <button type="button" className="btn btn-sm btn-ghost" onClick={() => setLimit(MORE_RUNS)}>Look at up to {MORE_RUNS} runs</button></>}</p>}
       {told.notes.map(note => <p key={note} className="run-report-muted" role="note">{note}</p>)}
     </>}
     <h4>Analyses of this run</h4>
+    {others.length > 1 && <label>Compare with <select value={other || diff.value?.against?.analysis_id || ''} onChange={event => setAgainst({ of: analysisId, id: event.target.value })}>
+      {!other && !diff.value?.against && <option value="">Choose a revision</option>}
+      {others.map(r => <option key={r.analysis_id} value={r.analysis_id}>Revision {r.revision}{r.completed_at ? ` · ${formatRcaTime(r.completed_at)}` : ''}</option>)}
+    </select></label>}
     {diff.loading && <p role="status">Loading what changed between revisions…</p>}
     {diff.error && <p className="run-report-error" role="alert">The revisions could not be compared: {diff.error}</p>}
     {diff.value && <RevisionDiff diff={diff.value} />}

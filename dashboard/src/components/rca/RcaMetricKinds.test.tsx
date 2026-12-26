@@ -8,7 +8,7 @@ import { ApiError } from '../../hooks/apiClient'
 import type { RcaMetricKindDecision, RcaMetricKindDefinition } from '../../types/rca'
 import RcaMetricKinds from './RcaMetricKinds'
 
-const mocks = vi.hoisted(() => ({ api: { list: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() }, confirm: vi.fn() }))
+const mocks = vi.hoisted(() => ({ api: { list: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), sources: vi.fn() }, confirm: vi.fn() }))
 vi.mock('../../hooks/api/rcaMappingsApi', () => ({ rcaMetricKindsApi: mocks.api }))
 vi.mock('../ux/confirmAction', () => ({ confirmAction: mocks.confirm }))
 
@@ -133,6 +133,33 @@ describe('RcaMetricKinds', () => {
     await click('Change what busy of prom measures')
     await submit()
     expect(container.querySelector('.ux-notice-error')!.textContent).toContain('revision conflict or resource limit')
+  })
+
+  it('keeps what is typed for one metric when another\'s decision is deleted', async () => {
+    mocks.api.list.mockResolvedValue([decided('a', 3, pool)])
+    await render()
+    await set('Source ID', 'other')
+    await set('Metric', 'waiting')
+    await click('Delete the decision about busy of prom')
+    expect(mocks.api.remove).toHaveBeenCalled()
+    expect(control('Source ID')!.value).toBe('other')
+    expect(control('Metric')!.value).toBe('waiting')
+  })
+
+  it('offers the project\'s sources and queries, and says when what is typed is neither', async () => {
+    mocks.api.sources.mockResolvedValue([{ id: 'src-1', name: 'Shop Prometheus', prometheus: { queries: [{ id: 'pool_used', name: 'Pool in use' }] } }])
+    await render()
+    expect(Array.from(container.querySelectorAll('datalist option')).map(o => o.getAttribute('value'))).toEqual(['src-1'])
+    await set('Source ID', 'Shop Prometheus')
+    expect(container.textContent).toContain('This is a source\'s name. Give its ID: src-1.')
+    await set('Source ID', 'elsewhere')
+    expect(container.textContent).toContain('No monitor source of this project has this ID')
+    await set('Source ID', 'src-1')
+    await set('Metric', 'hikaricp_connections_active')
+    expect(container.textContent).toContain('Shop Prometheus has no query with this ID')
+    expect(container.textContent).toContain('Its query IDs: pool_used.')
+    await set('Metric', 'pool_used')
+    expect(container.querySelector('form [role="note"]')).toBeNull()
   })
 
   it('says when analyses are off for the project', async () => {

@@ -874,10 +874,11 @@ export function useTestApi() {
     [],
   )
 
-  // getRootCauseRevisionDiff compares an analysis with the run's one before it.
+  // getRootCauseRevisionDiff compares an analysis with another of the run, or
+  // with the one before it.
   const getRootCauseRevisionDiff = useCallback(
-    (id: string, analysisId: string, options?: ApiCallOptions) =>
-      request<RcaRevisionDiff>(`/tests/${encodeURIComponent(id)}/archive/root-cause/analyses/${encodeURIComponent(analysisId)}/diff`, withCallOptions(undefined, options)),
+    (id: string, analysisId: string, options?: ApiCallOptions, against?: string) =>
+      request<RcaRevisionDiff>(`/tests/${encodeURIComponent(id)}/archive/root-cause/analyses/${encodeURIComponent(analysisId)}/diff${buildQuery({ against })}`, withCallOptions(undefined, options)),
     [],
   )
 
