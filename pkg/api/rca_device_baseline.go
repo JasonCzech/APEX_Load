@@ -140,12 +140,13 @@ func deviceAppChanges(current, baseline *RunArchiveManifest) ([]rca.RunChange, [
 				}
 			}
 			c.Uncertain = c.Before != rca.ChangeUnrecorded && (incomplete || slices.ContainsFunc(slices.Concat(pair.before, pair.after), func(app RunArchiveDeviceApp) bool { return !app.reportedByDevice() }))
+			c.Unlisted = incomplete && (len(pair.before) == 0 || len(pair.after) == 0)
 			changes = append(changes, c)
 		}
 	}
 	var limitations []rca.Limitation
 	if len(unknown) > 0 {
-		limitations = append(limitations, rca.Limitation{Code: rca.LimitationAppBuildUnknown, Detail: "what app build the devices ran is not known for both the run and its baseline, so it is not known whether it changed (" + namedSome(slices.Compact(unknown)) + ")"})
+		limitations = append(limitations, rca.Limitation{Code: rca.LimitationAppBuildUnknown, Detail: "what app build the devices ran is not known for both the run and its baseline, so it is not known whether it changed; each new upload of an app of which no version, build number or file tells the build counts as another build, and a cause accepted for one is not accepted for the next (" + namedSome(slices.Compact(unknown)) + ")"})
 	}
 	if len(declared) > 0 {
 		limitations = append(limitations, rca.Limitation{Code: rca.LimitationAppBuildUnknown, Detail: "the app's build is the same in the run and its baseline only by what the script declares, and no device or file confirmed it: an app updated without changing the script is not seen (" + namedSome(slices.Compact(declared)) + ")"})
@@ -289,8 +290,9 @@ func appBuildTexts(before, after []RunArchiveDeviceApp) (string, string) {
 }
 
 // untoldAppBuilds is appBuildVersions where a run opened an app and no version, build or
-// file says which one it was, and empty otherwise: a build uploaded again gets another
-// reference, and is the same build all the same.
+// file says which one it was, and empty otherwise, for those tell it from the next. A
+// device cloud gives each upload another reference, so a build that only that names is
+// another one each time it is uploaded.
 func untoldAppBuilds(before, after []RunArchiveDeviceApp) string {
 	if len(after) == 0 || !slices.ContainsFunc(after, func(app RunArchiveDeviceApp) bool { return app.Version == "" && app.Build == "" && app.SHA256 == "" }) {
 		return ""

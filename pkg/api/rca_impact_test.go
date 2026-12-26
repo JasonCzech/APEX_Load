@@ -139,7 +139,7 @@ func TestRCAImpactThatCameTwice(t *testing.T) {
 		"twice":                   {[]rca.Anomaly{span("b", 16, 18, true), span("a", 5, 7, true)}, "It came in 2 episodes, for 4 min in all over 13 min, and had recovered each time."},
 		"twice, and on":           {[]rca.Anomaly{span("a", 5, 7, true), span("b", 16, 18, false)}, "It came in 2 episodes, for 4 min in all over 13 min, and had not recovered the last time when its load level ended."},
 		"overlapping":             {[]rca.Anomaly{span("a", 5, 12, true), span("b", 6, 18, true)}, "It had recovered 13 min after it began."},
-		"at two levels":           {[]rca.Anomaly{span("a", 5, 10, false), span("b", 11, 18, true)}, "It had recovered 13 min after it began."},
+		"at two levels":           {[]rca.Anomaly{span("a", 5, 10, false), span("b", 11, 18, true)}, "It had recovered. It was seen changed for 12 min in all; whether it lasted in between is not known."},
 		"superseded":              {[]rca.Anomaly{gaveWay(span("a", 5, 7, false))}, "It had not recovered when a larger change took over, 2 min after it began."},
 		"twice, superseded":       {[]rca.Anomaly{span("a", 5, 7, true), gaveWay(span("b", 16, 18, false))}, "It came in 2 episodes, for 4 min in all over 13 min, and had not recovered the last time when a larger change took over."},
 		"both parts":              {[]rca.Anomaly{gaveWay(span("a", 5, 7, false)), span("b", 7, 18, false)}, "It had not recovered when its load level ended, 13 min after it began."},

@@ -25,8 +25,8 @@ var ReplicasLost = Signature{
 		case o.Replicas == nil:
 		case !o.Replicas.Short:
 			return "fewer replicas were ready by " + o.Series + ", but nearly all of those wanted were when the symptom began", false
-		case o.Replicas.WantedLater:
-			return "fewer replicas were ready by " + o.Series + ", but nearly all of those wanted as they went were left, and more were only wanted later", false
+		case o.Replicas.NotMissed:
+			return "fewer replicas were ready by " + o.Series + ", but those that went were not wanted any more, or were replaced before the symptom began", false
 		}
 		return "", false
 	},

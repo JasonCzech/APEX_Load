@@ -321,7 +321,7 @@ export function rcaOnsetText(assessment: Pick<RcaAssessment, 'detection'>, a: Rc
 export function rcaToldOnset(told: ReportRootCauseHypothesis | undefined, formatTime: (iso: string) => string): string {
   if (!told?.onset) return ''
   const uncertainty = told.onset_uncertainty_ms ? ` ± ${formatRcaDuration(told.onset_uncertainty_ms * 1e6)}` : ''
-  return `${told.changed_throughout ? `${rcaSentence(RCA_THROUGHOUT_TEXT)} ` : ''}${formatTime(told.onset)}${uncertainty}${told.onset_symptom ? ` (${told.onset_symptom})` : ''}${(told.episodes ?? 0) > 1 ? `, in ${told.episodes} episodes` : ''}`
+  return `${told.changed_throughout ? `${rcaSentence(RCA_THROUGHOUT_TEXT)} ` : ''}${formatTime(told.onset)}${uncertainty}${told.onset_symptom ? ` (${told.onset_symptom})` : ''}${(told.episodes ?? 0) > 1 ? `, in ${told.duration_note ? 'at least ' : ''}${told.episodes} episodes` : ''}`
 }
 
 // rcaToldRecovery says whether it had recovered in the end, and by when (Go

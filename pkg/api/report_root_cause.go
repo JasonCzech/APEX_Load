@@ -939,6 +939,10 @@ type ReportRootCauseHypothesis struct {
 	Episodes int        `json:"episodes,omitempty"`
 	Recovery string     `json:"recovery,omitempty"`
 	EndedAt  *time.Time `json:"ended_at,omitempty"`
+	// DurationNote says how long OnsetSymptom was seen changed where it is not known
+	// whether it lasted in between as well: Onset to EndedAt is then no duration, and
+	// Episodes the fewest there were.
+	DurationNote string `json:"duration_note,omitempty"`
 	// PlaceOnly says it is where the symptom's own requests changed, and no more:
 	// what caused it there is not known.
 	PlaceOnly bool `json:"place_only,omitempty"`
@@ -972,15 +976,10 @@ func (h ReportRootCauseHypothesis) onsetText(location *time.Location) string {
 	if h.OnsetSymptom != "" {
 		text += " (" + h.OnsetSymptom + ")"
 	}
-	return text + rcaEpisodesText(h.Episodes)
-}
-
-// rcaEpisodesText follows an onset with how often the change came, "" for once.
-func rcaEpisodesText(episodes int) string {
-	if episodes < 2 {
-		return ""
+	if again := rcaEpisodesText(h.Episodes, h.DurationNote); again != "" {
+		text += ", " + again
 	}
-	return fmt.Sprintf(", in %d episodes", episodes)
+	return text
 }
 
 // recoveryText says whether the hypothesis's symptom had recovered, and by when.
@@ -1123,6 +1122,7 @@ func (h *ReportRootCauseHypothesis) setSpan(a *rca.Assessment, source rca.Hypoth
 		onset := course.first.Onset.UTC()
 		h.Onset, h.OnsetUncertaintyMs, h.OnsetSymptom = &onset, course.first.OnsetUncertainty.Milliseconds(), rcaSeriesTitle(course.first.Series)
 		h.ChangedThroughout, h.Episodes, h.Recovery = rcaChangedThroughout(a, course.first), course.episodes(), course.recovery()
+		h.DurationNote = course.durationNote()
 		if end := course.end().UTC(); !course.end().IsZero() {
 			h.EndedAt = &end
 		}

@@ -177,6 +177,41 @@ func TestSilenceIsJudgedFromTheBaselineOn(t *testing.T) {
 	}
 }
 
+// Against a baseline run, a level before the symptom's own at which nothing could be
+// judged does not hide a resource that was judged from the symptom's onset to its end;
+// time unseen at the symptom's own load does.
+func TestSilenceAgainstABaselineRunIsJudgedAtTheLoadOfTheSymptom(t *testing.T) {
+	at := func(minutes int) time.Time { return detectStart.Add(time.Duration(minutes) * time.Minute) }
+	levels := []LoadLevel{{Start: at(0), End: at(3), VUsers: 5}, {Start: at(4), End: at(64), VUsers: 50}}
+	for name, tc := range map[string]struct {
+		away       [2]int
+		onset, end int
+		want       bool
+	}{
+		"from the start of the load":              {onset: 4, end: 64, want: true},
+		"soon after it":                           {onset: 6, end: 64, want: true},
+		"unseen from the onset on":                {away: [2]int{4, 8}, onset: 4, end: 64},
+		"unseen before the onset, at its load":    {away: [2]int{26, 29}, onset: 30, end: 64},
+		"unseen long before the onset, at a load": {away: [2]int{10, 14}, onset: 30, end: 64, want: true},
+	} {
+		s := Series{ID: "s", Bucket: time.Minute}
+		var judged JudgedSeries
+		for m := range 64 {
+			if m == 3 || m >= tc.away[0] && m < tc.away[1] {
+				continue
+			}
+			s.Points = append(s.Points, SeriesPoint{At: at(m), Valid: true})
+			if m > 3 {
+				judged.markSpan(ScopeLoad, "s", at(m), at(m+1))
+			}
+		}
+		symptom := Anomaly{Scope: ScopeLoad, Onset: at(tc.onset), End: at(tc.end)}
+		if through, learning := judged.quietThrough(s, symptom, symptom.Onset.Add(-LeadMargin), levels); through != tc.want || learning {
+			t.Errorf("%s: %v %v", name, through, learning)
+		}
+	}
+}
+
 // A series polled each minute is judged around a long symptom although one poll near its
 // onset was missed, and not when two were.
 func TestOneMissedPollIsNoGap(t *testing.T) {

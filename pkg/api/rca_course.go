@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
@@ -9,83 +10,52 @@ import (
 
 // rcaSpan is a stretch of time in which something was changed, and whether it had
 // recovered at its end or a larger change took over there. An end that is not
-// known is zero. unjudged says that nothing is known of some time between its
-// changes.
+// known is zero. seen is how much of it it was seen changed for, and gaps says that
+// for the rest, between its changes, it is not known whether it was.
 type rcaSpan struct {
-	start, end                      time.Time
-	recovered, superseded, unjudged bool
+	start, end                  time.Time
+	recovered, superseded, gaps bool
+	seen                        time.Duration
 }
 
-// rcaQuietBetween reports whether what x left changed when its load level ended was
-// seen to have stopped before next began: it was judged in between, against the same
-// as x, and nothing was found. A ramp, a pause and the time a level takes to settle
-// are never judged, so they are not quiet.
-func rcaQuietBetween(a *rca.Assessment, x, next rca.Anomaly) bool {
-	levels := a.Detection.Levels
-	at := slices.IndexFunc(levels, func(l rca.LoadLevel) bool { return x.Onset.Before(l.End) && x.End.After(l.Start) })
-	// Whether a series was judged at a level where nothing of it was found is not kept.
-	unsure := slices.ContainsFunc(a.Limitations, func(l rca.Limitation) bool {
-		return l.Code == rca.LimitationInsufficientBaseline || l.Code == rca.LimitationAnomaliesTruncated
-	})
-	return slices.ContainsFunc(levels, func(l rca.LoadLevel) bool {
-		from, to := l.Start, l.End
-		if from.Before(x.End) {
-			from = x.End
-		}
-		own := next.Onset.Before(to)
-		if own {
-			to = next.Onset
-		}
-		switch {
-		case to.Sub(from) <= rcaFirstJudged(a, next) || unsure && !own:
-			return false
-		case x.Scope != rca.ScopeLoad && (at < 0 || !rca.SameLevel(levels[at], l)):
-			// Another load is compared with its own beginning, which may have been changed
-			// already.
-			return false
-		}
-		return !slices.ContainsFunc(a.Anomalies, func(o rca.Anomaly) bool {
-			return o.ID != next.ID && rcaSameChange(o, x) && o.Onset.Before(to) && (o.End.IsZero() || o.End.After(from))
-		})
-	})
-}
-
-// rcaFirstJudged is how far into its load level a change can be dated and still have
-// been there when the level was first judged.
-func rcaFirstJudged(a *rca.Assessment, x rca.Anomaly) time.Duration {
-	return a.Detection.Params.LevelSettle + 2*x.OnsetUncertainty
-}
-
-// rcaSameChange reports whether two changes are of one series, measured against the
-// same thing, and went the same way.
-func rcaSameChange(x, y rca.Anomaly) bool {
-	return x.Series == y.Series && x.Scope == y.Scope && (x.Effect < 0) == (y.Effect < 0)
-}
-
-// rcaSpansOf are the stretches in which the changes, which are one (rcaSameChange),
-// were there, in order. A recovery parts one from the next, and so does time judged
-// quiet after a load level that ended before one had recovered. A larger change that
-// took over goes on.
-func rcaSpansOf(a *rca.Assessment, changes []rca.Anomaly) []rcaSpan {
-	all := slices.DeleteFunc(slices.Clone(changes), func(x rca.Anomaly) bool { return x.Onset.IsZero() })
+// rcaSpansOf are the stretches in which the changes like of (rca.SameChange) that are
+// counted were there, in order. One change is another stretch than the one before it
+// where that had recovered or the engine says that the series was judged quiet between
+// them (rca.Anomaly.SincePrevious). Any other time between two is a gap: an analysis
+// from before the engine said so has nothing to tell it by.
+func rcaSpansOf(a *rca.Assessment, of rca.Anomaly, counted func(rca.Anomaly) bool) []rcaSpan {
+	all := slices.DeleteFunc(slices.Clone(a.Anomalies), func(x rca.Anomaly) bool { return x.Onset.IsZero() || !rca.SameChange(x, of) })
 	slices.SortStableFunc(all, func(x, y rca.Anomaly) int { return x.Onset.Compare(y.Onset) })
 	var out []rcaSpan
-	var ended rca.Anomaly // what the last stretch ends with
+	// over says that the last stretch was over before one that is not counted ended.
+	over := false
 	for _, x := range all {
+		quiet := x.SincePrevious == rca.SincePreviousQuiet
+		if !counted(x) {
+			over = over || quiet || x.Recovered
+			continue
+		}
+		one := rcaSpan{start: x.Onset, end: x.End, recovered: x.Recovered, superseded: x.Superseded, seen: max(x.End.Sub(x.Onset), 0)}
 		if len(out) == 0 {
-			out, ended = append(out, rcaSpan{start: x.Onset, end: x.End, recovered: x.Recovered, superseded: x.Superseded}), x
+			out, over = append(out, one), false
 			continue
 		}
 		last := &out[len(out)-1]
 		after := !last.end.IsZero() && x.Onset.After(last.end)
-		if after && (last.recovered || !last.superseded && rcaQuietBetween(a, ended, x)) {
-			out, ended = append(out, rcaSpan{start: x.Onset, end: x.End, recovered: x.Recovered, superseded: x.Superseded}), x
+		if after && (over || quiet || last.recovered) {
+			out, over = append(out, one), false
 			continue
 		}
-		last.unjudged = last.unjudged || after && !last.superseded
+		over = false
+		if after {
+			last.gaps = true
+			last.seen += one.seen
+		} else {
+			last.seen += max(x.End.Sub(last.end), 0)
+		}
 		ongoing := !x.Recovered && !x.Superseded
 		if x.End.After(last.end) || x.End.Equal(last.end) && (ongoing || last.recovered) {
-			last.end, last.recovered, last.superseded, ended = x.End, x.Recovered, x.Superseded, x
+			last.end, last.recovered, last.superseded = x.End, x.Recovered, x.Superseded
 		}
 	}
 	return out
@@ -110,14 +80,12 @@ func rcaCourseOf(a *rca.Assessment, among []string, id string) (rcaCourse, bool)
 		return rcaCourse{}, false
 	}
 	of := anomalies[at]
-	changes := []rca.Anomaly{of}
+	counted := func(x rca.Anomaly) bool { return x.ID == id || slices.Contains(among, x.ID) }
+	out := rcaCourse{first: of, ended: of, spans: rcaSpansOf(a, of, counted)}
 	for _, x := range anomalies {
-		if x.ID != id && rcaSameChange(x, of) && !x.Onset.IsZero() && slices.Contains(among, x.ID) {
-			changes = append(changes, x)
+		if x.Onset.IsZero() || !counted(x) || !rca.SameChange(x, of) {
+			continue
 		}
-	}
-	out := rcaCourse{first: of, ended: of, spans: rcaSpansOf(a, changes)}
-	for _, x := range changes {
 		if x.Onset.Before(out.first.Onset) {
 			out.first = x
 		}
@@ -138,13 +106,39 @@ func (c rcaCourse) last() rcaSpan {
 	return c.spans[len(c.spans)-1]
 }
 
-// lasted is how long the change was there, over all its stretches.
-func (c rcaCourse) lasted() time.Duration {
+// seen is how long the change was seen to be there, over all its stretches.
+func (c rcaCourse) seen() time.Duration {
 	var out time.Duration
 	for _, s := range c.spans {
-		out += max(s.end.Sub(s.start), 0)
+		out += s.seen
 	}
 	return out
+}
+
+// durationNote says how long the change was seen, where it is not known whether it
+// was there between two of those times as well; "" where that is known, and what it
+// lasted is then from its start to its end. Every surface that says how long or how
+// often a change came gives it.
+func (c rcaCourse) durationNote() string {
+	if c.end().IsZero() || !slices.ContainsFunc(c.spans, func(s rcaSpan) bool { return s.gaps }) {
+		return ""
+	}
+	return "seen changed for " + rcaLastedText(c.seen()) + " in all; whether it lasted in between is not known"
+}
+
+// episodesText is how often the change came, "" when it is known of one time only.
+// It may have come more often where there is a duration note.
+func (c rcaCourse) episodesText() string { return rcaEpisodesText(c.episodes(), c.durationNote()) }
+
+// rcaEpisodesText words a count of episodes beside its duration note.
+func rcaEpisodesText(episodes int, durationNote string) string {
+	switch {
+	case episodes < 2:
+		return ""
+	case durationNote != "":
+		return fmt.Sprintf("in at least %d episodes", episodes)
+	}
+	return fmt.Sprintf("in %d episodes", episodes)
 }
 
 // recovery says whether the change recovered, "" when that is not known.
@@ -169,9 +163,10 @@ func (c rcaCourse) recovery() string {
 	return text + " when its load level ended"
 }
 
-// eachRecovered says whether every stretch ended in a recovery.
+// eachRecovered says whether every stretch is known to have ended in a recovery: a gap
+// in one follows a change that had not.
 func (c rcaCourse) eachRecovered() bool {
-	return !slices.ContainsFunc(c.spans, func(s rcaSpan) bool { return !s.recovered })
+	return !slices.ContainsFunc(c.spans, func(s rcaSpan) bool { return !s.recovered || s.gaps })
 }
 
 // episodes is how often the change came, 0 when it came once.

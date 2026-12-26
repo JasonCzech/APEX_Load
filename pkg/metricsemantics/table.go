@@ -95,8 +95,9 @@ var pageCache = func() map[string]bool {
 }()
 
 // cacheWithin are those that are the page cache of another, which less them is memory
-// that programs hold.
+// that programs hold. All of the cache is taken from what was used lately too.
 var cacheWithin = map[string]string{
+	"node_memory_Cached_bytes":        "node_memory_Active_bytes",
 	"node_memory_Active_file_bytes":   "node_memory_Active_bytes",
 	"node_memory_Inactive_file_bytes": "node_memory_Inactive_bytes",
 	"node_memory_SReclaimable_bytes":  "node_memory_Slab_bytes",

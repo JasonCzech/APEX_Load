@@ -107,12 +107,12 @@ func writeRunArchiveAnalysisBundle(report *RunArchiveReport, writer io.Writer, p
 					reportOptionalUTC(h.Onset), h.onsetUncertaintyCell(), reportOptionalUTC(h.WindowEnd), strings.Join(h.Reasons, "; "),
 					id, h.Detail, h.AddedTime, strings.Join(h.Relation, "; "), strings.Join(h.Competing, "; "), strings.Join(h.Limitations, "; "), strings.Join(h.Evidence, "; "), strings.Join(h.Impact, " "),
 					h.DisproofStatus, h.Disproof, strings.Join(h.nextStepTexts(), " "), h.Owner, h.acceptedText(), h.probabilityCell(), h.ProbabilityText,
-					h.OnsetSymptom, h.changedThroughoutCell(), h.episodesCell(), h.Recovery, reportOptionalUTC(h.EndedAt)})
+					h.OnsetSymptom, h.changedThroughoutCell(), h.episodesCell(), h.Recovery, reportOptionalUTC(h.EndedAt), h.DurationNote})
 			}
 		}
 		if err := writeCSV("root_cause_hypotheses.csv", []string{"run_id", "source", "analysis_id", "revision", "rank", "title", "confidence", "severity", "explains", "chain", "contradicting", "falsification", "path", "onset", "onset_uncertainty_ms", "window_end", "confidence_reasons",
 			"hypothesis_id", "detail", "added_time", "relation", "competing", "limitations", "evidence", "impact", "disproof_status", "disproof_check", "next_steps", "owner", "accepted", "probability", "probability_basis",
-			"onset_symptom", "changed_throughout", "episodes", "recovery", "ended_at"}, hypothesisRows); err != nil {
+			"onset_symptom", "changed_throughout", "episodes", "recovery", "ended_at", "duration_note"}, hypothesisRows); err != nil {
 			_ = archive.Close()
 			return err
 		}

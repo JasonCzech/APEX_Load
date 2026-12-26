@@ -93,7 +93,7 @@ func TestReplicasLostAreHeldAgainstThoseWanted(t *testing.T) {
 		return s
 	}
 	for name, from := range map[string]int{"with them": lostAt, "a little before them": lostAt - 1} {
-		if h, v := judge(wantedAgain(2, from, onset-2)); h != nil || v.Verdict != signatures.Contradicted || !reasonWith(v.Reasons, "more were only wanted later") {
+		if h, v := judge(wantedAgain(2, from, onset-2)); h != nil || v.Verdict != signatures.Contradicted || !reasonWith(v.Reasons, "not wanted any more, or were replaced before the symptom began") {
 			t.Errorf("scaled in %s, and out again before the symptom: %+v", name, v)
 		}
 	}
@@ -124,26 +124,31 @@ func TestAReplicaLossIsToldFromAScaleInAsItHappens(t *testing.T) {
 		}
 		return s
 	}
-	const nearlyAll, later, untold = "nearly all of those wanted were when the symptom began", "more were only wanted later", "does not show how many replicas were wanted"
+	const nearlyAll, later, untold = "nearly all of those wanted were when the symptom began", "not wanted any more, or were replaced before the symptom began", "does not show how many replicas were wanted"
 	for name, tc := range map[string]struct {
 		wanted, ready []step
 		silent, away  [2]int // buckets in which the wanted count, and the ready one, were not measured
 		reason        string // of a refusal, or of the cap
 		supported     bool
 	}{
-		"lost, and ready again before it":     {wanted: []step{{0, 6}}, ready: []step{{0, 6}, {76, 2}, {88, 6}}, reason: nearlyAll},
-		"a tenth lost for good":               {wanted: []step{{0, 20}}, ready: []step{{0, 20}, {90, 18}}, reason: nearlyAll},
-		"scaled in":                           {wanted: []step{{0, 6}, {90, 2}}, ready: []step{{0, 6}, {91, 2}}, reason: nearlyAll},
-		"scaled in by steps":                  {wanted: []step{{0, 6}, {80, 4}, {90, 2}}, ready: []step{{0, 6}, {81, 4}, {91, 2}}, reason: nearlyAll},
-		"scaled in by steps, and more wanted": {wanted: []step{{0, 6}, {80, 4}, {90, 2}, {97, 6}}, ready: []step{{0, 6}, {81, 4}, {91, 2}}, reason: later},
-		"a tenth lost, and more wanted":       {wanted: []step{{0, 20}, {97, 30}}, ready: []step{{0, 20}, {85, 18}}, reason: later},
-		"lost":                                {wanted: []step{{0, 6}}, ready: []step{{0, 6}, {90, 2}}, supported: true},
-		"lost one by one":                     {wanted: []step{{0, 20}}, ready: []step{{0, 20}, {85, 19}, {88, 18}, {91, 17}, {94, 12}}, supported: true},
-		"lost, and then fewer wanted a while": {wanted: []step{{0, 6}, {88, 2}, {95, 6}}, ready: []step{{0, 6}, {80, 2}}, supported: true},
-		"scaled in, out and then lost":        {wanted: []step{{0, 6}, {80, 2}, {83, 6}}, ready: []step{{0, 6}, {80, 2}, {84, 6}, {86, 2}}, supported: true},
-		"wanted not measured as they went":    {wanted: []step{{0, 6}}, ready: []step{{0, 6}, {85, 2}}, silent: [2]int{75, 95}, supported: true, reason: untold},
-		"neither measured as they went":       {wanted: []step{{0, 6}}, ready: []step{{0, 6}, {85, 2}}, silent: [2]int{80, 90}, away: [2]int{80, 90}, supported: true, reason: untold},
-		"ready not measured, fewer wanted":    {wanted: []step{{0, 6}, {82, 2}, {86, 6}}, ready: []step{{0, 6}, {85, 2}}, away: [2]int{80, 90}, supported: true, reason: untold},
+		"lost, and ready again before it":                {wanted: []step{{0, 6}}, ready: []step{{0, 6}, {76, 2}, {88, 6}}, reason: nearlyAll},
+		"a tenth lost for good":                          {wanted: []step{{0, 20}}, ready: []step{{0, 20}, {90, 18}}, reason: nearlyAll},
+		"scaled in":                                      {wanted: []step{{0, 6}, {90, 2}}, ready: []step{{0, 6}, {91, 2}}, reason: nearlyAll},
+		"scaled in by steps":                             {wanted: []step{{0, 6}, {80, 4}, {90, 2}}, ready: []step{{0, 6}, {81, 4}, {91, 2}}, reason: nearlyAll},
+		"scaled in by steps, and more wanted":            {wanted: []step{{0, 6}, {80, 4}, {90, 2}, {97, 6}}, ready: []step{{0, 6}, {81, 4}, {91, 2}}, reason: later},
+		"a tenth lost, and more wanted":                  {wanted: []step{{0, 20}, {97, 30}}, ready: []step{{0, 20}, {85, 18}}, reason: later},
+		"lost":                                           {wanted: []step{{0, 6}}, ready: []step{{0, 6}, {90, 2}}, supported: true},
+		"lost one by one":                                {wanted: []step{{0, 20}}, ready: []step{{0, 20}, {85, 19}, {88, 18}, {91, 17}, {94, 12}}, supported: true},
+		"lost, and then fewer wanted a while":            {wanted: []step{{0, 6}, {88, 2}, {95, 6}}, ready: []step{{0, 6}, {80, 2}}, supported: true},
+		"scaled in, out and then lost":                   {wanted: []step{{0, 6}, {80, 2}, {83, 6}}, ready: []step{{0, 6}, {80, 2}, {84, 6}, {86, 2}}, supported: true},
+		"scaled in for good, just before":                {wanted: []step{{0, 6}, {onset, 2}}, ready: []step{{0, 6}, {onset - 1, 2}}, reason: later},
+		"lost, replaced, then scaled in and more wanted": {wanted: []step{{0, 6}, {86, 2}, {98, 6}}, ready: []step{{0, 6}, {80, 2}, {84, 6}, {86, 2}}, reason: later},
+		"lost, replaced, and lost again":                 {wanted: []step{{0, 6}}, ready: []step{{0, 6}, {80, 2}, {84, 6}, {86, 2}}, supported: true},
+		"lost, and some replaced":                        {wanted: []step{{0, 6}}, ready: []step{{0, 6}, {80, 2}, {84, 4}}, supported: true},
+		"wanted silent just before they went":            {wanted: []step{{0, 6}}, ready: []step{{0, 6}, {81, 2}}, silent: [2]int{79, 96}, supported: true, reason: untold},
+		"wanted not measured as they went":               {wanted: []step{{0, 6}}, ready: []step{{0, 6}, {85, 2}}, silent: [2]int{75, 95}, supported: true, reason: untold},
+		"neither measured as they went":                  {wanted: []step{{0, 6}}, ready: []step{{0, 6}, {85, 2}}, silent: [2]int{80, 90}, away: [2]int{80, 90}, supported: true, reason: untold},
+		"ready not measured, fewer wanted":               {wanted: []step{{0, 6}, {82, 2}, {86, 6}}, ready: []step{{0, 6}, {85, 2}}, away: [2]int{80, 90}, supported: true, reason: untold},
 	} {
 		anomalies, series, graph := hypothesisFixture(7*time.Minute, 10*time.Second, true)
 		wanted, ready := count(signatures.KindReplicasDesired, tc.wanted...), count(signatures.KindReplicasReady, tc.ready...)

@@ -745,7 +745,7 @@ describe('RootCausePanel', () => {
   it('says when a cause began, whether it recovered and that it is only a place, as the server does', async () => {
     const view = rcaTestResponse().view!
     const told = { ...view.hypotheses[0], onset: '2026-10-05T12:03:20Z', onset_uncertainty_ms: 10_000, onset_symptom: 'Checkout · p95 latency', episodes: 3, recovery: 'not recovered when its load level ended', ended_at: '2026-10-05T12:06:00Z', place_only: true }
-    const show = async (hypothesis: typeof told & { changed_throughout?: boolean }) => {
+    const show = async (hypothesis: typeof told & { changed_throughout?: boolean; duration_note?: string }) => {
       await render(model(rcaTestResponse({ view: { ...view, hypotheses: [hypothesis, view.hypotheses[1]] }, link_problems: [{ provider: 'dynatrace', connection_id: 'dt', setting: 'entity_template', reason: "link must point at its connection's own host" }] })))
       return Array.from(container.querySelectorAll('.rca-hypothesis')).map(card => card.textContent || '')
     }
@@ -754,7 +754,11 @@ describe('RootCausePanel', () => {
     expect(first).toContain(`Recovery: Not recovered when its load level ended, at ${formatRcaTime(told.ended_at)}`)
     expect(first).toContain('Where, not why')
     expect(second).not.toMatch(/Onset:|Recovery:|Where, not why/)
+    expect(first).not.toContain('Duration:')
     expect(container.textContent).toContain("Entity links to Dynatrace connection dt are not shown, because that link setting no longer works: link must point at its connection's own host. Correct it in the connection's settings.")
+    const [unknown] = await show({ ...told, duration_note: 'seen changed for 4 min in all; whether it lasted in between is not known' })
+    expect(unknown).toContain('in at least 3 episodes')
+    expect(unknown).toContain('Duration: Seen changed for 4 min in all; whether it lasted in between is not known')
     expect((await show({ ...told, changed_throughout: true }))[0]).toContain('Onset: Already differed from the baseline run when first judged, at')
   })
 

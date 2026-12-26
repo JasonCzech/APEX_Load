@@ -106,6 +106,73 @@ func TestACauseIsComparedAsOfTheSymptom(t *testing.T) {
 	}
 }
 
+// How long a symptom went on once its cause was back to normal is counted from the last
+// of the cause in the symptom's time, not from the part it was dated by.
+func TestTheLastOfACauseInTheTimeOfASymptom(t *testing.T) {
+	const from, onset, end = 60, 80, 170
+	for name, tc := range map[string]struct {
+		value     func(i int) float64
+		outlasted time.Duration
+	}{
+		"half back, then a surge to the end": {func(i int) float64 {
+			switch {
+			case i < 66:
+				return 10
+			case i < 102:
+				return 2.4
+			}
+			return 60
+		}, 0},
+		"half back, a surge, then normal": {func(i int) float64 {
+			switch {
+			case i < 66:
+				return 10
+			case i < 102:
+				return 2.4
+			case i < 120:
+				return 60
+			}
+			return 0
+		}, 50 * detectBucket},
+		"normal, then a change of its own to the end": {func(i int) float64 {
+			if i < 70 || i >= 110 {
+				return 30
+			}
+			return 0
+		}, 0},
+		"over before it, for good": {func(i int) float64 {
+			if i < 78 {
+				return 30
+			}
+			return 0
+		}, 92 * detectBucket},
+	} {
+		values := make([]float64, end)
+		for i := range values {
+			if values[i] = 100 + float64(i%3)/10; i >= from {
+				values[i] += 5 * tc.value(i)
+			}
+		}
+		found, _, _ := detect(t, DetectionInput{Levels: oneLevel(end), Series: []Series{detectSeries(cpuSeries, values)}})
+		anomalies, series, graph := hypothesisFixture(7*time.Minute, 10*time.Second, true)
+		symptom := anomalies[0]
+		symptom.Onset, symptom.End = detectStart.Add(onset*detectBucket), detectStart.Add(end*detectBucket)
+		series[1].Points = detectSeries(cpuSeries, values).Points
+		hypotheses, _, _ := Hypothesize(append([]Anomaly{symptom}, found...), series, allJudged(series), graph, oneLevel(end), DefaultDetectParams)
+		h := hypothesisFor(hypotheses, "resource_pressure")
+		if h == nil {
+			t.Fatalf("%s: %+v", name, found)
+		}
+		said := ""
+		if tc.outlasted > 0 {
+			said = "the symptom went on for " + tc.outlasted.String() + " once that was back to normal"
+		}
+		if got := h.FalsificationResult.Reason; strings.Contains(got, "back to normal") != (said != "") || !strings.Contains(got, said) {
+			t.Errorf("%s: %s, want %q", name, got, said)
+		}
+	}
+}
+
 // What climbs slowly has not gone far when it is dated, and was never back. One that
 // did go back was, though it climbs slowly after, or its first pulse was the lower.
 func TestASlowClimbIsOneEpisode(t *testing.T) {

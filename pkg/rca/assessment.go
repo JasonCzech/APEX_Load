@@ -253,6 +253,13 @@ type Anomaly struct {
 	// Superseded says that a larger change of the same series, an anomaly of its
 	// own, took over at End, so whether this one recovered is not known.
 	Superseded bool `json:"superseded,omitempty"`
+	// SincePrevious is what is known of the series between this change and the one
+	// like it (SameChange) that ended last before it: quiet, not_judged or
+	// not_comparable. Only after quiet, or where the earlier one had recovered, are
+	// they known to be two. It is absent when no such change came before or none ended
+	// first, for one against what the load predicts, and in analyses from before it was
+	// recorded, where it is not known.
+	SincePrevious string `json:"since_previous,omitempty"`
 	// Pattern is what kind of change it is when no step: bursts (short
 	// excursions that kept coming, Effect being theirs), dispersion (values
 	// varied more about the same middle, Effect being how much more) or tail
@@ -286,7 +293,10 @@ type Anomaly struct {
 	// episodes are the stretches it consists of, where it came and went
 	// (episodesOf), dated how far off a time of its series may be, and resolves
 	// the shortest time back that its buckets are sure to show.
-	episodes        []timeSpan
+	episodes []timeSpan
+	// later is the whole change where this is the part of it a symptom is compared
+	// with, and more of it came after (asOf).
+	later           *Anomaly
 	dated, resolves time.Duration
 	// PeakZ is the largest robust z-score in the anomaly, signed.
 	PeakZ    float64       `json:"peak_z"`

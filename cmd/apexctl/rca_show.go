@@ -157,6 +157,9 @@ type rcaShownCause struct {
 	Episodes int        `json:"episodes"`
 	Recovery string     `json:"recovery"`
 	EndedAt  *time.Time `json:"ended_at"`
+	// DurationNote says how long it was seen, where it is not known whether it lasted in
+	// between: Episodes are then the fewest there were.
+	DurationNote string `json:"duration_note"`
 }
 
 // since says when the cause's symptom began, how exactly that is known and how often
@@ -177,7 +180,10 @@ func (h rcaShownCause) since() string {
 	case ms > 0:
 		text += fmt.Sprintf(" ± %d ms", ms)
 	}
-	if h.Episodes > 1 {
+	switch {
+	case h.Episodes > 1 && h.DurationNote != "":
+		text += fmt.Sprintf(", in at least %d episodes", h.Episodes)
+	case h.Episodes > 1:
 		text += fmt.Sprintf(", in %d episodes", h.Episodes)
 	}
 	return text
@@ -451,6 +457,9 @@ func (p *rcaPage) view(shown *rcaShown) {
 		p.list("Explains", h.Explains)
 		p.list("Impact", h.Impact)
 		p.line(h.recovered())
+		if h.DurationNote != "" {
+			p.line("Duration: " + strings.ToUpper(h.DurationNote[:1]) + h.DurationNote[1:])
+		}
 		if h.AddedTime != "" {
 			p.line("Added time: " + h.AddedTime)
 		}

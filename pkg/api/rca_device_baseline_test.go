@@ -340,3 +340,41 @@ func TestRCADeviceAppIsNoRuntimeSetting(t *testing.T) {
 		}
 	}
 }
+
+// Taking an app away is another cause also where only the script says which build it
+// was; an app that a run may only have failed to list is none, and each upload of an
+// app of which nothing else is known is another build, as the limitation says.
+func TestRCACauseKeyOfAnAppTakenAway(t *testing.T) {
+	declared := func(id, version string) RunArchiveDeviceApp {
+		app := shopApp(version, "", deviceprovider.AppSourceDeclared)
+		app.AppID = id
+		return app
+	}
+	shop, newer, till := declared("com.example.shop", "1.0"), declared("com.example.shop", "2.0"), declared("com.example.till", "7")
+	key := func(before, after *RunArchiveManifest) (string, []rca.Limitation) {
+		changes, limitations := deviceAppChanges(after, before)
+		a := &rca.Assessment{Changes: rca.OrderRunChanges(changes), Hypotheses: []rca.Hypothesis{{ID: "h", Signature: "change_introduced"}}}
+		a.KeyCauses()
+		return a.Hypotheses[0].CauseKey, limitations
+	}
+	before := appBuildManifest("app", shop, till)
+	kept, _ := key(before, appBuildManifest("app", newer, till))
+	if gone, _ := key(before, appBuildManifest("app", newer)); gone == kept {
+		t.Error("an app that was taken away, of a build no device confirmed, is no change")
+	}
+	short := appBuildManifest("app", newer)
+	short.Provenance.DeviceAppsIncomplete = true
+	if missed, _ := key(before, short); missed != kept {
+		t.Error("an app that may only not be listed made it another cause")
+	}
+	upload := func(ref string) *RunArchiveManifest {
+		return appBuildManifest(ref, RunArchiveDeviceApp{Groups: []string{"phones"}, Ref: ref, Source: deviceprovider.AppSourceUnknown, Sessions: 1})
+	}
+	tonight, limitations := key(upload("bs://a"), upload("bs://b"))
+	if tomorrow, _ := key(upload("bs://a"), upload("bs://c")); tomorrow == tonight {
+		t.Error("two uploads nothing is known of are one build")
+	}
+	if len(limitations) != 1 || !strings.Contains(limitations[0].Detail, "a cause accepted for one is not accepted for the next") {
+		t.Errorf("%+v", limitations)
+	}
+}

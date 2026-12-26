@@ -722,7 +722,7 @@ const rcaThroughoutTitle = "Already differed from the baseline run when first ju
 // when its load level was first judged, so that nothing happened at its onset.
 func rcaChangedThroughout(a *rca.Assessment, x rca.Anomaly) bool {
 	return x.Scope == rca.ScopeLoad && slices.ContainsFunc(a.Detection.Levels, func(l rca.LoadLevel) bool {
-		return !x.Onset.Before(l.Start) && x.Onset.Before(l.End) && x.Onset.Sub(l.Start) <= rcaFirstJudged(a, x)
+		return !x.Onset.Before(l.Start) && x.Onset.Before(l.End) && x.Onset.Sub(l.Start) <= a.Detection.Params.LevelSettle+2*x.OnsetUncertainty
 	})
 }
 
@@ -760,8 +760,8 @@ func (n *rcaNarrator) when(hypothesis, id string, among []string) {
 			ended := rcaMoment(course.ended.ID, "end", last.end)
 			values = append(values, ended)
 			each, the, by := "", "", " by "
-			if count := course.episodes(); count > 0 {
-				text += fmt.Sprintf(". It came in %d episodes", count)
+			if again := course.episodesText(); again != "" {
+				text += ". It came " + again
 				each, the, by = " each time", " the last time", ", the last time by "
 				if !course.eachRecovered() {
 					each, by = " the last time", " by "
@@ -775,8 +775,9 @@ func (n *rcaNarrator) when(hypothesis, id string, among []string) {
 			default:
 				text += " and had not recovered" + the + " when its load level ended at " + ended.Text
 			}
-			if slices.ContainsFunc(course.spans, func(s rcaSpan) bool { return s.unjudged }) {
-				text += ". Between load levels it was not judged"
+			if note := course.durationNote(); note != "" {
+				text += ". It was " + note
+				values = append(values, rcaNumber(id, "seen_changed_ns", float64(course.seen().Nanoseconds()), "ns")...)
 			}
 		}
 		n.add(rcaClaimWhen, hypothesis, text, []string{id, course.ended.ID}, values...)

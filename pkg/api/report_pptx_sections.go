@@ -1397,7 +1397,7 @@ func pptxGroupFindings(group *pptxRowGroup, location *time.Location) ([]pptxFind
 // title and confidence on a slide, in this order: what a full slide would
 // otherwise cut is when it began, what it cost, what to do about it and what would
 // disprove it. Why the confidence is what it is can take the most room.
-var pptxHypothesisLead = []string{"onset", rcaThroughoutTitle, "recovery", "impact", "next_steps", rcaSlideLabels["falsification"], "confidence_reasons"}
+var pptxHypothesisLead = []string{"onset", rcaThroughoutTitle, "recovery", rcaSlideLabels["duration_note"], "impact", "next_steps", rcaSlideLabels["falsification"], "confidence_reasons"}
 
 // pptxHypothesisItem says an item is a root-cause hypothesis: by the key
 // rcaSlideRows gives it, for one may have no reasons for its confidence.

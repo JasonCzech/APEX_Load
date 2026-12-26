@@ -247,8 +247,10 @@ func TestRCAShowLeavesNothingOut(t *testing.T) {
 func TestRCAShowSaysWhetherACauseIsOver(t *testing.T) {
 	for more, want := range map[string][2]string{
 		``: {"2026-12-20 14:05:00 UTC\n", ""},
-		`,"episodes":3,"recovery":"recovered each time","ended_at":"2026-12-20T14:09:00Z"`:        {"2026-12-20 14:05:00 UTC, in 3 episodes\n", "Recovery: Recovered each time by 2026-12-20 14:09:00 UTC\n"},
-		`,"recovery":"not recovered when its load level ended","ended_at":"2026-12-20T14:09:00Z"`: {"2026-12-20 14:05:00 UTC\n", "Recovery: Not recovered when its load level ended, at 2026-12-20 14:09:00 UTC\n"},
+		`,"episodes":3,"recovery":"recovered each time","ended_at":"2026-12-20T14:09:00Z"`:                                   {"2026-12-20 14:05:00 UTC, in 3 episodes\n", "Recovery: Recovered each time by 2026-12-20 14:09:00 UTC\n"},
+		`,"recovery":"not recovered when its load level ended","ended_at":"2026-12-20T14:09:00Z"`:                            {"2026-12-20 14:05:00 UTC\n", "Recovery: Not recovered when its load level ended, at 2026-12-20 14:09:00 UTC\n"},
+		`,"recovery":"recovered","duration_note":"seen changed for 4 min in all; whether it lasted in between is not known"`: {"2026-12-20 14:05:00 UTC\n", "Recovery: Recovered\nDuration: Seen changed for 4 min in all; whether it lasted in between is not known\n"},
+		`,"episodes":2,"recovery":"recovered","duration_note":"seen changed for 4 min in all"`:                               {"2026-12-20 14:05:00 UTC, in at least 2 episodes\n", "Duration: Seen changed for 4 min in all\n"},
 		`,"recovery":"recovered"`: {"2026-12-20 14:05:00 UTC\n", "Recovery: Recovered\n"},
 	} {
 		got := rcaShowOutput(t, `{"state":"completed","view":{"hypotheses":[{"rank":1,"title":"Database wait","onset":"2026-12-20T14:05:00Z"`+more+`}]}}`, "--format", "table")

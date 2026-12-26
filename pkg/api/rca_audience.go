@@ -36,7 +36,7 @@ func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportPr
 	}
 	for _, h := range view.Hypotheses {
 		kept := ReportRootCauseHypothesis{ID: h.ID, Rank: h.Rank, Title: h.Title, Confidence: h.Confidence, Severity: h.Severity, Impact: h.Impact, Accepted: h.Accepted,
-			OnsetSymptom: h.OnsetSymptom, Onset: h.Onset, OnsetUncertaintyMs: h.OnsetUncertaintyMs, ChangedThroughout: h.ChangedThroughout, Episodes: h.Episodes, Recovery: h.Recovery, EndedAt: h.EndedAt, Owner: h.Owner,
+			OnsetSymptom: h.OnsetSymptom, Onset: h.Onset, OnsetUncertaintyMs: h.OnsetUncertaintyMs, ChangedThroughout: h.ChangedThroughout, Episodes: h.Episodes, Recovery: h.Recovery, EndedAt: h.EndedAt, DurationNote: h.DurationNote, Owner: h.Owner,
 			Relation: h.leadsAhead, PlaceOnly: h.PlaceOnly, DisproofStatus: h.DisproofStatus}
 		// Without these a cause would read as surer than the headline makes it.
 		if h.DisproofStatus == signatures.FalsificationFails {

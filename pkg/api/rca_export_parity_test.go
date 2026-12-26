@@ -110,6 +110,7 @@ var rcaExportFields = map[string]*rcaExportOmission{
 	"hypotheses.episodes":                         nil,
 	"hypotheses.recovery":                         nil,
 	"hypotheses.ended_at":                         nil,
+	"hypotheses.duration_note":                    nil,
 	"hypotheses.place_only":                       {rcaExportFormats, "a limitation of the hypothesis says it"},
 	"hypotheses.changed_throughout":               nil,
 	"hypotheses.window_end":                       {append([]string{"pptx"}, rcaDocuments...), "the recovery says when the symptom ended; this is the window its evidence is read in, for joins"},
@@ -205,6 +206,7 @@ var rcaExportFields = map[string]*rcaExportOmission{
 	"Charts.series.values":               {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
 	"Charts.series.onset":                {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
 	"Charts.series.episodes":             {rcaExportFormats, "drawn, not said: TestRCAEpisodesReadTheSameEverywhere"},
+	"Charts.series.duration_note":        {rcaExportFormats, "it makes the drawn count the fewest there were; the hypothesis says it"},
 	"Charts.series.changed_throughout":   {rcaExportFormats, "drawn, not said: TestRootCauseOfARunSlowThroughoutHasNoOnset"},
 	"Charts.series.extreme":              {rcaExportFormats, "drawn, not said: TestRCAChartShowsBursts"},
 	"Charts.series.onset_uncertainty_ms": {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
@@ -383,7 +385,7 @@ func TestRootCauseExportParity(t *testing.T) {
 // charts it draws.
 var rcaExecutiveFields = []string{"summary", "decision", "confidence", "validity", "validity_reasons", "acceptance", "causes_summary", "notes",
 	"hypotheses.rank", "hypotheses.title", "hypotheses.confidence", "hypotheses.severity", "hypotheses.impact", "hypotheses.accepted.text",
-	"hypotheses.onset", "hypotheses.onset_symptom", "hypotheses.recovery", "hypotheses.ended_at", "hypotheses.next_steps.text", "hypotheses.owner", "hypotheses.disproof_status"}
+	"hypotheses.onset", "hypotheses.onset_symptom", "hypotheses.recovery", "hypotheses.ended_at", "hypotheses.duration_note", "hypotheses.next_steps.text", "hypotheses.owner", "hypotheses.disproof_status"}
 
 // TestRootCauseExecutiveDetailInEveryFormat: an executive report shows one
 // hypothesis, how many more there are and what has to be decided, and no

@@ -73,6 +73,9 @@ type RunChange struct {
 	// or another change listed here seen twice; of an app build, that nothing
 	// confirms what the devices ran.
 	Uncertain bool `json:"uncertain,omitempty"`
+	// Unlisted says, of an app build, that not all the apps of both runs may be listed,
+	// so an app only one of them lists may have been in both.
+	Unlisted bool `json:"unlisted,omitempty"`
 	// Context says it cannot be behind a difference in what the group
 	// measured, so it is listed and no hypothesis names it.
 	Context  bool          `json:"context,omitempty"`
@@ -117,10 +120,12 @@ func (c RunChange) name() string {
 func OrderRunChanges(changes []RunChange) []RunChange {
 	type key struct {
 		kind, subject, before, after string
-		uncertain, context           bool
+		uncertain, unlisted, context bool
 	}
 	scopes, versions, first := map[key][]string{}, map[key][]string{}, []RunChange{}
-	keyOf := func(c RunChange) key { return key{c.Kind, c.Subject, c.Before, c.After, c.Uncertain, c.Context} }
+	keyOf := func(c RunChange) key {
+		return key{c.Kind, c.Subject, c.Before, c.After, c.Uncertain, c.Unlisted, c.Context}
+	}
 	for _, c := range changes {
 		k := keyOf(c)
 		if _, seen := scopes[k]; !seen {

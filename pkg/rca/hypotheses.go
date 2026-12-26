@@ -532,9 +532,19 @@ func (j JudgedSeries) quietThrough(s Series, symptom Anomaly, windowStart time.T
 		steady, seen := j.steadyJudged(symptom.Scope, s.ID, from, soon, levels)
 		return seen > 0 && steady-seen <= max(steady/10, min(s.BucketAt(symptom.Onset), steady/2))
 	}
+	// Against a baseline run each load is held against that run's own, so what went
+	// unseen at another load before the onset leaves nothing open.
+	near := windowStart
+	if symptom.Scope != ScopeTime {
+		for _, l := range levels {
+			if !symptom.Onset.Before(l.Start) && symptom.Onset.Before(l.End) {
+				near = latest(near, l.Start)
+			}
+		}
+	}
 	lead := symptom.Onset.Add(-FlatMinLead)
 	switch {
-	case judged(windowStart, symptom.End) && around(windowStart):
+	case judged(windowStart, symptom.End) && around(near):
 		return true, false
 	case symptom.Scope != ScopeTime || !s.measuredThrough(windowStart, symptom.Onset, levels):
 		return false, false
@@ -1124,8 +1134,8 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				Order: order, SameRequests: shared, LoadCoincident: loadCoincident(a, levels, params.LevelSettle), Connected: connected, Placed: walker.placed(seriesNodes(s), reached),
 				Entity: named.of(s), Growth: a.growth(), Minor: fits[a.ID].ceiling == ConfidenceLow, AtBound: atBound,
 			})
-			if s.Kind != SeriesEvent && s.eventRule() == "" && a.Recovered {
-				ctx.Observations[len(ctx.Observations)-1].Outlasted = max(0, symptom.End.Sub(a.End))
+			if end, back := a.lastBack(symptom, anomalies); back && s.Kind != SeriesEvent && s.eventRule() == "" {
+				ctx.Observations[len(ctx.Observations)-1].Outlasted = max(0, symptom.End.Sub(end))
 			}
 			switch o := &ctx.Observations[len(ctx.Observations)-1]; {
 			case connected && evidence == signatures.KindPayloadSize:
