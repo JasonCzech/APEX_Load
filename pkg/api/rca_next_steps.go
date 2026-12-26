@@ -161,7 +161,7 @@ func rcaSuggestionToFollow(g rca.CoverageGuidance) string {
 func rcaDeviceChecks(a *rca.Assessment, step string) []string {
 	checks := []string{"Compare the app's build and its last changes with those of the last run that was as fast as expected"}
 	if step != "" {
-		checks[0] = "Repeat the step " + step + " by hand on such a device, and see what the screen waits for"
+		checks[0] = "Repeat the step " + step + " by hand on a device of the same kind, and see what the screen waits for"
 		checks = append(checks, "Compare the app's build and its last changes with those of the last run that was as fast as expected")
 	}
 	if !slices.ContainsFunc(a.Anomalies, func(x rca.Anomaly) bool { return strings.HasPrefix(x.Series, "monitor/") }) &&

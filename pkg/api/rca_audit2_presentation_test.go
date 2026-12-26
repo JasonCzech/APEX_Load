@@ -25,7 +25,7 @@ func TestRCAImpactOfOneBreachAmongTwo(t *testing.T) {
 }
 
 func TestRCAStrengthSaysWhenTheSLAIsNotKnown(t *testing.T) {
-	for status, want := range map[string]string{rca.AcceptanceUnknown: "high confidence, minor impact (SLA not known)", rca.AcceptancePassed: "high confidence, minor impact"} {
+	for status, want := range map[string]string{rca.AcceptanceUnknown: "high confidence, minor impact, SLA not known", rca.AcceptancePassed: "high confidence, minor impact"} {
 		a := impactTestAssessment()
 		a.Acceptance.Status, a.StateSymptoms = status, nil
 		for i := range a.Anomalies {
@@ -262,7 +262,7 @@ func TestRCANamedChangesHaveTheirOwnKey(t *testing.T) {
 		a.KeyCauses()
 		return a.Hypotheses[0].CauseKey
 	}
-	if key("a b") == "" || key("a b") != key("a b") || key("a b") == key("a c") {
+	if first := key("a b"); first == "" || first != key("a b") || first == key("a c") {
 		t.Error("the keys do not follow what the setting was changed to")
 	}
 }
@@ -323,5 +323,16 @@ func TestRCANarrationChecksAreBounded(t *testing.T) {
 	}
 	if len(narrationCheckSlots) != 0 {
 		t.Error("a slot is not given back")
+	}
+}
+
+func TestRCAReasonOfOneOtherHypothesis(t *testing.T) {
+	for reason, want := range map[string]string{
+		"1 other hypotheses are also supported for these symptoms":  "1 other hypothesis is also supported for these symptoms",
+		"11 other hypotheses are also supported for these symptoms": "11 other hypotheses are also supported for these symptoms",
+	} {
+		if got := rcaReasonText(reason); got != want {
+			t.Errorf("%q", got)
+		}
 	}
 }

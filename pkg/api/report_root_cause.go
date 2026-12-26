@@ -1831,6 +1831,9 @@ func rcaReasonText(reason string) string {
 		}
 		reason = rca.ReasonCauseBehind + strings.Join(titles, ", ")
 	}
+	if rest, ok := strings.CutPrefix(reason, "1 other hypotheses are "); ok {
+		reason = "1 other hypothesis is " + rest
+	}
 	return rcaSentence(reason)
 }
 
@@ -1955,6 +1958,7 @@ var rcaPlainCodes = map[string]string{
 // rcaKindsInWords names the kinds of evidence and the other codes in an engine
 // phrase. Stored analyses keep the engine's wording, so this covers old ones.
 func rcaKindsInWords(text string) string {
+	text = strings.ReplaceAll(text, "an rca_metric_kind", "a metric kind") // The article follows the word.
 	named := func(code string) (string, bool) {
 		if plain, ok := rcaPlainCodes[code]; ok {
 			return plain, true

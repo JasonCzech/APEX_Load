@@ -556,7 +556,7 @@ func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest
 		}
 	}
 	if len(gaps) > 0 {
-		out = append(out, rca.Limitation{Code: rca.RuleDeviceSamplesMissing, Detail: fmt.Sprintf("more than %.0f%% of the samples due of %d devices were not taken or were lost, so a rise in what they sampled supports medium confidence at most and no rise says nothing (%s)", rca.DefaultValidityRules.DeviceSamplesMissing*100, len(gaps), namedSome(gaps))})
+		out = append(out, rca.Limitation{Code: rca.RuleDeviceSamplesMissing, Detail: fmt.Sprintf("more than %.0f%% of the samples due of %s were not taken or were lost, so a rise in what they sampled supports medium confidence at most and no rise says nothing (%s)", rca.DefaultValidityRules.DeviceSamplesMissing*100, reportCountNoun(int64(len(gaps)), "device", "devices"), namedSome(gaps))})
 	}
 	if devices != nil {
 		var ios []string
@@ -568,7 +568,7 @@ func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest
 			}
 		}
 		if len(ios) > 0 {
-			out = append(out, rca.Limitation{Code: rca.LimitationDeviceMetricsIOS, Detail: fmt.Sprintf("the app's CPU, memory and late frames, the battery's temperature and hangs of the app are not available on iOS, and an app crash there shows only when a step fails with the app gone, so none of these is ruled out for %d devices (%s)", len(ios), namedSome(ios))})
+			out = append(out, rca.Limitation{Code: rca.LimitationDeviceMetricsIOS, Detail: fmt.Sprintf("the app's CPU, memory and late frames, the battery's temperature and hangs of the app are not available on iOS, and an app crash there shows only when a step fails with the app gone, so none of these is ruled out for %s (%s)", reportCountNoun(int64(len(ios)), "device", "devices"), namedSome(ios))})
 		}
 	}
 	if len(folded) > 0 {

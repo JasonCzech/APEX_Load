@@ -400,7 +400,11 @@ func reportPresentationEvidenceGaps(report *RunArchiveReport, profileID string, 
 	}
 	var gaps []string
 	if verdict.Status == reportVerdictNotAssessed {
-		gaps = append(gaps, "Acceptance criteria were not configured; a pass/fail decision is unavailable.")
+		if archiveSLAState(report.Manifest) == archiveSLAUnknown {
+			gaps = append(gaps, "Whether acceptance criteria were configured is not recorded; a pass/fail decision is unavailable.")
+		} else {
+			gaps = append(gaps, "Acceptance criteria were not configured; a pass/fail decision is unavailable.")
+		}
 	}
 	if report.Completeness.ScorePct < 100 {
 		gaps = append(gaps, fmt.Sprintf("Archive evidence completeness is %.0f%%; review the completeness section before relying on missing signals.", report.Completeness.ScorePct))

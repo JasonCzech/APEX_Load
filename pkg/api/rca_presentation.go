@@ -105,7 +105,7 @@ func (h ReportRootCauseHypothesis) Strength() string {
 		// "Minor" beside a tripled response time reads as a verdict on it. It is one only
 		// where the SLA is known.
 		if slices.ContainsFunc(h.Impact, func(text string) bool { return strings.HasSuffix(text, rcaBreachNotKnown+".") }) {
-			impact += " (SLA not known)"
+			impact += ", SLA not known"
 		}
 		parts = append(parts, impact)
 	case h.Severity != "":

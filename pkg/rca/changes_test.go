@@ -161,7 +161,8 @@ func TestOrderRunChangesTellsNamedChangesApart(t *testing.T) {
 		}
 		return out[0].Evidence[0].ID
 	}
-	if id("a b", "a c") != id("a b", "a c") || id("a b") == id("a c") || id("a b", "a c") == id("a c", "a b") {
+	first := id("a b", "a c")
+	if first != id("a b", "a c") || id("a b") == id("a c") || first == id("a c", "a b") {
 		t.Fatal("evidence IDs do not follow what changed")
 	}
 	if raw, err := json.Marshal(RunChange{Kind: ChangePacing, Digest: "secret-digest"}); err != nil || strings.Contains(string(raw), "secret-digest") {
