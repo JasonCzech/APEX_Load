@@ -259,6 +259,10 @@ var (
 	narrationNoMove         = regexp.MustCompile(`(?:^| )(?:(?:not|never|\S+n't) (?:\S+ )?(?:change|changed|move|moved|shift|shifted|vary|varied|budge)|no change)(?: |$)` +
 		// "To reduce" is a word for what is done to a thing too, so it is read here alone.
 		`|(?:not|\S*n't) (?:\p{L}+ly )?reduce(?: (?:by|to|from|at|in|for|during|after|since|because|,)(?: |$)|$)`)
+	// What comes after such a lead did not happen: "failed to rise", "was unable to go up".
+	narrationFellShort = regexp.MustCompile(`(?:^| )(?:fail(?:s|ed|ing)? to|yet to|(?:unable|unwilling|not able) to|refus(?:es|ed|ing) to|struggl(?:es|ed|ing) to|stop(?:s|ped|ping)? short of|avoid(?:s|ed|ing)?|refrain(?:s|ed|ing)? from)` +
+		`(?: (?:an?|any|the|even|ever|once|go|going|get|getting|become|becoming|be|being|have|been|show|see|\p{L}+ly))* (\S+)`)
+	narrationMoveWord   = narrationWordSet("change changing move moving shift shifting vary varying budge worsen improve")
 	narrationStillMoved = regexp.MustCompile(`(?:^| )(?:remains?|stays?|still|keeps?) (?:\S+ )?(?:up|elevated|high|higher|slow|slower|longer|worse|degraded|down|lower|low|reduced)(?: |$)`)
 	// narrationSure are the words that call a cause proven, whatever the sentence says
 	// that it caused. The adverbs count only beside the cause: a critique may say that
@@ -324,7 +328,9 @@ var (
 	narrationVaried    = regexp.MustCompile(`(?:^| )(?:varied|varies|vary) (more|less)(?: |$)`)
 	narrationOver      = narrationWordSet("recovered recovery recovers ended")
 	narrationMagnitude = regexp.MustCompile(`(?:^| )(?:orders? of magnitude|by (?:an? |the )?factor of|(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|several|many|few|§d) times (?:its|the|as|what|higher|lower|slower|faster|longer|more|less|worse|better|larger|smaller|greater|bigger))(?: |$)`)
-	narrationNotOver   = regexp.MustCompile(`(?:^| )(?:not|never|\S+n't) (?:\S+ )?(?:recover(?:ed)?|(?:return(?:ed)?|gone|go|went|come|came) (?:back )?to (?:its |the )?(?:normal|baseline|usual))(?: |$)`)
+	narrationNotOver   = regexp.MustCompile(`(?:^| )(?:not|never|\S+n't) (?:\S+ )?(?:recover(?:ed)?|(?:return(?:ed)?|gone|go|went|come|came) (?:back )?to (?:its |the )?(?:normal|baseline|usual))(?: |$)|(?:^| )(?:without|with no) (?:(?:an?|any) )?recovery(?: |$)`)
+	// Whoever ended it, it ended: this denies nothing of the change.
+	narrationUnaided   = regexp.MustCompile(`(?:^| )(?:without|with no) (?:(?:an?|any|manual|human|operator|outside|external|further|other) )*(?:intervention|action|help|assistance)(?: |$)`)
 	narrationFailsTo   = regexp.MustCompile(`(?:^| )(?:fail(?:s|ed|ing)? to|yet to|unable to|refus(?:es|ed|ing) to|struggl(?:es|ed|ing) to) (?:\S+ )?(?:recover|(?:return|go|come|get) (?:back )?to (?:its |the )?(?:normal|baseline|usual))(?: |$)`)
 	narrationDeniedEnd = regexp.MustCompile(`(?:^| )(?:not|never|\S+n't)(?: (?:once|ever))?$`)
 	narrationReturned  = regexp.MustCompile(`(?:^| )(?:(?:returned|returns|went|came|is|was) (?:back )?|back )to (?:its |the )?(?:normal|baseline|usual)(?: |$)`)
@@ -864,7 +870,7 @@ func (j *narrationJudge) words() {
 			j.tokenIssue(narrationWrongBinding, t, "the claim cites a change of "+title)
 		}
 	}
-	if narrationNoMove.MatchString(j.form) && !x.FDRRejected {
+	if (narrationNoMove.MatchString(j.form) || j.fellShort()) && !x.FDRRejected {
 		j.claimIssue(narrationWrongBinding, title+" "+rcaChangeWords(x))
 	}
 	if m := narrationVaried.FindStringSubmatch(j.form); m != nil && (x.Pattern != rca.PatternDispersion || (m[1] == "less") != (x.Effect < 0)) {
@@ -2182,6 +2188,14 @@ func (j *narrationJudge) deniesNothing(i int) bool {
 	return false
 }
 
+// fellShort reports a claim that something failed to change or to move some way.
+func (j *narrationJudge) fellShort() bool {
+	return slices.ContainsFunc(narrationFellShort.FindAllStringSubmatch(j.form, -1), func(m []string) bool {
+		return slices.ContainsFunc([]map[string]bool{narrationUp, narrationDown, narrationSlow, narrationFast, narrationWorse, narrationBetter, narrationChanged, narrationMoveWord},
+			func(set map[string]bool) bool { return set[m[1]] })
+	})
+}
+
 // recovery is what a claim says of a recovery: that there was none ("had not
 // recovered", "failed to recover"), or that there was one ("did not fail to recover").
 func (j *narrationJudge) recovery() (notOver, over bool) {
@@ -2196,8 +2210,8 @@ func (j *narrationJudge) recovery() (notOver, over bool) {
 }
 
 // recoveryDenials are the tokens of the denials that belong to a recovery ("had not
-// recovered", "did not fail to recover"). Any other denial in the sentence is of
-// something else, such as the change itself.
+// recovered", "did not fail to recover", "recovered without intervention"). Any other
+// denial in the sentence is of something else, such as the change itself.
 func (j *narrationJudge) recoveryDenials() map[int]bool {
 	out := map[int]bool{}
 	mark := func(from, to int) {
@@ -2210,6 +2224,11 @@ func (j *narrationJudge) recoveryDenials() map[int]bool {
 	}
 	for _, m := range narrationNotOver.FindAllStringIndex(j.form, -1) {
 		mark(m[0], m[1])
+	}
+	if _, over := j.recovery(); over {
+		for _, m := range narrationUnaided.FindAllStringIndex(j.form, -1) {
+			mark(m[0], m[1])
+		}
 	}
 	for _, m := range narrationFailsTo.FindAllStringIndex(j.form, -1) {
 		if d := narrationDeniedEnd.FindStringIndex(j.form[:m[0]]); d != nil {
