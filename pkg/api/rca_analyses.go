@@ -311,9 +311,11 @@ type RCAAnalysisResponse struct {
 // limitations, the evidence excerpts its reference IDs name, and the frozen
 // evidence revision's inventory.
 type RCABundle struct {
-	Schema           string               `json:"schema"`
-	AnalysisID       string               `json:"analysis_id"`
-	Revision         int64                `json:"revision"`
+	Schema     string `json:"schema"`
+	AnalysisID string `json:"analysis_id"`
+	Revision   int64  `json:"revision"`
+	// Assessment has the first failures' messages and the events' titles inside
+	// <untrusted_sut_data> as well.
 	Assessment       rca.Assessment       `json:"assessment"`
 	Excerpts         []RCAEvidenceExcerpt `json:"excerpts"`
 	EvidenceRevision int64                `json:"evidence_revision"`
@@ -1093,6 +1095,9 @@ func (s *Server) handleGetRCABundle(w http.ResponseWriter, r *http.Request) {
 	if bundle, analysis, ok := s.rcaBundleForRequest(w, r); ok {
 		device, restricted := s.rcaDeviceEvidenceFor(w, r, analysis)
 		bundle.DeviceExcerpts, bundle.DeviceMedia, bundle.DeviceEvidenceRestricted = forAgents(device.DeviceExcerpts), device.DeviceMedia, restricted
+		// Here and not in rcaBundleForRequest: the narration check compares prose
+		// with the text itself.
+		fenceAssessmentForAgents(&bundle.Assessment)
 		// A smaller bundle fits an agent's context; the narration check
 		// still reads the full one.
 		bundle = boundRCABundleTo(bundle, maxBytes)

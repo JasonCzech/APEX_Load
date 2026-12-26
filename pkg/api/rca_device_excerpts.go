@@ -120,11 +120,44 @@ func forAgents(excerpts []RCADeviceExcerpt) []RCADeviceExcerpt {
 	for i := range out {
 		out[i].Lines = slices.Clone(out[i].Lines)
 		for j := range out[i].Lines {
-			text := neutralizeAgentBoundary(stripAgentUnsafeRunes(out[i].Lines[j].Text, false))
-			out[i].Lines[j].Text = "<" + agentUntrustedTag + ">" + text + "</" + agentUntrustedTag + ">"
+			out[i].Lines[j].Text = agentFenced(out[i].Lines[j].Text)
 		}
 	}
 	return out
+}
+
+// agentFenced is text of the system under test inside the boundary that marks it.
+func agentFenced(text string) string {
+	return "<" + agentUntrustedTag + ">" + neutralizeAgentBoundary(stripAgentUnsafeRunes(text, false)) + "</" + agentUntrustedTag + ">"
+}
+
+// fenceAssessmentForAgents puts what an assessment quotes of others inside that
+// boundary: the message of the first failure, and the titles of events, which
+// anyone who can write to the monitored system may have worded. The assessment
+// must be the caller's own.
+func fenceAssessmentForAgents(a *rca.Assessment) {
+	titles := func(refs []rca.EvidenceRef) {
+		for i := range refs {
+			if refs[i].Title != "" {
+				refs[i].Title = agentFenced(refs[i].Title)
+			}
+		}
+	}
+	for i := range a.Anomalies {
+		titles(a.Anomalies[i].Evidence)
+		if first := a.Anomalies[i].FirstFailure; first != nil && first.Signature != "" {
+			first.Signature = agentFenced(first.Signature)
+		}
+	}
+	for i := range a.Hypotheses {
+		titles(a.Hypotheses[i].Supporting)
+		titles(a.Hypotheses[i].Contradicting)
+	}
+	for i := range a.Limitations {
+		if a.Limitations[i].Code == rca.LimitationProviderEventsUnconnected {
+			a.Limitations[i].Detail = agentFenced(a.Limitations[i].Detail)
+		}
+	}
 }
 
 // trim drops what the devices logged and showed, the last first, until fits
