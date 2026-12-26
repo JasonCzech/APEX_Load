@@ -18,6 +18,7 @@ import PageViewToggle from './PageViewToggle'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import { hasMetricSlaStatus, judgedMetricSlas, useMetricSlaLiveStatus, type MetricSlaLiveStatus as MetricSlaLiveStatusState } from './useMetricSlaLiveStatus'
 import { metricSlaDeviceLines as deviceSlaLinesFor, metricSlaRouteLatencyLines, type MetricSlaChartLine, type MetricSlaDeviceChartLine } from './metricSlaChartLines'
+import { PROVISIONAL_WAITING, provisionalAnnouncement } from './provisionalReadingModel'
 import { useProvisionalReadings } from './useProvisionalReadings'
 import StatusBadge from './StatusBadge'
 import CommandCenterOverview, { type CommandCenterOverviewProps } from './CommandCenterOverview'
@@ -2273,6 +2274,9 @@ export default function CommandCenterPrototype({
           onOpenRootCause={testId && onOpenRootCause ? () => onOpenRootCause(testId) : undefined}
         />
       )}
+      {/* There before the first reading is, or a screen reader may not announce that one. */}
+      {liveMode && <span className="sr-only" aria-live="polite">{provisionalAnnouncement(provisional.readings[0])}</span>}
+      {liveMode && provisional.waiting && <p className="command-control-readonly">{PROVISIONAL_WAITING[provisional.waiting]}</p>}
       {liveMode && provisional.readings.length > 0 && (
         <LazyLoadBoundary title="Provisional readings could not be loaded.">
           <Suspense fallback={null}>

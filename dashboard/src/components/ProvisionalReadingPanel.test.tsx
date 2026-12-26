@@ -30,7 +30,7 @@ describe('ProvisionalReadingPanel', () => {
   it('shows the level, its validity, what moved, low-confidence explanations and what is missing', async () => {
     await show([reading({ more_changes: 2 })])
     expect(container.querySelector('h3')?.textContent).toBe('Load level reading Provisional')
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toMatch(/^20 VUsers, .+ to .+: 3 changes$/)
+    expect(container.querySelector('.provisional-reading-heading > span')?.textContent).toMatch(/^20 VUsers, .+ to .+: 3 changes$/)
     expect(text()).toContain('It is in doubt whether this level carried its load: A load generator held high CPU')
     expect(text()).toMatch(/Checkout P95 rose at .+ \(\+240 ms\)/)
     expect(text()).toContain('2 more changes are not listed.')
@@ -54,6 +54,9 @@ describe('ProvisionalReadingPanel', () => {
     const earlier = container.querySelector('details')
     expect(earlier?.querySelector('summary')?.textContent).toBe('Earlier levels (1)')
     expect(earlier?.textContent).toContain('Checkout P95')
+    // What a level showed is below the level.
+    expect(earlier?.querySelectorAll('h4')).toHaveLength(1)
+    expect(Array.from(earlier?.querySelectorAll('h5') ?? []).map(heading => heading.textContent)).toContain('Possible explanations')
   })
 
   it('says how exactly each start is known, and only names a first change when it can be told', async () => {

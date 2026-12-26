@@ -59,9 +59,15 @@ describe('CommandCenterPrototype provisional reading', () => {
   it('shows nothing until a level was read, then the streamed reading', async () => {
     await render('RUNNING')
     expect(panel()).toBeNull()
+    expect(container.textContent).toContain('No load level reading yet.')
+    // The live region is there before what it announces.
+    const announced = Array.from(container.querySelectorAll('.sr-only[aria-live="polite"]')).find(region => region.textContent === '')
     stream.reading = provisionalReadingFixture()
     await render('RUNNING')
     expect(panel()?.textContent).toContain('Checkout P95')
+    expect(announced?.isConnected).toBe(true)
+    expect(announced?.textContent).toMatch(/^Provisional load level reading\. 20 VUsers, .+: 3 changes$|^Provisional load level reading\. .+: 1 change$/)
+    expect(container.textContent).not.toContain('No load level reading yet.')
     expect(panel()?.textContent).not.toContain('The run has ended')
   })
 

@@ -53,6 +53,9 @@ describe('RcaDevices', () => {
     expect(container.textContent).toContain('Video from 1:05')
     expect(container.querySelector('video, img')).toBeNull()
     const [showVideo, showImage] = [...container.querySelectorAll('button')]
+    // Each says which one it shows.
+    expect(showVideo.getAttribute('aria-label')).toMatch(/^Show Video from 1:05, .+, Open search$/)
+    expect(showImage.getAttribute('aria-label')).toMatch(/^Show Screenshot at /)
     await act(async () => { showVideo.click(); showImage.click() })
     const element = container.querySelector('video')!
     expect(element.src).toContain('/api/v1/tests/run-1/archive/device/artifacts/video.mp4')

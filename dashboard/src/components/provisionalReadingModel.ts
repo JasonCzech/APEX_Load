@@ -1,4 +1,5 @@
 import type { ProvisionalReading } from '../types/provisionalReading'
+import { formatTimeOfDay } from '../utils/dateTime'
 
 const PROVISIONAL_READING_SCHEMA = 'apexload.root_cause_provisional.v1'
 const PROVISIONAL_READING_MESSAGE = 'rca_provisional'
@@ -44,4 +45,22 @@ export function withProvisionalReading(readings: readonly ProvisionalReading[], 
   return [next, ...readings.filter(reading => reading.generation === next.generation && provisionalReadingKey(reading) !== provisionalReadingKey(next))]
     .sort((a, b) => time(b.level.end) - time(a.level.end) || time(b.computed_at) - time(a.computed_at))
     .slice(0, MAX_PROVISIONAL_READINGS)
+}
+
+export const provisionalLevelText = ({ level }: ProvisionalReading) => `${level.label || 'Load level'}, ${formatTimeOfDay(level.start)} to ${formatTimeOfDay(level.end)}`
+
+export function provisionalSummaryText(reading: ProvisionalReading): string {
+  if (reading.state === 'skipped') return 'not read'
+  if (reading.changes.length === 0) return 'no change found'
+  const changes = reading.changes.length + (reading.more_changes ?? 0)
+  return `${changes} ${changes === 1 ? 'change' : 'changes'}`
+}
+
+/** What a screen reader is told of the latest reading, on its own. */
+export const provisionalAnnouncement = (latest: ProvisionalReading | undefined) =>
+  latest ? `Provisional load level reading. ${provisionalLevelText(latest)}: ${provisionalSummaryText(latest)}` : ''
+
+export const PROVISIONAL_WAITING: Record<'none_yet' | 'not_held_here', string> = {
+  none_yet: 'No load level reading yet. One appears when a steady level of about 90 seconds or more ends. Readings from before a controller restart are not kept.',
+  not_held_here: 'Load level readings appear here as levels end. Those from before this page was opened are not shown.',
 }

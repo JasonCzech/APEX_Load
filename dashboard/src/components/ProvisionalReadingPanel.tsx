@@ -2,7 +2,7 @@ import { useId } from 'react'
 
 import type { ProvisionalReading } from '../types/provisionalReading'
 import { formatTimeOfDay } from '../utils/dateTime'
-import { provisionalReadingKey } from './provisionalReadingModel'
+import { provisionalLevelText, provisionalReadingKey, provisionalSummaryText } from './provisionalReadingModel'
 import { formatRcaDuration, rcaMovedVerb, rcaServerText } from './rca/rcaModel'
 import './ProvisionalReadingPanel.css'
 
@@ -14,16 +14,7 @@ const LOAD_CARRIED: Record<string, string> = {
   invalid: 'This level did not carry its load',
 }
 
-const levelText = ({ level }: ProvisionalReading) => `${level.label || 'Load level'}, ${formatTimeOfDay(level.start)} to ${formatTimeOfDay(level.end)}`
-
-function summaryText(reading: ProvisionalReading): string {
-  if (reading.state === 'skipped') return 'not read'
-  if (reading.changes.length === 0) return 'no change found'
-  const changes = reading.changes.length + (reading.more_changes ?? 0)
-  return `${changes} ${changes === 1 ? 'change' : 'changes'}`
-}
-
-function Reading({ reading }: { reading: ProvisionalReading }) {
+function Reading({ reading, heading: Heading = 'h4' }: { reading: ProvisionalReading; heading?: 'h4' | 'h5' }) {
   if (reading.state === 'skipped') {
     return <p className="provisional-reading-quiet">Level not read. {reading.skipped_reason}</p>
   }
@@ -42,7 +33,7 @@ function Reading({ reading }: { reading: ProvisionalReading }) {
         <p>No change was found within this level. That does not mean the run is healthy: a change that came with the load step is not looked for.</p>
       ) : (
         <div>
-          <h4>{reading.order_unclear || reading.level.read_from ? 'What moved' : 'What moved first'}</h4>
+          <Heading>{reading.order_unclear || reading.level.read_from ? 'What moved' : 'What moved first'}</Heading>
           {reading.order_unclear && <p>Which of these moved first cannot be told: their start times are too close for how exactly they are known.</p>}
           <ul>
             {reading.changes.map((change, index) => (
@@ -58,7 +49,7 @@ function Reading({ reading }: { reading: ProvisionalReading }) {
       )}
       {reading.possible_explanations.length > 0 && (
         <div>
-          <h4>Possible explanations</h4>
+          <Heading>Possible explanations</Heading>
           <ul>
             {reading.possible_explanations.map((explanation, index) => (
               <li key={index}>
@@ -72,7 +63,7 @@ function Reading({ reading }: { reading: ProvisionalReading }) {
       )}
       {reading.missing_evidence.length > 0 && (
         <div>
-          <h4>Still missing</h4>
+          <Heading>Still missing</Heading>
           <ul>
             {reading.missing_evidence.map(missing => <li key={missing}>{serverText(missing)}</li>)}
           </ul>
@@ -95,16 +86,16 @@ export default function ProvisionalReadingPanel({ readings, ended }: { readings:
     <section className="command-panel provisional-reading" aria-labelledby={headingId}>
       <div className="provisional-reading-heading">
         <h3 id={headingId}>Load level reading <span className="provisional-reading-pill">Provisional</span></h3>
-        <span aria-live="polite">{levelText(latest)}: {summaryText(latest)}</span>
+        <span>{provisionalLevelText(latest)}: {provisionalSummaryText(latest)}</span>
       </div>
       <Reading reading={latest} />
       {earlier.length > 0 && (
         <details>
           <summary>Earlier levels ({earlier.length})</summary>
           {earlier.map(reading => (
-            <section key={provisionalReadingKey(reading)} aria-label={levelText(reading)}>
-              <h4>{levelText(reading)}: {summaryText(reading)}</h4>
-              <Reading reading={reading} />
+            <section key={provisionalReadingKey(reading)} aria-label={provisionalLevelText(reading)}>
+              <h4>{provisionalLevelText(reading)}: {provisionalSummaryText(reading)}</h4>
+              <Reading reading={reading} heading="h5" />
             </section>
           ))}
         </details>

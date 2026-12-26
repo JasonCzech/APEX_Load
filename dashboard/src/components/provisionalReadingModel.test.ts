@@ -60,6 +60,8 @@ describe('provisional readings', () => {
       expect.stringContaining('= useExecutionMetricsStream('),
       expect.stringContaining('const provisional = useProvisionalReadings('),
       'analysisArrived={provisional.replaced}',
+      '{liveMode && <span className="sr-only" aria-live="polite">{provisionalAnnouncement(provisional.readings[0])}</span>}',
+      '{liveMode && provisional.waiting && <p className="command-control-readonly">{PROVISIONAL_WAITING[provisional.waiting]}</p>}',
       '{liveMode && provisional.readings.length > 0 && (',
       '<ProvisionalReadingPanel readings={provisional.readings} ended={provisional.ended} />',
     ])

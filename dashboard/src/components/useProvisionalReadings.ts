@@ -19,9 +19,11 @@ export interface ProvisionalReadings {
   ended: boolean
   /** Readings were shown here, and the analysis of the run's archive has since replaced them. */
   replaced: boolean
+  /** Why there is none to show: the controller has read no level yet, or another one drives the run. */
+  waiting?: 'none_yet' | 'not_held_here'
 }
 
-type Held = { run: string; readings: ProvisionalReading[]; replaced: boolean }
+type Held = { run: string; readings: ProvisionalReading[]; replaced: boolean; waiting?: ProvisionalReadings['waiting'] }
 const NOTHING: Held = { run: '', readings: [], replaced: false }
 
 function isRefusal(error: unknown): boolean {
@@ -97,11 +99,14 @@ export function useProvisionalReadings({ testId, status, startedAt, streamed, st
         setHeld(before => {
           const shown = before.run === run ? before : { ...NOTHING, run }
           // Another controller drives the run: only the stream brings its readings.
-          if (elsewhere && !expired) return shown
+          if (elsewhere && !expired) return { ...shown, waiting: 'not_held_here' }
           if (gone) return { run, readings: [], replaced: answer.reason === 'replaced' && (shown.replaced || shown.readings.length > 0) }
           // One that arrived while this was being answered may not be in the answer.
           const arrived = streamedRef.current
-          return { run, replaced: false, readings: arrived && arrived !== streamedBefore && arrived.test_id === testId ? withProvisionalReading(readings, arrived) : readings }
+          const held = arrived && arrived !== streamedBefore && arrived.test_id === testId ? withProvisionalReading(readings, arrived) : readings
+          // A controller that restarted or took the run over has lost what was
+          // read before. It is still true of the run, so the page keeps it.
+          return { run, replaced: false, waiting: answer.reason === 'none_yet' ? 'none_yet' : undefined, readings: ended ? held : [...shown.readings].reverse().reduce(withProvisionalReading, held) }
         })
         if (!ended) tries = 0
         else if (!settled) again()
@@ -130,5 +135,6 @@ export function useProvisionalReadings({ testId, status, startedAt, streamed, st
     }
   }, [ended, run, streamEpoch, testId])
 
-  return held.run === run && run ? { readings: held.readings, ended, replaced: held.replaced } : { readings: [], ended, replaced: false }
+  const waiting = held.readings.length === 0 && !ended ? held.waiting : undefined
+  return held.run === run && run ? { readings: held.readings, ended, replaced: held.replaced, ...(waiting && { waiting }) } : { readings: [], ended, replaced: false }
 }

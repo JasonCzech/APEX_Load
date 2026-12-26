@@ -3034,7 +3034,7 @@ valid: it is `unknown` unless something else is known against it.
 
 **Limits.** A controller reads one level at a time, apart from the publication of
 metrics, which never waits for it. A reading may take 5 seconds, and
-64 MiB for its evidence, over 300 series of 3,600 points; its monitor reads may take
+128 MiB for its evidence, over 300 series of 3,600 points; its monitor reads may take
 200 batches, 50,000 points and 2 seconds. The time is checked between database
 calls, so one that does not answer can hold up later readings, but not the
 dropping of old ones. Out of time or memory it keeps nothing it had found:
@@ -3058,8 +3058,10 @@ dropped or shown: the route answers 503 and a level that ends waits.
 **Load level reading** panel marked **Provisional**. It shows the level and its
 load, whether the load generators could carry it, what moved first, possible
 explanations (always "Low confidence") and what is still missing. Earlier levels
-are folded below the latest one. There is no panel until a level was read, or in a
-project that does not show root-cause analyses. A reading changes no run status and
+are folded below the latest one. There is no panel until a level was read, only a line that says
+when one comes, and neither in a project that does not show root-cause analyses.
+Readings already on an open page stay there when the controller restarts or another
+one takes the run over; a page opened later does not have them. A reading changes no run status and
 raises no alert or notification. When the run ends, its report takes over from
 Command Center and shows the analysis of the archive. Where run reports are turned
 off, Command Center keeps the panel until such an analysis completes, or for 30

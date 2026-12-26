@@ -688,6 +688,41 @@ func TestRCAProvisionalMemoryIsBounded(t *testing.T) {
 	}
 }
 
+// A level of as many intervals and series as a pass takes is read within its
+// time and memory.
+func TestRCAProvisionalReadsALevelOfRealisticSize(t *testing.T) {
+	b := defaultRCAProvisionalBudget
+	if full := uint64(b.MaxSeriesPoints*summaryRecordBytes + defaultRCAProvisionalLimits.points*metricPointBytes + b.MaxSeries*b.MaxSeriesPoints*seriesPointBytes); full >= b.MaxHeapBytes {
+		t.Fatalf("the evidence the bounds allow takes %d bytes of %d", full, b.MaxHeapBytes)
+	}
+	const intervals = 700
+	f := newProvisionalFixture(t)
+	for i := range intervals + 1 {
+		vusers, checkout := int64(50), 100.0
+		if i >= intervals {
+			vusers = 100
+		}
+		if i >= intervals*2/3 {
+			checkout = 400
+		}
+		f.points++
+		live := provisionalPoint(f.at(f.points), f.points, vusers, checkout)
+		transactions := live.NativeEvidence.Dimensions["transaction"]
+		for n := range 90 {
+			transactions[fmt.Sprintf("Step %02d", n)] = transactions["Search"]
+		}
+		f.publishPoint(f.run, live)
+	}
+	began := time.Now()
+	f.readAll()
+	took := time.Since(began)
+	got := f.get()
+	if len(got.Readings) != 1 || got.Readings[0].State != rcaProvisionalReadingState || len(got.Readings[0].Changes) == 0 {
+		t.Fatalf("%s: %+v", took, got)
+	}
+	t.Logf("read in %s", took)
+}
+
 func TestRCAProvisionalReadingFitsItsBound(t *testing.T) {
 	long := strings.Repeat("réponse \"<x>\" ", 2000)
 	r := RCAProvisionalReading{Validity: &RCAProvisionalValidity{Reasons: []string{long}}, MissingEvidence: slices.Repeat([]string{long}, 40)}
