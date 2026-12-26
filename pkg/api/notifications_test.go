@@ -680,3 +680,26 @@ func TestValidateNotificationsRejectsRedactedURLPlaceholder(t *testing.T) {
 		t.Fatalf("valid URL unexpectedly failed: %v", err)
 	}
 }
+
+// A test's name, or what a target said, is text to Slack and Grafana: it pings
+// nobody and links nowhere.
+func TestNotificationTextIsNotReadAsMarkup(t *testing.T) {
+	event := NotificationEvent{
+		Type: "test_completed", TestID: "<!here>", TestName: "R&D <!channel>", ProjectID: "<@U1>", Status: "<b>FAILED</b>", Severity: "<i>high</i>",
+		Summary: `<a href="https://example.com">log in</a>`, Conditions: []string{"p95 > 2 s", "<https://example.com|open>"}, Timestamp: time.Date(2026, time.October, 9, 12, 0, 0, 0, time.UTC),
+	}
+	slack := buildSlackNotificationPayload(event)
+	texts := []string{slack["text"].(string)}
+	for _, field := range notificationSlackFields(event) {
+		texts = append(texts, field["text"].(string))
+	}
+	grafana := buildGrafanaNotificationPayload(event)["text"].(string)
+	for _, text := range append(texts, grafana) {
+		if strings.ContainsAny(text, "<>") {
+			t.Errorf("%q", text)
+		}
+	}
+	if len(texts) != 8 || !strings.Contains(texts[0], "R&amp;D &lt;!channel&gt;") || !strings.Contains(grafana, "R&amp;D &lt;!channel&gt;") {
+		t.Fatalf("%q, %q", texts, grafana)
+	}
+}
