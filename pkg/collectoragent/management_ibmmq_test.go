@@ -202,8 +202,17 @@ func TestIBMMQManagementShortPollsReachEveryQueue(t *testing.T) {
 		}
 		first[f.calls[0]] = true
 	}
-	if len(first) < 2 {
-		t.Fatalf("every poll starts at %v", first)
+	if len(first) != 4 {
+		t.Fatalf("polls start only at %v", first)
+	}
+	for n := 1; n <= 100; n++ {
+		starts := map[int]bool{}
+		for sequence := range n {
+			starts[ibmMQFirstQueue(int64(sequence), n)] = true
+		}
+		if len(starts) != n {
+			t.Errorf("polls of %d queues start at %d of them", n, len(starts))
+		}
 	}
 	short, cancel := context.WithTimeout(context.Background(), 1900*time.Millisecond)
 	defer cancel()

@@ -210,7 +210,7 @@ func (o ibmMQManagementObserver) observe(ctx context.Context, poll *managementOb
 	captured := make([]time.Time, len(rows))
 	// A poll too short for every queue starts elsewhere the next time.
 	sequence, _ := strconv.ParseInt(poll.grant.PollSequence, 10, 64)
-	first := int(sequence % int64(len(rows)) * int64(len(rows)/3+1) % int64(len(rows)))
+	first := ibmMQFirstQueue(sequence, len(rows))
 	stopped := ""
 	for n := range rows {
 		i := (first + n) % len(rows)
@@ -256,6 +256,23 @@ func (o ibmMQManagementObserver) observe(ctx context.Context, poll *managementOb
 		return nil, &managementObservationError{reason: "invalid"}
 	}
 	return &snapshot, nil
+}
+
+// ibmMQFirstQueue is where a poll of n queues starts: about a third of them
+// further each time, by a step that shares no divisor with n, so that n polls
+// start at every one.
+func ibmMQFirstQueue(sequence int64, n int) int {
+	divisor := func(a, b int) int {
+		for b != 0 {
+			a, b = b, a%b
+		}
+		return a
+	}
+	step := n/3 + 1
+	for divisor(step, n) != 1 {
+		step++
+	}
+	return int(sequence % int64(n) * int64(step) % int64(n))
 }
 
 // readIBMMQQueue displays one queue and its status. The time is that of the
