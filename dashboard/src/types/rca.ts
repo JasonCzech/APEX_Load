@@ -55,7 +55,7 @@ export interface RcaAnomaly {
   // before it.
   recurring?: boolean
   // pattern says how a change that is no step differed.
-  pattern?: 'bursts' | 'dispersion' | 'tail' | string
+  pattern?: 'bursts' | 'dispersion' | 'tail'
   // fdr_rejected says that chance explains a change like this among so many
   // series; it supports nothing.
   fdr_rejected?: boolean
@@ -546,7 +546,7 @@ export interface RcaGraphEdge {
   kind: string
   from: string
   to: string
-  confidence: string
+  confidence: 'explicit' | 'provider' | 'inferred'
   provenance: string
   used: boolean
   ambiguous?: boolean
@@ -822,7 +822,7 @@ export interface RcaAnalysisResponse {
   device_media_expires_at?: string
   device_evidence_restricted?: boolean
   // Connections whose saved link template no longer works, so they give no links.
-  link_problems?: { provider: string; connection_id: string; reason: string }[]
+  link_problems?: { provider: string; connection_id: string; setting: 'ui_url' | 'trace_template' | 'window_template' | 'entity_template'; reason: string }[]
 }
 
 // RcaDeviceMoment is a device session and the anomaly it is shown for.
@@ -914,7 +914,7 @@ export interface RcaNarrativeValue {
 export interface ReportRootCauseCause {
   signature: string
   title: string
-  status: 'supported' | 'ruled_out' | 'not_supported' | 'not_measured' | string
+  status: 'supported' | 'ruled_out' | 'not_supported' | 'not_measured'
   reason: string
   // symptom_count symptoms gave the status, of those the cause could explain.
   symptom_count: number
@@ -984,7 +984,7 @@ export interface ReportRootCause {
   changes_with_build?: string[]
   // considered is what each cause that could explain a symptom came to, one
   // entry per symptom.
-  considered?: { symptom: string; not_applicable?: number; causes: { title: string; verdict: string; status: string; reasons?: string[] }[] }[]
+  considered?: { symptom: string; not_applicable?: number; causes: { title: string; verdict: string; status: ReportRootCauseCause['status']; reasons?: string[] }[] }[]
   // targets are the limits the run breached, failures first, each with the
   // changes that breached it or that there was none.
   targets?: { target: string; status: string; findings: string[] }[]
@@ -1337,7 +1337,7 @@ export interface RcaDiffRevision {
   revision: number
   completed_at?: string
   engine: string
-  outcome: string
+  outcome: RcaOutcome
 }
 
 // RcaRevisionDiff is what differs between two analyses of one run (Go
@@ -1357,8 +1357,8 @@ export interface RcaRevisionDiff {
     change: 'added' | 'removed' | 'changed'
     rank_before?: number
     rank_after?: number
-    confidence_before?: string
-    confidence_after?: string
+    confidence_before?: RcaConfidence
+    confidence_after?: RcaConfidence
     text: string
   }>
   inputs: Array<{ input: string; text: string }>

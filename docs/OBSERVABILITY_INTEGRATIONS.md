@@ -510,8 +510,9 @@ without links and with `links_unavailable`.
   the window link, when the run used one connection of that provider.
 - **Settings that no longer fit.** Saved settings are checked again whenever links
   are made, so a template that no longer fits its connection, for example after the
-  connection's address changed, gives none. An analysis's response names each such
-  connection of the run, with the reason, in `link_problems`, and the panel says so.
+  connection's address changed, gives none. The connection's other templates still
+  make theirs. An analysis's response names each such setting of the run's connections,
+  with the reason, in `link_problems`, and the panel says which links are missing.
 - **Budget.** Link settings are one definition per connection and do not count
   toward the project's 1000 mappings and comparisons. They outlive a deleted
   connection unused, since connection IDs are never reused.

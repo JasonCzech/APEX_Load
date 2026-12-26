@@ -43,7 +43,7 @@ export default function ConnectionLinkTemplates({ projectId, kind, connectionId,
   const [open, setOpen] = useState(false)
   // Closing hides the form and keeps what was typed in it.
   const [opened, setOpened] = useState(false)
-  // faulty says that a saved template no longer fits the connection, so that its card
+  // faulty says that at least one saved template no longer fits the connection, so that its card
   // tells it without being opened. The form says so once it has read them.
   const [faulty, setFaulty] = useState(false)
   const path = linksPath(projectId, kind, connectionId)
@@ -61,8 +61,8 @@ export default function ConnectionLinkTemplates({ projectId, kind, connectionId,
     setOpen(event.currentTarget.open)
     if (event.currentTarget.open) setOpened(true)
   }}>
-    <summary>Link templates<span className="sr-only"> of {name}</span>{faulty && <>: <strong>no longer fit the connection</strong></>}</summary>
-    {faulty && !open && <p className="form-error" role="note">Reports have no such links until these templates are fixed.</p>}
+    <summary>Link templates<span className="sr-only"> of {name}</span>{faulty && <>: <strong>some no longer fit the connection</strong></>}</summary>
+    {faulty && !open && <p className="form-error" role="note">Reports lack the links of those templates until they are fixed.</p>}
     {opened && <LinkTemplatesForm key={`${projectId}/${kind}/${connectionId}`} projectId={projectId} kind={kind} connectionId={connectionId} name={name} open={open} revision={revision} onRead={read => setFaulty(Boolean(read.problem))} />}
   </details>
 }
@@ -184,7 +184,7 @@ function LinkTemplatesForm({ projectId, kind, connectionId, name, open, revision
   return <div ref={formRef} role="group" aria-label={`Link templates of ${name}`}>
     {error && <p id={`${id}-error`} className="form-error" role="alert">{error}</p>}
     {error && outdated && <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setReload(value => value + 1)}>Load again</button>}
-    {problem && <p id={`${id}-problem`} className="form-error" role="note">These templates no longer fit the connection, so reports have no such links until this is fixed. {problem.text}</p>}
+    {problem && <p id={`${id}-problem`} className="form-error" role="note">A template no longer fits the connection, so reports lack its links until it is fixed. {problem.text}</p>}
     {notice && <p role="status">{notice}</p>}
     {!links && !error && <p role="status">Loading the link templates…</p>}
     {links && <>

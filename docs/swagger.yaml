@@ -23211,6 +23211,11 @@ paths:
                                 type: string
                               status:
                                 type: string
+                                enum:
+                                  - supported
+                                  - ruled_out
+                                  - not_supported
+                                  - not_measured
                               symptom_count:
                                 type: integer
                                 format: int64
@@ -23256,6 +23261,11 @@ paths:
                                         type: string
                                     status:
                                       type: string
+                                      enum:
+                                        - supported
+                                        - ruled_out
+                                        - not_supported
+                                        - not_measured
                                     title:
                                       type: string
                                     verdict:
@@ -589686,6 +589696,11 @@ paths:
                               type: string
                             status:
                               type: string
+                              enum:
+                                - supported
+                                - ruled_out
+                                - not_supported
+                                - not_measured
                             symptom_count:
                               type: integer
                               format: int64
@@ -589738,6 +589753,11 @@ paths:
                                       type: string
                                   status:
                                     type: string
+                                    enum:
+                                      - supported
+                                      - ruled_out
+                                      - not_supported
+                                      - not_measured
                                   title:
                                     type: string
                                   verdict:
@@ -592907,6 +592927,10 @@ paths:
                               description: Duration in nanoseconds.
                             pattern:
                               type: string
+                              enum:
+                                - bursts
+                                - dispersion
+                                - tail
                             peak_z:
                               type: number
                               format: double
@@ -594125,6 +594149,10 @@ paths:
                                   type: boolean
                                 confidence:
                                   type: string
+                                  enum:
+                                    - explicit
+                                    - provider
+                                    - inferred
                                 from:
                                   type: string
                                 id:
@@ -595514,10 +595542,18 @@ paths:
                           type: string
                         reason:
                           type: string
+                        setting:
+                          type: string
+                          enum:
+                            - ui_url
+                            - trace_template
+                            - window_template
+                            - entity_template
                       required:
                         - connection_id
                         - provider
                         - reason
+                        - setting
                   origin:
                     type: string
                     enum:
@@ -596163,6 +596199,11 @@ paths:
                               type: string
                             status:
                               type: string
+                              enum:
+                                - supported
+                                - ruled_out
+                                - not_supported
+                                - not_measured
                             symptom_count:
                               type: integer
                               format: int64
@@ -596215,6 +596256,11 @@ paths:
                                       type: string
                                   status:
                                     type: string
+                                    enum:
+                                      - supported
+                                      - ruled_out
+                                      - not_supported
+                                      - not_measured
                                   title:
                                     type: string
                                   verdict:
@@ -596864,6 +596910,10 @@ paths:
                               description: Duration in nanoseconds.
                             pattern:
                               type: string
+                              enum:
+                                - bursts
+                                - dispersion
+                                - tail
                             peak_z:
                               type: number
                               format: double
@@ -598082,6 +598132,10 @@ paths:
                                   type: boolean
                                 confidence:
                                   type: string
+                                  enum:
+                                    - explicit
+                                    - provider
+                                    - inferred
                                 from:
                                   type: string
                                 id:
@@ -599707,6 +599761,10 @@ paths:
                               description: Duration in nanoseconds.
                             pattern:
                               type: string
+                              enum:
+                                - bursts
+                                - dispersion
+                                - tail
                             peak_z:
                               type: number
                               format: double
@@ -600925,6 +600983,10 @@ paths:
                                   type: boolean
                                 confidence:
                                   type: string
+                                  enum:
+                                    - explicit
+                                    - provider
+                                    - inferred
                                 from:
                                   type: string
                                 id:
@@ -602314,10 +602376,18 @@ paths:
                           type: string
                         reason:
                           type: string
+                        setting:
+                          type: string
+                          enum:
+                            - ui_url
+                            - trace_template
+                            - window_template
+                            - entity_template
                       required:
                         - connection_id
                         - provider
                         - reason
+                        - setting
                   origin:
                     type: string
                     enum:
@@ -602963,6 +603033,11 @@ paths:
                               type: string
                             status:
                               type: string
+                              enum:
+                                - supported
+                                - ruled_out
+                                - not_supported
+                                - not_measured
                             symptom_count:
                               type: integer
                               format: int64
@@ -603015,6 +603090,11 @@ paths:
                                       type: string
                                   status:
                                     type: string
+                                    enum:
+                                      - supported
+                                      - ruled_out
+                                      - not_supported
+                                      - not_measured
                                   title:
                                     type: string
                                   verdict:
@@ -603915,6 +603995,10 @@ paths:
                         type: string
                       outcome:
                         type: string
+                        enum:
+                          - supported
+                          - insufficient_evidence
+                          - no_supported_hypothesis
                       revision:
                         type: integer
                         format: int64
@@ -603937,6 +604021,10 @@ paths:
                         type: string
                       outcome:
                         type: string
+                        enum:
+                          - supported
+                          - insufficient_evidence
+                          - no_supported_hypothesis
                       revision:
                         type: integer
                         format: int64
@@ -603960,8 +604048,16 @@ paths:
                             - changed
                         confidence_after:
                           type: string
+                          enum:
+                            - high
+                            - medium
+                            - low
                         confidence_before:
                           type: string
+                          enum:
+                            - high
+                            - medium
+                            - low
                         place:
                           type: string
                         rank_after:
@@ -604109,6 +604205,10 @@ paths:
                     type: string
                   confidence:
                     type: string
+                    enum:
+                      - high
+                      - medium
+                      - low
                   contradicting:
                     type: array
                     items:
@@ -605060,6 +605160,10 @@ paths:
                               description: Duration in nanoseconds.
                             pattern:
                               type: string
+                              enum:
+                                - bursts
+                                - dispersion
+                                - tail
                             peak_z:
                               type: number
                               format: double
@@ -606278,6 +606382,10 @@ paths:
                                   type: boolean
                                 confidence:
                                   type: string
+                                  enum:
+                                    - explicit
+                                    - provider
+                                    - inferred
                                 from:
                                   type: string
                                 id:
@@ -607667,10 +607775,18 @@ paths:
                           type: string
                         reason:
                           type: string
+                        setting:
+                          type: string
+                          enum:
+                            - ui_url
+                            - trace_template
+                            - window_template
+                            - entity_template
                       required:
                         - connection_id
                         - provider
                         - reason
+                        - setting
                   origin:
                     type: string
                     enum:
@@ -608316,6 +608432,11 @@ paths:
                               type: string
                             status:
                               type: string
+                              enum:
+                                - supported
+                                - ruled_out
+                                - not_supported
+                                - not_measured
                             symptom_count:
                               type: integer
                               format: int64
@@ -608368,6 +608489,11 @@ paths:
                                       type: string
                                   status:
                                     type: string
+                                    enum:
+                                      - supported
+                                      - ruled_out
+                                      - not_supported
+                                      - not_measured
                                   title:
                                     type: string
                                   verdict:
@@ -735144,6 +735270,9 @@ paths:
                                 type: string
                               direction:
                                 type: string
+                                enum:
+                                  - increase
+                                  - decrease
                               may_be_first:
                                 type: boolean
                               onset:
@@ -735154,6 +735283,10 @@ paths:
                                 format: int64
                               pattern:
                                 type: string
+                                enum:
+                                  - bursts
+                                  - dispersion
+                                  - tail
                               title:
                                 type: string
                             required:
@@ -735213,6 +735346,10 @@ paths:
                             properties:
                               confidence:
                                 type: string
+                                enum:
+                                  - high
+                                  - medium
+                                  - low
                               evidence:
                                 type: array
                                 items:
@@ -735239,6 +735376,10 @@ paths:
                           type: string
                         state:
                           type: string
+                          enum:
+                            - reading
+                            - nothing_found
+                            - skipped
                         test_id:
                           type: string
                         validity:
@@ -735250,6 +735391,11 @@ paths:
                                 type: string
                             verdict:
                               type: string
+                              enum:
+                                - valid
+                                - suspect
+                                - invalid
+                                - unknown
                           required:
                             - reasons
                             - verdict
@@ -735270,6 +735416,12 @@ paths:
                         - test_id
                   reason:
                     type: string
+                    enum:
+                      - disabled
+                      - none_yet
+                      - not_held_here
+                      - replaced
+                      - ended
                   schema_version:
                     type: string
                 required:

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -174,48 +173,69 @@ func (t *connectionLinkTarget) windowTemplate(settings ConnectionLinkSettings) s
 	return t.defaultWindow(settings)
 }
 
-// validateConnectionLinkSettings checks the UI URL and the templates in
-// effect, which are the connection's defaults when none is saved.
+// Settings a link problem names.
+const (
+	linkSettingUIURL          = "ui_url"
+	linkSettingTraceTemplate  = "trace_template"
+	linkSettingWindowTemplate = "window_template"
+	linkSettingEntityTemplate = "entity_template"
+)
+
+// connectionLinkFault is a link setting that does not fit its connection. The
+// links of the others are still made.
+type connectionLinkFault struct{ setting, reason string }
+
+// validateConnectionLinkSettings is the first of connectionLinkFaults as an error.
 func validateConnectionLinkSettings(target *connectionLinkTarget, settings ConnectionLinkSettings) error {
+	faults := connectionLinkFaults(target, settings)
+	if len(faults) == 0 {
+		return nil
+	}
+	return errors.New(faults[0].setting + ": " + faults[0].reason)
+}
+
+// connectionLinkFaults checks the UI URL and the templates in effect, which are
+// the connection's defaults when none is saved.
+func connectionLinkFaults(target *connectionLinkTarget, settings ConnectionLinkSettings) []connectionLinkFault {
+	var out []connectionLinkFault
+	fault := func(setting, reason string) { out = append(out, connectionLinkFault{setting, reason}) }
+	// check reports a template that names one of the refused placeholders or is no
+	// valid link to the connection.
+	check := func(setting, template string, refused ...string) {
+		for _, name := range refused {
+			if strings.Contains(template, "{"+name+"}") {
+				fault(setting, "it cannot use {"+name+"}")
+				return
+			}
+		}
+		if err := deeplink.Validate(template, target.allowedHosts(settings)); err != nil {
+			fault(setting, err.Error())
+		}
+	}
 	if raw := strings.TrimSpace(settings.UIURL); raw != "" {
 		if !target.acceptsUIURL {
-			return errors.New("ui_url applies only to Elasticsearch (Kibana) connections")
-		}
-		// Braces would put placeholders into the default template's path.
-		u, err := url.Parse(raw)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(raw) > 2048 || strings.ContainsAny(raw, "{} \t\r\n") {
-			return errors.New("ui_url must be an https origin with an optional path")
+			fault(linkSettingUIURL, "it applies only to Elasticsearch (Kibana) connections")
+		} else if u, err := url.Parse(raw); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(raw) > 2048 || strings.ContainsAny(raw, "{} \t\r\n") {
+			// Braces would put placeholders into the default template's path.
+			fault(linkSettingUIURL, "it must be an https origin with an optional path")
 		}
 	}
 	if template := target.traceTemplate(settings); template != "" {
-		if err := deeplink.Validate(template, target.allowedHosts(settings)); err != nil {
-			return fmt.Errorf("trace_template: %w", err)
-		}
+		check(linkSettingTraceTemplate, template)
 	}
 	if template := target.windowTemplate(settings); template != "" {
 		// A window link opens a time range; a run's windows name no trace
 		// and no entity, so a template that needs one would never expand.
-		for _, name := range []string{deeplink.TraceID, deeplink.EntityID} {
-			if strings.Contains(template, "{"+name+"}") {
-				return fmt.Errorf("window_template cannot use {%s}", name)
-			}
-		}
-		if err := deeplink.Validate(template, target.allowedHosts(settings)); err != nil {
-			return fmt.Errorf("window_template: %w", err)
-		}
+		check(linkSettingWindowTemplate, template, deeplink.TraceID, deeplink.EntityID)
 	}
 	if template := settings.EntityTemplate; template != "" {
 		if !strings.Contains(template, "{"+deeplink.EntityID+"}") {
-			return errors.New("entity_template must use {entity_id}")
-		}
-		if strings.Contains(template, "{"+deeplink.TraceID+"}") {
-			return errors.New("entity_template cannot use {trace_id}")
-		}
-		if err := deeplink.Validate(template, target.allowedHosts(settings)); err != nil {
-			return fmt.Errorf("entity_template: %w", err)
+			fault(linkSettingEntityTemplate, "it must use {entity_id}")
+		} else {
+			check(linkSettingEntityTemplate, template, deeplink.TraceID)
 		}
 	}
-	return nil
+	return out
 }
 
 // loadConnectionLinkSettings reads the latest saved settings and revision;
@@ -411,20 +431,22 @@ func (s *Server) runLinkConnections(test *ManagedTest) ([]runLinkConnection, err
 }
 
 // RunLinkProblem says why a run's connection has fewer links than it is set up
-// for: a template that no longer fits it.
+// for: a link setting that no longer fits it, whose links alone are missing.
 type RunLinkProblem struct {
 	Provider     string `json:"provider"`
 	ConnectionID string `json:"connection_id"`
-	Reason       string `json:"reason"`
+	// Setting is ui_url, trace_template, window_template or entity_template.
+	Setting string `json:"setting"`
+	Reason  string `json:"reason"`
 }
 
-// runLinkProblems are the connections with a template compileRunLinkTargets
-// leaves out.
+// runLinkProblems are the connections' link settings that no longer fit them, whose
+// templates compileRunLinkTargets leaves out.
 func runLinkProblems(connections []runLinkConnection) []RunLinkProblem {
 	var out []RunLinkProblem
 	for _, c := range connections {
-		if err := validateConnectionLinkSettings(c.target, c.settings); err != nil {
-			out = append(out, RunLinkProblem{Provider: c.provider, ConnectionID: c.connectionID, Reason: err.Error()})
+		for _, f := range connectionLinkFaults(c.target, c.settings) {
+			out = append(out, RunLinkProblem{Provider: c.provider, ConnectionID: c.connectionID, Setting: f.setting, Reason: f.reason})
 		}
 	}
 	return out

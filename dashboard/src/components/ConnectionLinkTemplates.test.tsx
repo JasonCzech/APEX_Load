@@ -46,8 +46,8 @@ describe('ConnectionLinkTemplates', () => {
     const saved = { revision: 3, settings: { entity_template: ENTITY } }
     mocks.request.mockResolvedValue({ ...saved, problem: "entity_template: link must point at its connection's own host" })
     await act(async () => { root.render(<ConnectionLinkTemplates projectId="p" kind="dynatrace" connectionId="dt" name="Tenant" revision={1} />) })
-    expect(container.querySelector('summary')!.textContent).toBe('Link templates of Tenant: no longer fit the connection')
-    expect(container.textContent).toContain('Reports have no such links until these templates are fixed.')
+    expect(container.querySelector('summary')!.textContent).toBe('Link templates of Tenant: some no longer fit the connection')
+    expect(container.textContent).toContain('Reports lack the links of those templates until they are fixed.')
     await toggle(true)
     mocks.request.mockResolvedValue({ ...saved, revision: 4 })
     await type('Entity link', 'https://new.example.test/{entity_id}')
@@ -104,7 +104,7 @@ describe('ConnectionLinkTemplates', () => {
   it('says when saved templates no longer fit the connection', async () => {
     mocks.request.mockResolvedValue({ revision: 3, settings: { window_template: WINDOW }, problem: "window_template: link must point at its connection's own host" })
     await open()
-    expect(container.querySelector('[role="note"]')!.textContent).toContain("no longer fit the connection, so reports have no such links until this is fixed. Time window link: link must point at its connection's own host")
+    expect(container.querySelector('[role="note"]')!.textContent).toContain("A template no longer fits the connection, so reports lack its links until it is fixed. Time window link: link must point at its connection's own host")
     expect(input('Time window link')!.getAttribute('aria-invalid')).toBe('true')
   })
 

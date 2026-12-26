@@ -8450,7 +8450,7 @@ export interface operations {
                 "reason"?: string;
                 "references"?: Array<string>;
                 "signature"?: string;
-                "status"?: string;
+                "status"?: "supported" | "ruled_out" | "not_supported" | "not_measured";
                 "symptom_count"?: number;
                 "title"?: string;
               }>;
@@ -8464,7 +8464,7 @@ export interface operations {
               "considered"?: Array<{
                 "causes"?: Array<{
                   "reasons"?: Array<string>;
-                  "status"?: string;
+                  "status"?: "supported" | "ruled_out" | "not_supported" | "not_measured";
                   "title"?: string;
                   "verdict"?: string;
                 }>;
@@ -37053,7 +37053,7 @@ export interface operations {
                 "observed_median"?: (number) | null;
                 "onset": string;
                 "onset_uncertainty_ns": number;
-                "pattern"?: string;
+                "pattern"?: "bursts" | "dispersion" | "tail";
                 "peak_z": number;
                 "recovered": boolean;
                 "recurring"?: boolean;
@@ -37421,7 +37421,7 @@ export interface operations {
                 "cycles": Array<Array<string>>;
                 "edges": Array<{
                   "ambiguous"?: boolean;
-                  "confidence": string;
+                  "confidence": "explicit" | "provider" | "inferred";
                   "from": string;
                   "id": string;
                   "kind": string;
@@ -37864,6 +37864,7 @@ export interface operations {
               "connection_id": string;
               "provider": string;
               "reason": string;
+              "setting": "ui_url" | "trace_template" | "window_template" | "entity_template";
             }>;
             "origin"?: "requested" | "automatic";
             "presented": boolean;
@@ -38064,7 +38065,7 @@ export interface operations {
                 "reason": string;
                 "references"?: Array<string>;
                 "signature": string;
-                "status": string;
+                "status": "supported" | "ruled_out" | "not_supported" | "not_measured";
                 "symptom_count": number;
                 "title": string;
               }>;
@@ -38078,7 +38079,7 @@ export interface operations {
               "considered"?: Array<{
                 "causes": Array<{
                   "reasons"?: Array<string>;
-                  "status": string;
+                  "status": "supported" | "ruled_out" | "not_supported" | "not_measured";
                   "title": string;
                   "verdict": string;
                 }>;
@@ -97397,7 +97398,7 @@ export interface operations {
                 "observed_median"?: (number) | null;
                 "onset": string;
                 "onset_uncertainty_ns": number;
-                "pattern"?: string;
+                "pattern"?: "bursts" | "dispersion" | "tail";
                 "peak_z": number;
                 "recovered": boolean;
                 "recurring"?: boolean;
@@ -97765,7 +97766,7 @@ export interface operations {
                 "cycles": Array<Array<string>>;
                 "edges": Array<{
                   "ambiguous"?: boolean;
-                  "confidence": string;
+                  "confidence": "explicit" | "provider" | "inferred";
                   "from": string;
                   "id": string;
                   "kind": string;
@@ -98208,6 +98209,7 @@ export interface operations {
               "connection_id": string;
               "provider": string;
               "reason": string;
+              "setting": "ui_url" | "trace_template" | "window_template" | "entity_template";
             }>;
             "origin"?: "requested" | "automatic";
             "presented": boolean;
@@ -98408,7 +98410,7 @@ export interface operations {
                 "reason": string;
                 "references"?: Array<string>;
                 "signature": string;
-                "status": string;
+                "status": "supported" | "ruled_out" | "not_supported" | "not_measured";
                 "symptom_count": number;
                 "title": string;
               }>;
@@ -98422,7 +98424,7 @@ export interface operations {
               "considered"?: Array<{
                 "causes": Array<{
                   "reasons"?: Array<string>;
-                  "status": string;
+                  "status": "supported" | "ruled_out" | "not_supported" | "not_measured";
                   "title": string;
                   "verdict": string;
                 }>;
@@ -98649,7 +98651,7 @@ export interface operations {
                 "observed_median"?: (number) | null;
                 "onset": string;
                 "onset_uncertainty_ns": number;
-                "pattern"?: string;
+                "pattern"?: "bursts" | "dispersion" | "tail";
                 "peak_z": number;
                 "recovered": boolean;
                 "recurring"?: boolean;
@@ -99017,7 +99019,7 @@ export interface operations {
                 "cycles": Array<Array<string>>;
                 "edges": Array<{
                   "ambiguous"?: boolean;
-                  "confidence": string;
+                  "confidence": "explicit" | "provider" | "inferred";
                   "from": string;
                   "id": string;
                   "kind": string;
@@ -99460,6 +99462,7 @@ export interface operations {
               "connection_id": string;
               "provider": string;
               "reason": string;
+              "setting": "ui_url" | "trace_template" | "window_template" | "entity_template";
             }>;
             "origin"?: "requested" | "automatic";
             "presented": boolean;
@@ -99660,7 +99663,7 @@ export interface operations {
                 "reason": string;
                 "references"?: Array<string>;
                 "signature": string;
-                "status": string;
+                "status": "supported" | "ruled_out" | "not_supported" | "not_measured";
                 "symptom_count": number;
                 "title": string;
               }>;
@@ -99674,7 +99677,7 @@ export interface operations {
               "considered"?: Array<{
                 "causes": Array<{
                   "reasons"?: Array<string>;
-                  "status": string;
+                  "status": "supported" | "ruled_out" | "not_supported" | "not_measured";
                   "title": string;
                   "verdict": string;
                 }>;
@@ -99903,7 +99906,7 @@ export interface operations {
                 "observed_median"?: (number) | null;
                 "onset": string;
                 "onset_uncertainty_ns": number;
-                "pattern"?: string;
+                "pattern"?: "bursts" | "dispersion" | "tail";
                 "peak_z": number;
                 "recovered": boolean;
                 "recurring"?: boolean;
@@ -100271,7 +100274,7 @@ export interface operations {
                 "cycles": Array<Array<string>>;
                 "edges": Array<{
                   "ambiguous"?: boolean;
-                  "confidence": string;
+                  "confidence": "explicit" | "provider" | "inferred";
                   "from": string;
                   "id": string;
                   "kind": string;
@@ -100831,7 +100834,7 @@ export interface operations {
           "application/json": {
             "acceptance": string;
             "analysis_id": string;
-            "confidence": string;
+            "confidence": "high" | "medium" | "low";
             "contradicting"?: Array<string>;
             "disproof"?: string;
             "evidence": Array<string>;
@@ -101080,11 +101083,11 @@ export interface operations {
             "readings": Array<{
               "changes": Array<{
                 "amount": string;
-                "direction": string;
+                "direction": "increase" | "decrease";
                 "may_be_first"?: boolean;
                 "onset": string;
                 "onset_uncertainty_ms"?: number;
-                "pattern"?: string;
+                "pattern"?: "bursts" | "dispersion" | "tail";
                 "title": string;
               }>;
               "computed_at": string;
@@ -101103,7 +101106,7 @@ export interface operations {
               "more_changes"?: number;
               "order_unclear"?: boolean;
               "possible_explanations": Array<{
-                "confidence": string;
+                "confidence": "high" | "medium" | "low";
                 "evidence": Array<string>;
                 "reasons": Array<string>;
                 "title": string;
@@ -101112,14 +101115,14 @@ export interface operations {
               "schema_version": string;
               "sequence": number;
               "skipped_reason"?: string;
-              "state": string;
+              "state": "reading" | "nothing_found" | "skipped";
               "test_id": string;
               "validity"?: ({
                 "reasons": Array<string>;
-                "verdict": string;
+                "verdict": "valid" | "suspect" | "invalid" | "unknown";
               }) | null;
             }>;
-            "reason"?: string;
+            "reason"?: "disabled" | "none_yet" | "not_held_here" | "replaced" | "ended";
             "schema_version": string;
           };
         };
@@ -101168,21 +101171,21 @@ export interface operations {
               "analysis_id": string;
               "completed_at"?: (string) | null;
               "engine": string;
-              "outcome": string;
+              "outcome": "supported" | "insufficient_evidence" | "no_supported_hypothesis";
               "revision": number;
             }) | null;
             "analysis": {
               "analysis_id": string;
               "completed_at"?: (string) | null;
               "engine": string;
-              "outcome": string;
+              "outcome": "supported" | "insufficient_evidence" | "no_supported_hypothesis";
               "revision": number;
             };
             "hypotheses": Array<{
               "cause_key": string;
               "change": "added" | "removed" | "changed";
-              "confidence_after"?: string;
-              "confidence_before"?: string;
+              "confidence_after"?: "high" | "medium" | "low";
+              "confidence_before"?: "high" | "medium" | "low";
               "place"?: string;
               "rank_after"?: number;
               "rank_before"?: number;
@@ -118595,7 +118598,7 @@ export interface operations {
                 "reason": string;
                 "references"?: Array<string>;
                 "signature": string;
-                "status": string;
+                "status": "supported" | "ruled_out" | "not_supported" | "not_measured";
                 "symptom_count": number;
                 "title": string;
               }>;
@@ -118609,7 +118612,7 @@ export interface operations {
               "considered"?: Array<{
                 "causes": Array<{
                   "reasons"?: Array<string>;
-                  "status": string;
+                  "status": "supported" | "ruled_out" | "not_supported" | "not_measured";
                   "title": string;
                   "verdict": string;
                 }>;
