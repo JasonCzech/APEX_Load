@@ -58,6 +58,43 @@ type rcaShown struct {
 			Status   string   `json:"status"`
 			Findings []string `json:"findings"`
 		} `json:"targets"`
+		Contributions []struct {
+			Change string   `json:"change"`
+			Steps  []string `json:"steps"`
+		} `json:"contributions"`
+		Attributions []struct {
+			Change string   `json:"change"`
+			Lines  []string `json:"lines"`
+		} `json:"attributions"`
+		Errors []struct {
+			Change  string   `json:"change"`
+			Details []string `json:"details"`
+		} `json:"errors"`
+		BrowserBaseline *struct {
+			Summary       string   `json:"summary"`
+			Findings      []string `json:"findings"`
+			Qualification []string `json:"qualification"`
+			Limitations   []string `json:"limitations"`
+		} `json:"browser_baseline"`
+		BrowserSelection *struct {
+			Summary  string   `json:"summary"`
+			Reasons  []string `json:"reasons"`
+			Rejected []struct {
+				TestID  string   `json:"test_id"`
+				Reasons []string `json:"reasons"`
+			} `json:"rejected"`
+		} `json:"browser_selection"`
+		// Observations name no cause and are ranked with none.
+		Observations []struct {
+			Title    string `json:"title"`
+			Severity string `json:"severity"`
+			Text     string `json:"text"`
+		} `json:"observations"`
+		Coverage []struct {
+			Evidence string `json:"evidence"`
+			Status   string `json:"status"`
+			Detail   string `json:"detail"`
+		} `json:"coverage"`
 		CausesSummary string             `json:"causes_summary"`
 		Causes        []rcaShownFate     `json:"causes"`
 		Narrative     *rcaShownNarration `json:"narrative"`
@@ -113,7 +150,52 @@ type rcaShownCause struct {
 	Owner string     `json:"owner"`
 	Onset *time.Time `json:"onset"`
 	// Throughout says that nothing began at Onset: it was so from the level's start.
-	Throughout bool `json:"changed_throughout"`
+	Throughout         bool  `json:"changed_throughout"`
+	OnsetUncertaintyMs int64 `json:"onset_uncertainty_ms"`
+	// Episodes is how often what began at Onset came, absent for once. Recovery says
+	// whether it had recovered in the end, and EndedAt when that was.
+	Episodes int        `json:"episodes"`
+	Recovery string     `json:"recovery"`
+	EndedAt  *time.Time `json:"ended_at"`
+}
+
+// since says when the cause's symptom began, how exactly that is known and how often
+// it came.
+func (h rcaShownCause) since() string {
+	if h.Onset == nil {
+		return "-"
+	}
+	text := rcaShownTime(*h.Onset)
+	if h.Throughout {
+		text = "throughout, from " + text
+	}
+	switch ms := h.OnsetUncertaintyMs; {
+	case ms >= 120_000:
+		text += fmt.Sprintf(" ± %d min", (ms+30_000)/60_000)
+	case ms >= 1000:
+		text += fmt.Sprintf(" ± %d s", (ms+500)/1000)
+	case ms > 0:
+		text += fmt.Sprintf(" ± %d ms", ms)
+	}
+	if h.Episodes > 1 {
+		text += fmt.Sprintf(", in %d episodes", h.Episodes)
+	}
+	return text
+}
+
+// recovered says whether the cause's symptom is over, and since when, as the reports do.
+func (h rcaShownCause) recovered() string {
+	if h.Recovery == "" {
+		return ""
+	}
+	text := "Recovery: " + strings.ToUpper(h.Recovery[:1]) + h.Recovery[1:]
+	if h.EndedAt == nil {
+		return text
+	}
+	if strings.HasPrefix(h.Recovery, "not ") {
+		return text + ", at " + rcaShownTime(*h.EndedAt)
+	}
+	return text + " by " + rcaShownTime(*h.EndedAt)
 }
 
 type rcaShownDeviceLog struct {
@@ -319,11 +401,7 @@ func (p *rcaPage) view(shown *rcaShown) {
 	if sure := shown.claims("certainty"); len(sure) > 0 {
 		p.list("How sure", sure)
 	} else {
-		reasons := make([]string, len(view.ValidityReasons))
-		for i, code := range view.ValidityReasons {
-			reasons[i] = strings.ReplaceAll(code, "_", " ")
-		}
-		p.list("Why the run's validity is "+view.Validity, reasons)
+		p.list("Why the run's validity is "+view.Validity, rcaCodesWords(view.ValidityReasons))
 	}
 	var targets []string
 	for _, target := range view.Targets {
@@ -349,13 +427,6 @@ func (p *rcaPage) view(shown *rcaShown) {
 		p.heading(3, "Causes")
 		var rows [][]string
 		for _, h := range view.Hypotheses {
-			since := "-"
-			if h.Onset != nil {
-				since = rcaShownTime(*h.Onset)
-				if h.Throughout {
-					since = "throughout, from " + since
-				}
-			}
 			title := h.Title
 			if h.PlaceOnly {
 				title += " (where, not why)"
@@ -363,7 +434,7 @@ func (p *rcaPage) view(shown *rcaShown) {
 			if h.Consequence {
 				title += " (follows from another)"
 			}
-			rows = append(rows, []string{strconv.Itoa(h.Rank), title, orDash(h.Confidence), orDash(h.Severity), since})
+			rows = append(rows, []string{strconv.Itoa(h.Rank), title, orDash(h.Confidence), orDash(h.Severity), h.since()})
 		}
 		p.table([]string{"Rank", "Cause", "Confidence", "Severity", "Since"}, rows)
 		if len(view.Faults) > 0 {
@@ -379,6 +450,7 @@ func (p *rcaPage) view(shown *rcaShown) {
 		p.list("Related causes", h.Relation)
 		p.list("Explains", h.Explains)
 		p.list("Impact", h.Impact)
+		p.line(h.recovered())
 		if h.AddedTime != "" {
 			p.line("Added time: " + h.AddedTime)
 		}
@@ -413,6 +485,7 @@ func (p *rcaPage) view(shown *rcaShown) {
 		p.heading(3, "As the load grew")
 		p.list("What ran out or bent", view.LoadResponse)
 	}
+	p.behind(shown)
 	p.fates(view.CausesSummary, view.Causes)
 	if len(view.ConfidenceModel)+len(view.ChangeTests) > 0 {
 		p.heading(3, "How it was judged")
@@ -423,10 +496,90 @@ func (p *rcaPage) view(shown *rcaShown) {
 		p.heading(3, "Missing")
 		p.list("What the analysis did not have", missing)
 	}
+	var gaps []string
+	for _, c := range view.Coverage {
+		if c.Status == rca.CoverageComplete || c.Status == rca.CoverageNotUsed {
+			continue
+		}
+		text := rcaCodeWords(c.Evidence) + ": " + rcaCodeWords(c.Status)
+		if c.Detail != "" {
+			text += ", " + c.Detail
+		}
+		gaps = append(gaps, text)
+	}
+	if len(gaps) > 0 {
+		p.heading(3, "Evidence coverage gaps")
+		p.list("Evidence that was not whole", gaps)
+	}
 	if len(view.Limitations) > 0 {
 		p.heading(3, "Limitations")
 		p.list("Read it with these in mind", view.Limitations)
 	}
+}
+
+// behind presents what the changes are made of, what the pages did against their own
+// baseline, and what else the run showed.
+func (p *rcaPage) behind(shown *rcaShown) {
+	view := shown.View
+	var steps, added, results, observed []string
+	for _, c := range view.Contributions {
+		steps = append(steps, c.Change+": "+strings.Join(c.Steps, "; "))
+	}
+	for _, a := range view.Attributions {
+		added = append(added, a.Change+": "+strings.Join(a.Lines, "; "))
+	}
+	for _, e := range view.Errors {
+		results = append(results, e.Change+": "+strings.Join(e.Details, "; "))
+	}
+	if len(steps)+len(added)+len(results) > 0 {
+		p.heading(3, "Behind each change")
+		p.list("Steps", steps)
+		p.list("Where the added time went", added)
+		p.list("Results", results)
+	}
+	if view.BrowserBaseline != nil || view.BrowserSelection != nil {
+		p.heading(3, "Browser documents")
+	}
+	if b := view.BrowserBaseline; b != nil {
+		p.line(b.Summary)
+		p.list("Against the baseline", b.Findings)
+		p.list("How far the baseline compares", b.Qualification)
+		p.list("Limits of this comparison", b.Limitations)
+	}
+	if s := view.BrowserSelection; s != nil {
+		p.line(s.Summary)
+		p.list("Why", rcaCodesWords(s.Reasons))
+		var rejected []string
+		for _, r := range s.Rejected {
+			rejected = append(rejected, strings.TrimSuffix(r.TestID+": "+strings.Join(rcaCodesWords(r.Reasons), ", "), ": "))
+		}
+		p.list("Runs not taken as the baseline", rejected)
+	}
+	for _, o := range view.Observations {
+		text := o.Title
+		if o.Severity != "" {
+			text += " (" + o.Severity + ")"
+		}
+		if o.Text != "" {
+			text += ": " + o.Text
+		}
+		observed = append(observed, text)
+	}
+	if len(observed) > 0 {
+		p.heading(3, "Also observed in the run")
+		p.list("Not ranked as causes", observed)
+	}
+}
+
+// rcaCodeWords are a code's own words.
+func rcaCodeWords(code string) string { return strings.ReplaceAll(code, "_", " ") }
+
+func rcaCodesWords(codes []string) []string {
+	out := make([]string, len(codes))
+	for i, code := range codes {
+		out[i] = rcaCodeWords(code)
+	}
+	return out
 }
 
 // claims are what the view's narrative says of a kind.
