@@ -219,7 +219,10 @@ async def test_text_an_analysis_quotes_is_fenced(monkeypatch, name):
             "top_findings": [{"title": "Errors", "detail": quoted}],
             "root_cause": {"top_findings": [{"title": "Errors", "detail": quoted, "evidence": ["error_patterns[0]"]}]},
             "generated_findings": [{"title": "Recurring error pattern", "observed": quoted, "evidence": quoted}],
-            "error_patterns": [{"signature": quoted, "sample": quoted, "count": 3, "snapshot": {"response_status": 500, "response_body": quoted, "resources": [{"response_body": quoted, "response_body_state": "kept"}]}}],
+            "error_patterns": [{"signature": quoted, "sample": quoted, "count": 3, "snapshot": {"response_status": 500, "response_body": quoted, "response_headers": {"X-Error": quoted}, "request_method": "GET", "page_title": quoted, "page_url": quoted, "html": quoted, "screenshot_base64": "aGk=",
+                "dom_summary": {"title": quoted, "ready_state": "complete", "visible_text": [quoted, quoted]}, "console_entries": [{"level": "error", "text": quoted, "source": quoted}],
+                "network_entries": [{"url": quoted, "method": "GET", "status_code": 500, "failure_kind": "http", "response_headers": {"Server": quoted}, "har": {"response": {"statusText": quoted}}}],
+                "resources": [{"response_body": quoted, "response_body_state": "kept"}]}}],
         }
 
     use_transport(monkeypatch, lambda request: httpx.Response(200, json=body(hostile, event)), [])
