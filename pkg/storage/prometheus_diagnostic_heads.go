@@ -3,6 +3,7 @@ package storage
 import (
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,17 +28,24 @@ type PrometheusDiagnosticObservationTimes struct {
 // maxDiagnosticFaults bounds the fault starts one diagnostic keeps.
 const maxDiagnosticFaults = 4
 
-// observe records the state of the latest observation.
-func (t *PrometheusDiagnosticObservationTimes) observe(d monitorprovider.Diagnostic) {
+// observe records the state of the latest observation. before is when the one
+// before it was.
+func (t *PrometheusDiagnosticObservationTimes) observe(d monitorprovider.Diagnostic, before time.Time) {
 	if d.Status != "firing" && d.Status != "down" {
 		t.Faulty = false
 		return
 	}
 	start := d.TimestampUTC.UTC()
 	if active, err := time.Parse(time.RFC3339Nano, d.Properties["active_at"]); err == nil && !active.After(start) {
-		// It can stop and fire again between two polls.
 		start = active.UTC()
-		if t.Faulty && t.FaultCount > 0 && !t.Faults[len(t.Faults)-1].Equal(start) {
+		if slices.ContainsFunc(t.Faults, start.Equal) {
+			t.Faulty = true
+			return
+		}
+		// It can stop and fire again between two polls. One that says it began
+		// before the last of them, which saw it firing, is another replica's
+		// account of the same fault.
+		if t.Faulty && start.After(before) {
 			t.Faulty = false
 		}
 	}
@@ -67,8 +75,9 @@ func retainPrometheusDiagnosticTimes(job *RunMonitorJob, key string, diagnostic 
 		previous.First = at
 	}
 	if latest {
+		before := previous.Last
 		previous.Last = at
-		previous.observe(diagnostic)
+		previous.observe(diagnostic, before)
 	}
 	job.PrometheusDiagnosticTimes[key] = previous
 	return first, latest, nil

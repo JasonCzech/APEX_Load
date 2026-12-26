@@ -370,6 +370,20 @@ func TestPrometheusDiagnosticFaultStarts(t *testing.T) {
 	if got := job.PrometheusDiagnosticTimes["alert"]; got.FaultCount != 2 || !got.Faults[1].Equal(at.Add(690*time.Second)) {
 		t.Fatalf("%+v", got)
 	}
+	// Two replicas behind one address began to see it a few seconds apart.
+	for i := range 40 {
+		poll("replicas", 60+i*15, "firing", at.Add(time.Duration(55+i%2*4)*time.Second))
+	}
+	if got := job.PrometheusDiagnosticTimes["replicas"]; got.FaultCount != 1 || !got.Faulty {
+		t.Fatalf("%+v", got)
+	}
+	// One of them has not fired yet while the other has.
+	for i := range 40 {
+		poll("lagging", 60+i*15, []string{"firing", "pending"}[i%2], at.Add(time.Duration(55+i%2*4)*time.Second))
+	}
+	if got := job.PrometheusDiagnosticTimes["lagging"]; got.FaultCount != 1 {
+		t.Fatalf("%+v", got)
+	}
 	for i := range 20 {
 		poll("target", i*15, []string{"up", "down"}[i%2], time.Time{})
 	}

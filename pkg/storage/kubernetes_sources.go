@@ -14,6 +14,11 @@ const (
 	KubernetesMaxNamespaces = 20
 	// KubernetesMaxEventsPerRun bounds the events one source keeps of a run.
 	KubernetesMaxEventsPerRun = 500
+	// KubernetesMaxRepeatsPerRun is how many events there may be for a repeat of
+	// one seen before to be kept too, so that repeats leave room for others.
+	KubernetesMaxRepeatsPerRun = KubernetesMaxEventsPerRun / 2
+	// KubernetesRepeatedProperty marks an event that repeats an earlier one.
+	KubernetesRepeatedProperty = "repeated"
 )
 
 var kubernetesNamespacePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)

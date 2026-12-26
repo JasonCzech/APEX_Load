@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/monitorprovider"
 )
 
 func TestDynatraceResolutionChangesDoNotConsumeExpandedSeriesBudget(t *testing.T) {
@@ -83,5 +84,33 @@ func TestDynatraceReconciliationStabilityIncludesMetricSemantics(t *testing.T) {
 				t.Fatalf("changed metric semantics must restart stability: before=%+v after=%+v error=%v", before, after, err)
 			}
 		})
+	}
+}
+
+// Logs dropped at the retention cap are said to be, also after later batches,
+// and apart from series that were.
+func TestDynatraceRetentionSaysWhenEvidenceWasDropped(t *testing.T) {
+	s, source, start := dynatraceMonitorFixture(t)
+	jobs, err := s.StartRunMonitors(source.ProjectID, "monitor-run", "monitor-scenario", start, start.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	until := start.Add(5 * time.Minute)
+	logs := func(from, n int) []monitorprovider.Diagnostic {
+		var out []monitorprovider.Diagnostic
+		for i := range n {
+			out = append(out, monitorprovider.Diagnostic{ID: fmt.Sprint("log-", from+i), Provider: monitorprovider.ProviderDynatrace, Kind: "log", Status: "ERROR", Summary: "failed", TimestampUTC: start.Add(time.Duration(from+i) * time.Second)})
+		}
+		return out
+	}
+	for i, batch := range [][]monitorprovider.Diagnostic{logs(0, 50), logs(50, 50), logs(100, 10), logs(0, 1)} {
+		acceptDynatraceFixture(t, s, source, int64(i), ProviderMonitorBatch{Evidence: batch, QueryFromUTC: start, QueryUntilUTC: until}, until)
+		job, err := s.GetRunMonitorJob(source.ProjectID, jobs[0].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := job.Coverage["retention"].Reason == RetentionReasonEvidence, i >= 2; got != want {
+			t.Fatalf("batch %d: %+v", i, job.Coverage)
+		}
 	}
 }
