@@ -229,7 +229,7 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 		{"", "decision_needed", view.Decision},
 		{"", "confidence", view.Confidence},
 		{"", "validity", view.Validity},
-		{"", "validity_reasons", strings.Join(rcaValidityReasonTexts(view.ValidityReasons), "; ")},
+		{"", "validity_reasons", strings.Join(rcaValidityReasonsInOne(view.ValidityReasons), "; ")},
 		{"", "acceptance", view.Acceptance},
 		{"", "causes_considered", view.CausesSummary},
 		{"", "engine", view.Engine},
@@ -260,8 +260,11 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 			[3]string{key, "disproof_status", h.DisproofStatus}, [3]string{key, "disproof_check", h.Disproof},
 			[3]string{key, "next_steps", strings.Join(h.nextStepTexts(), " ")}, [3]string{key, "owner", h.Owner}, [3]string{key, "accepted", h.acceptedText()})
 		if view.Source == reportRootCauseV2 {
-			rows = append(rows, [3]string{key, "contradicting", reportListOr(h.Contradicting, "none found")},
-				[3]string{key, "onset", reportOptionalUTC(h.Onset)}, [3]string{key, "onset_uncertainty_ms", h.onsetUncertaintyCell()},
+			rows = append(rows, [3]string{key, "contradicting", reportListOr(h.Contradicting, "none found")})
+		}
+		if view.Source != reportRootCauseV1 {
+			rows = append(rows, [3]string{key, "onset", reportOptionalUTC(h.Onset)}, [3]string{key, "onset_uncertainty_ms", h.onsetUncertaintyCell()},
+				[3]string{key, "onset_symptom", h.OnsetSymptom}, [3]string{key, "changed_throughout", h.changedThroughoutCell()}, [3]string{key, "episodes", h.episodesCell()}, [3]string{key, "recovery", h.Recovery}, [3]string{key, "ended_at", reportOptionalUTC(h.EndedAt)},
 				[3]string{key, "window_end", reportOptionalUTC(h.WindowEnd)}, [3]string{key, "confidence_reasons", strings.Join(h.Reasons, "; ")})
 		}
 	}
@@ -735,7 +738,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 				if reason == "" {
 					reason = "Unknown"
 				}
-				*lines = append(*lines, "Execution: "+reportExecutionLabel(reason), "Planned duration: "+report.Manifest.Provenance.Duration, "Elapsed: "+reportElapsedDuration(report.Manifest), "Evidence coverage applies to the captured period; workload completion is assessed separately. Population average rates use elapsed execution time, including pauses and idle time.")
+				*lines = append(*lines, "Execution: "+reportExecutionLabel(reason), "Planned duration: "+firstNonEmpty(report.Manifest.Provenance.Duration, "not recorded"), "Elapsed: "+reportElapsedDuration(report.Manifest), "Evidence coverage applies to the captured period; workload completion is assessed separately. Population average rates use elapsed execution time, including pauses and idle time.")
 			}
 			for _, key := range []string{"action", "transaction", "unknown"} {
 				if population, ok := report.MetricPopulations[key]; ok && population.Transactions > 0 {
@@ -936,7 +939,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			appendPerformanceIntervalTableIn(lines, d.Report.SummaryTimeline, reportTimeLocation(d.Report))
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {
-			return csvNote(write, "graphs", "Time-series graphs are available in the HTML report; see summary_timeline rows for the underlying data.")
+			return csvNote(write, "graphs", "The summary timeline holds the values behind the graphs of response time, throughput and errors.")
 		}})
 
 	add(reportSectionRenderer{ID: "dashboard_panels", Label: "Imported Dashboard Panels",
@@ -1030,7 +1033,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
 			pdfHeading(lines, reportSectionTitle("run_context"))
 			*lines = append(*lines,
-				fmt.Sprintf("Data completeness: %.0f%% (%s)", d.Report.Completeness.ScorePct, d.Report.Completeness.Status),
+				fmt.Sprintf("Data completeness: %.0f%% (%s)", d.Report.Completeness.ScorePct, strings.ToLower(reportTokenLabel(d.Report.Completeness.Status))),
 			)
 			appendPDFValueLine(lines, "Environment", reportEnvironment(d.Report))
 			if d.Report.ChangeAttribution.RuntimeOverrides {
@@ -1059,7 +1062,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 	add(reportSectionRenderer{ID: "completeness", Label: "Completeness Score",
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
 			pdfHeading(lines, reportSectionTitle("completeness"))
-			*lines = append(*lines, fmt.Sprintf("Score: %.0f%% (%s)", d.Report.Completeness.ScorePct, d.Report.Completeness.Status))
+			*lines = append(*lines, fmt.Sprintf("Score: %.0f%% (%s)", d.Report.Completeness.ScorePct, strings.ToLower(reportTokenLabel(d.Report.Completeness.Status))))
 			for _, finding := range d.Report.Completeness.Findings {
 				*lines = append(*lines, fmt.Sprintf("- %s: %s", finding.Dimension, finding.Message))
 			}

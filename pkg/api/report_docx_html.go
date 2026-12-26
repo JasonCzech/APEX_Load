@@ -682,8 +682,12 @@ func (c *docxConverter) finding(out *bytes.Buffer, n *html.Node) {
 			if hasClass(ch, "major") {
 				fill = "FDF3DA"
 			}
+			out.WriteString(`<w:tr><w:trPr><w:cantSplit/></w:trPr>`)
+		} else {
+			// Its rows are kept whole each; kept whole together, a long one left its
+			// title alone on a page.
+			out.WriteString(`<w:tr>`)
 		}
-		out.WriteString(`<w:tr><w:trPr><w:cantSplit/></w:trPr>`)
 		var buf bytes.Buffer
 		if hasClass(ch, "finding-head") {
 			var runs []docxRun

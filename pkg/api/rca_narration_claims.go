@@ -265,10 +265,22 @@ func narrationLower(text string) string {
 	return string(out)
 }
 
-// narrationSpaces writes the spaces that do not break a line as spaces, as many as
+// narrationSpaces writes every kind of space as plain spaces, as many as
 // they have bytes, so that offsets stay the narrative's.
 func narrationSpaces(text string) string {
-	return strings.NewReplacer("\u00a0", "  ", "\u202f", "   ", "\u2007", "   ", "\u2009", "   ").Replace(text)
+	if !strings.ContainsFunc(text, func(r rune) bool { return r > ' ' && unicode.Is(unicode.Zs, r) }) {
+		return text
+	}
+	var out strings.Builder
+	for i, r := range text {
+		if r > ' ' && unicode.Is(unicode.Zs, r) {
+			out.WriteString(strings.Repeat(" ", utf8.RuneLen(r)))
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(text[i:])
+		out.WriteString(text[i : i+size])
+	}
+	return out.String()
 }
 
 var (
@@ -471,7 +483,7 @@ func (r *narrationReader) next() {
 		if narrationMixedScript(word) {
 			t.bad, t.badKind = "the word mixes letters of several alphabets", narrationUncheckedWording
 		}
-		if norm.NFKC.String(word) != norm.NFC.String(word) {
+		if norm.NFKC.String(word) != norm.NFC.String(word) || strings.ContainsFunc(word, narrationLookalike) {
 			t.bad, t.badKind = "the word is written in letters that look like others", narrationUncheckedWording
 		}
 		// "May" is a month only before a day, which moment reads.
@@ -486,10 +498,16 @@ func (r *narrationReader) next() {
 	switch {
 	case unicode.IsNumber(letter):
 		t.bad, t.badKind = "numbers are written in the digits 0 to 9", narrationUnsupportedNumber
-	case unicode.Is(unicode.Cf, letter) || unicode.IsControl(letter) || letter == utf8.RuneError || unicode.Is(unicode.Mn, letter):
+	case unicode.Is(unicode.Cf, letter) || unicode.IsControl(letter) || letter == utf8.RuneError || unicode.Is(unicode.Mn, letter) || unicode.In(letter, unicode.Zl, unicode.Zp):
 		t.bad, t.badKind = "the narrative holds a character that does not show", narrationUncheckedWording
 	}
 	r.add(t, size)
+}
+
+// narrationLookalike reports a Latin letter of no language's everyday spelling: small
+// capitals and phonetic letters, which read as the plain ones.
+func narrationLookalike(letter rune) bool {
+	return unicode.Is(unicode.Latin, letter) && letter >= 0x250 && (letter < 0x1e00 || letter > 0x1eff)
 }
 
 // narrationMixedScript reports a word written to look like another one.

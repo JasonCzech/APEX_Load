@@ -28,7 +28,7 @@ func TestRCAImpactText(t *testing.T) {
 	a := impactTestAssessment()
 	view := reportRootCauseFromV2(a, nil)
 	want := []string{
-		"Critical impact: an SLA was breached in transactions that made up 62% of all completed meanwhile.",
+		"Critical impact: an SLA was breached, and the transactions affected made up 62% of all completed meanwhile.",
 		"Checkout · p95 latency rose from 600 ms to 900 ms (+50%) against the baseline run.",
 		"SLA breached: Checkout: p95 duration ≤ 500 ms, observed 900 ms, 400 ms (80%) past it.",
 		"Affected 1 of 5 transactions (Checkout), which made up 62% of all completed meanwhile. Not affected: Browse, Search. Not judged: Refund. Also changed or in breach, without being explained by it: Login.",
@@ -83,7 +83,7 @@ func TestRCAImpactOfAnErrorRateSaysTheRate(t *testing.T) {
 	x.Series, x.Unit = "transaction/Checkout/error_rate", "%"
 	i.Unit, i.Before, i.After = "%", &was, &is
 	got := reportRootCauseFromV2(a, nil).Hypotheses[0].Impact[0]
-	if want := "Critical impact: an SLA was breached in transactions that made up 62% of all completed meanwhile, with Checkout · error rate at 2%."; got != want {
+	if want := "Critical impact: an SLA was breached, and the transactions affected made up 62% of all completed meanwhile, with Checkout · error rate at 2%."; got != want {
 		t.Errorf("%q", got)
 	}
 }
@@ -136,12 +136,12 @@ func TestRCAImpactThatCameTwice(t *testing.T) {
 		want      string
 	}{
 		"once":                    {[]rca.Anomaly{span("a", 5, 7, true)}, "It had recovered 2 min after it began."},
-		"twice":                   {[]rca.Anomaly{span("b", 16, 18, true), span("a", 5, 7, true)}, "It came 2 times, for 4 min in all over 13 min, and had recovered each time."},
-		"twice, and on":           {[]rca.Anomaly{span("a", 5, 7, true), span("b", 16, 18, false)}, "It came 2 times, for 4 min in all over 13 min, and had not recovered the last time when its load level ended."},
+		"twice":                   {[]rca.Anomaly{span("b", 16, 18, true), span("a", 5, 7, true)}, "It came in 2 episodes, for 4 min in all over 13 min, and had recovered each time."},
+		"twice, and on":           {[]rca.Anomaly{span("a", 5, 7, true), span("b", 16, 18, false)}, "It came in 2 episodes, for 4 min in all over 13 min, and had not recovered the last time when its load level ended."},
 		"overlapping":             {[]rca.Anomaly{span("a", 5, 12, true), span("b", 6, 18, true)}, "It had recovered 13 min after it began."},
 		"at two levels":           {[]rca.Anomaly{span("a", 5, 10, false), span("b", 11, 18, true)}, "It had recovered 13 min after it began."},
 		"superseded":              {[]rca.Anomaly{gaveWay(span("a", 5, 7, false))}, "It had not recovered when a larger change took over, 2 min after it began."},
-		"twice, superseded":       {[]rca.Anomaly{span("a", 5, 7, true), gaveWay(span("b", 16, 18, false))}, "It came 2 times, for 4 min in all over 13 min, and had not recovered the last time when a larger change took over."},
+		"twice, superseded":       {[]rca.Anomaly{span("a", 5, 7, true), gaveWay(span("b", 16, 18, false))}, "It came in 2 episodes, for 4 min in all over 13 min, and had not recovered the last time when a larger change took over."},
 		"both parts":              {[]rca.Anomaly{gaveWay(span("a", 5, 7, false)), span("b", 7, 18, false)}, "It had not recovered when its load level ended, 13 min after it began."},
 		"beside one that went on": {[]rca.Anomaly{gaveWay(span("a", 5, 18, false)), span("b", 6, 18, false)}, "It had not recovered when its load level ended, 13 min after it began."},
 	} {

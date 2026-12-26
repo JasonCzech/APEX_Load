@@ -98,8 +98,13 @@ var rcaExportFields = map[string]*rcaExportOmission{
 	"hypotheses.evidence":                 nil,
 	"hypotheses.onset":                    nil,
 	"hypotheses.onset_uncertainty_ms":     nil,
-	"hypotheses.changed_throughout":       {rcaTables, "the narrative beside it says when a change was there from the start"},
-	"hypotheses.window_end":               nil,
+	"hypotheses.onset_symptom":            nil,
+	"hypotheses.episodes":                 nil,
+	"hypotheses.recovery":                 nil,
+	"hypotheses.ended_at":                 nil,
+	"hypotheses.place_only":               {rcaExportFormats, "a limitation of the hypothesis says it"},
+	"hypotheses.changed_throughout":       nil,
+	"hypotheses.window_end":               {append([]string{"pptx"}, rcaDocuments...), "the recovery says when the symptom ended; this is the window its evidence is read in, for joins"},
 
 	"observations.category": nil,
 	"observations.severity": nil,
@@ -191,6 +196,7 @@ var rcaExportFields = map[string]*rcaExportOmission{
 	"Charts.series.flat":                 {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
 	"Charts.series.values":               {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
 	"Charts.series.onset":                {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
+	"Charts.series.episodes":             {rcaExportFormats, "drawn, not said: TestRCAEpisodesReadTheSameEverywhere"},
 	"Charts.series.changed_throughout":   {rcaExportFormats, "drawn, not said: TestRootCauseOfARunSlowThroughoutHasNoOnset"},
 	"Charts.series.extreme":              {rcaExportFormats, "drawn, not said: TestRCAChartShowsBursts"},
 	"Charts.series.onset_uncertainty_ms": {rcaExportFormats, "drawn, not said: TestRootCauseChartsInDocuments"},
@@ -368,7 +374,8 @@ func TestRootCauseExportParity(t *testing.T) {
 // rcaExecutiveFields are what the decision detail keeps of the model, beside the
 // charts it draws.
 var rcaExecutiveFields = []string{"summary", "decision", "confidence", "validity", "validity_reasons", "acceptance", "causes_summary", "notes",
-	"hypotheses.rank", "hypotheses.title", "hypotheses.confidence", "hypotheses.severity", "hypotheses.impact", "hypotheses.accepted.text"}
+	"hypotheses.rank", "hypotheses.title", "hypotheses.confidence", "hypotheses.severity", "hypotheses.impact", "hypotheses.accepted.text",
+	"hypotheses.onset", "hypotheses.onset_symptom", "hypotheses.recovery", "hypotheses.ended_at", "hypotheses.next_steps.text", "hypotheses.owner"}
 
 // TestRootCauseExecutiveDetailInEveryFormat: an executive report shows one
 // hypothesis, how many more there are and what has to be decided, and no

@@ -203,7 +203,7 @@ func TestRCAAcceptedCauseIsLabelledUntilItExpires(t *testing.T) {
 	if s.TopHypothesis.Accepted == nil || s.AttentionHypothesis == nil || s.AttentionHypothesis.ID != "h2" || s.Headline != before.View.Summary {
 		t.Fatalf("%+v", s)
 	}
-	if got := ci(); got != headline+" This cause is accepted until "+rcaAcceptedUntil(expires)+". Not accepted: #2 "+s.AttentionHypothesis.Title+", "+s.AttentionHypothesis.Confidence+" confidence." {
+	if got := ci(); got != headline+" This cause is accepted until "+rcaAcceptedUntil(expires)+". Not accepted: rank 2, "+s.AttentionHypothesis.Title+", "+s.AttentionHypothesis.Confidence+" confidence." {
 		t.Errorf("CI %q", got)
 	}
 	history := rcaHistoryOf(t, server, "")

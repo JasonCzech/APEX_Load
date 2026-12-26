@@ -256,7 +256,7 @@ var playbooks = map[string]Playbook{
 	"load_generator": {
 		Owner: "Performance test owner",
 		Checks: []PlaybookCheck{
-			{Text: "compare the generators' CPU, memory, ports and garbage collection with those that had room", Kind: KindGeneratorPressure, Role: RoleGenerator},
+			{Text: "compare the CPU, memory, ports and garbage collection of {it} with those of the other generators, if there were any", Kind: KindGeneratorPressure, Role: RoleGenerator},
 			{Text: "run the same load from more generators than {it} and compare the results", Kind: KindGeneratorPressure, Role: RoleGenerator},
 		},
 		Fixes: []string{
@@ -466,7 +466,7 @@ var playbooks = map[string]Playbook{
 		Owner: "Mobile app team",
 		Checks: []PlaybookCheck{
 			{Text: "record a frame trace of the slow step and find what blocks the main thread", Kind: KindDeviceJank, Role: RoleDevice},
-			{Text: "compare with the same step where frames were on time", Kind: KindDeviceJank, Role: RoleDevice},
+			{Text: "compare {it} with the same step where frames were on time", Kind: KindDeviceJank, Role: RoleDevice},
 		},
 		Fixes: []string{
 			"Move the blocking work off the main thread",

@@ -5,7 +5,6 @@ import (
 	"html/template"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -49,6 +48,11 @@ func reportRootCauseFacts(view *ReportRootCause, location *time.Location) []repo
 	var rows []reportRootCauseRow
 	add := func(label string, values ...string) {
 		if strings.TrimSpace(strings.Join(values, "")) != "" {
+			// Claims of one kind are one list under its label.
+			if last := len(rows) - 1; label != "" && last >= 0 && rows[last].Label == label {
+				rows[last].Values = append(rows[last].Values, values...)
+				return
+			}
 			rows = append(rows, reportRootCauseRow{Label: label, Values: values})
 		}
 	}
@@ -97,7 +101,13 @@ func (h ReportRootCauseHypothesis) Strength() string {
 	}
 	switch {
 	case h.Severity != "" && h.Confidence != "":
-		parts = append(parts, rcaLowerFirst(rcaImpactTitle(h.Severity)))
+		impact := rcaLowerFirst(rcaImpactTitle(h.Severity))
+		// "Minor" beside a tripled response time reads as a verdict on it. It is one only
+		// where the SLA is known.
+		if slices.ContainsFunc(h.Impact, func(text string) bool { return strings.HasSuffix(text, rcaBreachNotKnown+".") }) {
+			impact += ", SLA not known"
+		}
+		parts = append(parts, impact)
 	case h.Severity != "":
 		parts = append(parts, h.Severity)
 	}
@@ -142,9 +152,7 @@ func reportHypothesisRows(view *ReportRootCause, h ReportRootCauseHypothesis, lo
 		onset = rcaThroughoutTitle
 	}
 	add(onset, h.onsetText(location))
-	if h.WindowEnd != nil {
-		add("Last change ended", formatReportDateTimeIn(*h.WindowEnd, location))
-	}
+	add("Recovery", h.recoveryText(location))
 	add("Detail", h.Detail)
 	add("Added time", h.AddedTime)
 	add("Path", strings.Join(h.Path, " → "))
@@ -300,12 +308,7 @@ func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []Repo
 		return
 	}
 	labelled := func(indent string, rows []reportRootCauseRow) {
-		for i := 0; i < len(rows); i++ {
-			// Rows of one label ("What to check next") are one list, as several values are.
-			row := reportRootCauseRow{Label: rows[i].Label, Values: slices.Clone(rows[i].Values)}
-			for ; row.Label != "" && i+1 < len(rows) && rows[i+1].Label == row.Label; i++ {
-				row.Values = append(row.Values, rows[i+1].Values...)
-			}
+		for _, row := range rows {
 			if row.Label != "" && len(row.Values) > 1 {
 				*lines = append(*lines, indent+row.Label+":")
 				for _, value := range row.Values {
@@ -374,6 +377,15 @@ func (d *runArchiveHTMLReportData) RootCauseGroups() []reportRootCauseGroup {
 	return reportRootCauseGroups(d.RootCause, d.RootCauseHypotheses)
 }
 
+// MainFinding is what the root cause says happened, for the start of a report whose
+// readers decide; "" when it found nothing or the profile has none.
+func (d *runArchiveHTMLReportData) MainFinding() string {
+	if d.RootCause == nil || d.RootCause.Source == reportRootCauseV1 || len(d.RootCause.Hypotheses) == 0 && !slices.ContainsFunc(d.Findings, func(f ReportFinding) bool { return f.ID == "RCA" }) {
+		return ""
+	}
+	return d.RootCause.Summary
+}
+
 var rcaNumberedKey = regexp.MustCompile(`^[a-z_]+_\d+$`)
 
 // rcaSlideHypothesisKey begins the key of a hypothesis on a slide.
@@ -383,51 +395,79 @@ const rcaSlideHypothesisKey = "Hypothesis "
 var rcaSlideLabels = map[string]string{
 	"chain": "Evidence", "evidence": "Archived evidence", "contradicting": "Contradicting evidence", "falsification": "Would disprove it",
 	"disproof_check": "Disproof check", "competing": "Also supported", "limitations": "Limitation", "owner": "Likely owner",
-	"window_end": "Last change ended", "accepted": "Accepted cause", "relation": "Related causes",
+	"accepted": "Accepted cause", "relation": "Related causes",
 }
 
+// rcaSlideCells are a hypothesis's measures that its onset and recovery say in words,
+// or that only join it to something.
+var rcaSlideCells = []string{"onset_uncertainty_ms", "onset_symptom", "changed_throughout", "episodes", "window_end", "ended_at"}
+
 // rcaSlideRows are the root cause's CSV rows as a slide tells them: what the analysis
-// says first, what it is and which engine made it last, and no machine keys.
-func rcaSlideRows(rows []pptxCSVRow) []pptxCSVRow {
+// says first, what it is and which engine made it last, no machine keys, and every
+// time in the report's zone.
+func rcaSlideRows(rows []pptxCSVRow, view *ReportRootCause, hypotheses []ReportRootCauseHypothesis, location *time.Location) []pptxCSVRow {
+	if view == nil {
+		return rows
+	}
+	byKey := map[string]ReportRootCauseHypothesis{}
+	for _, h := range hypotheses {
+		byKey[fmt.Sprintf("hypothesis_%d", h.Rank)] = h
+	}
 	var lead, rest, last []pptxCSVRow
-	told := map[string]int{}
+	told, group := map[string]int{}, ""
+	if len(rows) > 0 {
+		group = rows[0].Group
+	}
+	if view.Narrative != nil {
+		// Claims of one kind are one point.
+		for _, claim := range view.Narrative.Claims {
+			title, text := rcaClaimTitle(claim.Kind), claim.textIn(location)
+			if at, ok := told[title]; ok {
+				lead[at].Value += " " + text
+				continue
+			}
+			told[title] = len(lead)
+			lead = append(lead, pptxCSVRow{Group: group, Metric: title, Value: text})
+		}
+	}
+	var first []pptxCSVRow
 	for _, row := range rows {
+		h, hypothesis := byKey[row.Key]
+		if hypothesis {
+			switch {
+			case slices.Contains(rcaSlideCells, row.Metric):
+				continue
+			case row.Metric == "onset":
+				row.Value = h.onsetText(location)
+				if h.ChangedThroughout {
+					row.Metric = rcaThroughoutTitle
+				}
+			case row.Metric == "recovery":
+				row.Value = h.recoveryText(location)
+			}
+		}
 		if rcaNumberedKey.MatchString(row.Key) {
 			row.Key = rcaHumanize(row.Key)
 		}
-		if label, ok := rcaSlideLabels[row.Metric]; ok && strings.HasPrefix(row.Key, rcaSlideHypothesisKey) {
+		if label, ok := rcaSlideLabels[row.Metric]; ok && hypothesis {
 			row.Metric = label
 		}
-		if row.Metric == "onset_uncertainty_ms" {
-			if ms, err := strconv.ParseInt(row.Value, 10, 64); err == nil {
-				row.Metric, row.Value = "onset_uncertainty", strings.TrimSpace(rcaUncertaintyText(ms))
-			}
-		}
+		row.Value = rcaTimesIn(row.Value, location)
 		switch {
 		case row.Key == "narrative":
-			// Claims of one kind are one point.
-			row.Key, row.Metric = "", rcaClaimTitle(row.Metric)
-			if at, ok := told[row.Metric]; ok {
-				lead[at].Value += " " + row.Value
-				continue
-			}
-			told[row.Metric] = len(lead)
-			lead = append(lead, row)
+			// Its claims are told above.
 		case row.Key == "" && row.Metric == "validity":
 			// Its reasons are told with it.
-			row.Metric, row.Value = "Run validity", rcaValidityTitle(row.Value)
-			if at := slices.IndexFunc(rows, func(r pptxCSVRow) bool { return r.Key == "" && r.Metric == "validity_reasons" && r.Value != "" }); at >= 0 {
-				row.Value += ": " + rows[at].Value
-			}
-			lead = append(lead, row)
+			row.Metric, row.Value = "Run validity", rcaValidityTitle(row.Value)+rcaValidityReasonsSuffix(view.ValidityReasons)
+			first = append(first, row) // Whether the rest can be relied on.
 		case row.Key == "" && row.Metric == "validity_reasons":
 		case row.Key == "" && (row.Metric == "summary" || row.Metric == "decision_needed"):
-			lead = append(lead, row)
+			first = append(first, row)
 		case row.Key == "" && slices.Contains([]string{"source", "schema_version", "analysis_id", "engine", "completed_at", "revision"}, row.Metric):
 			last = append(last, row)
 		default:
 			rest = append(rest, row)
 		}
 	}
-	return slices.Concat(lead, rest, last)
+	return slices.Concat(first, lead, rest, last)
 }

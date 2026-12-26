@@ -613,14 +613,19 @@ func rcaValidityReasonsSuffix(reasons []string) string {
 	return reportJoinedSuffix(texts)
 }
 
-// rcaValidityReasonList joins validity reasons into one sentence, which begins with
-// a capital.
-func rcaValidityReasonList(reasons []string) string {
+// rcaValidityReasonsInOne are validity reasons as the parts of one sentence: the
+// first alone begins with a capital.
+func rcaValidityReasonsInOne(reasons []string) []string {
 	texts := rcaValidityReasonTexts(reasons)
 	for i := 1; i < len(texts); i++ {
 		texts[i] = rcaLowerFirst(texts[i])
 	}
-	return rcaListed(texts, "; ")
+	return texts
+}
+
+// rcaValidityReasonList joins the first few validity reasons into one sentence.
+func rcaValidityReasonList(reasons []string) string {
+	return rcaListed(rcaValidityReasonsInOne(reasons), "; ")
 }
 
 func validityRootCauseDetail(validity *rca.Validity) string {

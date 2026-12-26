@@ -38,9 +38,9 @@ func TestRCADisproofCheckIsSaidEverywhere(t *testing.T) {
 		kinds, references   []string
 		kind                string
 	}{
-		signatures.FalsificationHolds: {cpu + " changed as the cause would", "not met. cpu.time · Dynatrace changed as the cause would.",
-			"What would disprove it was looked for and not found: cpu.time · Dynatrace changed as the cause would.", nil, []string{"cpu"}, rcaClaimCertainty},
-		signatures.FalsificationFails: {"cpu stayed within baseline on what the symptom depends on, where nothing measured db_wait", "met. CPU stayed within baseline on what the symptom depends on, where nothing measured database waits.",
+		signatures.FalsificationHolds: {cpu + " changed as the cause would", "what would disprove it was not seen. cpu.time · Dynatrace changed as the cause would.",
+			"What would disprove it was looked for and was not seen: cpu.time · Dynatrace changed as the cause would.", nil, []string{"cpu"}, rcaClaimCertainty},
+		signatures.FalsificationFails: {"cpu stayed within baseline on what the symptom depends on, where nothing measured db_wait", "met, as what would disprove it was seen. CPU stayed within baseline on what the symptom depends on, where nothing measured database waits.",
 			"What would disprove it was observed: CPU stayed within baseline", []string{"cpu", "db_wait"}, []string{cpu}, rcaClaimCertainty},
 		signatures.FalsificationNotChecked: {"nothing measured cpu or db_wait on what the symptom depends on", "not checked: nothing measured CPU or database waits on what the symptom depends on.",
 			"Not checked: nothing measured CPU or database waits", []string{"cpu", "db_wait"}, nil, rcaClaimNextCheck},

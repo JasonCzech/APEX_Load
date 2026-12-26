@@ -318,6 +318,20 @@ func rcaEngineGeneration(a *rca.Assessment) int {
 	return 0
 }
 
+// rcaCausesNotReached reports an analysis that ran out of its own time or memory
+// before it judged any cause, which says nothing of what the run measured.
+func rcaCausesNotReached(a *rca.Assessment) bool {
+	return len(a.Hypotheses) == 0 && len(a.Verdicts) == 0 && rcaCausesSkipped(a)
+}
+
+// rcaCausesSkipped reports that the stage that judges causes, or the one before it,
+// was given up for its budget.
+func rcaCausesSkipped(a *rca.Assessment) bool {
+	return a.Detection.Status == rca.DetectionSkipped || slices.ContainsFunc(a.Limitations, func(l rca.Limitation) bool {
+		return l.Code == rca.LimitationStageSkipped && strings.HasPrefix(l.Detail, "hypotheses:")
+	})
+}
+
 // rcaCausesSummary counts what became of every cause, or says why the
 // assessment does not tell. It never reads as though nothing was ruled out when
 // nothing was judged.
@@ -331,9 +345,7 @@ func rcaCausesSummary(a *rca.Assessment, causes []ReportRootCauseCause, notAppli
 		switch {
 		case generation > 0 && generation < rcaVerdictsEngine:
 			return "Not recorded by this analysis. Re-analyze the run to see ruled-out causes."
-		case a.Detection.Status == rca.DetectionSkipped || has(func(l rca.Limitation) bool {
-			return l.Code == rca.LimitationStageSkipped && strings.HasPrefix(l.Detail, "hypotheses:")
-		}):
+		case rcaCausesSkipped(a):
 			return "Not judged: the analysis budget ran out first."
 		case a.Detection.Status == rca.DetectionUnavailable:
 			return "Not judged: the run has nothing that could be judged over time."
@@ -350,7 +362,12 @@ func rcaCausesSummary(a *rca.Assessment, causes []ReportRootCauseCause, notAppli
 	}
 	var parts []string
 	for _, status := range rcaCauseStatuses {
-		parts = append(parts, fmt.Sprintf("%d %s", counts[status], rcaLowerFirst(rcaCauseStatusTitle(status))))
+		text := fmt.Sprintf("%d %s", counts[status], rcaLowerFirst(rcaCauseStatusTitle(status)))
+		// One cause in two places is two hypotheses.
+		if listed := len(a.Hypotheses) + a.HypothesesCut; status == rcaCauseSupported && listed > counts[status] {
+			text += fmt.Sprintf(" (as %d hypotheses)", listed)
+		}
+		parts = append(parts, text)
 	}
 	text := strings.Join(parts, ", ") + "."
 	judged, unrecorded := map[string]bool{}, false
@@ -389,7 +406,12 @@ const (
 func pptxCauseTable(causes []ReportRootCauseCause) (pptxTable, []string) {
 	notes := []string{pptxCausesNotes}
 	for _, c := range causes {
-		text := fmt.Sprintf("%s — %s, %d of %s: %s", c.Title, rcaCauseStatusTitle(c.Status), c.SymptomCount, reportCountNoun(int64(c.ApplicableSymptomCount), "symptom", "symptoms"), rcaFullStop(c.Reason))
+		text := c.Title + ": " + rcaCauseStatusTitle(c.Status)
+		// One whose verdicts were cut from the analysis is counted for none.
+		if c.ApplicableSymptomCount > 0 {
+			text += fmt.Sprintf(", for %d of %s", c.SymptomCount, reportCountNoun(int64(c.ApplicableSymptomCount), "symptom", "symptoms"))
+		}
+		text += ". " + rcaFullStop(c.Reason)
 		if len(c.MeasureWith) > 0 {
 			text += " To measure it: " + strings.Join(c.MeasureWith, " ")
 		}

@@ -3000,7 +3000,7 @@ sentence on how to read the outcome:
   far past the SLA it was, which transactions and devices were affected, and
   which could not be judged; those are never counted as unaffected.
   **Disproof check** says what became of the observation that would disprove it:
-  **not met** (it was looked for and not found), **met** (it was observed: treat the
+  **what would disprove it was not seen**, **met** (it was seen: treat the
   hypothesis as doubtful and find out why first) or **not checked**, with what was
   not measured or which other run would tell. **Next steps** lists up to five things
   to do: checks, links that open the time or the component in your monitoring
@@ -3031,8 +3031,8 @@ instead. The Engineer exports list the causes too; the Executive ones count them
 
 **Decision needed** says what the run leaves you to decide about the release, such as
 accepting a breach or holding the release. It is in the panel and in every report. The
-Executive report has it with the headline and the leading cause's confidence and
-impact, and leaves the evidence to the Engineer report.
+Executive report has it with the headline, the leading cause's confidence and
+impact, when the change began, what to check first and who can usually do it, and leaves the evidence to the Engineer report.
 
 For runs on mobile devices, **Devices at the symptom** shows what the devices
 logged around the onset, crashes and errors first, and opens their video and

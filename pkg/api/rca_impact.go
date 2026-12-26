@@ -40,40 +40,6 @@ func rcaImpactShare(i *rca.Impact) *float64 {
 	return i.Reach.SharePct
 }
 
-// rcaSpan is a stretch of time in which something was changed, and whether it had
-// recovered at its end or a larger change took over there.
-type rcaSpan struct {
-	start, end            time.Time
-	recovered, superseded bool
-}
-
-// rcaSpansOf are the stretches in which what a hypothesis explains was changed, in
-// order. Only a recovery of everything parts one from the next.
-func rcaSpansOf(a *rca.Assessment, h rca.Hypothesis) []rcaSpan {
-	var all, out []rcaSpan
-	for _, x := range a.Anomalies {
-		if slices.Contains(h.Symptoms, x.ID) && !x.Onset.IsZero() && !x.End.IsZero() {
-			all = append(all, rcaSpan{x.Onset, x.End, x.Recovered, x.Superseded})
-		}
-	}
-	slices.SortStableFunc(all, func(x, y rcaSpan) int { return x.start.Compare(y.start) })
-	for _, s := range all {
-		last := len(out) - 1
-		switch {
-		case last < 0 || out[last].recovered && s.start.After(out[last].end):
-			out = append(out, s)
-		case s.end.After(out[last].end):
-			out[last].end, out[last].recovered, out[last].superseded = s.end, s.recovered, s.superseded
-		case s.end.Equal(out[last].end):
-			ongoing := func(s rcaSpan) bool { return !s.recovered && !s.superseded }
-			if ongoing(s) || out[last].recovered {
-				out[last].recovered, out[last].superseded = s.recovered, s.superseded
-			}
-		}
-	}
-	return out
-}
-
 // rcaImpactLines say an impact: what it amounts to, the size of its primary
 // symptom, the SLA, the reach, the devices and how long it lasted. Its times are
 // the hypothesis's onset and window, which each surface writes in its own zone.
@@ -95,34 +61,39 @@ func rcaImpactLines(a *rca.Assessment, h rca.Hypothesis, i *rca.Impact, symptom 
 	if i.Devices != nil {
 		lines = append(lines, "Devices: "+rcaImpactNames(*i.Devices)+".")
 	}
-	if spans := rcaSpansOf(a, h); len(spans) > 1 {
-		var lasted time.Duration
-		for _, s := range spans {
-			lasted += s.end.Sub(s.start)
-		}
-		last := spans[len(spans)-1]
-		line := fmt.Sprintf("It came %d times, for %s in all over %s, and had ", len(spans), rcaLastedText(lasted), rcaLastedText(last.end.Sub(spans[0].start)))
-		switch {
-		case last.recovered:
-			line += "recovered each time."
-		case last.superseded:
-			line += "not recovered the last time when a larger change took over."
-		default:
-			line += "not recovered the last time when its load level ended."
-		}
-		lines = append(lines, line)
-	} else if i.Start != nil && i.End != nil {
-		lasted := i.End.Sub(*i.Start)
-		switch {
-		case i.Superseded:
-			lines = append(lines, "It had not recovered when a larger change took over, "+rcaLastedText(lasted)+" after it began.")
-		case i.Ongoing:
-			lines = append(lines, "It had not recovered when its load level ended, "+rcaLastedText(lasted)+" after it began.")
-		default:
-			lines = append(lines, "It had recovered "+rcaLastedText(lasted)+" after it began.")
-		}
+	if text := rcaLastedLine(a, h, i); text != "" {
+		lines = append(lines, text)
 	}
 	return lines
+}
+
+// rcaLastedLine says how long what a hypothesis explains lasted: the symptom its
+// onset is of and, when that is not all it explains, whether the rest outlasted it.
+func rcaLastedLine(a *rca.Assessment, h rca.Hypothesis, i *rca.Impact) string {
+	course, ok := rcaCourseOf(a.Anomalies, h.Symptoms, rcaOnsetSymptom(a.Anomalies, h))
+	if !ok || course.end().IsZero() {
+		// The changes were cut to fit the size limit.
+		if ok || i.Start == nil || i.End == nil {
+			return ""
+		}
+		course.spans = []rcaSpan{{*i.Start, *i.End, !i.Ongoing && !i.Superseded, i.Superseded}}
+	}
+	explained := rcaSymptomsOf(a, h)
+	what := "It"
+	if slices.ContainsFunc(explained, func(x rca.Anomaly) bool { return x.Series != course.first.Series }) {
+		what = rcaSeriesTitle(course.first.Series)
+	}
+	text := fmt.Sprintf("%s had %s, %s after it began.", what, course.recovery(), rcaLastedText(course.end().Sub(course.spans[0].start)))
+	switch {
+	case course.episodes() > 0:
+		text = fmt.Sprintf("%s came in %d episodes, for %s in all over %s, and had %s.", what, course.episodes(), rcaLastedText(course.lasted()), rcaLastedText(course.end().Sub(course.spans[0].start)), course.recovery())
+	case course.last().recovered:
+		text = fmt.Sprintf("%s had recovered %s after it began.", what, rcaLastedText(course.end().Sub(course.spans[0].start)))
+	}
+	if all := rcaSpansOf(explained); len(all) > 0 && course.last().recovered && !all[len(all)-1].recovered && !all[len(all)-1].end.IsZero() {
+		text += " Something else it explains had not."
+	}
+	return text
 }
 
 // rcaNoBreachText says, of what a hypothesis explains and no breached limit is
@@ -139,8 +110,11 @@ func rcaNoBreachText(a *rca.Assessment) string {
 	case a.Acceptance.Status == rca.AcceptanceNotConfigured:
 		return "no SLA is set to judge it by, so it may matter more than this says"
 	}
-	return "whether an SLA was breached is not known"
+	return rcaBreachNotKnown
 }
+
+// rcaBreachNotKnown ends the verdict of an impact that is judged without its SLA.
+const rcaBreachNotKnown = "whether an SLA was breached is not known"
 
 // rcaImpactVerdict is an impact's severity and why.
 func rcaImpactVerdict(a *rca.Assessment, i *rca.Impact) string {
@@ -152,7 +126,8 @@ func rcaImpactVerdict(a *rca.Assessment, i *rca.Impact) string {
 	case failed:
 		why = "an SLA was breached"
 		if share := rcaImpactShare(i); share != nil {
-			why += fmt.Sprintf(" in %s that made up %s of all completed meanwhile", i.Reach.Of, rcaReachShareText(*share))
+			// Not all of what was affected has a limit, or breached it.
+			why += fmt.Sprintf(", and the %s affected made up %s of all completed meanwhile", i.Reach.Of, rcaReachShareText(*share))
 			// Who ran them is no measure of who failed.
 			if at := slices.IndexFunc(a.Anomalies, func(x rca.Anomaly) bool { return x.ID == i.Symptom }); at >= 0 && strings.HasSuffix(a.Anomalies[at].Series, "/error_rate") && i.After != nil && i.Unit == "%" {
 				why += fmt.Sprintf(", with %s at %s", rcaSeriesTitle(a.Anomalies[at].Series), rcaPercentText(*i.After))

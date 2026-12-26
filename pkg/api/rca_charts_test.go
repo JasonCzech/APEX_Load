@@ -329,8 +329,12 @@ func TestRootCauseChartsInDocuments(t *testing.T) {
 			t.Fatalf("%s: %q", profileID, ids)
 		}
 		texts := rcaExportTexts(t, report, profileID)
+		flat := "Stayed within its baseline: memory_usage"
+		if profileID == "executive" {
+			flat = "Stayed within its baseline: what the monitoring measured of "
+		}
 		if n := strings.Count(texts["html"], `<svg xmlns="http://www.w3.org/2000/svg" data-chart-id="root-cause-`); n != want || !strings.Contains(texts["html"], "data-onset-band") ||
-			!strings.Contains(texts["html"], "data-load-step") || !strings.Contains(texts["html"], "Stayed within its baseline: memory_usage") {
+			!strings.Contains(texts["html"], "data-load-step") || !strings.Contains(texts["html"], flat) {
 			t.Fatalf("%s: %d charts in HTML", profileID, n)
 		}
 		if n := strings.Count(texts["docx"], `descr="#`); n != want {

@@ -118,6 +118,9 @@ func buildRunArchiveReportPDFLines(report *RunArchiveReport, profile RunArchiveR
 		lines = append(lines, "Artifact integrity: "+report.Integrity.Status)
 	}
 	if profile.ID == "executive" {
+		if finding := data.MainFinding(); finding != "" {
+			lines = append(lines, "Main finding: "+finding)
+		}
 		for _, item := range []struct{ key, label string }{{"decision", "Decision context"}, {"recommendations", "Recommendation"}} {
 			value := strings.TrimSpace(data.Annotations.SectionComments[item.key])
 			if value != "" && !strings.EqualFold(value, "Not provided") {
@@ -237,10 +240,12 @@ const reportPDFPlainLineMarker = "\x1f"
 
 type pdfReportLine struct {
 	// Plain lines are client text drawn as body text only.
-	Plain       bool
-	Text        string
-	Heading     bool
-	Title       bool
+	Plain   bool
+	Text    string
+	Heading bool
+	Title   bool
+	// Outcome is the run's verdict, drawn on a band.
+	Outcome     bool
 	Cells       []string
 	TableHeader bool
 	ChartID     string
@@ -253,6 +258,7 @@ func renderTextPDF(lines []string, headings map[string]struct{}, profileLabel st
 		chartByID[chart.ID] = chart
 	}
 	wrapped := make([]pdfReportLine, 0, len(lines))
+	banded := false
 	for index, line := range lines {
 		if plain, ok := strings.CutPrefix(line, reportPDFPlainLineMarker); ok {
 			for _, part := range wrapPDFLines([]string{pdfASCIIText(plain)}) {
@@ -273,8 +279,11 @@ func renderTextPDF(lines []string, headings map[string]struct{}, profileLabel st
 		line = pdfASCIIText(line)
 		_, heading := headings[line]
 		for partIndex, part := range wrapPDFLines([]string{line}) {
+			// The verdict is the first; the root cause has an outcome of its own.
+			outcome := !banded && strings.HasPrefix(part, "Outcome: ")
+			banded = banded || outcome
 			wrapped = append(wrapped, pdfReportLine{
-				Text: part, Heading: heading && partIndex == 0, Title: index == 0 && partIndex == 0,
+				Text: part, Heading: heading && partIndex == 0, Title: index == 0 && partIndex == 0, Outcome: outcome,
 			})
 		}
 	}
@@ -412,7 +421,7 @@ func pdfPageContent(lines []pdfReportLine, profileLabel string, pageNumber, page
 			y -= 8
 			continue
 		}
-		if !line.Plain && strings.HasPrefix(line.Text, "Outcome: ") {
+		if line.Outcome {
 			fmt.Fprintf(&out, "0.91 0.97 0.95 rg %d %d 504 26 re f\n", pdfPageLeft, y-9)
 			fmt.Fprintf(&out, "0.06 0.46 0.43 rg\nBT /F2 11 Tf %d %d Td (%s) Tj ET\n", pdfPageLeft+10, y, escapePDFText(line.Text))
 			y -= pdfReportLineHeight(line)
@@ -443,7 +452,7 @@ func pdfReportLineHeight(line pdfReportLine) int {
 	if line.Text == "" {
 		return 8
 	}
-	if strings.HasPrefix(line.Text, "Outcome: ") {
+	if line.Outcome {
 		return 31
 	}
 	if line.Title {

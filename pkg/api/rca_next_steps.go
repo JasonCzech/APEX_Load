@@ -43,8 +43,8 @@ type ReportNextStep struct {
 // rcaDisproofTexts begin what is said of a hypothesis's falsification check,
 // after its label "Disproof check".
 var rcaDisproofTexts = map[string]string{
-	signatures.FalsificationHolds:      "not met. ",
-	signatures.FalsificationFails:      "met. ",
+	signatures.FalsificationHolds:      "what would disprove it was not seen. ",
+	signatures.FalsificationFails:      "met, as what would disprove it was seen. ",
 	signatures.FalsificationNotChecked: "not checked: ",
 }
 
@@ -138,11 +138,37 @@ func rcaConnectHint(a *rca.Assessment, h rca.Hypothesis) string {
 		return slices.ContainsFunc(signatures.All(), func(s signatures.Signature) bool { return s.Name == name && slices.Contains(s.Competing, with) })
 	}
 	for _, g := range a.CoverageGuidance {
-		if len(g.Suggestions) > 0 && (competing(h.Signature, g.Signature) || competing(g.Signature, h.Signature)) {
-			return "To judge " + rcaCauseNoun(g.Signature) + " too: " + rcaFullStop(rcaLowerFirst(g.Suggestions[0].Text))
+		if text := rcaSuggestionToFollow(g); text != "" && (competing(h.Signature, g.Signature) || competing(g.Signature, h.Signature)) {
+			return "To judge " + rcaCauseNoun(g.Signature) + " too: " + rcaFullStop(rcaLowerFirst(text))
 		}
 	}
 	return ""
+}
+
+// rcaSuggestionToFollow is the first way to measure what a cause lacked, "" when
+// there is none: what iOS does not offer is no step to take.
+func rcaSuggestionToFollow(g rca.CoverageGuidance) string {
+	for _, s := range g.Suggestions {
+		if !strings.HasPrefix(s.Text, runEvidenceNotOnIOS) {
+			return s.Text
+		}
+	}
+	return ""
+}
+
+// rcaDeviceChecks are what can be looked at when a device got slower and no cause is
+// supported. step is the authored step it was seen in, "" when none changed.
+func rcaDeviceChecks(a *rca.Assessment, step string) []string {
+	checks := []string{"Compare the app's build and its last changes with those of the last run that was as fast as expected"}
+	if step != "" {
+		checks[0] = "Repeat the step " + step + " by hand on a device of the same kind, and see what the screen waits for"
+		checks = append(checks, "Compare the app's build and its last changes with those of the last run that was as fast as expected")
+	}
+	if !slices.ContainsFunc(a.Anomalies, func(x rca.Anomaly) bool { return strings.HasPrefix(x.Series, "monitor/") }) &&
+		!slices.ContainsFunc(a.Graph.Nodes, func(n rca.GraphNode) bool { return n.Kind == rca.NodeProviderEntity }) {
+		checks = append(checks, "Connect the monitoring of the services the app calls, so that a slow one can be told from a slow app")
+	}
+	return checks
 }
 
 // rcaRoleNames names what plays a role in a hypothesis, "" when the analysis
@@ -240,12 +266,12 @@ func (s *Server) attachRCANextStepLinks(testID string, out *RCAAnalysisResponse)
 	for i := range out.View.Hypotheses {
 		view := &out.View.Hypotheses[i]
 		at := slices.IndexFunc(out.Assessment.Hypotheses, func(h rca.Hypothesis) bool { return h.ID == view.ID })
-		if at < 0 || view.Onset == nil || view.WindowEnd == nil || view.WindowEnd.Before(*view.Onset) {
+		if at < 0 || view.windowStart == nil || view.WindowEnd == nil || view.WindowEnd.Before(*view.windowStart) {
 			continue
 		}
 		h := out.Assessment.Hypotheses[at]
 		// A cause may begin up to the lead margin before its symptom.
-		values := deeplink.Values{From: view.Onset.Add(-rca.DefaultParams.LeadMargin), To: view.WindowEnd.Add(exemplarLinkWindow)}
+		values := deeplink.Values{From: view.windowStart.Add(-rca.DefaultParams.LeadMargin), To: view.WindowEnd.Add(exemplarLinkWindow)}
 		if values.To.Sub(values.From) > maxRCAWindowLinkSpan {
 			continue
 		}

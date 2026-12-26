@@ -92,6 +92,8 @@ type rcaShownCause struct {
 	} `json:"next_steps"`
 	Owner string     `json:"owner"`
 	Onset *time.Time `json:"onset"`
+	// Throughout says that nothing began at Onset: it was so from the level's start.
+	Throughout bool `json:"changed_throughout"`
 }
 
 type rcaShownDeviceLog struct {
@@ -309,6 +311,9 @@ func (p *rcaPage) view(shown *rcaShown) {
 			since := "-"
 			if h.Onset != nil {
 				since = rcaShownTime(*h.Onset)
+				if h.Throughout {
+					since = "throughout, from " + since
+				}
 			}
 			rows = append(rows, []string{strconv.Itoa(h.Rank), h.Title, orDash(h.Confidence), orDash(h.Severity), since})
 		}
@@ -388,7 +393,11 @@ func (p *rcaPage) fates(summary string, causes []rcaShownFate) {
 		var texts []string
 		for _, c := range causes {
 			if c.Status == group[0] {
-				texts = append(texts, strings.TrimSpace(strings.Join(append([]string{c.Title + ": " + c.Reason}, c.MeasureWith...), " ")))
+				reason := strings.TrimSpace(c.Reason)
+				if reason != "" && len(c.MeasureWith) > 0 && !strings.HasSuffix(reason, ".") {
+					reason += "." // What to measure is a sentence of its own.
+				}
+				texts = append(texts, strings.TrimSpace(strings.Join(append([]string{c.Title + ": " + reason}, c.MeasureWith...), " ")))
 			}
 		}
 		p.list(group[1], texts)

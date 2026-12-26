@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/engine"
+	"github.com/jasonczech/apexload/pkg/metricsemantics"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
@@ -210,7 +211,7 @@ func rcaTargetText(t rca.Target) string {
 	name := t.Name + ": "
 	// The amounts say the unit.
 	measured := t.Metric
-	if suffix := map[string]string{"ms": "_ms", "%": "_pct"}[t.Unit]; suffix != "" {
+	if suffix := map[string]string{"ms": "_ms", "%": "_pct", "tokens/s": "_per_sec", "1/s": "_per_sec"}[t.Unit]; suffix != "" {
 		measured = strings.TrimSuffix(measured, suffix)
 	}
 	if metric := strings.TrimSpace(t.Statistic + " " + strings.ReplaceAll(measured, "_", " ")); t.Source == rca.TargetTransactionSLA {
@@ -451,7 +452,7 @@ func rcaAttributionLines(x rca.Attribution) []string {
 	for _, p := range x.Phases {
 		since := ""
 		if p.Onset != nil {
-			since = ", rising from " + p.Onset.UTC().Format("2006-01-02 15:04:05 UTC")
+			since = ", rising from " + rcaTextTime(*p.Onset)
 		}
 		add(firstNonEmpty(rcaPhaseTitles[p.Phase], rcaHumanize(p.Phase)), p.DeltaMs, since)
 	}
@@ -513,7 +514,7 @@ func rcaChangeFromText(a rca.Anomaly) string {
 	if a.Onset.IsZero() {
 		return rcaChangeText(a)
 	}
-	return rcaChangeText(a) + " from " + a.Onset.UTC().Format("2006-01-02 15:04:05 UTC")
+	return rcaChangeText(a) + " from " + rcaTextTime(a.Onset)
 }
 
 // rcaAgainstText is what an anomaly's change is measured against.
@@ -616,7 +617,7 @@ func rcaErrorDetails(a rca.Anomaly) []string {
 		lines = append(lines, fmt.Sprintf("%s%s: %.0f%% of the failures, %s", rcaSentence(title), mostly, e.SharePct, rcaEffectText(rca.Anomaly{Effect: e.DeltaPts, Unit: "%"})))
 	}
 	if first := a.FirstFailure; first != nil {
-		line := "First at " + first.At.UTC().Format("2006-01-02 15:04:05 UTC")
+		line := "First at " + rcaTextTime(first.At)
 		if first.Action != "" {
 			line += " in " + first.Action
 		}
@@ -903,13 +904,24 @@ type ReportRootCauseHypothesis struct {
 	Owner       string           `json:"owner,omitempty"`
 	Limitations []string         `json:"limitations,omitempty"`
 	Evidence    []string         `json:"evidence,omitempty"`
-	// Onset is when the hypothesis's earliest symptom began, give or take
-	// OnsetUncertaintyMs; WindowEnd is when the last of its symptoms and
-	// causes ended. v1 findings have none, and neither has a hypothesis that
-	// explains only breached targets without a detected change.
+	// Onset is when OnsetSymptom, the symptom the confidence is for, first began,
+	// give or take OnsetUncertaintyMs; WindowEnd is when the last of all its
+	// symptoms and causes ended. v1 findings have none, and neither has a
+	// hypothesis that explains only breached targets without a detected change.
 	Onset              *time.Time `json:"onset,omitempty"`
 	OnsetUncertaintyMs int64      `json:"onset_uncertainty_ms,omitempty"`
+	OnsetSymptom       string     `json:"onset_symptom,omitempty"`
 	WindowEnd          *time.Time `json:"window_end,omitempty"`
+	// Episodes is how often OnsetSymptom came, absent when it came once. Recovery
+	// says whether it had recovered in the end, and EndedAt when that was.
+	Episodes int        `json:"episodes,omitempty"`
+	Recovery string     `json:"recovery,omitempty"`
+	EndedAt  *time.Time `json:"ended_at,omitempty"`
+	// PlaceOnly says it is where the symptom's own requests changed, and no more:
+	// what caused it there is not known.
+	PlaceOnly bool `json:"place_only,omitempty"`
+	// windowStart is when the first of all its symptoms began.
+	windowStart *time.Time
 	// ChangedThroughout says that nothing began at Onset: the symptom already
 	// differed from the baseline run when its load level was first judged.
 	ChangedThroughout bool `json:"changed_throughout,omitempty"`
@@ -921,8 +933,53 @@ func (h ReportRootCauseHypothesis) onsetText(location *time.Location) string {
 	if h.Onset == nil {
 		return ""
 	}
-	return formatReportDateTimeIn(*h.Onset, location) + rcaUncertaintyText(h.OnsetUncertaintyMs)
+	text := formatReportDateTimeIn(h.Onset.Round(time.Second), location) + rcaUncertaintyText(h.OnsetUncertaintyMs)
+	if h.OnsetSymptom != "" {
+		text += " (" + h.OnsetSymptom + ")"
+	}
+	return text + rcaEpisodesText(h.Episodes)
 }
+
+// rcaEpisodesText follows an onset with how often the change came, "" for once.
+func rcaEpisodesText(episodes int) string {
+	if episodes < 2 {
+		return ""
+	}
+	return fmt.Sprintf(", in %d episodes", episodes)
+}
+
+// recoveryText says whether the hypothesis's symptom had recovered, and by when.
+func (h ReportRootCauseHypothesis) recoveryText(location *time.Location) string {
+	if h.Recovery == "" || h.EndedAt == nil {
+		return capitalizeFirst(h.Recovery)
+	}
+	by := " by "
+	if strings.HasPrefix(h.Recovery, "not ") {
+		by = ", at "
+	}
+	return capitalizeFirst(h.Recovery) + by + formatReportDateTimeIn(h.EndedAt.Round(time.Second), location)
+}
+
+// rcaUTCTimePattern matches a moment inside a text, as every text but a claim's
+// own values writes it.
+var rcaUTCTimePattern = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\b`)
+
+// rcaTimesIn puts the moments of a text in a report's zone, as the report writes
+// its others.
+func rcaTimesIn(text string, location *time.Location) string {
+	return rcaUTCTimePattern.ReplaceAllStringFunc(text, func(match string) string {
+		at, err := time.Parse(rcaTextTimeLayout, match)
+		if err != nil {
+			return match
+		}
+		return formatReportDateTimeIn(at, location)
+	})
+}
+
+// rcaTextTimeLayout is how a moment is written inside a text.
+const rcaTextTimeLayout = "2006-01-02 15:04:05 UTC"
+
+func rcaTextTime(at time.Time) string { return at.UTC().Round(time.Second).Format(rcaTextTimeLayout) }
 
 // rcaUncertaintyText is how far off an onset may be, after its time.
 func rcaUncertaintyText(ms int64) string {
@@ -946,6 +1003,22 @@ func (h ReportRootCauseHypothesis) onsetUncertaintyCell() string {
 	return fmt.Sprint(h.OnsetUncertaintyMs)
 }
 
+// changedThroughoutCell says, for a hypothesis with an onset, whether what it is of
+// was there before the onset, and episodesCell how often it came.
+func (h ReportRootCauseHypothesis) changedThroughoutCell() string {
+	if h.Onset == nil {
+		return ""
+	}
+	return strconv.FormatBool(h.ChangedThroughout)
+}
+
+func (h ReportRootCauseHypothesis) episodesCell() string {
+	if h.Onset == nil || h.OnsetSymptom == "" {
+		return ""
+	}
+	return strconv.Itoa(max(h.Episodes, 1))
+}
+
 // reportOptionalUTC is a moment as the tables state it (RFC 3339, UTC), or
 // empty.
 func reportOptionalUTC(at *time.Time) string {
@@ -955,34 +1028,40 @@ func reportOptionalUTC(at *time.Time) string {
 	return at.UTC().Format(time.RFC3339)
 }
 
-// setSpan sets the hypothesis's onset and window from its anomalies: the
-// earliest symptom's onset (the earliest cause's when no symptom is left in
-// the assessment) and the latest end of any of them. A symptom that is a
-// breached target has no onset, and a cause's does not stand in for it.
+// setSpan sets the hypothesis's onset and window from its anomalies: the first
+// onset of the symptom its confidence is for (rcaOnsetSymptom), or the earliest
+// cause's when no symptom is left in the assessment, and the latest end of any of
+// them. A symptom that is a breached target has no onset, and a cause's does not
+// stand in for it.
 func (h *ReportRootCauseHypothesis) setSpan(a *rca.Assessment, source rca.Hypothesis, anomalies map[string]rca.Anomaly, breached map[string]rca.Target) {
 	undated := slices.ContainsFunc(source.Symptoms, func(id string) bool { _, ok := breached[id]; return ok })
+	if course, ok := rcaCourseOf(a.Anomalies, source.Symptoms, rcaOnsetSymptom(a.Anomalies, source)); ok {
+		onset := course.first.Onset.UTC()
+		h.Onset, h.OnsetUncertaintyMs, h.OnsetSymptom = &onset, course.first.OnsetUncertainty.Milliseconds(), rcaSeriesTitle(course.first.Series)
+		h.ChangedThroughout, h.Episodes, h.Recovery = rcaChangedThroughout(a, course.first), course.episodes(), course.recovery()
+		if end := course.end().UTC(); !course.end().IsZero() {
+			h.EndedAt = &end
+		}
+	}
 	causes := make([]string, 0, len(source.Chain))
 	for _, step := range source.Chain {
 		causes = append(causes, step.From)
 	}
 	for i, ids := range [][]string{source.Symptoms, causes} {
-		var first *rca.Anomaly
 		for _, id := range ids {
 			anomaly, ok := anomalies[id]
 			if !ok {
 				continue
 			}
-			if !anomaly.Onset.IsZero() && (first == nil || anomaly.Onset.Before(first.Onset)) {
-				first = &anomaly
+			if onset := anomaly.Onset.UTC(); !anomaly.Onset.IsZero() && (i == 0 || h.OnsetSymptom == "" && !undated) && (h.windowStart == nil || onset.Before(*h.windowStart)) {
+				h.windowStart = &onset
+				if i > 0 {
+					h.Onset, h.OnsetUncertaintyMs = &onset, anomaly.OnsetUncertainty.Milliseconds()
+				}
 			}
 			if end := anomaly.End.UTC(); !anomaly.End.IsZero() && (h.WindowEnd == nil || end.After(*h.WindowEnd)) {
 				h.WindowEnd = &end
 			}
-		}
-		if h.Onset == nil && first != nil && (i == 0 || !undated) {
-			onset := first.Onset.UTC()
-			h.Onset, h.OnsetUncertaintyMs = &onset, first.OnsetUncertainty.Milliseconds()
-			h.ChangedThroughout = rcaChangedThroughout(a, *first)
 		}
 	}
 }
@@ -1165,9 +1244,10 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 	for _, s := range a.StateSymptoms {
 		breached[s.Target.ID] = s.Target
 	}
+	words := newRCASeriesWords(a)
 	label := func(id string) string {
 		if anomaly, ok := anomalies[id]; ok {
-			return rcaSeriesTitle(anomaly.Series)
+			return words.title(anomaly.Series)
 		}
 		if target, ok := breached[id]; ok {
 			return rcaTargetText(target)
@@ -1182,7 +1262,6 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 	for _, node := range a.Graph.Nodes {
 		nodes[node.ID] = node.Label
 	}
-	words := newRCASeriesWords(a)
 	narrative := newRCANarrative(a, words)
 	view := ReportRootCause{
 		Source: reportRootCauseV2, SchemaVersion: a.SchemaVersion, AnalysisID: a.AnalysisID, Revision: a.Revision, CompletedAt: completedAt,
@@ -1197,7 +1276,7 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 	for i, h := range a.Hypotheses {
 		out := ReportRootCauseHypothesis{
 			ID: h.ID, CauseKey: facts.causes[i].CauseKey, Rank: h.Rank, Title: rcaSignatureTitle(h.Signature), Confidence: h.Confidence, Probability: h.Probability, ProbabilityText: rcaProbabilityText(h.Probability),
-			Falsification: h.Falsification, AddedTime: rcaAddedTimeText(h), Relation: rcaHypothesisRelations(h, a.Hypotheses), Consequence: h.SecondaryTo != "",
+			Falsification: rcaDisproofCondition(a, h), PlaceOnly: rcaIsPlace(h), AddedTime: rcaAddedTimeText(h), Relation: rcaHypothesisRelations(h, a.Hypotheses), Consequence: h.SecondaryTo != "",
 		}
 		out.setSpan(a, h, anomalies, breached)
 		if impact := rcaImpactOf(a, h); impact != nil {
@@ -1214,8 +1293,11 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 				view.NextActions = append(view.NextActions, step.Text)
 			}
 		}
-		for _, reason := range h.ConfidenceReasons {
+		for _, reason := range rcaConfidenceReasons(a, h) {
 			out.Reasons = append(out.Reasons, words.say(reason, rcaReasonText))
+		}
+		if out.PlaceOnly {
+			out.Limitations = append(out.Limitations, rcaLocatesOnlyText)
 		}
 		for _, limitation := range h.Limitations {
 			out.Limitations = append(out.Limitations, words.say(limitation, rcaLimitationSentence))
@@ -1274,7 +1356,7 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 			considered.Symptom = rcaChangeFromText(anomaly)
 		} else if _, ok := breached[symptom.Symptom]; !ok && symptom.Series != "" {
 			// The change itself was trimmed away.
-			considered.Symptom = rcaSeriesTitle(symptom.Series)
+			considered.Symptom = words.title(symptom.Series)
 		}
 		for _, v := range symptom.Signatures {
 			cause := ReportConsideredCause{Title: rcaSignatureTitle(v.Signature), Verdict: v.Verdict, Status: rcaVerdictStatus(v)}
@@ -1282,7 +1364,11 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 				cause.Reasons = append(cause.Reasons, words.say(reason, rcaSentence))
 			}
 			if len(v.Missing) > 0 {
-				cause.Reasons = append(cause.Reasons, "Not measured: "+rcaCodesText(v.Missing))
+				var labels []string
+				for _, kind := range v.Missing {
+					labels = append(labels, guidanceKindLabel(kind))
+				}
+				cause.Reasons = append(cause.Reasons, "Not measured: "+strings.Join(labels, ", "))
 			}
 			considered.Causes = append(considered.Causes, cause)
 		}
@@ -1298,6 +1384,9 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 	view.BrowserBaseline = reportBrowserBaselineFromV2(a.BrowserBaseline)
 	view.BrowserSelection = reportBrowserSelectionFromV2(a.BrowserSelection, a.Inputs.BrowserSelection)
 	for _, l := range a.Limitations {
+		if ruledOut := slices.IndexFunc(causes, func(c ReportRootCauseCause) bool { return c.Status == rcaCauseRuledOut }); l.Code == rca.LimitationSignaturesUnmeasured && ruledOut >= 0 {
+			l.Detail = "apart from what is ruled out, no cause had the evidence that would support it measured through a symptom's window"
+		}
 		l.Detail = words.say(l.Detail, strings.TrimSpace)
 		view.Limitations = append(view.Limitations, rcaLimitationText(l))
 	}
@@ -1613,9 +1702,9 @@ func rcaSeriesTitles(a *rca.Assessment) map[string]string {
 	if a == nil {
 		return nil
 	}
-	out := map[string]string{}
+	out, placed := map[string]string{}, rcaSeriesWords{titles: rcaPlacedTitles(a)}
 	for _, id := range rcaNamedSeries(a) {
-		out[id] = rcaSeriesTitle(id)
+		out[id] = placed.title(id)
 	}
 	return out
 }
@@ -1653,7 +1742,7 @@ func rcaChainLines(chain []rca.ChainStep, anomalies map[string]rca.Anomaly, labe
 	for _, step := range chain {
 		cause := label(step.From)
 		if anomaly, ok := anomalies[step.From]; ok {
-			cause += " (" + rcaEffectText(anomaly) + ")"
+			cause += " (" + rcaChainAmounts(anomaly) + ")"
 		}
 		detail := rcaTemporalText(step.Temporal)
 		key := cause + "\x00" + step.Relation + "\x00" + detail
@@ -1670,6 +1759,51 @@ func rcaChainLines(chain []rca.ChainStep, anomalies map[string]rca.Anomaly, labe
 		lines = append(lines, g.cause+" "+rcaRelationText(g.relation)+" "+strings.Join(rcaCollapseLabels(g.targets), ", ")+g.detail)
 	}
 	return lines
+}
+
+// rcaChainAmounts say of a cause what it moved between, by how much and from when.
+func rcaChainAmounts(x rca.Anomaly) string {
+	text := rcaEffectText(x)
+	if was, is := x.ReferenceMedian, x.ObservedMedian; was != nil && is != nil && x.Pattern != rca.PatternDispersion && !math.IsNaN(*was+*is) && !math.IsInf(*was+*is, 0) {
+		if from, to := rcaQuantityText(*was, x.Unit), rcaQuantityText(*is, x.Unit); from != to {
+			text = from + " to " + to + ", " + text
+		}
+	}
+	// One against the baseline run may have been there before it was first judged.
+	if !x.Onset.IsZero() && x.Scope != rca.ScopeLoad {
+		text += ", changed at " + rcaTextTime(x.Onset) + rcaUncertaintyText(x.OnsetUncertainty.Milliseconds())
+	}
+	return text
+}
+
+// rcaSameEvidencePattern matches how the engine counts what one hypothesis explains.
+var rcaSameEvidencePattern = regexp.MustCompile(`\bthe same evidence explains \d+ symptoms\b`)
+
+// rcaConfidenceReasons are why a hypothesis has its confidence, as the engine says
+// it. A series that changed several times is one symptom to a reader.
+func rcaConfidenceReasons(a *rca.Assessment, h rca.Hypothesis) []string {
+	explained := rcaSymptomsOf(a, h)
+	if len(explained) != len(h.Symptoms) || len(explained) < 2 || slices.ContainsFunc(explained, func(x rca.Anomaly) bool { return x.Series != explained[0].Series }) {
+		return h.ConfidenceReasons
+	}
+	out := slices.Clone(h.ConfidenceReasons)
+	for i, reason := range out {
+		out[i] = rcaSameEvidencePattern.ReplaceAllLiteralString(reason, fmt.Sprintf("the same evidence explains all %d changes of %s", len(explained), rcaSeriesTitle(explained[0].Series)))
+	}
+	return out
+}
+
+// rcaDisproofCondition is what would disprove a hypothesis, to follow "would
+// disprove it": without the engine's "This is wrong if", and naming the resource.
+func rcaDisproofCondition(a *rca.Assessment, h rca.Hypothesis) string {
+	text := strings.TrimSpace(h.Falsification)
+	if rest, ok := strings.CutPrefix(text, "This is wrong if "); ok {
+		text = strings.TrimSuffix(rest, ".")
+	}
+	if names := rcaRoleNames(a, h, signatures.RoleResource); names != "" {
+		text = strings.ReplaceAll(text, "the named resource", names)
+	}
+	return rcaReasonCodesInWords(text)
 }
 
 // rcaCompetingPattern matches the engine's "competing <signature> could not
@@ -1693,9 +1827,12 @@ func rcaReasonText(reason string) string {
 	if names, ok := strings.CutPrefix(reason, rca.ReasonCauseBehind); ok {
 		titles := strings.Split(names, ", ")
 		for i, name := range titles {
-			titles[i] = strings.ToLower(rcaSignatureTitle(name))
+			titles[i] = rcaCauseNoun(name)
 		}
 		reason = rca.ReasonCauseBehind + strings.Join(titles, ", ")
+	}
+	if rest, ok := strings.CutPrefix(reason, "1 other hypotheses are "); ok {
+		reason = "1 other hypothesis is " + rest
 	}
 	return rcaSentence(reason)
 }
@@ -1704,10 +1841,68 @@ func rcaReasonText(reason string) string {
 // assessment lists, and any other provider's or imported one, which ends in its
 // digest. The dashboard's rcaSeriesInWords does the same with the titles the
 // server sends.
-type rcaSeriesWords struct{ ids *regexp.Regexp }
+type rcaSeriesWords struct {
+	ids *regexp.Regexp
+	// titles are of the series whose ID does not say all that tells them apart.
+	titles map[string]string
+}
 
 func newRCASeriesWords(a *rca.Assessment) rcaSeriesWords {
-	return seriesWordsOf(rcaNamedSeries(a))
+	words := seriesWordsOf(rcaNamedSeries(a))
+	words.titles = rcaPlacedTitles(a)
+	return words
+}
+
+// title names a series, with what it was measured on where that is known.
+func (w rcaSeriesWords) title(id string) string {
+	if title, ok := w.titles[id]; ok {
+		return title
+	}
+	return rcaSeriesTitle(id)
+}
+
+// rcaPlacedTitles name the provider's series with the entity each was measured on,
+// which its ID gives as a digest: two services report one metric. One whose entity
+// the analysis does not record is told from its namesakes by its digest.
+func rcaPlacedTitles(a *rca.Assessment) map[string]string {
+	entities := map[string]string{}
+	for _, node := range a.Graph.Nodes {
+		if node.Kind == rca.NodeProviderEntity {
+			entities[node.ID] = node.Label
+		}
+	}
+	out := map[string]string{}
+	place := func(id string, nodes []string) {
+		var on []string
+		for _, node := range nodes {
+			if label := entities[node]; label != "" {
+				on = appendUniqueStrings(on, label)
+			}
+		}
+		if len(on) > 0 {
+			out[id] = rcaSeriesTitle(id) + " on " + rcaListed(on, ", ")
+		}
+	}
+	for _, x := range a.Anomalies {
+		if strings.HasPrefix(x.Series, "monitor/") {
+			place(x.Series, x.Nodes)
+		}
+	}
+	alike := map[string][]string{}
+	for _, id := range rcaNamedSeries(a) {
+		if strings.HasPrefix(id, "monitor/") {
+			alike[rcaSeriesTitle(id)] = append(alike[rcaSeriesTitle(id)], id)
+		}
+	}
+	for title, ids := range alike {
+		for _, id := range ids {
+			if _, placed := out[id]; !placed && len(ids) > 1 {
+				digest := id[strings.LastIndex(id, "/")+1:]
+				out[id] = title + " (series " + digest[:min(len(digest), 6)] + ")"
+			}
+		}
+	}
+	return out
 }
 
 func seriesWordsOf(ids []string) rcaSeriesWords {
@@ -1717,7 +1912,7 @@ func seriesWordsOf(ids []string) rcaSeriesWords {
 	for i, id := range ids {
 		ids[i] = regexp.QuoteMeta(id)
 	}
-	return rcaSeriesWords{regexp.MustCompile(strings.Join(append(ids, rcaDigestSeriesPattern.String()), "|"))}
+	return rcaSeriesWords{ids: regexp.MustCompile(strings.Join(append(ids, rcaDigestSeriesPattern.String()), "|"))}
 }
 
 // rcaDigestSeriesPattern matches a provider's or an imported series ID inside a
@@ -1728,7 +1923,7 @@ var rcaDigestSeriesPattern = regexp.MustCompile(`\b(?:monitor|imported)/[^/\s]+/
 // begins with a series keeps that name's own first letter.
 func (w rcaSeriesWords) say(text string, say func(string) string) string {
 	text = strings.TrimSpace(text)
-	named := w.ids.ReplaceAllStringFunc(text, rcaSeriesTitle)
+	named := w.ids.ReplaceAllStringFunc(text, w.title)
 	if at := w.ids.FindStringIndex(text); at == nil || at[0] > 0 {
 		return say(named)
 	}
@@ -1745,6 +1940,51 @@ var rcaValidityPhrasePattern = regexp.MustCompile(`(the run is [a-z]+|the run's 
 // device hub or a load generator: "cpu_pct of Pixel 8 held at least 70%".
 var rcaMetricPhrasePattern = regexp.MustCompile(`\b([a-z0-9]+(?:_[a-z0-9]+)+) of `)
 
+var (
+	// rcaKindPhrasePattern matches the engine's phrases that list kinds of evidence by
+	// their codes, some of which are words of their own ("connect", "pool").
+	rcaKindPhrasePattern = regexp.MustCompile(`(^|[;,(:] )((?:[a-z][a-z0-9_]*, )*[a-z][a-z0-9_]*)( (?:was |were )?not (?:judged|measured)\b| stayed within (?:its|their) baselines?\b)`)
+	// rcaCodeWordPattern matches a code inside a phrase, and nothing of a name, a path
+	// or a series.
+	rcaCodeWordPattern = regexp.MustCompile(`(^|[\s(])([a-z][a-z0-9]*(?:_[a-z0-9]+)+)([\s).,;:]|$)`)
+)
+
+// rcaPlainCodes say codes the engine writes in a phrase that are no kind of evidence.
+var rcaPlainCodes = map[string]string{
+	"rca_metric_kind":              "metric kind",
+	rca.AnomalyClosedModelSlowdown: "slower pace of a closed load model",
+}
+
+// rcaKindsInWords names the kinds of evidence and the other codes in an engine
+// phrase. Stored analyses keep the engine's wording, so this covers old ones.
+func rcaKindsInWords(text string) string {
+	text = strings.ReplaceAll(text, "an rca_metric_kind", "a metric kind") // The article follows the word.
+	named := func(code string) (string, bool) {
+		if plain, ok := rcaPlainCodes[code]; ok {
+			return plain, true
+		}
+		if _, known := metricsemantics.KindNamed(code); known || runEvidenceKinds[code].label != "" || code == signatures.KindProviderEvent || code == signatures.KindValidityAnomaly {
+			return guidanceKindLabel(code), true
+		}
+		return code, false
+	}
+	text = rcaKindPhrasePattern.ReplaceAllStringFunc(text, func(match string) string {
+		parts := rcaKindPhrasePattern.FindStringSubmatch(match)
+		codes := strings.Split(parts[2], ", ")
+		for i, code := range codes {
+			codes[i], _ = named(code)
+		}
+		return parts[1] + strings.Join(codes, ", ") + parts[3]
+	})
+	return rcaCodeWordPattern.ReplaceAllStringFunc(text, func(match string) string {
+		parts := rcaCodeWordPattern.FindStringSubmatch(match)
+		if name, ok := named(parts[2]); ok {
+			return parts[1] + name + parts[3]
+		}
+		return match
+	})
+}
+
 // rcaReasonCodesInWords says the validity reason codes and the metric codes in
 // an engine phrase in words. Stored analyses keep the engine's wording, so this
 // covers old ones.
@@ -1755,6 +1995,7 @@ func rcaReasonCodesInWords(text string) string {
 		}
 		return match
 	})
+	text = rcaKindsInWords(text)
 	return rcaValidityPhrasePattern.ReplaceAllStringFunc(text, func(match string) string {
 		parts := rcaValidityPhrasePattern.FindStringSubmatch(match)
 		texts := rcaValidityReasonTexts(strings.Split(parts[2], ", "))

@@ -408,8 +408,10 @@ func rcaProvisionalInput(ctx context.Context, run rcaProvisionalSnapshot, summar
 	limit = max(0, limit-len(generators.series))
 
 	devices := newRCASeriesReader(limit, budget.MaxSeriesPoints)
-	addDeviceCrashSeries(devices, manifest, summaries, nil)
-	addDeviceMetricSeries(devices, manifest, summaries, nil)
+	addDeviceCrashSeries(devices, manifest, summaries, newDeviceKinds(summaries))
+	for _, l := range addDeviceMetricSeries(devices, manifest, summaries, nil) {
+		missing = append(missing, rcaLimitationText(l))
+	}
 	room(devices)
 
 	monitors := newRCASeriesReader(limit, budget.MaxSeriesPoints)

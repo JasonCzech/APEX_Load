@@ -22785,6 +22785,13 @@ paths:
                               type: string
                             disproof_status:
                               type: string
+                            ended_at:
+                              type: string
+                              format: date-time
+                              nullable: true
+                            episodes:
+                              type: integer
+                              format: int64
                             evidence:
                               type: array
                               items:
@@ -22824,6 +22831,8 @@ paths:
                               type: string
                               format: date-time
                               nullable: true
+                            onset_symptom:
+                              type: string
                             onset_uncertainty_ms:
                               type: integer
                               format: int64
@@ -22833,6 +22842,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            place_only:
+                              type: boolean
                             probability:
                               type: number
                               format: double
@@ -22846,6 +22857,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            recovery:
+                              type: string
                             relation:
                               type: array
                               items:
@@ -22941,6 +22954,13 @@ paths:
                               type: string
                             disproof_status:
                               type: string
+                            ended_at:
+                              type: string
+                              format: date-time
+                              nullable: true
+                            episodes:
+                              type: integer
+                              format: int64
                             evidence:
                               type: array
                               items:
@@ -22980,6 +23000,8 @@ paths:
                               type: string
                               format: date-time
                               nullable: true
+                            onset_symptom:
+                              type: string
                             onset_uncertainty_ms:
                               type: integer
                               format: int64
@@ -22989,6 +23011,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            place_only:
+                              type: boolean
                             probability:
                               type: number
                               format: double
@@ -23002,6 +23026,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            recovery:
+                              type: string
                             relation:
                               type: array
                               items:
@@ -23318,6 +23344,13 @@ paths:
                                 type: string
                               disproof_status:
                                 type: string
+                              ended_at:
+                                type: string
+                                format: date-time
+                                nullable: true
+                              episodes:
+                                type: integer
+                                format: int64
                               evidence:
                                 type: array
                                 items:
@@ -23357,6 +23390,8 @@ paths:
                                 type: string
                                 format: date-time
                                 nullable: true
+                              onset_symptom:
+                                type: string
                               onset_uncertainty_ms:
                                 type: integer
                                 format: int64
@@ -23366,6 +23401,8 @@ paths:
                                 type: array
                                 items:
                                   type: string
+                              place_only:
+                                type: boolean
                               probability:
                                 type: number
                                 format: double
@@ -23379,6 +23416,8 @@ paths:
                                 type: array
                                 items:
                                   type: string
+                              recovery:
+                                type: string
                               relation:
                                 type: array
                                 items:
@@ -588475,6 +588514,13 @@ paths:
                             type: string
                           disproof_status:
                             type: string
+                          ended_at:
+                            type: string
+                            format: date-time
+                            nullable: true
+                          episodes:
+                            type: integer
+                            format: int64
                           evidence:
                             type: array
                             items:
@@ -588517,6 +588563,8 @@ paths:
                             type: string
                             format: date-time
                             nullable: true
+                          onset_symptom:
+                            type: string
                           onset_uncertainty_ms:
                             type: integer
                             format: int64
@@ -588526,6 +588574,8 @@ paths:
                             type: array
                             items:
                               type: string
+                          place_only:
+                            type: boolean
                           probability:
                             type: number
                             format: double
@@ -588539,6 +588589,8 @@ paths:
                             type: array
                             items:
                               type: string
+                          recovery:
+                            type: string
                           relation:
                             type: array
                             items:
@@ -588647,6 +588699,13 @@ paths:
                             type: string
                           disproof_status:
                             type: string
+                          ended_at:
+                            type: string
+                            format: date-time
+                            nullable: true
+                          episodes:
+                            type: integer
+                            format: int64
                           evidence:
                             type: array
                             items:
@@ -588689,6 +588748,8 @@ paths:
                             type: string
                             format: date-time
                             nullable: true
+                          onset_symptom:
+                            type: string
                           onset_uncertainty_ms:
                             type: integer
                             format: int64
@@ -588698,6 +588759,8 @@ paths:
                             type: array
                             items:
                               type: string
+                          place_only:
+                            type: boolean
                           probability:
                             type: number
                             format: double
@@ -588711,6 +588774,8 @@ paths:
                             type: array
                             items:
                               type: string
+                          recovery:
+                            type: string
                           relation:
                             type: array
                             items:
@@ -589088,6 +589153,13 @@ paths:
                               type: string
                             disproof_status:
                               type: string
+                            ended_at:
+                              type: string
+                              format: date-time
+                              nullable: true
+                            episodes:
+                              type: integer
+                              format: int64
                             evidence:
                               type: array
                               items:
@@ -589130,6 +589202,8 @@ paths:
                               type: string
                               format: date-time
                               nullable: true
+                            onset_symptom:
+                              type: string
                             onset_uncertainty_ms:
                               type: integer
                               format: int64
@@ -589139,6 +589213,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            place_only:
+                              type: boolean
                             probability:
                               type: number
                               format: double
@@ -589152,6 +589228,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            recovery:
+                              type: string
                             relation:
                               type: array
                               items:
@@ -595419,6 +595497,13 @@ paths:
                               type: string
                             disproof_status:
                               type: string
+                            ended_at:
+                              type: string
+                              format: date-time
+                              nullable: true
+                            episodes:
+                              type: integer
+                              format: int64
                             evidence:
                               type: array
                               items:
@@ -595461,6 +595546,8 @@ paths:
                               type: string
                               format: date-time
                               nullable: true
+                            onset_symptom:
+                              type: string
                             onset_uncertainty_ms:
                               type: integer
                               format: int64
@@ -595470,6 +595557,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            place_only:
+                              type: boolean
                             probability:
                               type: number
                               format: double
@@ -595483,6 +595572,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            recovery:
+                              type: string
                             relation:
                               type: array
                               items:
@@ -602027,6 +602118,13 @@ paths:
                               type: string
                             disproof_status:
                               type: string
+                            ended_at:
+                              type: string
+                              format: date-time
+                              nullable: true
+                            episodes:
+                              type: integer
+                              format: int64
                             evidence:
                               type: array
                               items:
@@ -602069,6 +602167,8 @@ paths:
                               type: string
                               format: date-time
                               nullable: true
+                            onset_symptom:
+                              type: string
                             onset_uncertainty_ms:
                               type: integer
                               format: int64
@@ -602078,6 +602178,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            place_only:
+                              type: boolean
                             probability:
                               type: number
                               format: double
@@ -602091,6 +602193,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            recovery:
+                              type: string
                             relation:
                               type: array
                               items:
@@ -602337,6 +602441,9 @@ paths:
                             properties:
                               changed_throughout:
                                 type: boolean
+                              episodes:
+                                type: integer
+                                format: int64
                               extreme:
                                 type: string
                               flat:
@@ -603017,13 +603124,20 @@ paths:
                         type: string
                         format: date-time
                         nullable: true
+                      episodes:
+                        type: integer
+                        format: int64
                       onset:
                         type: string
                         format: date-time
                         nullable: true
+                      onset_symptom:
+                        type: string
                       onset_uncertainty_ms:
                         type: integer
                         format: int64
+                      recovery:
+                        type: string
                   where:
                     type: object
                     properties:
@@ -607213,6 +607327,13 @@ paths:
                               type: string
                             disproof_status:
                               type: string
+                            ended_at:
+                              type: string
+                              format: date-time
+                              nullable: true
+                            episodes:
+                              type: integer
+                              format: int64
                             evidence:
                               type: array
                               items:
@@ -607255,6 +607376,8 @@ paths:
                               type: string
                               format: date-time
                               nullable: true
+                            onset_symptom:
+                              type: string
                             onset_uncertainty_ms:
                               type: integer
                               format: int64
@@ -607264,6 +607387,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            place_only:
+                              type: boolean
                             probability:
                               type: number
                               format: double
@@ -607277,6 +607402,8 @@ paths:
                               type: array
                               items:
                                 type: string
+                            recovery:
+                              type: string
                             relation:
                               type: array
                               items:

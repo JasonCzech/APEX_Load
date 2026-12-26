@@ -66,7 +66,7 @@ func TestReportRootCauseFromV2(t *testing.T) {
 		t.Fatalf("%+v", view)
 	}
 	if top.Title != "Resource pressure" || top.Explains[0] != "Checkout · p95 latency" ||
-		top.Chain[0] != "builtin:service.cpu.time · Dynatrace (+60 pts) began before Checkout · p95 latency" ||
+		top.Chain[0] != "builtin:service.cpu.time · Dynatrace (+60 pts, changed at 2026-10-05 12:02:30 UTC) began before Checkout · p95 latency" ||
 		!slices.Equal(top.Path, []string{"Checkout", "http:cart"}) || top.Competing[0] != "Garbage collection" || len(top.Contradicting) != 0 || top.Evidence[0] != "monitor_points.jsonl#cpu" {
 		t.Fatalf("%+v", top)
 	}
@@ -523,7 +523,7 @@ func TestReportConsideredCausesOfEachSymptom(t *testing.T) {
 	if !slices.Equal(symptoms, []string{named + "2026-10-05 10:05:00 UTC", named + "2026-10-05 10:40:00 UTC", "Login · p95 latency"}) || view.Considered[0].NotApplicable != 2 {
 		t.Fatalf("%q %+v", symptoms, view.Considered[0])
 	}
-	if !slices.Equal(statuses, []string{rcaCauseSupported, rcaCauseNotSupported, rcaCauseRuledOut, rcaCauseNotSupported, rcaCauseNotSupported, rcaCauseNotMeasured}) || !slices.Equal(view.Considered[0].Causes[5].Reasons, []string{"Not measured: pool wait"}) {
+	if !slices.Equal(statuses, []string{rcaCauseSupported, rcaCauseNotSupported, rcaCauseRuledOut, rcaCauseNotSupported, rcaCauseNotSupported, rcaCauseNotMeasured}) || !slices.Equal(view.Considered[0].Causes[5].Reasons, []string{"Not measured: " + guidanceKindLabel("pool_wait")}) {
 		t.Fatalf("%q %+v", statuses, view.Considered[0].Causes[5])
 	}
 }

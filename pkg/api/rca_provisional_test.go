@@ -695,7 +695,7 @@ func TestRCAProvisionalReadsALevelOfRealisticSize(t *testing.T) {
 	if full := uint64(b.MaxSeriesPoints*summaryRecordBytes + defaultRCAProvisionalLimits.points*metricPointBytes + b.MaxSeries*b.MaxSeriesPoints*seriesPointBytes); full >= b.MaxHeapBytes {
 		t.Fatalf("the evidence the bounds allow takes %d bytes of %d", full, b.MaxHeapBytes)
 	}
-	const intervals = 700
+	const intervals = 3500
 	f := newProvisionalFixture(t)
 	for i := range intervals + 1 {
 		vusers, checkout := int64(50), 100.0
