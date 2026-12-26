@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
 
 // The IDs of the corpus's bundle.
@@ -931,6 +932,7 @@ func TestNarrationQuotesCiteWhatTheyTell(t *testing.T) {
 // causes are told in the same words, and when a name begins as a list does.
 func TestNarrationClaimsAcceptEveryAnalysisAsTold(t *testing.T) {
 	const mapping, twin = "mapping-00000000000000aa", "hypothesis-0000000000000003"
+	changes := map[string]func(*rca.Assessment){}
 	for name, change := range map[string]func(*rca.Assessment){
 		"a mapping": func(a *rca.Assessment) {
 			a.MappingOpportunities = []rca.MappingOpportunity{{ID: mapping}}
@@ -945,6 +947,15 @@ func TestNarrationClaimsAcceptEveryAnalysisAsTold(t *testing.T) {
 		"a lower-case name": func(a *rca.Assessment) { a.Anomalies[1].Series = "transaction/order/p95_ms" },
 		"an unbroken space": func(a *rca.Assessment) { a.Anomalies[1].Series = "transaction/Check\u00a0out/p95_ms" },
 	} {
+		changes[name] = change
+	}
+	// Every cause the engine knows, told with its own words for it.
+	for _, signature := range signatures.All() {
+		changes[signature.Name] = func(a *rca.Assessment) {
+			a.Hypotheses[0].Signature, a.Hypotheses[0].Falsification = signature.Name, signature.Falsification
+		}
+	}
+	for name, change := range changes {
 		bundle := narrationCorpusBundle(rca.ConfidenceHigh)
 		change(&bundle.Assessment)
 		facts := newNarrationFacts(bundle)
