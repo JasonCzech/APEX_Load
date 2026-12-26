@@ -20,3 +20,13 @@ func TestCapacityDurationAliasesRemainDistinctFromProviderUnits(t *testing.T) {
 		})
 	}
 }
+
+func TestCapacityResultsSayWhatWasLeftOut(t *testing.T) {
+	if got, said := boundedResults(make([]Capacity, MaxCapacityResults), "x"); len(got) != MaxCapacityResults || said != nil {
+		t.Fatalf("%d %+v", len(got), said)
+	}
+	got, said := boundedResults(make([]Capacity, MaxCapacityResults+3), "latencies")
+	if len(got) != MaxCapacityResults || len(said) != 1 || said[0].Detail != "kept the first 200 of 203 latencies" {
+		t.Fatalf("%d %+v", len(got), said)
+	}
+}

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/rca/internal/constcheck"
 )
 
 func cause(kind string, connected bool) Observation {
@@ -236,6 +238,14 @@ func TestEverySignatureHasAPlaybook(t *testing.T) {
 }
 
 // Advice is no part of what is judged; how a check is judged is.
+// A number that shapes a judgement and is not in the fingerprint can change
+// while the engine keeps its name.
+func TestEveryNumberIsInTheFingerprint(t *testing.T) {
+	for _, name := range constcheck.Missing(t, ".", "Fingerprint") {
+		t.Errorf("%s is in no fingerprint", name)
+	}
+}
+
 func TestFingerprintLeavesPlaybooksOut(t *testing.T) {
 	before, book := Fingerprint(), playbooks["retries"]
 	playbooks["retries"] = Playbook{Owner: "someone else"}

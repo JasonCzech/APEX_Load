@@ -533,7 +533,7 @@ func (l loadResponses) capacities(series []Series) []Capacity {
 	out := []Capacity{}
 	for _, s := range series {
 		r := l.bySeries[s.ID]
-		if r == nil || r.Role != RoleSymptom || r.Kind != signatures.KindLatency || len(out) >= MaxCapacityResults {
+		if r == nil || r.Role != RoleSymptom || r.Kind != signatures.KindLatency {
 			continue
 		}
 		c := Capacity{Series: r.Series, LoadUnit: r.LoadUnit, Levels: make([]CapacityLevel, len(r.Levels)), Knee: r.LastGoodLoad, LoadFit: r.LoadFit}

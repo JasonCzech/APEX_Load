@@ -1,7 +1,9 @@
 package rca
 
 import (
+	"maps"
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -242,7 +244,8 @@ func mixDistance(a, b map[string]float64) float64 {
 		names[name] = true
 	}
 	distance := 0.0
-	for name := range names {
+	// In order: a sum of floats depends on it.
+	for _, name := range slices.Sorted(maps.Keys(names)) {
 		distance += math.Abs(a[name] - b[name])
 	}
 	return distance

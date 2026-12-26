@@ -87,6 +87,7 @@ func (p Params) ScoringFingerprint() string {
 		Chains     []any
 		Chance     []any
 		Impact     []any
+		Judging    []any
 		Browser    BrowserBaselineParams
 		Metrics    string
 	}{
@@ -111,6 +112,8 @@ func (p Params) ScoringFingerprint() string {
 		[]any{MaxChainHops, SecondaryFactor, ClusterOverlap, MaxChainEvidence, MaxChainComparisons, MaxUnexplainedSymptoms},
 		[]any{minChance, spreadFreedom, tailSuspect, maxCurveWeight, p.nullTableDigest()},
 		[]any{ImpactCriticalSharePct, ImpactMaterialPct, ImpactMaterialPoints, MaxImpactNames},
+		[]any{DiskBusyMaterial, ThrottleMaterial, ReplicationLagMaterial, evictionFloor, waitFloor, GeneratorPacketRate, maxJudgedSlices, minJudgedSlice, MaxMeasuredLoci,
+			maxNamedDependencies, maxNamedBindings, browserBaselineUnscoredDetailLimit, MaxBrowserSelectionCandidates, OfferedLoadTolerance, MixDistanceTolerance},
 		DefaultBrowserBaselineParams,
 		metricsemantics.Fingerprint(),
 	})
@@ -638,11 +641,14 @@ func analyze(input AnalysisInput, params Params, budgeter *Budgeter, confidence 
 	var cutResponses []Limitation
 	out.LoadResponse, cutResponses = states.load.list()
 	out.Limitations = append(out.Limitations, cutResponses...)
-	out.Capacity, out.LittlesLaw = states.load.capacities(input.Detection.Series), []LittlesLaw{}
+	out.Capacity, cutResponses = boundedResults(states.load.capacities(input.Detection.Series), "latencies against the load")
+	out.Limitations = append(out.Limitations, cutResponses...)
+	out.LittlesLaw = []LittlesLaw{}
 	if budgeter.Exhausted() {
 		out.Limitations = append(out.Limitations, Limitation{Code: LimitationStageSkipped, Detail: "Little's law: the analysis budget ran out first"})
 	} else {
-		out.LittlesLaw = LittlesLawChecks(input.Detection.Series, out.Detection.Levels)
+		out.LittlesLaw, cutResponses = boundedResults(LittlesLawChecks(input.Detection.Series, out.Detection.Levels), "checks of Little's law")
+		out.Limitations = append(out.Limitations, cutResponses...)
 	}
 	// Last, for it judges the hypotheses again for each mapping awaiting a
 	// decision: what else the budget allows comes first.

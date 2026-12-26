@@ -9,10 +9,12 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/rca/internal/constcheck"
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
 
@@ -135,6 +137,31 @@ func TestAssessmentsOfAnEngineVersionStay(t *testing.T) {
 	}
 	if !maps.Equal(got.Assessments, want.Assessments) {
 		t.Fatalf("this engine version's assessments changed: raise the version of what changed, or undo it\n got %v\nwant %v", got.Assessments, want.Assessments)
+	}
+}
+
+// A number that shapes an assessment and is not in the fingerprint can change
+// while the engine keeps its name, so stored assessments would answer for new ones.
+func TestEveryNumberIsInTheFingerprint(t *testing.T) {
+	apart := map[string]string{
+		"BarFalseAttribution": "evaluation", "BarTop1": "evaluation", "BarTop3": "evaluation", "CalibrationPercent": "evaluation", "MinFaultClasses": "evaluation",
+		"MinFieldReviewers": "evaluation", "MinHealthyControls": "evaluation", "MinTrialsPerClass": "evaluation", "OnsetTolerance": "evaluation",
+		"ReliabilityBins": "evaluation", "TargetHighPrecision": "evaluation", "TargetMediumPrecision": "evaluation",
+		"ConfidenceRidge": "fits the confidence model, which names itself", "TierHighLow": "fits the confidence model, which names itself",
+		"TierMediumLow": "fits the confidence model, which names itself", "MinWordTrials": "checks the confidence model, which names itself",
+		"WorkloadKeyVersion": "is in the workload key itself",
+		"attributionMade":    "names a case", "placeIsService": "names a case", "notTied": "names a case", "noDifference": "names a case", "noPlace": "names a case",
+	}
+	missing := constcheck.Missing(t, ".", "ScoringFingerprint")
+	for _, name := range missing {
+		if apart[name] == "" {
+			t.Errorf("%s is in no fingerprint", name)
+		}
+	}
+	for name := range apart {
+		if !slices.Contains(missing, name) {
+			t.Errorf("%s needs no reason to be left out", name)
+		}
 	}
 }
 

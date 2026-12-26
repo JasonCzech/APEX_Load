@@ -152,3 +152,17 @@ func TestWorkloadMixAndAddedGroups(t *testing.T) {
 		t.Fatalf("per-unit mix = %v", mix)
 	}
 }
+
+// The distance is published, so it has to be the same number each time.
+func TestMixDistanceIsTheSameEachTime(t *testing.T) {
+	a, b := map[string]float64{}, map[string]float64{}
+	for i := range 40 {
+		a[string(rune('a'+i))], b[string(rune('a'+i))] = 1/float64(3+i), 1/float64(7+3*i)
+	}
+	first := mixDistance(a, b)
+	for range 200 {
+		if got := mixDistance(a, b); got != first {
+			t.Fatalf("%v and %v", got, first)
+		}
+	}
+}
