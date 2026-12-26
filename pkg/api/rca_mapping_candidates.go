@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"sync"
@@ -61,8 +62,8 @@ type RCAMappingCandidateRun struct {
 	Enrich          bool                `json:"enrich,omitempty"`
 	Gain            int                 `json:"gain"`
 	Impact          []rca.MappingImpact `json:"impact,omitempty"`
-	// Dependencies are, for an outdated run, those of its dependencies a
-	// decision about which changed since it was analyzed.
+	// Dependencies are, for an outdated run, those of its dependencies the
+	// decisions about which are not those it was analyzed with.
 	Dependencies []string `json:"dependencies,omitempty"`
 }
 
@@ -70,8 +71,9 @@ type RCAMappingCandidateRun struct {
 // that would raise confidence most first.
 type RCAMappingCandidatesResponse struct {
 	Candidates []RCAMappingCandidate `json:"candidates"`
-	// Outdated are the recent runs whose analysis is older than a decision about
-	// one of their dependencies, so that analyzing them again may change it.
+	// Outdated are the recent runs whose analysis was made with other decisions
+	// about their dependencies than there are now, so that analyzing them again
+	// may change it.
 	Outdated []RCAMappingCandidateRun `json:"outdated,omitempty"`
 	// AnalysesRead counts the analyses the candidates come from, and
 	// AnalysesUnjudged those with undecided mappings that do not say what they
@@ -86,6 +88,7 @@ type RCAMappingCandidatesResponse struct {
 // completed analysis never changes, so it is kept by analysis ID.
 type rcaMappingOffers struct {
 	Request    rcaAnalysisRequest `json:"request"`
+	Inputs     rca.InputDigests   `json:"inputs"`
 	Assessment struct {
 		Limitations []rca.Limitation `json:"limitations"`
 		Graph       struct {
@@ -98,6 +101,8 @@ type rcaMappingOffers struct {
 		MappingOpportunities []rca.MappingOpportunity `json:"mapping_opportunities"`
 	} `json:"assessment"`
 	dependencies map[string]bool
+	// read are the decisions the analysis was made with.
+	read []rca.GraphMapping
 }
 
 var (
@@ -120,10 +125,27 @@ func rcaAnalysisMappingOffers(store storage.RCAStore, analysis *storage.RCAAnaly
 	if err := json.Unmarshal(full.Payload, offers); err != nil {
 		return nil, err
 	}
+	if offers.read, err = rcaMappingsRead(store, analysis, offers.Inputs); err != nil {
+		return nil, err
+	}
+	// Labels are compared with those of decisions and of other analyses, so ones
+	// from before are read as they are given now. Two that are one then keep the
+	// offer that helps more, which is listed first.
+	seen := map[string]bool{}
+	offers.Assessment.MappingOpportunities = slices.DeleteFunc(offers.Assessment.MappingOpportunities, func(offer rca.MappingOpportunity) bool {
+		pair := rcaMappingPair(offer.Dependency, offer.Target)
+		again := seen[pair]
+		seen[pair] = true
+		return again
+	})
+	for i := range offers.Assessment.MappingOpportunities {
+		offer := &offers.Assessment.MappingOpportunities[i]
+		offer.Dependency = rca.CanonicalDependency(offer.Dependency)
+	}
 	offers.dependencies = map[string]bool{}
 	for _, node := range offers.Assessment.Graph.Nodes {
 		if node.Kind == rca.NodeDependency {
-			offers.dependencies[node.Label] = true
+			offers.dependencies[rca.CanonicalDependency(node.Label)] = true
 		}
 	}
 	offers.Assessment.Graph.Nodes = nil
@@ -156,34 +178,67 @@ func (o *rcaMappingOffers) decided(offer rca.MappingOpportunity, mappings []rca.
 	})
 }
 
-// changedSince are the run's dependencies a decision about which was made,
-// changed or deleted after at, but for an approval said to change nothing in it.
-func (o *rcaMappingOffers) changedSince(at time.Time, decisions []storage.AnalysisDefinition) []string {
-	var out []string
-	for _, d := range decisions {
-		var m rcaMappingDefinition
-		if !d.CreatedAt.After(at) || json.Unmarshal(d.Definition, &m) != nil || !o.dependencies[m.Dependency] || slices.Contains(out, m.Dependency) {
-			continue
+// changed are the run's dependencies the decisions about which are now others
+// than those read, but for an approval said to change nothing in it. A decision
+// made and undone since changes nothing.
+func (o *rcaMappingOffers) changed(read, now []rca.GraphMapping) []string {
+	type decision struct{ dependency, target, verdict string }
+	set := func(mappings []rca.GraphMapping) map[decision]bool {
+		out := map[decision]bool{}
+		for _, m := range mappings {
+			if o.dependencies[m.Dependency] {
+				out[decision{m.Dependency, rcaMappingTarget(m.Provider, m.EntityID, m.NodeID), m.Decision}] = true
+			}
 		}
-		target := rcaMappingTarget(m.Provider, m.EntityID, m.NodeID)
-		if !d.Deleted && m.Decision == rca.MappingApproved && slices.ContainsFunc(o.Assessment.MappingOpportunities, func(offer rca.MappingOpportunity) bool {
-			return offer.Dependency == m.Dependency && offer.Target == firstNonEmpty(o.Assessment.Graph.Aliases[target], target) && len(offer.Impact) == 0
-		}) {
-			continue
-		}
-		out = append(out, m.Dependency)
+		return out
 	}
-	slices.Sort(out)
-	return out
+	before, after := set(read), set(now)
+	dependencies := map[string]bool{}
+	for d := range before {
+		if !after[d] {
+			dependencies[d.dependency] = true
+		}
+	}
+	for d := range after {
+		if !before[d] && !(d.verdict == rca.MappingApproved && slices.ContainsFunc(o.Assessment.MappingOpportunities, func(offer rca.MappingOpportunity) bool {
+			return offer.Dependency == d.dependency && offer.Target == firstNonEmpty(o.Assessment.Graph.Aliases[d.target], d.target) && len(offer.Impact) == 0
+		})) {
+			dependencies[d.dependency] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(dependencies))
 }
 
-// rcaOutdatedAt is when what a run's newest analysis read was asked for: one
-// still to complete reads the decisions there are, so its run is not offered.
-func rcaOutdatedAt(analysis *storage.RCAAnalysis, runs map[string]storage.RCARunAnalyses) time.Time {
-	if latest := runs[analysis.TestID].Latest; latest != nil && (latest.State == storage.RCAStateQueued || latest.State == storage.RCAStateRunning) {
-		return latest.CreatedAt
+// rcaMappingsRead are the decisions in the evidence an analysis froze, their
+// dependencies labeled as they are now.
+func rcaMappingsRead(store storage.RCAStore, analysis *storage.RCAAnalysis, inputs rca.InputDigests) ([]rca.GraphMapping, error) {
+	if inputs.Mapping == "" {
+		return nil, nil
 	}
-	return analysis.CreatedAt
+	revision, err := store.GetRCAEvidenceRevision(analysis.ProjectID, analysis.TestID, inputs.EvidenceRevision)
+	if err != nil {
+		return nil, err
+	}
+	var evidence struct {
+		Mappings []rca.GraphMapping `json:"mappings"`
+	}
+	if err := json.Unmarshal(revision.Payload, &evidence); err != nil {
+		return nil, err
+	}
+	for i := range evidence.Mappings {
+		evidence.Mappings[i].Dependency = rca.CanonicalDependency(evidence.Mappings[i].Dependency)
+	}
+	return evidence.Mappings, nil
+}
+
+// rcaPendingMappings are the decisions an analysis still to complete reads. The
+// list it comes from leaves its payload out.
+func rcaPendingMappings(store storage.RCAStore, listed *storage.RCAAnalysis) ([]rca.GraphMapping, error) {
+	analysis, err := store.GetRCAAnalysis(listed.ProjectID, listed.TestID, listed.ID)
+	if err != nil {
+		return nil, err
+	}
+	return rcaMappingsRead(store, analysis, rcaAnalysisPayloadOf(analysis).Inputs)
 }
 
 // rcaMappingTarget is the graph node a decision names.
@@ -199,7 +254,13 @@ func rcaMappingTarget(provider, entityID, nodeID string) string {
 func rcaMappingSubject(raw json.RawMessage) string {
 	var m rcaMappingDefinition
 	_ = json.Unmarshal(raw, &m)
-	return m.Dependency + "\x00" + rcaMappingTarget(m.Provider, m.EntityID, m.NodeID)
+	return rcaMappingPair(m.Dependency, rcaMappingTarget(m.Provider, m.EntityID, m.NodeID))
+}
+
+// rcaMappingPair is one key for a dependency, however its label was written, and
+// what it may be.
+func rcaMappingPair(dependency, target string) string {
+	return rca.CanonicalDependency(dependency) + "\x00" + target
 }
 
 // handleRCAMappingCandidates lists the mappings a project's recent root-cause
@@ -225,14 +286,6 @@ func (s *Server) handleRCAMappingCandidates(w http.ResponseWriter, r *http.Reque
 		slog.Warn("root-cause mapping candidates: analyses unavailable", "project", project, "err", err)
 		writeError(w, http.StatusInternalServerError, "cannot read the project's root-cause analyses")
 		return
-	}
-	var decisions []storage.AnalysisDefinition
-	if definitions, ok := s.store.(storage.AnalysisPolicyStore); ok {
-		if decisions, err = definitions.ListLatestAnalysisDefinitions(project, storage.AnalysisDefinitionKindRCAMapping); err != nil {
-			slog.Warn("root-cause mapping candidates: decisions unavailable", "project", project, "err", err)
-			writeError(w, http.StatusInternalServerError, "cannot read the project's mapping decisions")
-			return
-		}
 	}
 	tests := make([]string, 0, len(analyses))
 	for _, analysis := range analyses {
@@ -260,7 +313,15 @@ func (s *Server) handleRCAMappingCandidates(w http.ResponseWriter, r *http.Reque
 		}
 		again := RCAMappingCandidateRun{TestID: analysis.TestID, AnalysisID: analysis.ID, CompletedAt: analysis.CompletedAt,
 			BaselineTestID: offers.Request.BaselineTestID, BrowserSymptoms: offers.Request.BrowserSymptoms, Enrich: offers.Request.Enrich}
-		if changed := offers.changedSince(rcaOutdatedAt(analysis, latest), decisions); len(changed) > 0 {
+		read := offers.read
+		if newest := latest[analysis.TestID].Latest; newest != nil && (newest.State == storage.RCAStateQueued || newest.State == storage.RCAStateRunning) {
+			// What is still to complete will replace this one.
+			if read, err = rcaPendingMappings(store, newest); err != nil {
+				slog.Warn("root-cause mapping candidates: pending analysis unavailable", "analysis", newest.ID, "err", err)
+				read = offers.read
+			}
+		}
+		if changed := offers.changed(read, mappings); len(changed) > 0 {
 			outdated := again
 			outdated.Dependencies = changed
 			response.Outdated = append(response.Outdated, outdated)
@@ -269,10 +330,11 @@ func (s *Server) handleRCAMappingCandidates(w http.ResponseWriter, r *http.Reque
 			if offers.decided(offer, mappings) {
 				continue
 			}
-			candidate := found[offer.ID]
+			pair := rcaMappingPair(offer.Dependency, offer.Target)
+			candidate := found[pair]
 			if candidate == nil {
 				candidate = &RCAMappingCandidate{ID: offer.ID, Dependency: offer.Dependency, Target: offer.Target, Label: offer.Label, Type: offer.Type, Provider: offer.Provider, EntityID: offer.EntityID, NodeID: offer.NodeID}
-				found[offer.ID] = candidate
+				found[pair] = candidate
 			}
 			candidate.Ambiguous = candidate.Ambiguous || offer.Ambiguous
 			candidate.Gain = max(candidate.Gain, offer.Gain)

@@ -225,9 +225,12 @@ type rcaAnalysisPayload struct {
 	BrowserSelection *rca.BrowserBaselineSelection `json:"browser_selection,omitempty"`
 	// BaselineSelection is the receipt of an automatic baseline.
 	BaselineSelection *rca.RunBaselineSelection `json:"baseline_selection,omitempty"`
-	Request           rcaAnalysisRequest        `json:"request"`
-	Inputs            rca.InputDigests          `json:"inputs"`
-	Assessment        *rca.Assessment           `json:"assessment,omitempty"`
+	// BaselineNamed says the baseline was asked for, even where an earlier
+	// automatic choice of it gave the receipt.
+	BaselineNamed bool               `json:"baseline_named,omitempty"`
+	Request       rcaAnalysisRequest `json:"request"`
+	Inputs        rca.InputDigests   `json:"inputs"`
+	Assessment    *rca.Assessment    `json:"assessment,omitempty"`
 	// Excerpts are the series windows the assessment's evidence references
 	// name, frozen with it.
 	Excerpts []RCAEvidenceExcerpt `json:"excerpts,omitempty"`
@@ -770,7 +773,7 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 	var analysis *storage.RCAAnalysis
 	var created bool
 	for attempt := 0; ; attempt++ {
-		payload, _ := json.Marshal(rcaAnalysisPayload{Request: request, Inputs: inputs, ArchiveManifest: manifestDigest, Attempt: attempt, BrowserSelection: selection, BaselineSelection: automatic})
+		payload, _ := json.Marshal(rcaAnalysisPayload{Request: request, Inputs: inputs, ArchiveManifest: manifestDigest, Attempt: attempt, BrowserSelection: selection, BaselineSelection: automatic, BaselineNamed: named})
 
 		if admission != nil {
 			fenced, ok := s.store.(rcaAutoAdmissionStore)
@@ -1939,7 +1942,7 @@ func rcaReadShare(ctx context.Context) (context.Context, context.CancelFunc) {
 // analysis.
 func (s *Server) readRCAComparedArchive(ctx, readCtx context.Context, manifest *RunArchiveManifest, payload rcaAnalysisPayload) (*rcaBaselineArchive, []rca.Limitation, error) {
 	baselineCtx, cancel := readCtx, context.CancelFunc(func() {})
-	automatic := payload.BaselineSelection != nil
+	automatic := payload.BaselineSelection != nil && !payload.BaselineNamed
 	if automatic {
 		baselineCtx, cancel = rcaReadShare(readCtx)
 	}

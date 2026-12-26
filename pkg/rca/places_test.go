@@ -273,3 +273,26 @@ func TestACeilingKeepsTheNote(t *testing.T) {
 		t.Fatalf("%+v", fit)
 	}
 }
+
+// A binding to one operation, as an earlier analysis labeled it, is not one to
+// every operation of the host.
+func TestSourceBindingKeepsToItsOperation(t *testing.T) {
+	for _, service := range []string{"soap:shop.test#Pay", "soap:Shop.test:443#Pay", "Shop.test:443#Pay", "shop.test#Pay"} {
+		graph, _ := BuildGraph(GraphInput{
+			Calls: []GraphCall{
+				{Transaction: "pay", Action: "Pay", DependencyType: "soap", Target: "Shop.test:443#Pay"},
+				{Transaction: "get", Action: "Get", DependencyType: "soap", Target: "shop.test#Get"},
+			},
+			Sources: []GraphSource{{ID: "prom", Provider: "prometheus", Label: "metrics", Service: service}},
+		}, nil)
+		var bound []string
+		for _, e := range graph.Edges {
+			if e.Kind == EdgeMeasuredBy {
+				bound = append(bound, e.From)
+			}
+		}
+		if !slices.Equal(bound, []string{DependencyNodeID("soap:shop.test#Pay")}) {
+			t.Errorf("%s: %v", service, bound)
+		}
+	}
+}

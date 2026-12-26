@@ -397,3 +397,32 @@ func TestSeparateTimesOfDoubtAreSaidToBe(t *testing.T) {
 		}
 	}
 }
+
+// Archived intervals start a little after the one before them ended, which is no
+// time the run was trustworthy.
+func TestIntervalsThatNearlyMeetAreOneTimeOfDoubt(t *testing.T) {
+	const length = 5 * time.Second
+	busy := []ValidityFinding{{Rule: RuleGeneratorCPU}}
+	symptom := Anomaly{Onset: detectStart, End: detectStart.Add(time.Hour)}
+	for name, c := range map[string]struct {
+		gap   time.Duration
+		other string
+		apart bool
+	}{
+		"one verdict":      {100 * time.Microsecond, ValiditySuspect, false},
+		"several verdicts": {3 * time.Millisecond, ValidityInvalid, false},
+		"a missed one":     {length, ValiditySuspect, true},
+	} {
+		v := &Validity{assessed: true}
+		for i := range 60 {
+			start, verdict := detectStart.Add(time.Duration(i)*(length+c.gap)), ValiditySuspect
+			if i%2 == 1 {
+				verdict = c.other
+			}
+			v.doubt(start, start.Add(length), verdict, busy)
+		}
+		if _, reason, _ := v.doubtDuring(symptom, "resource_pressure"); reason.Window == nil || strings.Contains(reason.Reason, "separate times") != c.apart {
+			t.Errorf("%s: %+v", name, reason)
+		}
+	}
+}

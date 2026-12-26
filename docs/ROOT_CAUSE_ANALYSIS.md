@@ -1228,10 +1228,10 @@ decisions frozen into the evidence revision.
   dependency approved since, are left out. `analyses_unjudged` counts analyses
   with undecided mappings that do not say what they would do, because an older
   engine made them or they were cut short; analyzing those runs again lists
-  them. `outdated` lists those of the 50 runs whose analysis is older than a
-  decision about one of their dependencies, made, turned round or deleted, and
-  names the dependencies; an approval said to change nothing in a run does not
-  outdate it.
+  them. `outdated` lists those of the 50 runs analyzed with other decisions
+  about their dependencies than there are now, one having been made, turned
+  round or deleted, and names the dependencies; a decision undone since, or an
+  approval said to change nothing in a run, does not outdate it.
 - **Deciding.** The run report's Root cause panel (**Dependency mappings**, and
   **Review mapping** on a hypothesis) and Settings › Workspaces › Root-cause
   mappings (project administrators) list the candidates, those of one

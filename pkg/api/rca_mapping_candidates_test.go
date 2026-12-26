@@ -201,8 +201,89 @@ func TestRCAMappingDecisionsOutdateTheAnalysesBeforeThem(t *testing.T) {
 		t.Fatalf("%d %s", reply.Code, reply.Body.String())
 	}
 	outdated("rca-run")
+	again()
+	outdated()
 	saveRCAMapping(t, server, map[string]any{"dependency": "http:elsewhere", "provider": "dynatrace", "entity_id": "SERVICE-1", "decision": rca.MappingApproved})
-	outdated("rca-run")
+	outdated()
+}
+
+// A decision undone before the run was analyzed again leaves nothing to analyze:
+// the same request is answered by the analysis there is.
+func TestRCAMappingDecisionUndoneOutdatesNothing(t *testing.T) {
+	server := rcaMappingServer(t)
+	completedRCAAssessment(t, server, "rca-run", map[string]any{})
+	saved := saveRCAMapping(t, server, map[string]any{"dependency": "http:api.shop.local", "provider": "dynatrace", "entity_id": "SERVICE-1", "decision": rca.MappingApproved})
+	if got := rcaMappingCandidates(t, server); len(got.Outdated) != 1 {
+		t.Fatalf("%+v", got.Outdated)
+	}
+	path := "/api/v1/tests/rca-run/archive/root-cause/analyses"
+	// One still to complete reads the approval, and no longer what there is once
+	// that is deleted.
+	if reply := timeslotRequest(t, server, http.MethodPost, path, map[string]any{}); reply.Code != http.StatusAccepted {
+		t.Fatalf("%d %s", reply.Code, reply.Body.String())
+	}
+	if got := rcaMappingCandidates(t, server); len(got.Outdated) != 0 {
+		t.Fatalf("while queued: %+v", got.Outdated)
+	}
+	if reply := timeslotRequest(t, server, http.MethodDelete, strings.Replace(rcaMappingsPath, "?", "/"+saved.ID+"?revision=1&", 1), nil); reply.Code != http.StatusOK {
+		t.Fatalf("%d %s", reply.Code, reply.Body.String())
+	}
+	if got := rcaMappingCandidates(t, server); len(got.Outdated) != 1 {
+		t.Fatalf("queued with a deleted decision: %+v", got.Outdated)
+	}
+
+	server = rcaMappingServer(t)
+	completedRCAAssessment(t, server, "rca-run", map[string]any{})
+	saved = saveRCAMapping(t, server, map[string]any{"dependency": "http:api.shop.local", "provider": "dynatrace", "entity_id": "SERVICE-1", "decision": rca.MappingApproved})
+	if reply := timeslotRequest(t, server, http.MethodDelete, strings.Replace(rcaMappingsPath, "?", "/"+saved.ID+"?revision=1&", 1), nil); reply.Code != http.StatusOK {
+		t.Fatalf("%d %s", reply.Code, reply.Body.String())
+	}
+	if reply := timeslotRequest(t, server, http.MethodPost, path, map[string]any{}); reply.Code != http.StatusOK {
+		t.Fatalf("%d %s", reply.Code, reply.Body.String())
+	}
+	if got := rcaMappingCandidates(t, server); len(got.Outdated) != 0 {
+		t.Fatalf("undone: %+v", got.Outdated)
+	}
+}
+
+// A decision or an older analysis that wrote the host otherwise is about the
+// same dependency.
+func TestRCAMappingLabelsFromBeforeAreTheSameDependency(t *testing.T) {
+	server := rcaMappingServer(t)
+	completedRCAAssessment(t, server, "rca-run", map[string]any{})
+	store := server.store.(*storage.SQLiteStore)
+	now := time.Now().UTC()
+	created, _, err := store.CreateRCAAnalysis(storage.DefaultProjectID, "rca-second", strings.Repeat("a", 64), []byte(`{}`), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ClaimRCAAnalysis("w", now, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	offer := `{"dependency":"http:API.shop.local:443","target":"entity:dynatrace:SERVICE-1","provider":"dynatrace","entity_id":"SERVICE-1","gain":0,"impact":[{"hypothesis_id":"h"}],"id":`
+	payload := `{"assessment":{"graph":{"nodes":[{"kind":"dependency","label":"http:API.shop.local:443"}]},"mapping_opportunities":[` + offer + `"old"},` + strings.Replace(offer, ":443", ":80", 1) + `"older"}]}}`
+	if ok, err := store.CompleteRCAAnalysisFenced(created.ID, "w", storage.RCAStateCompleted, []byte(payload), now, "", "", 0); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	got := rcaMappingCandidates(t, server)
+	if len(got.Candidates) != 2 {
+		t.Fatalf("%+v", got.Candidates)
+	}
+	for _, c := range got.Candidates {
+		if c.Dependency != "http:api.shop.local" || c.RunCount != map[string]int{"SERVICE-1": 2, "SERVICE-9": 1}[c.EntityID] {
+			t.Fatalf("%+v", c)
+		}
+	}
+	definition := map[string]any{"dependency": "http:Api.shop.local:443", "provider": "dynatrace", "entity_id": "SERVICE-1", "decision": rca.MappingApproved}
+	saveRCAMapping(t, server, definition)
+	got = rcaMappingCandidates(t, server)
+	if len(got.Candidates) != 0 || len(got.Outdated) != 2 || !slices.Equal(got.Outdated[0].Dependencies, []string{"http:api.shop.local"}) || !slices.Equal(got.Outdated[1].Dependencies, []string{"http:api.shop.local"}) {
+		t.Fatalf("%+v", got)
+	}
+	definition["dependency"], definition["decision"] = "http:api.shop.local", rca.MappingRejected
+	if reply := timeslotRequest(t, server, http.MethodPost, rcaMappingsPath, map[string]any{"name": "again", "definition": definition}); reply.Code != http.StatusConflict {
+		t.Fatalf("a second decision: %d %s", reply.Code, reply.Body.String())
+	}
 }
 
 // A candidate's runs ask again as they were asked, and one where approval

@@ -211,8 +211,8 @@ func (b *graphBuilder) bindSources(sources []GraphSource, observations []GraphOb
 		node.Attributes["service"] = service
 		matched := false
 		for _, answers := range []func(*GraphNode) bool{
-			func(d *GraphNode) bool { return d.Label == service },
-			func(d *GraphNode) bool { return d.Attributes["target"] == service },
+			func(d *GraphNode) bool { return d.Label == CanonicalDependency(service) },
+			func(d *GraphNode) bool { return d.Label == DependencyLabel(d.Type, service) },
 			func(d *GraphNode) bool { return bindsHost(service, d) },
 		} {
 			for _, id := range dependencies {

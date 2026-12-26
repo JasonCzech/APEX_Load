@@ -27,6 +27,11 @@ func TestRCASlowAutomaticBaselineCostsOnlyTheComparison(t *testing.T) {
 	if _, _, err := server.readRCAComparedArchive(late, late, &RunArchiveManifest{}, payload); err == nil {
 		t.Fatal("the caller's own end was ignored")
 	}
+	named := payload
+	named.BaselineNamed = true
+	if _, _, err := server.readRCAComparedArchive(context.Background(), late, &RunArchiveManifest{}, named); err == nil {
+		t.Fatal("an automatic baseline the request named was dropped")
+	}
 	payload.BaselineSelection = nil
 	if _, _, err := server.readRCAComparedArchive(context.Background(), late, &RunArchiveManifest{}, payload); err == nil {
 		t.Fatal("a requested baseline was dropped")

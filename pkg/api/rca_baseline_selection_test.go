@@ -777,3 +777,24 @@ func TestReportSaysWhatChangedSinceTheBaseline(t *testing.T) {
 		}
 	}
 }
+
+// Naming the baseline that was chosen before keeps its receipt, and says that
+// the comparison was asked for.
+func TestRCANamedAutomaticBaselineIsAskedFor(t *testing.T) {
+	server, store := baselineTestServer(t)
+	scenarioRun(t, server, store, "rca-run", "scenario", 0, 100, changeFlow)
+	scenarioRun(t, server, store, "good", "scenario", 3, 0, nil)
+	if _, payload := automaticAnalysis(t, server, store); payload.Request.BaselineTestID != "good" || payload.BaselineNamed {
+		t.Fatalf("%+v", payload)
+	}
+	for baseline, named := range map[string]bool{"": false, "good": true} {
+		// Enriching captures evidence afresh, so this is a new analysis.
+		analysis, created, err := server.queueRCAAnalysis(context.Background(), storage.DefaultProjectID, "rca-run", server.runner.archives["rca-run"], rcaAnalysisRequest{BaselineTestID: baseline, Enrich: true}, storage.RCAOriginRequested)
+		if err != nil || !created {
+			t.Fatal(created, err)
+		}
+		if payload := rcaAnalysisPayloadOf(analysis); payload.BaselineSelection == nil || payload.Request.BaselineTestID != "good" || payload.BaselineNamed != named {
+			t.Fatalf("%q: %+v", baseline, payload)
+		}
+	}
+}

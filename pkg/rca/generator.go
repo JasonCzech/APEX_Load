@@ -351,7 +351,8 @@ func generatorTrouble(rule string) bool {
 }
 
 // doubt records an interval that was not trustworthy, joined to the last when
-// it goes on from it.
+// it goes on from it. Archived intervals do not meet exactly, so one that starts
+// within a tenth of its length after the last is said to start where that ended.
 func (v *Validity) doubt(from, to time.Time, verdict string, findings []ValidityFinding) {
 	d := validityDoubt{TimeRange: TimeRange{Start: from, End: to}, verdict: verdict, others: ValidityValid, elsewhere: ValidityValid}
 	for _, f := range findings {
@@ -368,7 +369,11 @@ func (v *Validity) doubt(from, to time.Time, verdict string, findings []Validity
 	}
 	d.rules = uniqueSorted(d.rules)
 	if n := len(v.doubts); n > 0 {
-		if last := &v.doubts[n-1]; !from.After(last.End) && last.verdict == verdict && last.others == d.others && last.elsewhere == d.elsewhere && slices.Equal(last.rules, d.rules) {
+		last := &v.doubts[n-1]
+		if from.After(last.End) && !from.After(last.End.Add(to.Sub(from)/10)) {
+			d.Start = last.End
+		}
+		if !d.Start.After(last.End) && last.verdict == verdict && last.others == d.others && last.elsewhere == d.elsewhere && slices.Equal(last.rules, d.rules) {
 			last.End = to
 			return
 		}
