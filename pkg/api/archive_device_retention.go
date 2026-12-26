@@ -184,7 +184,7 @@ const deviceRetentionMarkerDir = "_device_retention"
 // the run would be announced.
 func (tr *TestRunner) deviceRetentionOnlyRefresh(refreshToken string) (bool, error) {
 	if validateArchiveIntentToken(refreshToken) != nil {
-		return false, nil
+		return false, nil //nolint:nilerr // a token that is not one marks nothing: an answer, not a failure
 	}
 	if _, err := os.Lstat(filepath.Join(tr.runnerArchiveRoot(), deviceRetentionMarkerDir, refreshToken)); err == nil {
 		return true, nil
