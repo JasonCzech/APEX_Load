@@ -789,7 +789,7 @@ func rcaProvisionalNotJudged(result rca.ProvisionalResult) []string {
 	}
 	for _, l := range result.Limitations {
 		switch l.Code {
-		case rca.LimitationSeriesCoarsened, rca.LimitationAnomaliesTruncated, rca.LimitationCumulativeExcluded, rca.LimitationFDRNotApplied, rca.LimitationGraphTruncated:
+		case rca.LimitationSeriesCoarsened, rca.LimitationAnomaliesTruncated, rca.LimitationCumulativeExcluded, rca.LimitationFDRNotApplied, rca.LimitationFDRCorrelated, rca.LimitationGraphTruncated:
 			out = append(out, rcaLimitationText(l))
 		}
 		// The rest is said by Unjudged and the lines every reading has, or is of

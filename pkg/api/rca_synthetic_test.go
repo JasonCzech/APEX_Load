@@ -233,6 +233,21 @@ func hasHighConfidence(a *rca.Assessment) bool {
 	return slices.ContainsFunc(a.Hypotheses, func(h rca.Hypothesis) bool { return h.Confidence == rca.ConfidenceHigh })
 }
 
+// blamedServices are the medium hypotheses that call a service slow in a run whose
+// generator was saturated, which unexpectedCauses leaves out.
+func blamedServices(run syntheticRun, a *rca.Assessment) int {
+	if run.Truth.ExpectedValidity == "" {
+		return 0
+	}
+	n := 0
+	for _, h := range a.Hypotheses {
+		if h.Signature == signatures.DownstreamSlowdown.Name && h.Confidence == rca.ConfidenceMedium {
+			n++
+		}
+	}
+	return n
+}
+
 // unexpectedCauses are the hypotheses of a confidence that the label does not
 // expect, which neither name a labelled cause nor say where it is.
 func unexpectedCauses(run syntheticRun, a *rca.Assessment, confidence string) []rca.Hypothesis {
@@ -284,6 +299,9 @@ type syntheticShape struct {
 	// name an unlabelled cause with medium confidence: as many as today's engine
 	// does. Lower them when it improves.
 	missed, misled int
+	// blamed is how many of fifty seeds may, with medium confidence, call a service
+	// slow that only a saturated generator measured as slow.
+	blamed int
 }
 
 func TestRCASyntheticShapes(t *testing.T) {
@@ -367,7 +385,7 @@ func TestRCASyntheticShapes(t *testing.T) {
 		rcafixture.ShapeHealthy: {levels: 1, misled: 1, rule: quiet},
 		// A saturated generator makes the run suspect, which caps every
 		// confidence at medium, and it ranks first as the cause itself.
-		rcafixture.ShapeGeneratorSaturated: {levels: 1, missed: 1, noHigh: true, reasons: []string{rca.RuleGeneratorCPU}, finding: func(_ *testing.T, run syntheticRun, a *rca.Assessment) error {
+		rcafixture.ShapeGeneratorSaturated: {levels: 1, missed: 1, blamed: 50, noHigh: true, reasons: []string{rca.RuleGeneratorCPU}, finding: func(_ *testing.T, run syntheticRun, a *rca.Assessment) error {
 			problems := []error{checkTruth(run, a, 0)}
 			if len(a.Hypotheses) == 0 || a.Hypotheses[0].Signature != signatures.LoadGenerator.Name {
 				problems = append(problems, errors.New("the load generator does not rank first"))
@@ -384,7 +402,7 @@ func TestRCASyntheticShapes(t *testing.T) {
 			t.Parallel()
 			server, store := syntheticRCAServer(t)
 			var missed []string
-			var missedSeeds, wrongHigh, wrongMedium []uint64
+			var missedSeeds, wrongHigh, wrongMedium, blamed []uint64
 			supported := 0
 			for seed := uint64(1); seed <= syntheticSeeds(); seed++ {
 				// A subtest frees each run's archive when it ends.
@@ -427,16 +445,22 @@ func TestRCASyntheticShapes(t *testing.T) {
 					if len(unexpectedCauses(run, a, rca.ConfidenceMedium)) > 0 {
 						wrongMedium = append(wrongMedium, seed)
 					}
+					if blamedServices(run, a) > 0 {
+						blamed = append(blamed, seed)
+					}
 				})
 			}
 			// Measures of today's engine, for comparing one version with the next.
-			t.Logf("%s, %d seeds: %d with a supported cause; fault missed on seeds %v; an unlabelled cause of medium confidence on seeds %v", shape, syntheticSeeds(), supported, missedSeeds, wrongMedium)
+			t.Logf("%s, %d seeds: %d with a supported cause; fault missed on seeds %v; an unlabelled cause of medium confidence on seeds %v; a service blamed for the generator on seeds %v", shape, syntheticSeeds(), supported, missedSeeds, wrongMedium, blamed)
 			if len(wrongHigh) > 0 {
 				t.Errorf("seeds %v state an unlabelled cause with high confidence", wrongHigh)
 			}
 			allowed := func(of50 int) int { return of50 * int(syntheticSeeds()/50) }
 			if len(wrongMedium) > allowed(expect.misled) {
 				t.Errorf("seeds %v name an unlabelled cause with medium confidence, more than %d", wrongMedium, allowed(expect.misled))
+			}
+			if len(blamed) > allowed(expect.blamed) {
+				t.Errorf("seeds %v blame a service for the generator, more than %d", blamed, allowed(expect.blamed))
 			}
 			if len(missed) > allowed(expect.missed) {
 				t.Fatalf("%d of %d seeds missed the fault:\n%s", len(missed), syntheticSeeds(), strings.Join(missed, "\n"))
