@@ -39,7 +39,7 @@ import {
   stagePeakVUsers,
   type ObserverRoleClampSnapshot,
 } from './observerGroupModel'
-import { deviceCountText, groupInitUnavailableNote, singleDeviceHeldStagesNote } from './deviceGroupModel'
+import { deviceCountText, groupInitUnavailableNote, SINGLE_DEVICE_RUN_STAGES_NOTE } from './deviceGroupModel'
 
 interface Props {
   scenarioMode: ScenarioMode
@@ -310,7 +310,7 @@ export default function CreateTestGroupsEditor({
       const rawVUsersDraft = vuserDrafts[idx]
       const protocol = scriptProtocol(scripts, group.scriptId)
       const authored = authoredGroups[idx] ?? group
-      // One device hides its group's stages; the draft still holds them, for when it runs more.
+      // One device hides its group's stages; the draft holds them until the run is created.
       const heldStages = Boolean(group.singleDevice && !group.stages?.length && authored.stages?.length)
       const heldStagesNoteId = heldStages ? `${stagesNoteId}-${idx}` : undefined
       const parsedDraftVUsers = rawVUsersDraft !== undefined ? Number(rawVUsersDraft) : undefined
@@ -494,7 +494,7 @@ export default function CreateTestGroupsEditor({
               </select>
               {group.role === 'observer' && !group.deviceCount && <small>Observer canaries are capped at {observerMaxVUsers(protocol)} VUsers.</small>}
             </label>
-            {heldStages && <p id={heldStagesNoteId} className="groups-note group-stages-note" role="note">{singleDeviceHeldStagesNote('To remove them, edit the scenario and start a new run from it.')}</p>}
+            {heldStages && <p id={heldStagesNoteId} className="groups-note group-stages-note" role="note">{SINGLE_DEVICE_RUN_STAGES_NOTE}</p>}
             <div className="group-placement-row">
               <GroupPlacementEditor
                 assignment={group.assignment}

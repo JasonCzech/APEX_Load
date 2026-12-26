@@ -187,7 +187,7 @@ func estimateMetricsSnapshotBytes(snapshot MetricsSnapshot) int {
 			}
 			bytes += durationDistributionBytes(value.DurationDigest, value.DurationSketch)
 			bytes += value.PhaseSketches.Bytes()
-			bytes += len(value.Name) + len(value.DependencyType) + len(value.DependencyTarget) + len(value.LastErrorMessage)
+			bytes += len(value.Name) + len(value.DependencyType) + len(value.DependencyTarget) + len(value.LastErrorMessage) + len(value.LastErrorDependencyType)
 			for _, id := range value.CorrelationIDs {
 				bytes += len(id) + 16
 			}

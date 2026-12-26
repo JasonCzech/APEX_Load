@@ -1777,6 +1777,75 @@ func TestFailedDeviceDeletionsDoNotUseUpThePass(t *testing.T) {
 	}
 }
 
+// A pass whose controller loses the lease ends there, with one line.
+func TestDevicePassEndsWhenTheLeaseIsLost(t *testing.T) {
+	server, _ := expiredDeviceRun(t, 8*24*time.Hour)
+	store := server.store.(*storage.SQLiteStore)
+	ids := []string{"device-run"}
+	for i := range 7 {
+		ids = append(ids, fmt.Sprintf("lease-run-%d", i))
+		addExpiredDeviceRun(t, server, store, ids[i+1], 8*24*time.Hour)
+	}
+	leadership := newExecutionLeadership(store, "device-pass")
+	leadership.tick()
+	t.Cleanup(leadership.relinquish)
+	if !leadership.IsAdmitted() {
+		t.Fatal("fixture: the lease was not acquired")
+	}
+	WithExecutionLeadership(leadership)(server.runner)
+	free := optionalEvidenceFreeBytes
+	t.Cleanup(func() { optionalEvidenceFreeBytes = free })
+	started := 0
+	optionalEvidenceFreeBytes = func(string) (int64, error) {
+		if started++; started == 3 {
+			leadership.relinquish()
+		}
+		return 1 << 40, nil
+	}
+	logged := captureDeviceRetentionLog(t)
+	server.deleteExpiredDeviceEvidence(context.Background())
+	if got := deletedDeviceRuns(t, server, ids...); got != 2 {
+		t.Fatalf("%d runs done, want the 2 before the lease was lost: %s", got, logged)
+	}
+	if lines := logged.String(); strings.Count(lines, "no longer leads") != 1 || strings.Contains(lines, "was not deleted yet") {
+		t.Fatalf("want one line for the lost lease: %s", lines)
+	}
+}
+
+// Runs that fail before their publication starts end a pass too: an outage
+// does not log one line for every due run.
+func TestDevicePassEndsInAnOutage(t *testing.T) {
+	server, _ := expiredDeviceRun(t, 8*24*time.Hour)
+	store := server.store.(*storage.SQLiteStore)
+	ids := []string{"device-run"}
+	for i := range maxDeviceEvidenceRunsFailed + 5 {
+		ids = append(ids, fmt.Sprintf("outage-run-%d", i))
+		record := addExpiredDeviceRun(t, server, store, ids[i+1], 8*24*time.Hour)
+		if err := os.Rename(record.ManifestPath, record.ManifestPath+".away"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logged := captureDeviceRetentionLog(t)
+	server.deleteExpiredDeviceEvidence(context.Background())
+	if got := strings.Count(logged.String(), "was not deleted yet"); got != maxDeviceEvidenceRunsFailed {
+		t.Fatalf("%d failed runs in one pass, want %d: %s", got, maxDeviceEvidenceRunsFailed, logged)
+	}
+	if got := strings.Count(logged.String(), "too many runs failed"); got != 1 {
+		t.Fatalf("%d lines for the end of the pass, want 1: %s", got, logged)
+	}
+
+	for _, id := range ids[1:] {
+		path := filepath.Join(resolveArchiveRoot(), id, runArchiveManifestFileName)
+		if err := os.Rename(path+".away", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server.deleteExpiredDeviceEvidence(context.Background())
+	if got := deletedDeviceRuns(t, server, ids...); got != len(ids) {
+		t.Fatalf("%d of %d runs done after the outage", got, len(ids))
+	}
+}
+
 // A dropped publication whose local copy cannot be removed now still has the
 // removal of the copy and of its uploaded objects queued.
 func TestDroppedDeviceDeletionQueuesItsCleanupFirst(t *testing.T) {

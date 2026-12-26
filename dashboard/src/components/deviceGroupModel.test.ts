@@ -75,6 +75,25 @@ describe('a group of one device without a list', () => {
     expect(resolveDeviceGroup({ ...ipad, stages: [] }, at)).toMatchObject({ ramp_up: '30s', ramp_down: '30s', singleDevice: true })
   })
 
+  it.each([
+    ['no target', { target_vusers: undefined }, undefined, 'Stage 2 needs target VUsers.'],
+    ['a target of 0', { target_vusers: 0 }, undefined, 'Stage 2 needs target VUsers.'],
+    ['no duration', { duration: '' }, undefined, 'Stage 2 needs a duration.'],
+    ['a target TPS', { target_tps: 5 }, undefined, 'Stage 2 has a target TPS, which this scenario does not use. Clear it and set target VUsers.'],
+    ['no target, with a goal', { target_vusers: undefined }, 'goal_oriented', 'Stage 2 needs target VUsers or a target TPS.'],
+    ['a target TPS of 0, with a goal', { target_tps: 0 }, 'goal_oriented', 'Stage 2 needs a target TPS above 0.'],
+  ])('keeps its stages in view while one has %s', (_, patch, scenarioMode, problem) => {
+    const group = { ...ipad, stages: [ramp[0], { ...ramp[1], ...patch }] }
+    expect(resolveDeviceGroup(group, { ...at, shaped: false, scenarioMode })).toEqual({ ...group, singleDeviceStagesProblem: problem })
+    // The controller does not check the stages a load shape gave an observer.
+    expect(resolveDeviceGroup(group, { ...at, scenarioMode })).toMatchObject({ singleDevice: true, stages: [] })
+  })
+
+  it('takes a ramp down without a target as finished', () => {
+    const group = { ...ipad, stages: [...ramp, { type: 'ramp_down', duration: '1m' }] }
+    expect(resolveDeviceGroup(group, { ...at, shaped: false })).toMatchObject({ singleDevice: true, stages: [] })
+  })
+
   it('leaves alone what the controller leaves alone', () => {
     const open = { ...plain, run_logic: { workload_model: 'open' } } as ScriptConfig
     const two = { ...ipad, vusers: 2, stages: ramp.map(stage => ({ ...stage, target_vusers: 2 })) }

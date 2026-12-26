@@ -1489,6 +1489,7 @@ func mergeDistributedAggregateTransactionDetails(metrics *TxMetrics, tx generato
 	}
 	if !tx.Success {
 		metrics.LastErrorMessage = tx.ErrorMessage
+		metrics.LastErrorDependencyType = tx.DependencyType
 		metrics.LastStatusCode = int(tx.StatusCode)
 		if tx.StartTimeUnixMs > 0 {
 			metrics.LastErrorAt = time.UnixMilli(tx.StartTimeUnixMs)
@@ -1593,6 +1594,7 @@ func mergeDistributedTransactionMetrics(metrics *TxMetrics, tx generatorrpc.Tran
 	if !tx.Success {
 		metrics.Errors++
 		metrics.LastErrorMessage = tx.ErrorMessage
+		metrics.LastErrorDependencyType = tx.DependencyType
 		metrics.LastStatusCode = int(tx.StatusCode)
 		if tx.StartTimeUnixMs > 0 {
 			metrics.LastErrorAt = time.UnixMilli(tx.StartTimeUnixMs)

@@ -1,0 +1,1 @@
+import{t as e}from"./SectionTimelineStageBody-DssimMan.js";import{lt as t}from"./vendor-C7s4zhTl.js";var n=t();function r({ctx:t,view:r}){return n.jsx(e,{ctx:t,view:r,section:`time`})}export{r as default};

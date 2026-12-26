@@ -65,9 +65,10 @@ const (
 	// maxDeviceEvidenceRunsSkipped bounds the runs one sweep reads only to
 	// find that they do not fit next to the old copies.
 	maxDeviceEvidenceRunsSkipped = 25
-	// maxDeviceEvidenceRunsFailed bounds the failed publications of one sweep.
-	// They do not count towards the runs above, but each may have copied most
-	// of an archive.
+	// maxDeviceEvidenceRunsFailed bounds the failed runs of one sweep. They do
+	// not count towards the runs above, but each may have copied most of an
+	// archive, and one that failed before that (the database or the bucket is
+	// down) is likely to be followed by the same failure of every other run.
 	maxDeviceEvidenceRunsFailed = 10
 	// deviceEvidenceFreeSpaceCopies and deviceEvidenceFreeSpaceReserve are
 	// the free disk a deletion needs before it starts: this many times the
@@ -993,7 +994,9 @@ func deviceEvidenceMayBeDue(settings ArchiveRetentionSettings, test *ManagedTest
 
 // deleteExpiredDeviceEvidence republishes, without their device files, the
 // archives whose device evidence is past its retention. A run that fails is
-// logged and tried again by the next sweep.
+// logged and tried again by the next sweep. The runs come in no fixed order,
+// so runs that always fail do not keep the same others waiting. A controller
+// that no longer leads stops at once.
 func (s *Server) deleteExpiredDeviceEvidence(ctx context.Context) {
 	if !s.deletesDeviceEvidence() {
 		return
@@ -1030,7 +1033,7 @@ func (s *Server) deleteExpiredDeviceEvidence(ctx context.Context) {
 			return
 		}
 		if failed >= maxDeviceEvidenceRunsFailed {
-			slog.Warn("the other expired device evidence waits for the next pass: too many archives could not be republished in this one", "runs_failed", failed)
+			slog.Warn("the other expired device evidence waits for the next pass: too many runs failed in this one", "runs_failed", failed)
 			return
 		}
 		if !deviceEvidenceMayBeDue(settings, test) {
@@ -1057,14 +1060,17 @@ func (s *Server) deleteExpiredDeviceEvidence(ctx context.Context) {
 			noRoom++
 			continue
 		}
+		if err != nil && (errors.Is(err, errNotExecutionLeader) || !tr.isExecutionLeader()) {
+			// Every other run would end the same way.
+			slog.Info("the deletion of expired device evidence stops: this controller no longer leads; the leading controller goes on with it", "test_id", test.ID, "error", err)
+			return
+		}
 		pending += written
 		if done && err == nil {
 			published++
 		}
 		if err != nil {
-			if done {
-				failed++
-			}
+			failed++
 			slog.Warn("device evidence past its retention was not deleted yet; it is tried again", "test_id", test.ID, "error", err)
 		}
 		if isArchiveSpaceError(err) {

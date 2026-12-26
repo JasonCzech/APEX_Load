@@ -459,6 +459,8 @@ func buildTxMetricsFromAction(name string, am *engine.ActionMetrics, window time
 		NotTimed:          am.NotTimed,
 		NotTimedErrors:    am.NotTimedErrors,
 		PercentileQuality: notTimedQuality("", am.Count, am.NotTimed),
+
+		LastErrorDependencyType: am.LastErrorDependencyType,
 	}
 	applyTxPhaseSplit(metrics)
 	return metrics

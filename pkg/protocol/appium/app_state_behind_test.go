@@ -141,12 +141,13 @@ func TestIOSAppBehindOnACloud(t *testing.T) {
 	}
 }
 
-// processes makes the app in front answer with these process ids.
+// processes makes the app in front answer with another process id once it was
+// sent away.
 func processes(device *Appium, fake *fakeAppium, onReopen int, exit string) {
 	device.ios.process = shopPID
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	fake.xcui.freeze.infoPID = onReopen
+	fake.xcui.freeze.reopenPID = onReopen
 	if exit != "" {
 		fake.xcui.syslog.lines = append(fake.xcui.syslog.lines, syslogLine{time.Now(), boardExit(shopApp, exit)})
 	}
@@ -659,7 +660,9 @@ func TestIOSWarmLaunchAfterTheAppCameBack(t *testing.T) {
 			logged(fake, 0, boardExit(shopApp, jetsamExit))
 		}, shopApp, LaunchCold},
 		"away for a time, not compared": {func(t *testing.T, fake *fakeAppium, device *Appium) {
-			restarted(fake)
+			fake.mu.Lock()
+			fake.xcui.freeze.reopenPID = shopPID + 7
+			fake.mu.Unlock()
 			hold := func(holds map[string]time.Duration) {
 				fake.mu.Lock()
 				defer fake.mu.Unlock()
@@ -725,16 +728,20 @@ func TestIOSAppInFrontEndsDuringAReadForOneBehind(t *testing.T) {
 		state   int
 		exit    string
 		later   string
+		lateBy  time.Duration
 		crashes int
 		says    string
 	}{
-		"memory":                   {appStateForeground, jetsamExit, "", 1, mapsApp + " stopped: iOS says it ended the app to free memory"},
-		"closed":                   {appStateForeground, closedExit, "", 1, mapsApp + " was closed from outside the script: " + closedReason},
-		"crash in the background":  {appStateBackground, segvExit, "", 1, mapsApp + " crashed while it was in the background: iOS says it crashed: SIGSEGV"},
-		"memory in the background": {appStateBackground, jetsamExit, "", 0, ""},
+		"memory":                   {appStateForeground, jetsamExit, "", 0, 1, mapsApp + " stopped: iOS says it ended the app to free memory"},
+		"closed":                   {appStateForeground, closedExit, "", 0, 1, mapsApp + " was closed from outside the script: " + closedReason},
+		"crash in the background":  {appStateBackground, segvExit, "", 0, 1, mapsApp + " crashed while it was in the background: iOS says it crashed: SIGSEGV"},
+		"memory in the background": {appStateBackground, jetsamExit, "", 0, 0, ""},
 		// It was started again and crashed before anything saw it run.
-		"memory, then a crash":                   {appStateForeground, jetsamExit, segvExit, 1, "iOS says it crashed: SIGSEGV"},
-		"memory in the background, then a crash": {appStateBackground, jetsamExit, segvExit, 1, mapsApp + " crashed while it was in the background: iOS says it crashed: SIGSEGV"},
+		"memory, then a crash":                   {appStateForeground, jetsamExit, segvExit, 0, 1, "iOS says it crashed: SIGSEGV"},
+		"memory in the background, then a crash": {appStateBackground, jetsamExit, segvExit, 0, 1, mapsApp + " crashed while it was in the background: iOS says it crashed: SIGSEGV"},
+		// The entry comes after the first read of the log.
+		"memory, then a crash logged late":                   {appStateForeground, jetsamExit, segvExit, 800 * time.Millisecond, 1, "iOS says it crashed: SIGSEGV"},
+		"memory in the background, then a crash logged late": {appStateBackground, jetsamExit, segvExit, 800 * time.Millisecond, 1, mapsApp + " crashed while it was in the background: iOS says it crashed: SIGSEGV"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -754,13 +761,171 @@ func TestIOSAppInFrontEndsDuringAReadForOneBehind(t *testing.T) {
 				t.Fatalf("%d crashes, %d reads, %q", device.crash.crashes, logReads(fake), result.ErrorMessage)
 			}
 			if test.later != "" {
-				logged(fake, 0, boardExit(mapsApp, test.later))
+				logged(fake, test.lateBy, boardExit(mapsApp, test.later))
 			}
 			result := run(t, device, snap())
 			if device.crash.crashes != test.crashes || isCrash(result) != (test.says != "") || !strings.Contains(result.ErrorMessage, test.says) {
 				t.Errorf("%d crashes, %q", device.crash.crashes, result.ErrorMessage)
 			}
+			if result.Duration > stopReasonPause/2 {
+				t.Errorf("the reads are in the step's time: %v", result.Duration)
+			}
 		})
+	}
+}
+
+// The same during the check before a step that opens the app, whose command
+// would wipe what was read: the crash counts as before the step.
+func TestIOSAppEndsDuringTheCheckBeforeAStepOpensIt(t *testing.T) {
+	const notesApp = "com.example.notes"
+	launchShop := protocol.Action{Name: "Launch", Type: launchStep, Target: "Search", Params: map[string]any{"mode": LaunchWarm, "bundle_id": shopApp}}
+	for name, test := range map[string]struct {
+		// ends is the app that crashes while the log is read for ended.
+		ends, ended string
+		step        protocol.Action
+		lag         time.Duration
+	}{
+		"in front":                      {mapsApp, shopApp, activateApp(mapsApp), 0},
+		"in front, still answers":       {mapsApp, shopApp, activateApp(mapsApp), 700 * time.Millisecond},
+		"in front, another one opens":   {mapsApp, shopApp, activateApp(notesApp), 0},
+		"behind, activated":             {shopApp, mapsApp, activateApp(shopApp), 0},
+		"behind, launched":              {shopApp, mapsApp, launchShop, 0},
+		"behind, launched, answers yet": {shopApp, mapsApp, launchShop, 700 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake, device := behindMaps(t)
+			front := test.ends == mapsApp
+			if !front {
+				appIs(fake, mapsApp, appStateBackground)
+				run(t, device, activateApp(notesApp))
+			}
+			run(t, device, snap())
+			appIs(fake, test.ended, appStateNotRunning)
+			fake.mu.Lock()
+			// Called as the fake holds its lock.
+			fake.xcui.syslog.onRead = func() {
+				fake.xcui.syslog.onRead = nil
+				fake.xcui.syslog.lines = append(fake.xcui.syslog.lines, syslogLine{time.Now(), boardExit(test.ends, segvExit)})
+				if test.lag == 0 {
+					fake.xcui.app.stateOf[test.ends] = appStateNotRunning
+					return
+				}
+				time.AfterFunc(test.lag, func() { appIs(fake, test.ends, appStateNotRunning) })
+			}
+			fake.mu.Unlock()
+			result := run(t, device, test.step)
+			if device.crash.crashes != 1 || isCrash(result) != front || (result.ProtocolEvidence[DeviceBackgroundCrashEvidence] != nil) == front {
+				t.Fatalf("%d crashes, %q", device.crash.crashes, result.ErrorMessage)
+			}
+			if front && (!strings.Contains(result.ErrorMessage, "SIGSEGV") || !strings.Contains(result.ErrorMessage, "detected before the step began")) {
+				t.Errorf("%q", result.ErrorMessage)
+			}
+			if run(t, device, snap()); device.crash.crashes != 1 {
+				t.Errorf("counted %d times", device.crash.crashes)
+			}
+		})
+	}
+}
+
+// iPadOS starts a crashed app again by itself between two steps (Single App
+// Mode), so no check sees it gone. The next step that sends it away and brings it
+// back finds another process before that: a logged crash counts as before the
+// step, and the launch is still a warm one.
+func TestIOSAppThatIOSStartedAgainBetweenSteps(t *testing.T) {
+	warm := protocol.Action{Name: "Launch", Type: launchStep, Target: "Search", Params: map[string]any{"mode": LaunchWarm}}
+	away := protocol.Action{Name: "Away", Type: "appium_execute", Params: map[string]any{"script": "mobile: backgroundApp", "args": map[string]any{"seconds": float64(5)}}}
+	for name, test := range map[string]struct {
+		step    protocol.Action
+		exit    string
+		read    bool
+		crashes int
+	}{
+		"warm launch":                    {warm, segvExit, false, 1},
+		"warm launch, read for another":  {warm, segvExit, true, 1},
+		"warm launch, memory":            {warm, jetsamExit, false, 0},
+		"warm launch, nothing logged":    {warm, "", false, 0},
+		"away for a time":                {away, segvExit, false, 1},
+		"away for a time, nothing known": {away, "", false, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeAppium{}
+			device := startShop(t, fake, nil)
+			states := func() {
+				setStates(fake, appStateForeground, appStateForeground, appStateBackground, appStateForeground)
+			}
+			states()
+			if run(t, device, warm); device.ios.process != shopPID {
+				t.Fatal("the first launch did not note the process")
+			}
+			// Entries have whole milliseconds.
+			time.Sleep(20 * time.Millisecond)
+			if test.exit != "" {
+				logged(fake, 0, boardExit(shopApp, test.exit))
+			}
+			fake.mu.Lock()
+			fake.xcui.freeze.infoPID = shopPID + 7
+			fake.mu.Unlock()
+			// It is seen in front well after that.
+			time.Sleep(frontAnswerLag + hostClockStep)
+			if result := run(t, device, snap()); !result.Success {
+				t.Fatalf("%q", result.ErrorMessage)
+			}
+			if test.read {
+				if _, err := device.readHostLog(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.step.Type == launchStep {
+				states()
+			} else {
+				setStates(fake)
+			}
+			asks := fake.xcui.freeze.infoAsks
+			result := run(t, device, test.step)
+			if device.crash.crashes != test.crashes || isCrash(result) != (test.crashes == 1) || slices.Contains(result.WarningCodes, WarningLaunchModeMismatch) || result.DeviceLaunch == LaunchCold {
+				t.Fatalf("%d crashes, launch %q, %v, %q", device.crash.crashes, result.DeviceLaunch, result.WarningCodes, result.ErrorMessage)
+			}
+			if test.crashes == 1 && (!strings.Contains(result.ErrorMessage, "SIGSEGV") || !strings.Contains(result.ErrorMessage, "detected before the step began") || strings.Contains(result.ErrorMessage, "this step started it again")) {
+				t.Errorf("%q", result.ErrorMessage)
+			}
+			if fake.xcui.freeze.infoAsks-asks != 2 || result.Duration > stopReasonPause/2 {
+				t.Errorf("%d questions for the process, %v", fake.xcui.freeze.infoAsks-asks, result.Duration)
+			}
+			// It runs already, and the crash is counted once.
+			opened := activated(fake)
+			if after := run(t, device, snap()); !after.Success || activated(fake) != opened || device.crash.crashes != test.crashes {
+				t.Errorf("%d crashes, started again %v, %q", device.crash.crashes, activated(fake) != opened, after.ErrorMessage)
+			}
+		})
+	}
+}
+
+// Without an answer right before the launch, the process known from an earlier
+// step does not make it a cold one: only an end that iOS logged does.
+func TestIOSWarmLaunchWithAnOldProcess(t *testing.T) {
+	warm := protocol.Action{Name: "Launch", Type: launchStep, Target: "Search", Params: map[string]any{"mode": LaunchWarm}}
+	for exit, counted := range map[string]string{"": LaunchWarm, jetsamExit: LaunchCold} {
+		fake := &fakeAppium{}
+		device := startShop(t, fake, nil)
+		processes(device, fake, shopPID+7, exit)
+		fake.xcui.freeze.infoApp = mapsApp
+		client := device.driver.client
+		device.driver.client = &http.Client{Transport: roundTrip(func(request *http.Request) (*http.Response, error) {
+			if body, err := request.GetBody(); err == nil {
+				if sent, _ := io.ReadAll(body); strings.Contains(string(sent), "mobile: backgroundApp") {
+					fake.mu.Lock()
+					fake.xcui.freeze.infoApp = ""
+					fake.mu.Unlock()
+				}
+			}
+			return client.Do(request)
+		})}
+		setStates(fake, appStateForeground, appStateForeground, appStateBackground, appStateForeground)
+		if result := run(t, device, warm); !result.Success || result.DeviceLaunch != counted || device.crash.crashes != 0 {
+			t.Errorf("%q: launch %q, %d crashes, %q", exit, result.DeviceLaunch, device.crash.crashes, result.ErrorMessage)
+		}
 	}
 }
 

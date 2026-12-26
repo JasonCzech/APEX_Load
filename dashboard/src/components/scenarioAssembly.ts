@@ -45,7 +45,8 @@ export function scenarioDraftGroupFromForm(group: ScenarioFormGroup): ScenarioDr
     name: group.name,
     scriptId: group.script_id,
     role: group.role,
-    vusers: maxStageVUsers(group.stages) || Number(group.vusers) || 10,
+    // One device keeps its own size beside stages it does not run.
+    vusers: group.singleDevice ? 1 : maxStageVUsers(group.stages) || Number(group.vusers) || 10,
     ...(group.deviceCount ? { deviceCount: group.deviceCount } : {}),
     rampUp: group.ramp_up,
     rampDown: group.ramp_down,
@@ -124,6 +125,15 @@ function everyUnchanged<T>(next: T[], previous: T[]): boolean {
   return next.every((group, index) => group === previous[index])
 }
 
+/**
+ * Groups as they run, with what their author set for a group of one device:
+ * the controller keeps its stages, ramps and initialization in a scenario, and
+ * leaves them out of each run itself.
+ */
+function withAuthoredSingleDevices<T extends { vusers: number; singleDevice?: boolean; deviceCount?: number }>(asRun: T[], authored: T[]): T[] {
+  return asRun.map((group, index) => group.singleDevice ? { ...authored[index], vusers: group.vusers, singleDevice: true, deviceCount: undefined } : group)
+}
+
 /** A form's groups as they run (resolveDeviceGroup); the same array when it has no device group. */
 export function formGroupsAsRun(form: ScenarioFormState, scriptOf: ScriptLookup, shapeId = ''): ScenarioFormGroup[] {
   const scenario = runtimeSettingsFromForm(form)
@@ -133,6 +143,16 @@ export function formGroupsAsRun(form: ScenarioFormState, scriptOf: ScriptLookup,
     return resolveDeviceGroup(group, { protocol: script?.protocol, group: group.runtimeSettings, scenario, script: script?.script?.config, shaped, scenarioMode: form.scenario_mode })
   })
   return everyUnchanged(groups, form.groups) ? form.groups : groups
+}
+
+/** A form's groups as a save sends them: as they run, but one device keeps what was set for it. */
+export function formGroupsToSave(form: ScenarioFormState, scriptOf: ScriptLookup, shapeId = ''): ScenarioFormGroup[] {
+  return withAuthoredSingleDevices(formGroupsAsRun(form, scriptOf, shapeId), form.groups)
+}
+
+/** A draft as a create sends it, from the draft as it runs: one device keeps what was set for it, and the run says what it left out. */
+export function draftToSend(asRun: ScenarioDraft, authored: ScenarioDraft): ScenarioDraft {
+  return asRun === authored ? asRun : { ...asRun, groups: withAuthoredSingleDevices(asRun.groups, authored.groups) }
 }
 
 /** A draft with its groups as they run (resolveDeviceGroup); the same draft when it has no device group. */

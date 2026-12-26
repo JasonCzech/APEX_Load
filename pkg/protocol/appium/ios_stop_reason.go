@@ -75,7 +75,8 @@ func (a *Appium) addStopReason(ctx context.Context, event *crashEvent) {
 // believed only after the second read: the script's own close just before a
 // start can be logged late, and the crash after it later still. An exit that
 // a read for another app showed is taken as read. Unless it was a crash, the
-// log is read once more: the app may have run again and crashed since. A stop
+// log is read all the same, and twice if the first read shows no later exit:
+// the app may have run again and crashed since. A stop
 // whose log could not be read has only a reason.
 func (a *Appium) stopReason(ctx context.Context, app string, aliveFrom time.Time) appExit {
 	last := a.takeExit(app, aliveFrom)
@@ -84,6 +85,7 @@ func (a *Appium) stopReason(ctx context.Context, app string, aliveFrom time.Time
 	}
 	// The reads below keep it too.
 	defer a.takeExit(app, aliveFrom)
+	kept := last.reason != ""
 	unread, empty, cut := false, true, false
 	for read := range maxStopReasonReads {
 		if read > 0 && pause(ctx, stopReasonPause) != nil {
@@ -94,10 +96,10 @@ func (a *Appium) stopReason(ctx context.Context, app string, aliveFrom time.Time
 		readable := err == nil && log.oneClock()
 		if readable {
 			if exit := log.lastExit(app, aliveFrom); exit.reason != "" {
-				last = exit
+				last, kept = exit, false
 			}
 		}
-		if last.reason != "" && !last.fromOutside {
+		if last.reason != "" && !last.fromOutside && !kept {
 			return last
 		}
 		if !readable {

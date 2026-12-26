@@ -478,6 +478,16 @@ describe('CreateTestModal', () => {
     expect(container.textContent).not.toContain('This group runs one device')
   })
 
+  it('sends the stages and initialization of one device for the run to say what it leaves out', async () => {
+    const ipad = { id: 'script-ipad', name: 'iPad Search', protocol: 'appium', created_at: '', script: { config: { base_url: '', appium: {} } } } as never
+    const stages = [{ type: 'hold' as const, duration: '5m', target_vusers: 1 }]
+    const draft: ScenarioDraft = { ...weightedScenarioDraft(), assignment: { mode: 'auto' }, groups: [{ ...weightedScenarioDraft().groups[0], scriptId: 'script-ipad', role: 'observer', vusers: 1, initialization: 'at_once', stages }] }
+    await act(async () => root.render(<CreateTestModal scripts={[ipad]} initialScenario={draft} onClose={vi.fn()} onCreated={vi.fn()} />))
+    expect(container.querySelector('.group-stages-note')?.textContent).not.toContain('kept')
+    await click('Create queued run')
+    expect(apiMock.createTest.mock.calls[0][0].groups[0]).toMatchObject({ vusers: 1, initialization: 'at_once', stages })
+  })
+
   it('brings the stages of a group back at the size typed after one device hid them', async () => {
     const ipad = { id: 'script-ipad', name: 'iPad Search', protocol: 'appium', created_at: '', script: { config: { base_url: '', appium: {} } } } as never
     const http = { id: 'script-1', name: 'Checkout', protocol: 'http', created_at: '' } as never
@@ -495,7 +505,7 @@ describe('CreateTestModal', () => {
     const ramps = ['Ramp-up', 'Ramp-down'].map(name => Array.from(container.querySelectorAll('.group-row label, .group-row .duration-field')).find(item => item.textContent?.startsWith(name))!.querySelector('input')!)
     expect(ramps.map(input => input.disabled)).toEqual([true, true])
     for (const input of [...ramps, count()]) {
-      expect(document.getElementById(input.getAttribute('aria-describedby') || '')?.textContent).toContain('until they are removed, the ramps are off. To remove them, edit the scenario')
+      expect(document.getElementById(input.getAttribute('aria-describedby') || '')?.textContent).toContain('The new run leaves its stages out, and its ramps are off. To run the stages, set more VUsers.')
     }
     await act(async () => setInputValue(count(), '12'))
     expect([...ramps, count()].map(input => input.getAttribute('aria-describedby'))).toEqual([null, null, null])

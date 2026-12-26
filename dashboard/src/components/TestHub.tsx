@@ -75,7 +75,7 @@ import { formatUpTo } from '../utils/numberFormat'
 import { formatTimeCompact, isValidDurationInput, parseDurationToSeconds } from '../utils/timeUtils'
 import './TestHub.css'
 import './CreateTestModal.css'
-import { formGroupsAsRun, goalConfigFromForm, maxStageVUsers, scenarioDraftFromForm, scenarioDraftGroupFromForm, scenarioEstimateRequest, scenarioLoadPreview, scenarioTimelineGroups, scenarioUpsertPayload, storedScenarioAsRun } from './scenarioAssembly'
+import { formGroupsAsRun, formGroupsToSave, goalConfigFromForm, maxStageVUsers, scenarioDraftFromForm, scenarioDraftGroupFromForm, scenarioEstimateRequest, scenarioLoadPreview, scenarioTimelineGroups, scenarioUpsertPayload, storedScenarioAsRun } from './scenarioAssembly'
 import { isEngineCategory, JOINT_EVIDENCE_DIMENSIONS, JOINT_EVIDENCE_MAX_DIMENSIONS, jointEvidenceIssue, jointPropertyCategory, jointPropertyCategoryLabel, promotedPropertyCategories, toggleJointEvidenceDimension } from './jointEvidenceModel'
 import type { JointEvidenceProjection } from '../types/jointEvidence'
 import TelemetryPolicySelect from './TelemetryPolicySelect'
@@ -1577,7 +1577,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     const groups = formGroupsAsRun(form, id => scriptsById.get(id), selectedShapeId)
     return groups.length > 0 ? groups : [emptyScenarioGroup()]
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only the fields that size a group
-  }, [form.groups, form.runtime_settings, form.goal_config?.workload_shape_config, scriptsById, selectedShapeId])
+  }, [form.groups, form.scenario_mode, form.runtime_settings, form.goal_config?.workload_shape_config, scriptsById, selectedShapeId])
   const slaDefaultMs = form.goal_config?.transaction_response_time_sla_ms
   useEffect(() => {
     setSlaGroupKeys(prev => resizeTransactionSlaGroupKeys(prev, formGroups.length))
@@ -1796,6 +1796,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
       if (validation.status === 'error') {
         return `${group.name || `Group ${index + 1}`}: ${validation.message}`
       }
+      if (group.singleDeviceStagesProblem) return `${group.name || `Group ${index + 1}`}: ${group.singleDeviceStagesProblem}`
     }
     return ''
   }, [form.duration, formGroups])
@@ -2184,8 +2185,10 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     [savedInputWarnings, scenarioCheckData?.issues],
   )
   const buildScenarioDraftPayload = useCallback((draftForm: ScenarioFormState = form, shapeId: string = selectedShapeId) => (
-    scenarioUpsertPayload(scenarioDraftFromForm({ ...draftForm, groups: formGroupsAsRun(draftForm, id => scriptsById.get(id), shapeId) }), { projectId: activeProjectId, workloadShapeId: shapeId, fallbackName: 'Draft scenario' })
+    scenarioUpsertPayload(scenarioDraftFromForm({ ...draftForm, groups: formGroupsToSave(draftForm, id => scriptsById.get(id), shapeId) }), { projectId: activeProjectId, workloadShapeId: shapeId, fallbackName: 'Draft scenario' })
   ), [activeProjectId, form, scriptsById, selectedShapeId])
+  // A traffic profile is refused for a group with stages, so its panels get the groups as they run.
+  const buildProfileSourceDraft = () => scenarioUpsertPayload(scenarioDraftFromForm({ ...form, groups: formGroupsAsRun(form, id => scriptsById.get(id), selectedShapeId) }), { projectId: activeProjectId, workloadShapeId: selectedShapeId, fallbackName: 'Draft scenario' })
 
   const loadProjectDrafts = useCallback(async () => {
     const projectId = activeProjectId
@@ -3482,12 +3485,16 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
     setLoadModelValidation(null)
   }
 
-  // A group of one device hides the stages the form still holds for it: more
-  // VUsers bring them back, at the new size.
-  const singleDeviceStages = activeStageGroup.singleDevice ? form.groups[activeGroupIndex]?.stages : undefined
+  // A group of one device hides the stages the form still holds for it, once
+  // they are finished: more VUsers bring them back, at the new size.
+  const singleDeviceStages = activeStageGroup.singleDevice || activeStageGroup.singleDeviceStagesProblem ? form.groups[activeGroupIndex]?.stages : undefined
   const singleDeviceHoldsStages = activeStageGroup.stages.length === 0 && Boolean(singleDeviceStages?.length)
-  const heldStagesNote = singleDeviceHeldStagesNote('To remove them, set more VUsers in Target load, choose “Use simple ramp” in Ramp pattern, then set VUsers back to 1.')
+  const heldStagesNote = singleDeviceHeldStagesNote('To remove them, choose “Remove its stages”.')
   const heldStagesNoteId = singleDeviceHoldsStages ? 'scenario-group-stages-note' : undefined
+  // The ramps were off, and shown empty, while the stages were held: they start empty.
+  const removeHeldStages = singleDeviceHoldsStages && (
+    <button type="button" className="btn btn-sm btn-secondary" onClick={() => updateScenarioGroup(activeGroupIndex, { vusers: 1, stages: [], ramp_up: '', ramp_down: '' })}>Remove its stages</button>
+  )
   const updateActiveGroupVUsers = (vusers: number) => {
     const stages = singleDeviceStages
     updateScenarioGroup(activeGroupIndex, stages?.length ? { vusers, stages: scaleGroupStagesToPeak(stages, vusers) } : { vusers })
@@ -6633,7 +6640,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   <CSVDrivenSourcePanel
                     projectId={activeProjectId}
                     groupNames={form.groups.map((group, index) => group.name.trim() || findScriptById(scriptsById, group.script_id)?.name || `Group ${index + 1}`)}
-                    scenarioDraft={buildScenarioDraftPayload()}
+                    scenarioDraft={buildProfileSourceDraft()}
                     existingProfile={selectedShapeId === CSV_DRIVEN_SHAPE_ID ? form.traffic_profile : undefined}
                     onDirtyChange={setCsvSourceDirty}
                     onApply={(result: TrafficProfileDeriveResponse) => {
@@ -6670,7 +6677,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                   <TrafficProfileSourcePanel
                     projectId={activeProjectId}
                     groupNames={form.groups.map((group, index) => group.name.trim() || findScriptById(scriptsById, group.script_id)?.name || `Group ${index + 1}`)}
-                    scenarioDraft={buildScenarioDraftPayload()}
+                    scenarioDraft={buildProfileSourceDraft()}
                     existingProfile={selectedShapeId === PRODUCTION_REPLAY_SHAPE_ID ? form.traffic_profile : undefined}
                     onDirtyChange={setTrafficSourceDirty}
                     onApply={(result: TrafficProfileDeriveResponse) => {
@@ -7449,6 +7456,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                         />
                       </div>
                       {singleDeviceHoldsStages && <small id={heldStagesNoteId} role="note">{heldStagesNote}</small>}
+                      {removeHeldStages}
 					</div>}
                   </div>
                 </div>
@@ -7512,6 +7520,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
               <DurationField className="scenario-field" dataScenarioField="run.ramp_down" label="Ramp down" value={activeStageGroup.ramp_down} allowEmpty compact disabled={activeStageGroup.stages.length > 0 || singleDeviceHoldsStages || Boolean(activeProfileMapping)} describedBy={activeStageGroup.stages.length > 0 || singleDeviceHoldsStages || activeProfileMapping ? 'scenario-group-stages-note' : undefined} onChange={value => updateScenarioGroup(activeGroupIndex, { ramp_down: value })} />
             </div>
             {singleDeviceHoldsStages && !activeProfileMapping && <p id="scenario-group-stages-note" className="scenario-assignment-copy secondary" role="note">{heldStagesNote}</p>}
+            {!activeProfileMapping && removeHeldStages}
             {(activeStageGroup.stages.length > 0 || activeProfileMapping) && <p id="scenario-group-stages-note" className="scenario-assignment-copy secondary" role="note">{activeProfileMapping ? 'The traffic profile controls this group’s load changes.' : 'Explicit stages control this group’s load changes.'} Simple ramp timing is available when that pattern is removed.</p>}
           </div>}
           {scenarioSettingsSection === 'stages' && (
@@ -7536,6 +7545,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 <p>Use simple ramp timing in Run phases for common runs, or enable explicit stages when each interval needs its own VUser/TPS target.</p>
               </div>
               <div className="scenario-stage-actions">
+                {removeHeldStages}
                 {activeStageGroup.stages.length > 0 && (
                   <button type="button" className="btn btn-secondary" onClick={disableStages}>
                     Use simple ramp

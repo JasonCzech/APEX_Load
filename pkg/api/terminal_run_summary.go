@@ -89,7 +89,7 @@ func (b *terminalRunSummaryBreakdown) withoutEntryDetail() *terminalRunSummaryBr
 			copied.Exemplars, copied.Groups, copied.ByGroup = nil, nil, nil
 			copied.ServerTelemetry, copied.CorrelationIDs = nil, nil
 			copied.PhaseObserved, copied.PhasePercentiles = nil, nil
-			copied.LastErrorMessage = ""
+			copied.LastErrorMessage, copied.LastErrorDependencyType = "", ""
 			out[key] = &copied
 		}
 		return out

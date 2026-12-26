@@ -1381,8 +1381,7 @@ appear in the run's
 report next to the load's, by group.
 
 A group of one device takes no load stages. Its device runs from the start offset to the
-end of the run, also under a load shape. If the group had stages, they are left out and a
-runtime settings warning says so. The group always initializes for its own VUser: the scenario
+end of the run, also under a load shape. If the group has stages, a run leaves them out and a runtime settings warning says so. The saved scenario keeps them for when the group runs more devices; **Remove its stages** in the scenario builder deletes them. The group always initializes for its own VUser: the scenario
 builder calls this **Initialization scope** › **Init/teardown per VUser**, and the group
 settings of a run call it **Initialization** › **At runtime**. The other choice (**Init/teardown
 once per group**, or **At once**) is not offered for it, and a saved test that has it runs
@@ -1950,13 +1949,22 @@ nor the reading of the log is part of the step's time.
 - **An app that iOS started again.** An app can crash while a warm launch or
   `mobile: backgroundApp` with a time has it in the background, and the same step then starts
   it again before APEX asks. On your own Appium server with the XCUITest driver, APEX
-  compares the app's process before and after such a step. If it is a new process, a warm
-  launch is counted as a cold one, with the warning `appium_launch_mode_mismatch`. One case is decided differently: when the app had left the front and come back since APEX last read its process, and the iPad does not name the process again before the launch, the launch counts as cold only if iOS logged that the app ended. If the log does not show it or cannot be read, the launch stays warm, without a warning. If iOS
+  compares the app's process right before and right after such a step. If it is a new process, a warm
+  launch is counted as a cold one, with the warning `appium_launch_mode_mismatch`. If the iPad
+  does not name the process right before the step, the launch counts as cold only if iOS
+  logged that the app ended. If the log does not show it or cannot be read, the launch
+  stays warm, without a warning. If iOS
   logged a crash, the step fails with `app_crash:`, also when the launch itself failed because
-  its screen did not come.
+  its screen did not come. A warm launch that opens the app from behind another app is
+  compared with the process that APEX read last, which can be from an earlier step.
+- **An app that iOS started again between two steps.** In Single App Mode, for example,
+  iPadOS can start a crashed app again before APEX asks. APEX notices this only at the next
+  warm launch of the app in front, or `mobile: backgroundApp` with a time, when the process is another one
+  than before. If iOS logged a crash, it counts, and that step fails with `app_crash:` and
+  "detected before the step began". The launch itself still counts as a warm one.
 - **Crashes that APEX can miss.** The process cannot be compared on a device cloud, when the
   iPad does not name the app's process, or when the script itself had put the app in the
-  background before the launch. Such a crash is then not counted, and a cold launch can be
+  background before the launch. Such a crash is then not counted, nor is one after which iPadOS started the app again between two steps if no such step follows, and a cold launch can be
   counted as a warm one. A crash in the background is also missed when the device's log no
   longer holds it or cannot be read. When a step returns from another app to the tested app,
   and the tested app crashes before APEX has seen it in front, a crash that iOS logged is
@@ -3740,7 +3748,7 @@ The report is arranged as questions, one section each:
 - **Errors** — error rate by class over time, the recurring error patterns and SOAP
   faults by code and category; the tab shows the largest population's error count, and
   **Show failed events** opens the Events card on every event with errors. A run with no
-  errors reads one line, such as "No errors in 31,972 requests and 31,963 transactions." For a device script the patterns give APEX's own short reason, because the Appium driver's words can name the device: read those in the **Device** tab.
+  errors reads one line, such as "No errors in 31,972 requests and 31,963 transactions." For a device script the patterns give APEX's own short reason, because the Appium driver's words can name the device: read those in the **Device** tab. The error list of a running test gives the same short reason, so the support bundle and **Shared SLA incident history** hold it too. For a debug run of a device script, the support bundle also gives the short reasons; the debugger shows the full error.
 - **Infrastructure** — the load generators' resource peaks, UDP limits and HTTP/3
   preflight checks with their CPU, memory, network, disk and GC lanes; then the **System
   under test**: monitor and observability evidence and imported dashboards, or "No

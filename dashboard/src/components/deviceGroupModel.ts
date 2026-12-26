@@ -6,6 +6,8 @@ import { trafficProfileMappingForGroup } from './trafficProfilePreviewModel'
 import { stagePeakVUsers } from './observerGroupModel'
 import { effectiveRuntimeValue, type RuntimeOverrideLayers } from './runtimeSettingsModel'
 import { canonicalWorkloadModel } from './runtimeWorkspaceModel'
+import { isValidDurationInput } from '../utils/timeUtils'
+import { stageType } from './workloadStages'
 
 // A device group is a group whose effective Appium config names its devices
 // (config.appium.devices): it runs one VUser per entry, so its count is the
@@ -56,6 +58,9 @@ export function singleDeviceHeldStagesNote(wayOut: string): string {
   return `${SINGLE_DEVICE_STAGES_NOTE} Its saved stages are kept for when it runs more devices; until they are removed, the ramps are off. ${wayOut}`
 }
 
+/** The same where a run is created: the controller leaves the stages of one device out of a run. */
+export const SINGLE_DEVICE_RUN_STAGES_NOTE = `${SINGLE_DEVICE_STAGES_NOTE} The new run leaves its stages out, and its ramps are off. To run the stages, set more VUsers. To set ramps, remove the stages in the scenario and start a new run from it.`
+
 /** Added to an initialization option that a group of devices does not offer. */
 export function groupInitUnavailableNote(group: { deviceCount?: number; singleDevice?: boolean }): string {
   return group.deviceCount ? ' (not with a device list)' : group.singleDevice ? ' (not with one device)' : ''
@@ -68,6 +73,8 @@ interface DeviceGroupFields {
   initialization?: string
   /** Set by resolveDeviceGroup: an Appium group of one VUser and no device list. */
   singleDevice?: boolean
+  /** Set by resolveDeviceGroup: why the stages of a group of one device are not finished, so they still show. */
+  singleDeviceStagesProblem?: string
   /** What the source run reported of its Appium group: it has no device list. */
   singleDeviceCount?: number
   /** Set by resolveDeviceGroup: how many devices the group's effective list names. */
@@ -76,19 +83,39 @@ interface DeviceGroupFields {
   deviceCountUnknown?: boolean
 }
 
+type DeviceStage = { type?: string; duration?: string; target_vusers?: number; target_tps?: number }
+
+/** The first stage the controller would refuse to save (loadStageCompatibility in pkg/api), as a sentence, or ''. */
+function unfinishedStage(stages: DeviceStage[], allowTargetTps: boolean): string {
+  for (let index = 0; index < stages.length; index += 1) {
+    const { type = '', duration, target_vusers: vusers, target_tps: tps } = stages[index]
+    const label = `Stage ${index + 1}`
+    if (!isValidDurationInput(duration)) return `${label} needs a duration.`
+    if (tps !== undefined && !allowTargetTps) return `${label} has a target TPS, which this scenario does not use. Clear it and set target VUsers.`
+    if (tps !== undefined && !(tps > 0)) return `${label} needs a target TPS above 0.`
+    if (!vusers && tps === undefined && stageType({ type }) !== 'ramp_down') return `${label} needs ${allowTargetTps ? 'target VUsers or a target TPS' : 'target VUsers'}.`
+  }
+  return ''
+}
+
 /**
  * A group of one VUser and no device list, as the controller runs it
  * (normalizeSingleDeviceEntry in pkg/api): its device runs from the start
  * offset to the end of the run, so its stages, and the ramps they stand in
  * for, are left out, and it initializes per VUser. In a goal-oriented run the
- * stages of a load group are its goal's, and stay.
+ * stages of a load group are its goal's, and stay. Stages the controller
+ * would refuse to save also stay, so that their author can finish them; it
+ * does not check the ones a load shape gave an observer.
  */
 function resolveSingleDevice<T extends DeviceGroupFields>(group: T, layers: Pick<RuntimeOverrideLayers, 'group' | 'scenario' | 'script'>, shaped: boolean, scenarioMode?: string): T {
-  const stages = (group.stages ?? []) as Array<{ target_vusers?: number }>
+  const stages = (group.stages ?? []) as DeviceStage[]
   const peak = stagePeakVUsers(stages)
-  if ((group.vusers || peak) !== 1 || (peak > 1 && !(shaped && group.role === 'observer'))) return group
+  const shapedObserver = shaped && group.role === 'observer'
+  if ((group.vusers || peak) !== 1 || (peak > 1 && !shapedObserver)) return group
   if (canonicalWorkloadModel(effectiveRuntimeValue('run_logic.workload_model', layers).value as string | undefined) === 'open') return group
   const dropStages = stages.length > 0 && (group.role === 'observer' || (scenarioMode || 'vuser_driven') === 'vuser_driven')
+  const problem = dropStages && !shapedObserver ? unfinishedStage(stages, (scenarioMode || 'vuser_driven') !== 'vuser_driven') : ''
+  if (problem) return { ...group, singleDeviceStagesProblem: problem }
   return {
     ...group,
     singleDevice: true,

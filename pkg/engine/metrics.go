@@ -452,6 +452,10 @@ type ActionMetrics struct {
 	CorrelationCount int64
 	Count            int64
 	Errors           int64
+	// LastErrorDependencyType is the dependency of the failed row that
+	// LastErrorMessage is from. DependencyType covers every row of the name,
+	// which rows of other groups and protocols can share.
+	LastErrorDependencyType string `json:"-"`
 	// NotTimed counts the rows holding a device step that was not timed and
 	// NotTimedErrors the failed ones. They are in Count and Errors and in
 	// none of the times, which cover TimedCount(Count, NotTimed) rows.
@@ -1663,6 +1667,7 @@ func mergeActionResult(metrics *ActionMetrics, result *protocol.Result) {
 	countActionResult(metrics, result)
 	if !result.Success {
 		metrics.LastErrorMessage = strings.TrimSpace(result.ErrorMessage)
+		metrics.LastErrorDependencyType = result.DependencyType
 		metrics.LastStatusCode = result.StatusCode
 		metrics.LastErrorAt = result.StartTime
 		if metrics.LastErrorAt.IsZero() {

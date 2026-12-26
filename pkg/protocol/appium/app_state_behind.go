@@ -37,7 +37,7 @@ func (a *Appium) leaveBehind(next *iosApp) {
 	}
 	next.behind = slices.DeleteFunc(behind, func(b iosApp) bool {
 		if b.name == next.name && b.state >= appStateSuspended {
-			next.process, next.cameBack, next.aliveFrom = b.process, b.cameBack, b.aliveFrom
+			next.process, next.processFrom, next.cameBack, next.aliveFrom, next.exit = b.process, b.processFrom, b.cameBack, b.aliveFrom, b.exit
 		}
 		return b.name == next.name || !a.crash.watching(b.name)
 	})
@@ -112,7 +112,6 @@ func (a *Appium) followFront() {
 	a.crash.bringForward(back.name, a.crash.watchedFrom(back.name))
 	s := a.expectedApp()
 	s.state, s.answered, s.frontAt, s.lookedAt, s.aliveFrom = back.state, true, back.frontAt, back.lookedAt, back.aliveFrom
-	s.exit = back.exit
 	a.crash.seenInFront = true
 	a.crash.down[back.name], a.crash.closed[back.name] = false, false
 	a.noteCrashRecord()
@@ -140,7 +139,8 @@ func (a *Appium) askBehind(ctx context.Context, s *iosApp) bool {
 }
 
 // noteExits keeps what a log just read says about the end of the app expected
-// in front and of those behind, for when their state shows it.
+// in front and of those behind, for when their state shows it, or when their
+// process shows one that their state never did (noteProcess).
 func (a *Appium) noteExits(log hostLog) {
 	if !log.oneClock() {
 		return
@@ -149,7 +149,11 @@ func (a *Appium) noteExits(log hostLog) {
 		if s.name == "" || s.state < appStateSuspended {
 			return
 		}
-		if exit := log.lastExit(s.name, s.aliveFrom); exit.reason != "" {
+		since := s.aliveFrom
+		if s.process != 0 && s.processFrom.Before(since) {
+			since = s.processFrom
+		}
+		if exit := log.lastExit(s.name, since); exit.reason != "" {
 			s.exit = exit
 		}
 	}
@@ -157,6 +161,23 @@ func (a *Appium) noteExits(log hostLog) {
 	for i := range a.ios.behind {
 		note(&a.ios.behind[i])
 	}
+}
+
+// keptEnd is when the last end that noteExits kept was logged, of the apps
+// that answered in the latest check that they run. It is zero without one, and
+// for an end that the app was seen running after.
+func (a *Appium) keptEnd() time.Time {
+	var last time.Time
+	note := func(s *iosApp) {
+		if s.answered && s.state >= appStateSuspended && s.exit.at.After(s.aliveFrom) && s.exit.at.After(last) {
+			last = s.exit.at
+		}
+	}
+	note(&a.ios)
+	for i := range a.ios.behind {
+		note(&a.ios.behind[i])
+	}
+	return last
 }
 
 // takeExit returns and forgets the end of an app that noteExits kept, none if
@@ -196,20 +217,40 @@ func goesAndComesBack(action *protocol.Action) bool {
 }
 
 // noteProcess asks, before a step that sends the app in front away and brings
-// it back, for its process: the same app with another one ended in between. One
-// that came back from the background since the last answer is asked again;
-// without an answer the process known before stays, still not sure. A frozen app
-// is not asked, as the question would hold WebDriverAgent.
+// it back, for its process: the same app with another one ended in between. It
+// is asked each time, as iPadOS can start a crashed app again before a check
+// sees it gone (Single App Mode): a process other than the one known before
+// means that, and the crash that iOS logged for it is counted as before the
+// step. Without an answer the process known before stays, but is not sure. A
+// frozen app is not asked, as the question would hold WebDriverAgent.
 func (a *Appium) noteProcess(ctx context.Context, action *protocol.Action) {
 	s := a.expectedApp()
-	if !a.readsStopReason() || s.process != 0 && !s.cameBack || s.state != appStateForeground || a.frozen() || a.driver.looks.now().needsLook {
+	if !a.readsStopReason() || s.state != appStateForeground || a.frozen() || a.driver.looks.now().needsLook {
 		return
 	}
 	warm := strings.EqualFold(strings.TrimSpace(action.Type), launchStep) && strings.EqualFold(strings.TrimSpace(stringParam(action, "mode")), LaunchWarm)
-	if warm && a.launchBundle(action) == s.name || goesAndComesBack(action) {
-		if process := a.appProcess(ctx, s.name); process != 0 {
-			s.process, s.cameBack = process, false
-		}
+	if !(warm && a.launchBundle(action) == s.name || goesAndComesBack(action)) {
+		return
+	}
+	asked, process := time.Now(), 0
+	if !s.silent {
+		// Else the answer would most likely not come either.
+		process = a.appProcess(ctx, s.name)
+	}
+	if process == 0 {
+		s.cameBack = true
+		return
+	}
+	was, since := s.process, s.processFrom
+	s.process, s.processFrom, s.cameBack = process, asked, false
+	if was == 0 || was == process {
+		return
+	}
+	if exit := a.stopReason(ctx, s.name, since); exit.crashed {
+		a.countBeforeStep(ctx, []crashEvent{{kind: crashKindCrash, app: s.name, at: time.Now().UTC(), source: crashSourceLog, reasoned: true,
+			exception: exit.reason, message: "the app was running again by the time of this step"}})
+		// So it needs no restart.
+		a.crash.relaunch, a.crash.crashed = false, false
 	}
 }
 
@@ -242,6 +283,7 @@ func (a *Appium) endedUnseen(ctx context.Context, s *iosApp) []crashEvent {
 	if was == nil || !a.readsStopReason() || !s.answered || s.state != appStateForeground || a.frozen() {
 		return nil
 	}
+	s.processFrom = time.Now()
 	s.process, s.cameBack = a.appProcess(ctx, s.name), false
 	if was.process == 0 || s.process == 0 || s.process == was.process {
 		return nil

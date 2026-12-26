@@ -282,7 +282,9 @@ func TestADeviceThatWaitsForItsPlaceAtTheEndIsReported(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hub, sink := newDeviceHub(t), &allResultsSink{}
-			mge := newDeviceEngine(t, 3*time.Second,
+			// The run is shortened once everything is set up, however long
+			// that took.
+			mge := newDeviceEngine(t, 5*time.Minute,
 				GroupConfig{Name: "iPads", Script: observerScript(hub.URL), VUsers: tc.running, AllowZeroVUsers: true, VUserIDOffset: 40, ResultSink: sink},
 				GroupConfig{Name: "Load", Script: stubLoadScript(), VUsers: 1})
 			wait := startEngine(t, mge)
@@ -293,6 +295,12 @@ func TestADeviceThatWaitsForItsPlaceAtTheEndIsReported(t *testing.T) {
 			eventually(t, "the session is asked for", func() bool { return len(hub.askedFor()) == tc.running+1 })
 			scaleWithin(t, mge, "iPads", tc.running)
 			scaleWithin(t, mge, "iPads", tc.last)
+			if _, waiting := devicePlaces(mge, "iPads"); waiting != tc.last-tc.running {
+				t.Fatalf("%d VUsers wait for a place, want %d", waiting, tc.last-tc.running)
+			}
+			if err := mge.AdjustDuration(mge.ActiveElapsed() + 50*time.Millisecond); err != nil {
+				t.Fatal(err)
+			}
 			eventually(t, "no VUser waits", func() bool { _, waiting := devicePlaces(mge, "iPads"); return waiting == 0 })
 			if _, ended := mge.DurationDeadline(); !ended {
 				t.Fatal("a VUser got its place before the old one ended")

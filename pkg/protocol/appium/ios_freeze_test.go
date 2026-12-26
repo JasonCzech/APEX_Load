@@ -58,10 +58,11 @@ type fakeFreeze struct {
 	refusedAt time.Time
 	// pid is the process a refusal names (0: the app's), infoPID and infoApp
 	// what mobile: activeAppInfo answers (none: the app); noInfo fails it.
-	pid, infoPID int
-	infoApp      string
-	noInfo       bool
-	infoAsks     int
+	// reopenPID is what it answers once the app was opened or sent away.
+	pid, infoPID, reopenPID int
+	infoApp                 string
+	noInfo                  bool
+	infoAsks                int
 	// closeHold is how long closing the app takes while it is frozen. With
 	// givenUp it is answered with true and leaves the app frozen.
 	closeHold time.Duration
@@ -80,6 +81,12 @@ type fakeFreeze struct {
 	refused, blind int
 	// limitAtOpening are the limits that were on as the app was opened.
 	limitAtOpening []float64
+}
+
+func (z *fakeFreeze) reopen() {
+	if z.reopenPID != 0 {
+		z.infoPID, z.reopenPID = z.reopenPID, 0
+	}
 }
 
 func (z *fakeFreeze) frozen() bool { return time.Now().Before(z.until) }
@@ -125,7 +132,11 @@ func (f *fakeAppium) answerFreeze(path, script string, body map[string]any, repl
 		}
 		reply(200, map[string]any{"pid": pid, "bundleId": app, "name": "", "processArguments": map[string]any{}})
 		return true
+	case script == "mobile: backgroundApp":
+		z.reopen()
+		return false
 	case script == "mobile: activateApp", script == "mobile: launchApp":
+		z.reopen()
 		z.limitAtOpening = append(z.limitAtOpening, x.waits[freezeSetting])
 		if z.other = ""; bundle == mapsApp {
 			z.other = bundle

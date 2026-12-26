@@ -230,6 +230,8 @@ var deviceStepReasons = func() []deviceStepReason {
 		{`\S+ is not installed on the device$`, "the app is not installed on the device"},
 		{`appium_\w+ needs `, "a setting of the step is missing"},
 		{`refusing to execute action <text> with an unresolved \{\{param\.\*\}\} reference`, "a parameter of the step has no value"},
+		{`unresolved secret reference\(s\) `, "a secret of the step has no value"},
+		{`unresolved file asset reference\(s\) `, "a file of the step is missing"},
 	}
 	known := make([]deviceStepReason, 0, len(reasons))
 	for _, reason := range reasons {
@@ -326,6 +328,60 @@ func plainDeviceRowError(tx TransactionEvent) (reason string, ok bool) {
 		return deviceStepFailed + " (" + strings.ReplaceAll(class, "_", " ") + ")", true
 	}
 	return deviceStepFailed, true
+}
+
+// deviceDebugOwnError matches the error of a debug session that APEX wrote
+// without a word of the driver: what it prepares before it opens the session,
+// how it ends, and the lost lead or reservation of the controller.
+var deviceDebugOwnError = regexp.MustCompile(`^(?:(?:device list|data source init|prepare replay data|prepare replay credential redaction|prepare runtime secret redaction|prepare debugger secret masking): .*|` +
+	`inspect script secret references: project secret resolution exceeded its overall deadline: context (?:canceled|deadline exceeded)|` +
+	`(?:source transaction "(?:[^"\\]|\\.)*"|\d+ source transactions) ended without (?:a )?matching end markers?|` +
+	`Debugger session (?:pruned after retention window|pruned to enforce session cap|stopped after idle timeout)|` +
+	`replay worker ignored cancellation past the abandon grace period; session orphaned and its lease force-released|` +
+	`replay stopped after action failure|context canceled|context deadline exceeded|` +
+	regexp.QuoteMeta(errNotExecutionLeader.Error()) + `|` + regexp.QuoteMeta(errReplaySessionLeaseLost.Error()) + `)$`)
+
+// deviceDebugPreparation matches a preparation that failed with an error that
+// can quote the script, a redaction rule or a table, any of which can name the
+// device: only what was being prepared is shown.
+var deviceDebugPreparation = regexp.MustCompile(`^(inspect script secret references|inspect retained import credentials|redaction config|browser session identity|initialize isolated replay tables): `)
+
+// deviceDebugNoSecret opens the error of a session whose script names project
+// secrets that have no value; the names follow.
+const deviceDebugNoSecret = "inspect script secret references: required project secret(s) are not configured"
+
+// plainDeviceDebugError is why a debug session of a device script failed, in
+// APEX's words only, for what leaves the debugger, such as a support bundle.
+// The debugger itself shows the full error.
+func plainDeviceDebugError(said string) string {
+	said = strings.TrimSpace(said)
+	if session, ok := strings.CutPrefix(said, "protocol init: "); ok {
+		return deviceNotOpened + plainDeviceSessionReason(session)
+	}
+	if deviceDebugOwnError.MatchString(said) {
+		return said
+	}
+	if strings.HasPrefix(said, deviceDebugNoSecret+": ") {
+		return deviceDebugNoSecret
+	}
+	if match := deviceDebugPreparation.FindStringSubmatch(said); match != nil {
+		return match[1] + " failed"
+	}
+	if preparing, ok := strings.CutPrefix(said, "prepare replay iteration"); ok {
+		_, cause, _ := strings.Cut(preparing, ": ")
+		if deviceRenewalError.MatchString(cause) {
+			return plainDeviceDebugStepError(cause)
+		}
+		return "the next iteration could not be prepared"
+	}
+	return plainDeviceDebugStepError(said)
+}
+
+// plainDeviceDebugStepError is the error of a failed step of such a session,
+// worded as a run's failed row is; empty for an empty error.
+func plainDeviceDebugStepError(said string) string {
+	reason, _ := plainDeviceRowError(TransactionEvent{ErrorMessage: said, DependencyType: "appium"})
+	return reason
 }
 
 // deviceSessionInitRow reports the engine's own row for a session that did not

@@ -1380,3 +1380,30 @@ func TestMetricsCollectorWindowSLACountsMatchCumulativeVerdictsAndBounds(t *test
 		t.Fatalf("overflow row must never carry SLA counts, got %#v", ovTx)
 	}
 }
+
+// Rows of two groups can share a name: the last error keeps the dependency of
+// the row it is from, whatever passed before or after it.
+func TestLastErrorKeepsItsOwnRowsDependency(t *testing.T) {
+	mc := NewMetricsCollector(10)
+	mc.Start(time.Hour)
+	for _, result := range []*protocol.Result{
+		{ActionName: "Checkout", DependencyType: "http", Success: true},
+		{ActionName: "Checkout", DependencyType: "appium", ErrorMessage: "appium unknown error"},
+		{ActionName: "Checkout", DependencyType: "http", Success: true},
+		{ActionName: "Pay", DependencyType: "appium", ErrorMessage: "appium unknown error"},
+		{ActionName: "Pay", ErrorMessage: "transaction failed"},
+	} {
+		mc.Record(result)
+	}
+	mc.Stop()
+	snap, ok := mc.LatestSnapshot()
+	if !ok {
+		t.Fatal("no snapshot")
+	}
+	if got := snap.ByAction["Checkout"]; got.DependencyType != "multiple" || got.LastErrorDependencyType != "appium" {
+		t.Errorf("Checkout: dependency %q, last error's %q, want multiple and appium", got.DependencyType, got.LastErrorDependencyType)
+	}
+	if got := snap.ByAction["Pay"]; got.DependencyType != "appium" || got.LastErrorDependencyType != "" {
+		t.Errorf("Pay: dependency %q, last error's %q, want appium and none", got.DependencyType, got.LastErrorDependencyType)
+	}
+}

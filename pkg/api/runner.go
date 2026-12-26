@@ -2143,6 +2143,9 @@ type TxMetrics struct {
 	CorrelationCount   int64                   `json:"correlation_count,omitempty"`
 	Count              int64                   `json:"count"`
 	Errors             int64                   `json:"errors"`
+	// LastErrorDependencyType is the dependency of the failed row that
+	// LastErrorMessage is from; DependencyType covers every row of the name.
+	LastErrorDependencyType string `json:"-"`
 	// NotTimed and NotTimedErrors are as on LiveMetrics, for this name.
 	NotTimed          int64   `json:"not_timed,omitempty"`
 	NotTimedErrors    int64   `json:"not_timed_errors,omitempty"`

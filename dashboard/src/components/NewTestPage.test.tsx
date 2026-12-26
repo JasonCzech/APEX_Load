@@ -2078,6 +2078,17 @@ describe('NewTestPage', () => {
     expect(initialization.value).toBe('at_runtime')
     const ramps = Array.from(modal.querySelectorAll<HTMLInputElement>('.duration-field-number')).slice(0, 2)
     expect(ramps.map(input => input.disabled)).toEqual([staged, staged])
+    if (staged) {
+      // The note takes the full row of the dialog's two-column grid.
+      // @ts-expect-error Vitest runs in Node, but the dashboard app tsconfig intentionally omits Node types.
+      const { readFileSync } = await import('node:fs')
+      const cwd = (globalThis as typeof globalThis & { process: { cwd: () => string } }).process.cwd()
+      const style = document.createElement('style')
+      style.textContent = (readFileSync(`${cwd}/src/components/Pages.css`, 'utf8') as string).match(/^[^\n{}]*\.new-test-inline-note \{[^}]*\}/gm)!.join('\n')
+      document.head.appendChild(style)
+      expect(getComputedStyle(document.getElementById('new-test-group-stages-note')!).getPropertyValue('grid-column')).toBe('1 / -1')
+      style.remove()
+    }
     for (const input of [vusers, ...ramps]) {
       const note = document.getElementById(input.getAttribute('aria-describedby') || '')?.textContent
       if (staged) expect(note).toContain('until they are removed, the ramps are off. VUsers is locked here too.')
@@ -2103,6 +2114,73 @@ describe('NewTestPage', () => {
     const group = apiMock.createTest.mock.calls[0][0].groups[0]
     expect(group).toMatchObject({ vusers: staged ? 1 : 3, initialization: staged ? 'at_runtime' : 'at_once', runtime_settings: { iterations: 4 } })
     expect(group.stages).toEqual(staged ? stages : undefined)
+  })
+
+  it('neither marks nor stores an initialization chosen for more devices once the group is back at one', async () => {
+    apiMock.listScripts.mockResolvedValue({ scripts: [{ id: 'script-ipad', name: 'iPad script', protocol: 'appium', created_at: '', script: { config: { base_url: '', appium: {} } } }] })
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [{
+        id: 'scenario-1', name: 'iPad Smoke', duration: '10m', scenario_mode: 'vuser_driven', script_count: 1, associated_releases: [],
+        scripts: [{ order: 1, name: 'iPads', script_id: 'script-ipad', script_name: 'iPad script', protocol: 'appium', role: 'load', vusers: 1, initialization: 'at_runtime' }],
+        created_at: '2026-05-12T20:00:00Z', updated_at: '2026-05-12T20:00:00Z',
+      }],
+    })
+    await act(async () => {
+      root.render(
+        <NewTestPage
+          activeApplication={{ id: 'app-1', name: 'ACC', created_at: '', updated_at: '' }}
+          activeRelease={{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }}
+          releases={[{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }]}
+          onSelectTest={vi.fn()}
+          onCreateRelease={vi.fn().mockResolvedValue(null)}
+        />,
+      )
+    })
+    await flushPromises()
+    await act(async () => {
+      container.querySelector('.new-test-scenario-table-row')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const open = async () => {
+      await act(async () => {
+        Array.from(container.querySelectorAll('.new-test-script-row')).find(item => item.textContent?.includes('iPads'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      return document.querySelector('.run-group-modal') as HTMLElement
+    }
+    const apply = (modal: HTMLElement) => act(async () => {
+      Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run')?.click()
+    })
+    const vusers = (modal: HTMLElement) => modal.querySelector<HTMLInputElement>('input[type="number"][min="1"]')!
+    const init = (modal: HTMLElement) => modal.querySelector<HTMLOptionElement>('option[value="at_once"]')!.closest('select')!
+    const badge = (modal: HTMLElement) => init(modal).closest('label')!.textContent?.includes('Changed')
+    const chooseAtOnce = async (modal: HTMLElement) => {
+      await act(async () => setInputValue(vusers(modal), '3'))
+      await act(async () => {
+        init(modal).value = 'at_once'
+        init(modal).dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      expect(badge(modal)).toBe(true)
+    }
+
+    // Typed back to one before Apply.
+    let modal = await open()
+    await chooseAtOnce(modal)
+    await act(async () => setInputValue(vusers(modal), '1'))
+    expect([init(modal).value, badge(modal)]).toEqual(['at_runtime', false])
+    await act(async () => setInputValue(findControlByLabel<HTMLInputElement>(modal, 'Iterations', 'input')!, '4'))
+    await apply(modal)
+    modal = await open()
+    await act(async () => setInputValue(vusers(modal), '3'))
+    expect([init(modal).value, badge(modal)]).toEqual(['at_runtime', false])
+
+    // Applied for three, then applied again for one.
+    await chooseAtOnce(modal)
+    await apply(modal)
+    modal = await open()
+    await act(async () => setInputValue(vusers(modal), '1'))
+    await apply(modal)
+    modal = await open()
+    await act(async () => setInputValue(vusers(modal), '3'))
+    expect(init(modal).value).toBe('at_runtime')
   })
 
   it.each([

@@ -22,7 +22,7 @@ import { allocateTransactionSlaGroupKey, allocateTransactionSlaGroupKeys, resize
 import CreateTestRuntimeOverrides from './CreateTestRuntimeOverrides'
 import { getErrorMessage } from '../utils/errorUtils'
 import { buildDefaultScenarioGroup, buildInitialScenarioDraft, scenarioDraftReducer, ScenarioDraftField, ScenarioDraftState } from './scenarioDraftUtils'
-import { draftAsRun, scenarioCreatePayload, scenarioEstimateRequest, scenarioLoadPreview } from './scenarioAssembly'
+import { draftAsRun, draftToSend, scenarioCreatePayload, scenarioEstimateRequest, scenarioLoadPreview } from './scenarioAssembly'
 import DurationField from './DurationField'
 import { NavigationGuardRegisterContext, useNavigationGuardRunner, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import { hasGoalModeConfiguration, validateGoalConfig, validateTransactionResponseTimeSLAOverrides } from './goalConfigValidation'
@@ -264,7 +264,7 @@ export default function CreateTestModal({ scripts, projectId, folderId, onClose,
   // The chart draws the draft's load preview: the projection every scenario
   // editor shares (AUTH-3), so offsets, stages and baselines match.
   const loadPlan = scenarioLoadPreview(scenarioDraft)
-  const buildPayload = () => scenarioCreatePayload(scenarioDraft, { projectId, folderId, monitorBindings, elkConnectionId, dynatraceConnectionId, analysisPolicySelections })
+  const buildPayload = () => scenarioCreatePayload(draftToSend(scenarioDraft, authoredDraft), { projectId, folderId, monitorBindings, elkConnectionId, dynatraceConnectionId, analysisPolicySelections })
 
   const buildEstimatePayload = useCallback(
     () => scenarioEstimateRequest(scenarioDraft, { projectId, folderId, monitorBindings }),

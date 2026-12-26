@@ -2688,7 +2688,8 @@ refuses the migrated database. To go back:
    - If you packed the archive root, leave out the blocks below that save the list and copy the
      SQLite database. On Kubernetes, create the pod with the block that ends in `ls -ln /data`,
      follow the text about `archives.before-rollback` under it, and then run only the archives
-     block. Without Kubernetes, use the block for that further below.
+     block, in the folder that holds `backup`. Without Kubernetes, use the block for that
+     further below. Go on only when the block printed `archives are restored`.
 
    For SQLite, first save the list of runs. The `busybox` pod has no
    `sqlite3`, so copy the database out together with its `-wal` and `-shm` files, into a
@@ -2751,7 +2752,7 @@ refuses the migrated database. To go back:
      done
      kubectl -n apexload-local exec apexload-db-copy -- sh -c 'set -e
        cd /data
-       rm -f apexload.db-wal apexload.db-shm
+       rm -f apexload.db-wal apexload.db-shm apexload.db-wal.old
        mv apexload.db.new apexload.db
        for f in apexload.db-wal apexload.db-shm; do
          if [ -e $f.new ]; then mv $f.new $f; fi
@@ -2770,13 +2771,21 @@ refuses the migrated database. To go back:
          '[ ! -e /data/archives.before-rollback ] &&
            mv /data/archives /data/archives.before-rollback' &&
        kubectl -n apexload-local exec -i apexload-db-copy -- \
-         tar -xf - -C /data < ./backup/archives.tar ||
+         tar -xf - -C /data < ./backup/archives.tar &&
+       echo "archives are restored" ||
        echo "THE ARCHIVES WERE NOT RESTORED"
+   else
+     echo "NO ./backup/archives.tar HERE: THE ARCHIVES WERE NOT RESTORED"
    fi
    kubectl -n apexload-local exec apexload-db-copy -- ls -ln /data /data/archives
    ```
 
-   If it says that the archives were not restored, look at `archives.before-rollback`. Only
+   Go on only when it printed `archives are restored`. If it says `NO ./backup/archives.tar
+   HERE`, nothing was changed: go to the folder that holds your `backup` folder and run this
+   block again. Only if you made no archive backup, go on without it, and see **Runs whose
+   archive is missing after a rollback** below.
+
+   If it says only `THE ARCHIVES WERE NOT RESTORED`, look at `archives.before-rollback`. Only
    if this rollback made that folder (it was not in the list before you first ran this
    block), a try broke off while it unpacked: in the pod, delete the half-unpacked
    `/data/archives`, if there is one, rename `/data/archives.before-rollback` back to
@@ -2801,11 +2810,13 @@ refuses the migrated database. To go back:
      [ ! -e "${APEXLOAD_ARCHIVE_DIR:?set it to the archive folder of the controller}.before-rollback" ] &&
      mv "$APEXLOAD_ARCHIVE_DIR" "$APEXLOAD_ARCHIVE_DIR.before-rollback" &&
      mkdir "$APEXLOAD_ARCHIVE_DIR" &&
-     tar -xpf backup/archives.tar -C "$APEXLOAD_ARCHIVE_DIR" ||
+     tar -xpf backup/archives.tar -C "$APEXLOAD_ARCHIVE_DIR" &&
+     echo "archives are restored" ||
      echo "THE ARCHIVES WERE NOT RESTORED"
    ```
 
-   If it says that the archives were not restored, look for a folder with the archive folder's
+   Go on only when it printed `archives are restored`. If it says that the archives were not
+   restored, look for a folder with the archive folder's
    name and `.before-rollback` at the end:
    - There is none: nothing was moved. Correct what the error names and run the block again.
    - This try made it: delete the new, half-unpacked archive folder, if there is one, rename
@@ -2899,23 +2910,44 @@ up again. Try one run first, and check its report before you do the others. For 
    )
    ```
 
+   Do not start the controller until it printed `database is edited`.
+
    The checkpoint puts the change into `apexload.db` itself, so only that file goes back. It
    replaces the database only once it is complete on the volume. If the block did not print
    `database is edited`, correct what the error names and run it again.
 
    If the block says `STOPPED: an earlier edit broke off`, an earlier try ended while it replaced
    the database, and `apexload.db` on the volume can lack its last changes. Do not start the
-   controller and do not copy that database. The complete, edited database is
-   `apexload.db.new`, or is already in place if there is no such file. Finish by hand:
+   controller and do not copy that database. If there is an `apexload.db.new`, it is the
+   complete, edited database of that try. Finish by hand:
 
    ```bash
    kubectl -n apexload-local exec apexload-db-copy -- sh -c 'set -e
      cd /data
-     if [ -e apexload.db.new ]; then mv apexload.db.new apexload.db; fi
-     rm -f apexload.db-wal.old'
+     if [ -e apexload.db.new ]; then
+       if [ -e apexload.db-wal ] || [ apexload.db -nt apexload.db.new ]; then
+         echo "STOPPED: the database was used since. Do not replace it." >&2; exit 1
+       fi
+       mv apexload.db.new apexload.db
+       rm -f apexload.db-wal.old
+       echo "database is edited"
+     else
+       rm -f apexload.db-wal.old
+       echo "only a leftover file was removed"
+     fi'
    ```
 
-   That completes the edit of the earlier try. Run the block again only for another run.
+   - `database is edited`: the edit of the earlier try is complete. Run the edit block again
+     only for another run.
+   - `only a leftover file was removed`: this does not show that the run's row is deleted. Run
+     the edit block again for the same run. That does no harm if the row is already gone.
+   - `STOPPED: the database was used since`: nothing was changed. A controller ran after the
+     earlier try, and what it wrote is only in `apexload.db`. The last changes from before that
+     try can be only in `apexload.db.new`. To go on with the current database, rename
+     `apexload.db.new` and `apexload.db-wal.old` in the pod, for example to
+     `earlier-edit.db` and `earlier-edit.wal`, so that both are kept, and run the edit block
+     again.
+
    Delete the pod before you start the controller.
 4. Start the controller. It checks the files against the manifest and catalogs
    the archive again. Then open the run's report.

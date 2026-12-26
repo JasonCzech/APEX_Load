@@ -1689,8 +1689,9 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     [editingGroup, editingGroupKey, groupRunOverrides, runDefaultOverrides, scenario],
   )
   const groupEditChanges = useMemo(
-    () => buildGroupEditChanges(groupEditDraft, groupEditBaseline),
-    [groupEditBaseline, groupEditDraft],
+    // One device shows, and runs, "At runtime": a choice made for more devices is no change then.
+    () => buildGroupEditChanges(editingSingleDevice ? { ...groupEditDraft, initialization: groupEditBaseline.initialization } : groupEditDraft, groupEditBaseline),
+    [editingSingleDevice, groupEditBaseline, groupEditDraft],
   )
   // Clearing a GROUP's error_handling stops the group pinning a section; it does not reach the
   // script's own config while the run level still pins one, because mergeRuntimeSettings then
@@ -3225,7 +3226,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     }
     if (groupEditChanges.ramp_up) nextOverride.ramp_up = rampUp
     if (groupEditChanges.ramp_down) nextOverride.ramp_down = rampDown
-    if (groupEditChanges.initialization) {
+    if (editingSingleDevice) delete nextOverride.initialization
+    else if (groupEditChanges.initialization) {
       nextOverride.initialization = groupEditDraft.initialization
     }
 

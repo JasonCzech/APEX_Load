@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,8 +23,12 @@ import (
 type slowDeviceHub struct {
 	*httptest.Server
 	// asked is when the first session was asked for, answered when it opened
-	// (both in Unix ns); taps counts the steps' element look-ups.
-	asked, answered, taps atomic.Int64
+	// (both in Unix ns); opened counts the sessions that opened, taps the
+	// steps' element look-ups.
+	asked, answered, opened, taps atomic.Int64
+	// release, when set, holds a session that took its time until it closes,
+	// for 30 seconds at most.
+	release chan struct{}
 }
 
 func newSlowDeviceHub(t *testing.T, takes time.Duration, refusal string) *slowDeviceHub {
@@ -39,12 +44,21 @@ func newSlowDeviceHub(t *testing.T, takes time.Duration, refusal string) *slowDe
 			case <-r.Context().Done():
 				return
 			}
+			if hub.release != nil {
+				select {
+				case <-hub.release:
+				case <-time.After(30 * time.Second):
+				case <-r.Context().Done():
+					return
+				}
+			}
 			if refusal != "" {
 				w.WriteHeader(http.StatusInternalServerError)
 				_ = json.NewEncoder(w).Encode(map[string]any{"value": map[string]string{"error": "session not created", "message": refusal}})
 				return
 			}
 			hub.answered.CompareAndSwap(0, time.Now().UnixNano())
+			hub.opened.Add(1)
 			_, _ = io.WriteString(w, `{"value":{"sessionId":"s","capabilities":{}}}`)
 		case strings.HasSuffix(r.URL.Path, "/element"):
 			hub.taps.Add(1)
@@ -100,14 +114,18 @@ func TestSlowSingleDeviceBesideARampedLoad(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
 			hub := newSlowDeviceHub(t, 2500*time.Millisecond, "")
-			// The second VUser of the load comes at the end of its last ramp,
-			// which is while the device is opening.
+			// The session opens only once the whole load runs beside it.
+			hub.release = make(chan struct{})
+			release := sync.OnceFunc(func() { close(hub.release) })
 			var active, peakWhileOpening atomic.Int64
 			target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 				now := active.Add(1)
 				defer active.Add(-1)
 				if hub.asked.Load() != 0 && hub.answered.Load() == 0 {
 					for peak := peakWhileOpening.Load(); now > peak && !peakWhileOpening.CompareAndSwap(peak, now); peak = peakWhileOpening.Load() {
+					}
+					if now >= 3 {
+						release()
 					}
 				}
 				time.Sleep(100 * time.Millisecond)
@@ -123,13 +141,20 @@ func TestSlowSingleDeviceBesideARampedLoad(t *testing.T) {
 			load := httpScript("load", "Load")
 			load.Config.BaseURL = target.URL
 			runner.StoreScript(load)
+			// One device leaves its stages out: with them it would be asked
+			// for at the end of its ramp.
+			deviceRamp := "1s"
+			if tc.devices == 1 {
+				deviceRamp = "8s"
+			}
 			request := deviceRunRequest(
 				CreateGroupEntry{Name: "Load", ScriptID: "load", VUsers: 3, Stages: []storage.LoadStage{
-					{Type: "ramp_up", Duration: "1s", TargetVUsers: 1}, {Type: "ramp_up", Duration: "1s", TargetVUsers: 3}, {Type: "hold", Duration: "5s", TargetVUsers: 3},
+					{Type: "ramp_up", Duration: "1s", TargetVUsers: 1}, {Type: "ramp_up", Duration: "1s", TargetVUsers: 3}, {Type: "hold", Duration: "2m", TargetVUsers: 3},
 				}},
-				CreateGroupEntry{Name: "iPad", ScriptID: "ipad", Role: GroupRoleObserver, VUsers: tc.devices, Stages: rampStages(tc.devices, "1s", "6s")},
+				CreateGroupEntry{Name: "iPad", ScriptID: "ipad", Role: GroupRoleObserver, VUsers: tc.devices, Stages: rampStages(tc.devices, deviceRamp, "2m")},
 			)
-			request.Duration = "7s"
+			// The run is shortened once every device was measured.
+			request.Duration = "2m"
 			run, err := runner.CreateTest(request)
 			if err != nil {
 				t.Fatal(err)
@@ -137,12 +162,22 @@ func TestSlowSingleDeviceBesideARampedLoad(t *testing.T) {
 			if err := runner.StartTest(run.ID); err != nil {
 				t.Fatal(err)
 			}
+			waitForCondition(t, 60*time.Second, func() bool {
+				return hub.opened.Load() == int64(tc.devices) && hub.taps.Load() > 0 || isTerminalTestStatus(runner.testExecutionStatus(run.ID))
+			}, "every device to open and run a step")
+			current, ok := runner.GetTest(run.ID)
+			if !ok || current.StartedAt == nil || isTerminalTestStatus(current.Status) {
+				t.Fatalf("the run ended before every device was measured, with %d opened", hub.opened.Load())
+			}
+			if err := runner.AdjustDuration(run.ID, time.Since(*current.StartedAt)+time.Second); err != nil {
+				t.Fatal(err)
+			}
 			ended := waitForTestStatusWithin(t, runner, run.ID, 60*time.Second, "COMPLETE")
 			if hub.taps.Load() == 0 || peakWhileOpening.Load() < 3 {
 				t.Fatalf("%d device steps, at most %d of 3 load VUsers while the device opened: %s", hub.taps.Load(), peakWhileOpening.Load(), ended.Error)
 			}
 			if tc.devices == 1 {
-				if waited := time.Unix(0, hub.asked.Load()).Sub(*ended.StartedAt); waited > 900*time.Millisecond {
+				if waited := time.Unix(0, hub.asked.Load()).Sub(*ended.StartedAt); waited > 6*time.Second {
 					t.Fatalf("the device was asked for %s after the start, not at its offset", waited)
 				}
 			}
@@ -197,6 +232,14 @@ func TestSingleDeviceRunsWithoutStages(t *testing.T) {
 	}
 	test, err = runner.CreateTest(CreateTestRequest{Name: "Nightly run", ScenarioID: scenario.ID})
 	check(t, test, err, 1)
+	// Only the run leaves them out: the scenario keeps what was saved.
+	stored, ok := runner.GetScenario(scenario.ID)
+	if !ok || len(stored.Scripts) != 2 {
+		t.Fatalf("stored scenario %+v", stored)
+	}
+	if kept := stored.Scripts[1]; !slices.Equal(kept.Stages, ipad.Stages) || kept.RampUp != ipad.RampUp || kept.RampDown != ipad.RampDown || kept.VUsers != 1 {
+		t.Fatalf("the stored group lost what was set for it: %+v", kept)
+	}
 	swept := deviceRunRequest(CreateGroupEntry{Name: "Load", ScriptID: "load", VUsers: 4}, bare)
 	swept.GoalConfig = &GoalConfig{WorkloadShapeConfig: &WorkloadShapeConfig{CapacitySweep: &CapacitySweepConfig{Levels: []float64{2, 4}, WarmupDuration: "30s", MeasureDuration: "1m"}}}
 	if test, err = runner.CreateTest(swept); err != nil || len(test.Groups[1].Stages) != 0 || len(test.Groups[0].Stages) == 0 {

@@ -117,9 +117,11 @@ type iosApp struct {
 	// memory only. resumed is an app that came back from the background and was
 	// not compared with it yet, cold a launch of it that started a new process
 	// after all, and startedAgain that its counted crash needs no restart
-	// (app_state_behind.go). cameBack: it was away and came back to the front
-	// since process was read, so it may have another one by now.
+	// (app_state_behind.go). processFrom is when process was asked for.
+	// cameBack: process is not sure, as the app was away and came back to the
+	// front since then, or the iPad did not name it when asked again.
 	process      int
+	processFrom  time.Time
 	cameBack     bool
 	resumed      *resumedApp
 	cold         *launchOutcome
@@ -469,8 +471,10 @@ func (a *Appium) countCrashOnLeaving(ctx context.Context, bundle string) {
 // it, a launch would start it again as if nothing had happened, and another
 // step would be blamed for it. A stop found is counted as before the step. An
 // app the script closed is none. While a close of a frozen app is in doubt,
-// its end is the script's (ios_close.go). It returns what the look took,
-// which is left out of the step's time.
+// its end is the script's (ios_close.go). An end that a read of the log showed
+// meanwhile, for an app that had already answered, is looked for again, as the
+// command would wipe it too. It returns what the look took, which is left out
+// of the step's time.
 func (a *Appium) checkBeforeAppControl(ctx context.Context, action *protocol.Action) time.Duration {
 	if action == nil || !a.checksAppState() {
 		return 0
@@ -483,14 +487,40 @@ func (a *Appium) checkBeforeAppControl(ctx context.Context, action *protocol.Act
 	if !(opensApp(action) || hidesApp(action) || a.closesApp(action, nil) != "") && time.Since(s.lookedAt) < pauseBeforeCheck {
 		return 0
 	}
+	started := time.Now()
+	if !a.lookBeforeStep(ctx) {
+		return 0
+	}
+	for again := range maxAppStateAsks - 1 {
+		kept := a.keptEnd()
+		if kept.IsZero() {
+			break
+		}
+		// An app that ended can still answer that it runs, for a moment. An
+		// answer from after that shows that it does.
+		if again > 0 && pause(ctx, min(time.Until(kept.Add(frontAnswerLag)), frontAnswerLag+hostClockStep)) != nil {
+			break
+		}
+		if !a.lookBeforeStep(ctx) {
+			break
+		}
+	}
+	a.noteProcess(ctx, action)
+	return time.Since(started)
+}
+
+// lookBeforeStep looks once for a stop of the app expected in front and of
+// those behind it, and counts it as before the step. It returns false when
+// there is none to ask about.
+func (a *Appium) lookBeforeStep(ctx context.Context) bool {
+	s := a.expectedApp()
 	// Only the stop of an app last seen running can count, one in the
 	// background only where the log can show a crash.
 	running := s.state == appStateForeground || s.state >= appStateSuspended && a.readsStopReason()
 	front := s.name != "" && (running || s.stopped != nil || s.unread)
 	if s.closeInDoubt() || !front && len(s.behind) == 0 {
-		return 0
+		return false
 	}
-	started := time.Now()
 	var stopped []crashEvent
 	if !front {
 		stopped = a.crashesBehind(ctx)
@@ -502,8 +532,7 @@ func (a *Appium) checkBeforeAppControl(ctx context.Context, action *protocol.Act
 	if len(stopped) > 0 {
 		a.countBeforeStep(ctx, stopped)
 	}
-	a.noteProcess(ctx, action)
-	return time.Since(started)
+	return true
 }
 
 // noteAppState says on the step that the app is not in front.
