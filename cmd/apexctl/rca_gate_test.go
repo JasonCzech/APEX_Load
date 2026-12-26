@@ -174,12 +174,24 @@ func TestRCAGateFailsClosed(t *testing.T) {
 		_, err := rcaEval(committed, "--gate")
 		wantRCAVerdict(t, err, "no corpus")
 	}
+	// While trials are being collected there is no corpus to judge by either. Once an
+	// engine was judged, or none is missing, there is.
+	partial := rcaGateCorpus(t, rcaBuildEngine(), 0)
+	editRCACorpus(t, partial, func(m *rca.EvalManifest) { m.Trials = m.Trials[:40] })
+	_, err := rcaEval(partial, "--gate")
+	wantRCAVerdict(t, err, "no corpus: its trials are still being collected")
+	if _, err := rcaEval(partial, "--split", "held_out", "--unfinished"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = rcaEval(partial, "--gate"); strings.Contains(err.Error(), "no corpus") {
+		t.Fatalf("a corpus an engine was judged by: %v", err)
+	}
 	// Assessments of another engine say nothing about this build's.
 	old := rcaGateCorpus(t, "e1", 0)
 	if _, err := rcaEval(old, "--split", "held_out"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := rcaEval(old, "--gate")
+	_, err = rcaEval(old, "--gate")
 	wantRCAVerdict(t, err, "this build's")
 	for _, args := range [][]string{{"--gate", "--replay"}, {"--gate", "--split", "all"}} {
 		if _, err := rcaEval(old, args...); err == nil {
@@ -300,9 +312,19 @@ func TestRCAGateNeedsEveryHypothesis(t *testing.T) {
 	}
 	a.HypothesesCut = 9
 	writeJSONFile(t, filepath.Join(corpus, trial.Assessment), map[string]any{"truncated": true, "assessment": a})
+	// The engine's one evaluation is not spent on it unasked.
 	out, err := rcaEval(corpus, "--split", "held_out")
+	wantRCAVerdict(t, err, "lost hypotheses to a size limit")
+	if _, err := os.Stat(filepath.Join(corpus, "ledger.json")); !os.IsNotExist(err) || out != "" {
+		t.Fatalf("it was logged: %v %s", err, out)
+	}
+	out, err = rcaEval(corpus, "--split", "held_out", "--unfinished")
 	if err != nil || !strings.Contains(out, "lost hypotheses to a size limit") {
 		t.Fatalf("%v %s", err, out)
+	}
+	// What was judged may be shown again: that spends nothing.
+	if _, err := rcaEval(corpus, "--split", "held_out"); err != nil {
+		t.Fatal(err)
 	}
 	_, err = rcaEval(corpus, "--gate")
 	wantRCAVerdict(t, err, "unsupported_high_confidence")

@@ -236,14 +236,14 @@ func TestRCAEvalKeepsTheHeldOutTrialsForAWholeCorpus(t *testing.T) {
 	}
 }
 
-func TestDifferingRCAInputsNamesWhatNoTrialPins(t *testing.T) {
+func TestReadBesideNamesWhatNoTrialPins(t *testing.T) {
 	saved := rca.InputDigests{Archive: "a", Enrichment: "e1", Mapping: "m", MetricKinds: "k", Engine: "one"}
 	now := saved
-	if now.Engine = "two"; len(differingRCAInputs(saved, now)) != 0 {
+	if now.Engine = "two"; len(rca.ReadBesideOf(saved).Differing(rca.ReadBesideOf(now))) != 0 {
 		t.Fatal("another engine is no other evidence")
 	}
 	now.Enrichment, now.Mapping = "", "m2"
-	if got := strings.Join(differingRCAInputs(saved, now), "; "); !strings.Contains(got, "enrichment") || !strings.Contains(got, "mapping") || strings.Contains(got, "metric-kind") {
+	if got := strings.Join(rca.ReadBesideOf(saved).Differing(rca.ReadBesideOf(now)), "; "); !strings.Contains(got, "enrichment") || !strings.Contains(got, "mapping") || strings.Contains(got, "metric-kind") {
 		t.Fatal(got)
 	}
 }

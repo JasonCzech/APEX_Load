@@ -173,12 +173,19 @@ type rcaJournalledOne struct {
 	Target             string         `json:"target"`
 	Parameters         map[string]int `json:"parameters"`
 	ExpectedSignatures []string       `json:"expected_signatures"`
-	// ExpectedConsequences are what the fault may bring about besides.
-	ExpectedConsequences []string   `json:"expected_consequences"`
-	AppliedAt            time.Time  `json:"applied_at"`
-	ClearedAt            *time.Time `json:"cleared_at"`
-	Verified             bool       `json:"verified"`
-	ClearVerified        bool       `json:"clear_verified"`
+	// ExpectedConsequences are what the fault may bring about besides, and where.
+	ExpectedConsequences []rcaJournalledConsequence `json:"expected_consequences"`
+	AppliedAt            time.Time                  `json:"applied_at"`
+	ClearedAt            *time.Time                 `json:"cleared_at"`
+	Verified             bool                       `json:"verified"`
+	ClearVerified        bool                       `json:"clear_verified"`
+}
+
+// rcaJournalledConsequence is a signature and what it has to be about: without a
+// place, a confident cause anywhere would count as right.
+type rcaJournalledConsequence struct {
+	Signature    string `json:"signature"`
+	TargetEntity string `json:"target_entity"`
 }
 
 func executeRCATrialCommand(ctx context.Context, args []string, out io.Writer) error {
@@ -430,7 +437,7 @@ func (p *rcaTrialPlan) label(planned rcaPlannedTrial, runID string, journal rcaF
 		Lab: &rca.EvalLab{RunID: journal.Lab, PlanSHA256: p.digest}}
 	starts := map[string]time.Time{}
 	var suggested []rca.EvalSignature
-	var consequences []string
+	var consequences []rcaJournalledConsequence
 	for _, f := range journal.Faults {
 		if !f.AppliedAt.Before(ended) || f.ClearedAt != nil && !f.ClearedAt.After(started) {
 			continue
@@ -500,14 +507,16 @@ func (p *rcaTrialPlan) label(planned rcaPlannedTrial, runID string, journal rcaF
 
 // withRCAConsequences adds what the trial's faults are known to bring about,
 // which is no wrong conclusion, unless the trial says something of that signature
-// already. A trial that expects no signature gets none.
-func withRCAConsequences(trial rca.EvalTrial, names []string) rca.EvalTrial {
+// there, or anywhere, already. A trial that expects no signature gets none.
+func withRCAConsequences(trial rca.EvalTrial, consequences []rcaJournalledConsequence) rca.EvalTrial {
 	if len(trial.ExpectedSignatures) == 0 {
 		return trial
 	}
-	for _, name := range names {
-		if !slices.ContainsFunc(trial.ExpectedSignatures, func(s rca.EvalSignature) bool { return s.Signature == name }) {
-			trial.ExpectedSignatures = append(trial.ExpectedSignatures, rca.EvalSignature{Signature: name, Role: rca.EvalRoleConsequence})
+	for _, c := range consequences {
+		if !slices.ContainsFunc(trial.ExpectedSignatures, func(s rca.EvalSignature) bool {
+			return s.Signature == c.Signature && (s.TargetEntity == c.TargetEntity || s.TargetEntity == "")
+		}) {
+			trial.ExpectedSignatures = append(trial.ExpectedSignatures, rca.EvalSignature{Signature: c.Signature, TargetEntity: c.TargetEntity, Role: rca.EvalRoleConsequence})
 		}
 	}
 	return trial
@@ -575,6 +584,8 @@ func recordRCATrial(ctx context.Context, client *ApiClient, corpus string, trial
 	// The run's evidence, and the baseline the controller compared it with when
 	// the plan names none. A replay is held to both.
 	trial.EvidenceDigest, trial.BaselineRunID, trial.BaselineEvidenceDigest = analysis.Inputs.Archive, analysis.Request.BaselineTestID, analysis.Inputs.Baseline
+	beside := rca.ReadBesideOf(analysis.Inputs)
+	trial.ReadBeside = &beside
 	if trial.BaselineRunID != "" {
 		if _, err := checkRCAEvidence(ctx, client, trial.BaselineRunID, trial.BaselineEvidenceDigest); err != nil {
 			return false, trial, fmt.Errorf("baseline: %w", err)

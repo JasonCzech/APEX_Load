@@ -429,7 +429,11 @@ func TestCorpusGapsNameWhatLabelsLack(t *testing.T) {
 		change func(*EvalTrial)
 		want   string
 	}{
-		"no place":              {func(t *EvalTrial) { t.TargetEntity = "" }, "without a target_entity"},
+		"no place": {func(t *EvalTrial) { t.TargetEntity = "" }, "without a target_entity"},
+		"no place of what follows": {func(t *EvalTrial) {
+			t.ExpectedSignatures = []EvalSignature{{Signature: t.ExpectedSignature, TargetEntity: t.TargetEntity, Role: EvalRoleRoot}, {Signature: "pool_exhaustion", Role: EvalRoleConsequence}}
+			t.ExpectedSignature, t.TargetEntity = "", ""
+		}, "expect a consequence without a target_entity"},
 		"no symptom":            {func(t *EvalTrial) { t.Targets = nil }, "without a symptom in targets"},
 		"a case on a control":   {func(t *EvalTrial) { t.Class, t.ExpectedSignature = HealthyClass, "" }, "no misleading_correlation trials"},
 		"a field trial is free": {func(t *EvalTrial) { t.Origin, t.TargetEntity, t.Case = OriginField, "", "" }, "no misleading_correlation trials"},
@@ -442,6 +446,41 @@ func TestCorpusGapsNameWhatLabelsLack(t *testing.T) {
 		if gaps := m.CorpusGaps(); len(gaps) != 1 || !strings.Contains(gaps[0], tc.want) {
 			t.Errorf("%s: %v", name, gaps)
 		}
+	}
+}
+
+// A consequence is no wrong conclusion only where the fault brings it about.
+func TestAConsequenceInTheWrongPlaceIsWrong(t *testing.T) {
+	start := detectStart
+	manifest := EvalManifest{Schema: EvalManifestSchema, Trials: []EvalTrial{{ID: "gc", Seed: "g", Class: "gc", FaultStart: &start, Assessment: "g.json", ExpectedSignatures: []EvalSignature{
+		{Signature: "garbage_collection", TargetEntity: "workload:lab/service", Role: EvalRoleRoot},
+		{Signature: "resource_pressure", TargetEntity: "workload:lab/service", Role: EvalRoleConsequence}}}}}
+	for node, wrong := range map[string]int{"workload:lab/service": 0, "workload:lab/postgres": 1} {
+		a := evalAssessment(start, ConfidenceHigh, "resource_pressure", "garbage_collection")
+		a.Hypotheses[0].Nodes, a.Hypotheses[1].Nodes = []string{node}, []string{"workload:lab/service"}
+		scores, err := ScoreEvaluation(manifest, map[string]Assessment{"gc": a}, SplitAll)
+		if err != nil || scores.UnsupportedHighConfidence.Successes != wrong {
+			t.Errorf("%s: %v %+v", node, err, scores.UnsupportedHighConfidence)
+		}
+	}
+}
+
+// The scores say when a trial was replayed beside other answers or decisions.
+func TestScoresCountTrialsReadBesideOtherEvidence(t *testing.T) {
+	manifest, assessments := evalCorpus()
+	for i, beside := range []EvalReadBeside{{Mapping: "m"}, {Mapping: "m", Enrichment: "e"}} {
+		manifest.Trials[i].ReadBeside = &beside
+		a := assessments[manifest.Trials[i].ID]
+		a.Inputs.Mapping = "m"
+		assessments[manifest.Trials[i].ID] = a
+	}
+	scores, err := ScoreEvaluation(manifest, assessments, SplitAll)
+	if err != nil || scores.OtherEvidence != 1 || !slices.ContainsFunc(scores.Gaps, func(gap string) bool { return strings.Contains(gap, "1 of 6 trials were replayed with other") }) {
+		t.Fatalf("%v %d %q", err, scores.OtherEvidence, scores.Gaps)
+	}
+	manifest.Schema = EvalManifestSchemaV1
+	if err := manifest.Validate(); err == nil {
+		t.Error("v1 has no read_beside")
 	}
 }
 

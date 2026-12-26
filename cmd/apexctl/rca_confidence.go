@@ -43,7 +43,7 @@ func executeRCAConfidence(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	assessments, err := readRCAEvalAssessments(*corpus, manifest.Trials)
+	assessments, err := readRCAEvalAssessments(*corpus, manifest.Trials, rcaReplay{})
 	if err != nil {
 		return err
 	}
@@ -51,7 +51,7 @@ func executeRCAConfidence(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := checkRCALedger(*corpus, manifest, assessments, rca.SplitHeldOut, false); err != nil {
+	if err := checkRCALedger(*corpus, manifest, assessments, rca.SplitHeldOut, false, false); err != nil {
 		return err
 	}
 	model, err := json.MarshalIndent(fit.Model, "", "  ")
