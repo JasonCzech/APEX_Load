@@ -622,7 +622,8 @@ a live system by this project unless its qualification record says so.
   pod's node, and the time. Never the message, which is any text a controller
   wrote; it is read only to tell a rollout from scaling. An event object counts
   its repeats, so its first time and the latest at each poll are known.
-- **Bounds.** 500 events per source and run, ten pages of 500 per namespace and
+- **Bounds.** 500 events per source and run (repeats of an event seen before
+  are kept only while there are fewer than 250), ten pages of 500 per namespace and
   poll, 30 seconds per poll, 8 MiB per response. Past them coverage is
   `truncated`, the source ends incomplete and the analysis says its counts are
   lower bounds. A namespace the token may not read is `unavailable` by itself.

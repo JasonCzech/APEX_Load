@@ -456,6 +456,15 @@ func (e brokerEntity) takes(label string) bool {
 	return e.kind == analysis.ManagementKindKafka || !strings.Contains(kind, "queue") && !strings.Contains(kind, "topic") || strings.Contains(kind, "topic") == e.topic
 }
 
+// subscriptionPath is the address a Service Bus subscription is consumed
+// under, "" for anything else. Its topic's own name is a publisher's.
+func (e brokerEntity) subscriptionPath() string {
+	if e.kind != analysis.ManagementKindServiceBus || e.part == "" {
+		return ""
+	}
+	return e.name + "/subscriptions/" + e.part
+}
+
 // names are what a client can call the entity: its name and, for IBM MQ, the
 // queue URIs that JMS writes.
 func (e brokerEntity) names() []string {
@@ -466,9 +475,19 @@ func (e brokerEntity) names() []string {
 }
 
 // dependencies are the labels of the dependencies the run reached under the
-// entity's exact name.
+// entity's exact name. A subscription's consumer comes before what its topic's
+// name alone matches.
 func (c *messagingCollector) dependencies(e brokerEntity) []string {
 	var out []string
+	if path := e.subscriptionPath(); path != "" {
+		for _, family := range []string{"jms", ""} {
+			out = append(out, c.targets[messagingTarget{family, path}]...)
+		}
+		if len(out) > 0 {
+			slices.Sort(out)
+			return out
+		}
+	}
 	for _, family := range []string{"kafka", "jms", ""} {
 		for _, name := range e.names() {
 			for _, label := range c.targets[messagingTarget{family, name}] {

@@ -97,7 +97,9 @@ type providerEvents struct {
 	from, to  time.Time
 	bucket    time.Duration
 	providers map[string]string
-	observe   func(analysis.MetricPoint)
+	// connections are the sources' connections, by source.
+	connections map[string]string
+	observe     func(analysis.MetricPoint)
 
 	rare  []eventStart
 	seen  map[string]bool
@@ -121,12 +123,17 @@ type providerEvents struct {
 }
 
 func newProviderEvents(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, levels []rca.LoadLevel, observe func(analysis.MetricPoint)) *providerEvents {
-	e := &providerEvents{file: manifest.MonitorDiagnosticsFile, levels: levels, bucket: rca.EventMinBucket, providers: map[string]string{}, observe: observe,
+	e := &providerEvents{file: manifest.MonitorDiagnosticsFile, levels: levels, bucket: rca.EventMinBucket, providers: map[string]string{}, connections: map[string]string{}, observe: observe,
 		seen: map[string]bool{}, logs: map[string]*eventLogs{}, ids: map[uint64]bool{}, alike: map[uint64][]*alikeLog{}, entities: map[string]*eventEntity{}}
 	for _, c := range manifest.MonitorCoverage {
 		e.providers[c.SourceID] = coverageProvider(c)
+		e.connections[c.SourceID] = c.ConnectionID
 		if eventsSampled(c) {
-			e.sampled = append(e.sampled, printableSource(c.SourceID))
+			name := printableSource(c.SourceID)
+			if unread := unreadNamespaces(c); len(unread) > 0 {
+				name += " (namespaces not read in full: " + nameSources(unread) + ")"
+			}
+			e.sampled = append(e.sampled, name)
 		}
 	}
 	if len(levels) == 0 {
@@ -148,14 +155,29 @@ func newProviderEvents(manifest *RunArchiveManifest, summaries []IntervalSummary
 // part of what it recorded.
 func eventsSampled(c RunMonitorCoverage) bool {
 	for key, coverage := range c.ProviderCoverage {
-		if coverage.Truncated && (coverage.Evidence > 0 || key == "retention" && c.Pack == monitorprovider.PackKubernetes || key == "archive" || key == "alerts" || key == "targets") {
+		if coverage.Truncated && (coverage.Evidence > 0 || key == "retention" && (c.Pack == monitorprovider.PackKubernetes || coverage.Reason == storage.RetentionReasonEvidence) || key == "archive" || key == "alerts" || key == "targets") {
 			return true
 		}
 		if (key == "alerts_polling" || key == "targets_polling") && coverage.Status != "complete" {
 			return true
 		}
 	}
-	return false
+	return len(unreadNamespaces(c)) > 0
+}
+
+// unreadNamespaces are the namespaces of a kubernetes source whose events were
+// read in part or not at all, whatever was kept of them.
+func unreadNamespaces(c RunMonitorCoverage) []string {
+	if c.Pack != monitorprovider.PackKubernetes {
+		return nil
+	}
+	var out []string
+	for _, key := range slices.Sorted(maps.Keys(c.ProviderCoverage)) {
+		if namespace, ok := strings.CutPrefix(key, kubernetesCoveragePrefix); ok && (c.ProviderCoverage[key].Truncated || c.ProviderCoverage[key].Status != "complete") {
+			out = append(out, printableSource(namespace))
+		}
+	}
+	return out
 }
 
 // readProviderEvents reads the run's archived diagnostics as events, or nil
@@ -430,8 +452,14 @@ func (e *providerEvents) addRare(source, provider string, d monitorprovider.Diag
 	if len(starts) == 0 {
 		return
 	}
-	// Counted once however many sources watched the same environment.
-	if key := provider + "\x00" + d.Kind + "\x00" + d.ID; e.seen[key] {
+	// Counted once however many sources watched the same environment. The ID of
+	// an alert or a target is of its labels alone, which another server's can
+	// have too.
+	environment := ""
+	if d.Kind == "alert" || d.Kind == "target" {
+		environment = firstNonEmpty(e.connections[source], source)
+	}
+	if key := strings.Join([]string{provider, d.Kind, d.ID, environment}, "\x00"); e.seen[key] {
 		e.repeated++
 		return
 	} else if len(e.seen) < 10*rca.MaxEventRecords {
