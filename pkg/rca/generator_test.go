@@ -466,6 +466,35 @@ func TestIntervalsThatNearlyMeetAreOneTimeOfDoubt(t *testing.T) {
 	}
 }
 
+// It is lowered as well through the whole analysis, also where the archive does not say
+// which transaction called it, and not while the generator is healthy.
+func TestASlowDependencyIsJudgedBesideItsGenerator(t *testing.T) {
+	for name, tc := range map[string]struct {
+		dependencies []string
+		ports        float64
+		lowered      bool
+	}{
+		"called by it":          {[]string{"http:api.shop.local"}, 95, true},
+		"and one not placed":    {[]string{"http:api.shop.local", "http:b"}, 95, true},
+		"only one not placed":   {[]string{"http:b"}, 95, true},
+		"by a healthy one":      {[]string{"http:api.shop.local"}, 40, false},
+		"not placed, a healthy": {[]string{"http:b"}, 40, false},
+	} {
+		r := newGeneratorRun(9, 1200, "gen-1")
+		r.use("gen-1", "ephemeral_port_pct", step(40, tc.ports, 1140), setPorts)
+		for _, dependency := range tc.dependencies {
+			s := r.add("dependency/"+dependency+"/server_ms", SeriesLatency, "ms", step(80, 480, 1195), 1.5)
+			s.Measures, s.Role, s.Nodes = signatures.KindDownstreamLatency, RoleCause, []string{DependencyNodeID(dependency)}
+		}
+		input := r.input()
+		input.Graph.CallsIncomplete = true
+		h := hypothesisFor(Analyze(input, nil).Hypotheses, "downstream_slowdown")
+		if h == nil || slices.Contains(h.ConfidenceReasons, ReasonTimedByGenerator) != tc.lowered || tc.lowered && h.Confidence != ConfidenceLow {
+			t.Errorf("%s: %+v", name, h)
+		}
+	}
+}
+
 // While a generator is short of something every service looks slow to it: what shows
 // only in how long its requests took is lowered, and what was measured apart is not.
 func TestASlowDependencyBehindAShortGeneratorIsLowered(t *testing.T) {
