@@ -71,6 +71,10 @@ run_suite() {
     # corpus — would otherwise be reported PASS having converted zero archives,
     # the opposite of the per-suite verdict this script exists to give.
     record "SKIP  ${name} — the suite skipped itself; unmet: ${requirement}"
+  elif grep -q '^ok .*\[no tests to run\]' "${output_file}" && ! grep -qE '^ok .*[0-9]s( +coverage:.*)?$' "${output_file}"; then
+    # Nor does it tell a filter, or a build tag that is missing, that leaves no test at all.
+    record "FAIL  ${name} — no test matched"
+    failures=$((failures + 1))
   else
     record "PASS  ${name}"
   fi
@@ -151,7 +155,7 @@ run_browser_intelligence_acceptance() {
 
 run_suite "analytics_duckdb (embedded native analytics)" \
   "CGO-enabled Go toolchain on a supported native platform" '[[ "$(go env CGO_ENABLED)" == "1" ]]' \
-  go test -tags analytics_duckdb -count=1 ./pkg/analysis/... ./pkg/api -run 'Test(Analysis|Native|Parquet|Container|Lagged|Bucket)'
+  go test -tags analytics_duckdb -count=1 ./pkg/analysis/... ./pkg/api -run 'Test(Analysis|Native|Parquet|Container|Lagged|Bucket|Worker|ImportMapping|RCAImported)'
 
 run_suite "native analytics reference workload (NA-6: a 1 GiB partitioned import and timed queries, with an F4 acceptance request)" \
   "--all and a CGO-enabled Go toolchain (several GiB of scratch)" '[[ ${run_all} == 1 && "$(go env CGO_ENABLED)" == "1" ]]' \
@@ -235,10 +239,10 @@ run_suite "performance smoke (perf evidence probes)" \
   "--all" "[[ ${run_all} == 1 ]]" \
   env APEXLOAD_RUN_PERFORMANCE_SMOKE=1 go test -count=1 ./pkg/perfevidence
 
-run_suite "browser native HAR qualifications (real Chromium replay recording and archive acquisition)" \
+run_suite "browser native qualifications (real Chromium replay recording, archive acquisition, root-cause sources and report PDF)" \
   "--all and an installed Playwright Chromium (a missing runtime FAILS)" "[[ ${run_all} == 1 ]]" \
   env APEXLOAD_BROWSER_TESTS=require TZ=America/New_York go test -count=1 -timeout 15m \
-    -run '^(TestBrowserReplayActualNativeHAR|TestBrowserResourceActualChromiumAcquisitionArchiveAndPagination)$' ./pkg/api
+    -run '^(TestBrowserReplayActualNativeHAR|TestBrowserResourceActualChromiumAcquisitionArchiveAndPagination|TestBrowserSourceNativeTwoArchiveQualification|TestBrowserSourceEngineNativePhases|TestComposePDFViaChromiumCarriesFigures)$' ./pkg/api
 
 run_suite "browser acceptance (BE-4: the browser package with Chromium and WebKit required, and the acceptance benchmark)" \
   "--all and installed Playwright Chromium and WebKit (a missing runtime FAILS)" "[[ ${run_all} == 1 ]]" \
@@ -250,10 +254,11 @@ run_suite "browser intelligence acceptance (BI-4: the golden page in Chromium an
 
 # These runs are in real time. A host that is busy with other work drops intervals,
 # and the staged run and the bursts of 503s then fail for no fault of the engine:
-# run them again alone before looking for one.
-run_suite "root-cause v2 end to end (real local runs, about fifteen minutes)" \
-  "--all" "[[ ${run_all} == 1 ]]" \
-  env APEXLOAD_RCA_E2E=1 go test -count=1 -timeout 30m -run TestRCAEndToEnd ./pkg/api
+# run them again alone before looking for one. The one with an imported dataset needs
+# the native analytics, and without its tag is not even compiled.
+run_suite "root-cause v2 end to end (real local runs, about seventeen minutes)" \
+  "--all and a CGO-enabled Go toolchain on a supported native platform" '[[ ${run_all} == 1 && "$(go env CGO_ENABLED)" == "1" ]]' \
+  env APEXLOAD_RCA_E2E=1 go test -tags analytics_duckdb -count=1 -timeout 40m -run TestRCAEndToEnd ./pkg/api
 
 # It passes with the misses each shape allows, so what it measured is printed too.
 run_rca_synthetic() {

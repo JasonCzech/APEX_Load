@@ -12,6 +12,36 @@ import (
 
 // These are offline runner-control checks. Stubbed commands prove registration
 // and verdict propagation; they never qualify Kafka behavior or a provider.
+func TestOptInSuiteWithoutATestFails(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("Bash is unavailable for the opt-in runner control test")
+	}
+	runner, err := os.ReadFile("run-optin-suites.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, suites := strings.Index(string(runner), "declare -a results"), strings.Index(string(runner), "# Each bounded Kafka")
+	if from < 0 || suites < 0 {
+		t.Fatal("the runner's functions were not found")
+	}
+	for output, verdict := range map[string]string{
+		"ok  \tone\t0.2s [no tests to run]":                                          "FAIL",
+		"ok  \tone\t0.2s [no tests to run]\nok  \ttwo\t0.3s":                         "PASS",
+		"?   \tnone\t[no test files]\nok  \tone\t1.2s":                               "PASS",
+		"--- SKIP: TestX (0.00s)\nok  \tone\t0.2s":                                   "SKIP",
+		"testing: warning: no tests to run\nPASS\nok  \tone\t0.2s [no tests to run]": "FAIL",
+	} {
+		script := "run_all=0; list_only=0\n" + string(runner)[from:suites] + "\nrun_suite one nothing true printf '%s\\n' \"$1\"\nprintf 'verdict %s\\n' \"${results[@]}\"\n"
+		command := exec.Command(bash, "-c", script, "control", output)
+		command.Env = append(os.Environ(), "TMPDIR="+t.TempDir())
+		got, err := command.CombinedOutput()
+		if err != nil || !strings.Contains(string(got), "verdict "+verdict+"  one") {
+			t.Errorf("%q: want %s: %v\n%s", output, verdict, err, got)
+		}
+	}
+}
+
 func TestKafkaOptInQualificationSelectionAndFailure(t *testing.T) {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
