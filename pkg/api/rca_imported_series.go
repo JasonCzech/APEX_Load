@@ -463,8 +463,8 @@ func importedSeriesNodes(point analysis.MetricPoint) []string {
 	}
 	slices.Sort(nodes)
 	nodes = slices.Compact(nodes)
-	if len(nodes) > maxProviderSeriesNodes {
-		nodes = nodes[:maxProviderSeriesNodes]
+	if len(nodes) > maxProviderSeriesNodes+1 {
+		nodes = nodes[:maxProviderSeriesNodes+1]
 	}
 	return nodes
 }

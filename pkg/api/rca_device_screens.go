@@ -24,6 +24,10 @@ func (s deviceScreen) step() deviceScreen {
 	return s
 }
 
+func (s deviceScreen) compare(other deviceScreen) int {
+	return cmp.Or(cmp.Compare(s.group, other.group), cmp.Compare(s.transaction, other.transaction), cmp.Compare(s.action, other.action), cmp.Compare(s.device, other.device))
+}
+
 // deviceScreenTimes are a step's times until its screen showed, and how long it
 // waited where none did.
 type deviceScreenTimes struct{ shown, waited []deviceCell }
@@ -149,9 +153,7 @@ func (c *deviceCollector) screenCells() (cells map[deviceMeasured][]deviceCell, 
 	common := c.commonScreens()
 	for _, device := range busiest[:kept] {
 		steps := devices[device]
-		slices.SortFunc(steps, func(a, b step) int {
-			return cmp.Or(cmp.Compare(a.of.group, b.of.group), cmp.Compare(a.of.transaction, b.of.transaction), cmp.Compare(a.of.action, b.of.action))
-		})
+		slices.SortFunc(steps, func(a, b step) int { return a.of.compare(b.of) })
 		var all, shared deviceCell
 		expected, groups := 0.0, map[string]bool{}
 		byBucket := map[int]*[2]float64{}
@@ -181,8 +183,9 @@ func (c *deviceCollector) screenCells() (cells map[deviceMeasured][]deviceCell, 
 			other[device] = true
 		default:
 			sum, weight := 0.0, 0.0
-			for of, both := range common {
-				if groups[of.group] {
+			// In one order, for a sum of the same values taken in another differs.
+			for _, of := range slices.SortedFunc(maps.Keys(common), deviceScreen.compare) {
+				if both := common[of]; groups[of.group] {
 					sum, weight = sum+both.weight*both.ms, weight+both.weight
 				}
 			}
@@ -214,8 +217,8 @@ func (c *deviceCollector) commonScreens() map[deviceScreen]commonScreen {
 	var total [2]float64
 	for i, run := range []*deviceCollector{c, c.peer} {
 		runs[i] = map[deviceScreen]deviceCell{}
-		for key, times := range run.screens {
-			of, more := runs[i][key.step()], deviceCellTotal(times.judged())
+		for _, key := range slices.SortedFunc(maps.Keys(run.screens), deviceScreen.compare) {
+			of, more := runs[i][key.step()], deviceCellTotal(run.screens[key].judged())
 			of.count, of.sum = of.count+more.count, of.sum+more.sum
 			runs[i][key.step()] = of
 			total[i] += float64(more.count)
