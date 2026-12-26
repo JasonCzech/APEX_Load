@@ -293,7 +293,10 @@ type Anomaly struct {
 	// episodes are the stretches it consists of, where it came and went
 	// (episodesOf), dated how far off a time of its series may be, and resolves
 	// the shortest time back that its buckets are sure to show.
-	episodes        []timeSpan
+	episodes []timeSpan
+	// later is the whole change where this is the part of it a symptom is compared
+	// with, and more of it came after (asOf).
+	later           *Anomaly
 	dated, resolves time.Duration
 	// PeakZ is the largest robust z-score in the anomaly, signed.
 	PeakZ    float64       `json:"peak_z"`

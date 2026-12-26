@@ -3,6 +3,7 @@ package rca
 import (
 	"math"
 	"slices"
+	"time"
 
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
@@ -86,6 +87,30 @@ func (d *detector) leapt(sign float64, begun, i int) (rest, again int) {
 	return 0, 0
 }
 
+// lastBack is when a cause was last back to normal in the time of a symptom, and
+// whether it was: what it was compared by may have been over as the symptom began
+// (asOf), and it or another change of the series like it came again during it.
+func (a Anomaly) lastBack(symptom Anomaly, changes []Anomaly) (time.Time, bool) {
+	end, back := a.End, a.Recovered
+	if a.later != nil {
+		for _, e := range a.later.episodes {
+			switch {
+			case !e.from.After(end) || !e.from.Before(symptom.End):
+			case e.to.IsZero():
+				end, back = a.later.End, a.later.Recovered
+			default:
+				end, back = e.to, true
+			}
+		}
+	}
+	for _, x := range changes {
+		if x.ID != a.ID && SameChange(x, a) && x.Onset.After(end) && x.Onset.Before(symptom.End) {
+			end, back = x.End, x.Recovered
+		}
+	}
+	return end, back
+}
+
 // asOf is a cause's change as a symptom should be compared with it. Of one that came
 // and went, that is the episode under way when the symptom began, or the last one
 // before it: that an earlier episode came first says nothing of a later one. before
@@ -110,7 +135,7 @@ func (a Anomaly) asOf(symptom Anomaly, before []Anomaly) Anomaly {
 		}
 		out := episode(at)
 		if to := a.episodes[at].to; !to.IsZero() && !to.After(symptom.Onset) {
-			out.End, out.Recovered = to, true
+			out.End, out.Recovered, out.later = to, true, &a
 			// It was the symptom's earlier episode, and the next came later.
 			if at+1 < len(a.episodes) && slices.ContainsFunc(before, func(b Anomaly) bool { return accountsFor(b, out) }) {
 				out = episode(at + 1)
