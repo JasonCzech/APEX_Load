@@ -253,7 +253,7 @@ func TestRCADeviceSamplesMissing(t *testing.T) {
 		t.Fatalf("%+v", series)
 	}
 	i := slices.IndexFunc(limitations, func(l rca.Limitation) bool { return l.Code == rca.RuleDeviceSamplesMissing })
-	if i < 0 || !strings.Contains(limitations[i].Detail, "of 1 devices were not taken or were lost") || !strings.Contains(limitations[i].Detail, "(25% of Pixel 8)") {
+	if i < 0 || !strings.Contains(limitations[i].Detail, "of 1 device were not taken or were lost") || !strings.Contains(limitations[i].Detail, "(25% of Pixel 8)") {
 		t.Fatalf("%+v", limitations)
 	}
 }
