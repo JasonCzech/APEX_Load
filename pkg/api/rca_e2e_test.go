@@ -17,6 +17,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -319,8 +320,8 @@ func (h *rcaE2E) intervalBreaks(testID string) []string {
 // TestRCAEndToEndIntermittentErrors: a run whose target refuses half its
 // requests in two bursts. Each burst is an error-rate anomaly of its own
 // that starts with the burst and recovers after it. Nothing measured the
-// target, so no cause may be stated with high confidence. It takes about two
-// minutes.
+// target, so all that is said is that it failed, and not with high confidence.
+// It takes about two minutes.
 func TestRCAEndToEndIntermittentErrors(t *testing.T) {
 	h := newRCAE2E(t)
 	var firstBurst time.Time
@@ -347,10 +348,9 @@ func TestRCAEndToEndIntermittentErrors(t *testing.T) {
 			t.Fatalf("burst %d at %s has no error-rate anomaly of its own", burst+1, start)
 		}
 	}
-	for _, hypothesis := range a.Hypotheses {
-		if hypothesis.Confidence == rca.ConfidenceHigh {
-			t.Fatalf("a cause nothing measured is stated with high confidence: %+v", hypothesis)
-		}
+	// The errors say where it failed, and nothing says why.
+	if len(a.Hypotheses) != 1 || a.Hypotheses[0].Signature != signatures.DownstreamErrors.Name || a.Hypotheses[0].Confidence == rca.ConfidenceHigh {
+		t.Fatalf("want only that the target failed, and not with high confidence: %+v", a.Hypotheses)
 	}
 }
 
