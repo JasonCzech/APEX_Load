@@ -547472,6 +547472,8 @@ paths:
                           type: string
                         error_message:
                           type: string
+                        error_reason:
+                          type: string
                         event_id:
                           type: string
                         http_version:
@@ -597491,6 +597493,8 @@ paths:
                           type: string
                         error_message:
                           type: string
+                        error_reason:
+                          type: string
                         event_id:
                           type: string
                         http_version:
@@ -597609,6 +597613,8 @@ paths:
                       error_class:
                         type: string
                       error_message:
+                        type: string
+                      error_reason:
                         type: string
                       event_id:
                         type: string

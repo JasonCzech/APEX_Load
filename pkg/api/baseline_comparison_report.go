@@ -185,6 +185,7 @@ func baselineComparisonReportRenderer() reportSectionRenderer {
 			*lines = append(*lines, baselineJavaHTTPReportLines(c)...)
 			if c.Verdict != nil {
 				*lines = append(*lines, "Regression verdict: "+c.Verdict.Status)
+				*lines = append(*lines, baselineVerdictReasonLines(c)...)
 			}
 			for _, telemetry := range c.Telemetry {
 				*lines = append(*lines, baselineTelemetryLines(telemetry)...)
@@ -290,6 +291,102 @@ func baselineComparisonReportRenderer() reportSectionRenderer {
 			return nil
 		},
 	}
+}
+
+// maxBaselineVerdictReasonLines bounds baselineVerdictReasonLines, so that they
+// leave room for the findings in a report with few lines.
+const maxBaselineVerdictReasonLines = 12
+
+// baselineVerdictReasonLines are the verdict's checks that did not pass, for
+// the PDF: the regressed ones first, then those no row stands for. Rows without
+// figures held for the same reason share a line: a run without comparable load
+// has one for every transaction and metric. A name that several rows have (another group, another
+// load window) comes with its group and window.
+func baselineVerdictReasonLines(c *BaselineComparisonSnapshot) []string {
+	names, sharing := map[string]string{}, map[string]int{}
+	name := func(row BaselineComparisonRow) string {
+		return strings.TrimPrefix(row.Device+" / "+row.Name, " / ")
+	}
+	compared := slices.Concat(c.Transactions, c.Devices)
+	for _, row := range compared {
+		sharing[name(row)]++
+	}
+	for _, row := range compared {
+		text := name(row)
+		if sharing[text] > 1 {
+			if row.Group != "" {
+				text += " · group " + row.Group
+			}
+			if w := row.Window; w != nil {
+				text += fmt.Sprintf(" · %.0f VUsers, %.0f-%.0f s", w.Load, w.StartSeconds, w.EndSeconds)
+			}
+		}
+		names[row.ID] = text
+	}
+	number := func(v *float64) string {
+		if v == nil {
+			return "Unavailable"
+		}
+		return fmt.Sprintf("%v", comparisonNumber(*v))
+	}
+	type check struct{ metric, status, baseline, reason, values, row string }
+	var order []check
+	rows := map[check][]string{}
+	for _, e := range c.Verdict.Evidence {
+		if e.Status == "passed" {
+			continue
+		}
+		key := check{metric: e.Metric, status: e.Status, baseline: e.BaselineID, reason: e.Reason}
+		if e.Current != nil || e.Baseline != nil {
+			// Figures are one row's, also when another row has the same.
+			key.values, key.row = "current "+number(e.Current)+" / baseline "+number(e.Baseline), e.RowID
+		}
+		if _, seen := rows[key]; !seen {
+			order = append(order, key)
+			rows[key] = nil
+		}
+		if e.RowID != "" {
+			rows[key] = append(rows[key], cmp.Or(names[e.RowID], e.RowID))
+		}
+	}
+	rank := func(key check) int {
+		switch {
+		case key.status == "regressed":
+			return 0
+		case len(rows[key]) == 0:
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(order, func(x, y check) int { return cmp.Compare(rank(x), rank(y)) })
+	lines := make([]string, 0, min(len(order), maxBaselineVerdictReasonLines+1))
+	for i, key := range order {
+		if i == maxBaselineVerdictReasonLines {
+			more := 0
+			for _, left := range order[i:] {
+				more += max(1, len(rows[left]))
+			}
+			lines = append(lines, fmt.Sprintf("and %d more that did not pass", more))
+			break
+		}
+		parts := []string{strings.TrimPrefix(key.metric+": "+reportTokenLabel(key.status), ": ")}
+		switch held := rows[key]; {
+		case len(held) == 1:
+			parts = append(parts, held[0])
+		case len(held) > 1:
+			parts = append(parts, reportCountNoun(int64(len(held)), "row", "rows"))
+		}
+		if key.baseline != "" {
+			parts = append(parts, "baseline "+key.baseline)
+		}
+		for _, text := range []string{key.values, key.reason} {
+			if text != "" {
+				parts = append(parts, text)
+			}
+		}
+		lines = append(lines, strings.Join(parts, " · "))
+	}
+	return lines
 }
 
 // baselineBrowserDocumentRows are the document comparisons with one baseline.

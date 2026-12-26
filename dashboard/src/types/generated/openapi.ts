@@ -102222,6 +102222,7 @@ export interface operations {
               "elapsed_ms"?: number;
               "error_class"?: string;
               "error_message"?: string;
+              "error_reason"?: string;
               "event_id": string;
               "http_version"?: string;
               "interrupted"?: boolean;
@@ -115603,6 +115604,7 @@ export interface operations {
               "elapsed_ms"?: number;
               "error_class"?: string;
               "error_message"?: string;
+              "error_reason"?: string;
               "event_id": string;
               "http_version"?: string;
               "interrupted"?: boolean;
@@ -115644,6 +115646,7 @@ export interface operations {
               "elapsed_ms"?: number;
               "error_class"?: string;
               "error_message"?: string;
+              "error_reason"?: string;
               "event_id": string;
               "http_version"?: string;
               "interrupted"?: boolean;

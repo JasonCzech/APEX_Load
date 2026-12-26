@@ -155,10 +155,16 @@ func (d *metricSLADeviceSessions) shared(label string) bool {
 }
 
 // unopened names the device observer VUsers whose session never opened,
-// and counts any the session accumulator could not list.
+// and counts any the session accumulator could not list. The session of a
+// group's shared init is left out.
 func (d *metricSLADeviceSessions) unopened() (names []string, more int) {
 	list, omitted := d.sessions.unopened()
 	for _, u := range list {
+		if u.VUserID < 0 {
+			// The group's shared init is no device observer of it: when its
+			// session does not open, the run's own reason says so.
+			continue
+		}
 		if u.DeviceSelector != nil {
 			names = append(names, fmt.Sprintf("%s device %d", u.Group, u.DeviceSelector.Index))
 		} else {
@@ -919,7 +925,7 @@ func (e *metricSLADeviceEvidence) missingDevices(metric string) []analysis.Metri
 	if keys := e.sessions.silent(reported); len(keys) > 0 {
 		names := make([]string, 0, len(keys))
 		for _, key := range keys {
-			names = append(names, fmt.Sprintf("%s VUser %d", key.group, key.vuser))
+			names = append(names, key.group+" "+deviceVUserName(key.vuser, true))
 		}
 		why := "device metrics and crash detection were off, had no app to follow, or never saw it in front (iOS)"
 		if analysis.IsDeviceCounterMetric(metric) {
@@ -1091,6 +1097,12 @@ func readMetricSLADeviceSessions(ctx context.Context, archivePath string, manife
 			label = protocol.DeviceSummaryLabel(row.ClientMetrics.Device.DeviceLabel)
 		}
 		step, noAnswer := row.deviceStep()
+		if row.VUserID < 0 && row.ActionName == metricSLADeviceSessionAction && !step && label == "" {
+			// The group's shared init opened no session. That is no device
+			// going silent, although a shared session of the same id (another
+			// generator's) can have reported one.
+			continue
+		}
 		lost := row.lostDevice(noAnswer)
 		sessions.noteRow(deviceSessionKey{group: row.Group, vuser: row.VUserID}, row.Timestamp, lost, label != "" || step && !lost, label)
 	}

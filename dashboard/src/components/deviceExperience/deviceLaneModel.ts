@@ -12,6 +12,7 @@ import type {
 } from '../../types'
 import { formatDateTime } from '../../utils/dateTime'
 import { deviceSeriesKey, type DeviceHistoryMetric } from '../deviceHistorySeries'
+import { SHARED_LIFECYCLE_VUSER } from './deviceAnswerModel'
 import { timelineTimeBounds, timelineTimeWindow } from '../runReport/timelineSampling'
 import type { TimelineOverlay } from '../runReport/timelineOverlays'
 
@@ -54,9 +55,19 @@ export interface DeviceLane {
 
 // The group fallback stays neutral: the group may not have started (a late
 // start offset after an early stop) or its session may not have opened.
-const NO_SESSION_REASON = 'No device session record in this group. Its VUsers may not have started, or their sessions did not open; the generator log says which.'
+const NO_SESSION_REASON = 'No device session record in this group. Its VUsers may not have started, or their sessions did not open. If a session failed to open, the generator log gives a short reason.'
 // Sessions past the report's list have no lane: the group may be one of them.
 const NO_LISTED_SESSION_REASON = 'No device session of this group is listed in this report, which leaves some sessions out (see the note above).'
+
+/**
+ * What a report calls a device session's VUser, in the words of the report's
+ * Device experience section (deviceVUserName in archive_device_sessions.go).
+ * Only the shared init can be listed as not opened.
+ */
+export function deviceVUserName(vuserId: number, opened: boolean): string {
+  if (vuserId !== SHARED_LIFECYCLE_VUSER) return `VUser ${vuserId}`
+  return opened ? 'shared init/teardown' : 'shared init'
+}
 
 /**
  * Why an unopened VUser's lane is empty: only when it has no step or every
@@ -65,10 +76,11 @@ const NO_LISTED_SESSION_REASON = 'No device session of this group is listed in t
  * did not open.
  */
 function unopenedReason(unopened: DeviceSessionUnopened): string | undefined {
+  const whose = unopened.vuser_id === SHARED_LIFECYCLE_VUSER ? 'the group’s shared init' : 'this VUser'
   if (unopened.steps > 0 && unopened.failed_steps < unopened.steps) return undefined
   const failed = unopened.steps > 0 ? ` ${unopenedFailures(unopened)}` : ''
   const first = unopened.failure_reason ? ` First error: ${unopened.failure_reason}` : ''
-  return `No device session record for this VUser.${failed}${first}`
+  return `No device session record for ${whose}.${failed}${first}`
 }
 
 function unopenedFailures(unopened: DeviceSessionUnopened): string {
@@ -106,6 +118,12 @@ export function listedDeviceName(group: string, selector: DeviceSelectorEvidence
   return `${group}, device ${selector.index}${about ? ` (${about})` : ''}`
 }
 
+function unopenedLabel(item: DeviceSessionUnopened): string {
+  if (item.device_selector) return listedDeviceName(item.group, item.device_selector)
+  const name = deviceVUserName(item.vuser_id, false)
+  return item.vuser_id === SHARED_LIFECYCLE_VUSER ? `${item.group}, ${name}` : `${item.group} · ${name}`
+}
+
 /** Makes lane labels unique: the VUser, then the group, tell lanes with one label apart. */
 function uniqueLabels(lanes: DeviceLane[]): void {
   const counts = (label: (lane: DeviceLane) => string) => {
@@ -115,7 +133,7 @@ function uniqueLabels(lanes: DeviceLane[]): void {
   }
   const byLabel = counts(lane => lane.label)
   for (const lane of lanes) {
-    if ((byLabel.get(lane.label) ?? 0) > 1 && lane.session && lane.vuserId !== undefined) lane.label = `${lane.label} · VUser ${lane.vuserId}`
+    if ((byLabel.get(lane.label) ?? 0) > 1 && lane.session && lane.vuserId !== undefined) lane.label = `${lane.label} · ${deviceVUserName(lane.vuserId, true)}`
   }
   const byVUser = counts(lane => lane.label)
   for (const lane of lanes) {
@@ -147,7 +165,7 @@ export function deviceLanes(test: Pick<TestSummary, 'groups'> | null | undefined
   const unopened = [...(report?.device_sessions_unopened ?? [])].sort((a, b) => a.group.localeCompare(b.group) || a.vuser_id - b.vuser_id)
   for (const item of unopened) {
     const key = item.session_key || deviceSessionKey(item.group, item.vuser_id)
-    lanes.push({ id: key, label: item.device_selector ? listedDeviceName(item.group, item.device_selector) : `${item.group} · VUser ${item.vuser_id}`, group: item.group, vuserId: item.vuser_id, sessionKey: key, unopened: item, recordings: [], emptyReason: unopenedReason(item) })
+    lanes.push({ id: key, label: unopenedLabel(item), group: item.group, vuserId: item.vuser_id, sessionKey: key, unopened: item, recordings: [], emptyReason: unopenedReason(item) })
   }
   const withLanes = new Set([...sessions.map(session => session.group), ...unopened.map(item => item.group)])
   const sessionsLeftOut = (report?.device_sessions_omitted ?? 0) - Math.max(0, report?.device_sessions_stale ?? 0) > 0

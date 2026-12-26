@@ -125,7 +125,8 @@ func TestScaleDownDuringATeardownThatOutlivesTheRunCountsNoFailure(t *testing.T)
 	script := observerScript(hub.URL)
 	script.Config.Appium.SessionTimeoutMs = 1000
 	sink := &allResultsSink{}
-	mge := newDeviceEngine(t, 6*time.Second, GroupConfig{Name: "iPads", Script: script, VUsers: 1, ResultSink: sink})
+	// The run is shortened once everything is set up, however long that took.
+	mge := newDeviceEngine(t, 5*time.Minute, GroupConfig{Name: "iPads", Script: script, VUsers: 1, ResultSink: sink})
 	wait := startEngine(t, mge)
 	eventually(t, "the first device runs", func() bool { return mge.GroupCompletedIterations("iPads") > 0 })
 	release := make(chan struct{})
@@ -137,6 +138,9 @@ func TestScaleDownDuringATeardownThatOutlivesTheRunCountsNoFailure(t *testing.T)
 	}
 	eventually(t, "the second session fails", func() bool { return len(deviceSessionRows(sink)) == 1 })
 	if err := mge.ScaleVUsers("iPads", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := mge.AdjustDuration(mge.ActiveElapsed() + 50*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "the duration ends", func() bool { _, over := mge.DurationDeadline(); return over })

@@ -22,6 +22,18 @@ const DeviceSessionErrorStart = "start the appium session"
 // run cut off (errDeviceStillOpening).
 const DeviceStillOpening = "the session was still opening when the run ended"
 
+// DeviceSharedInitRunning is the reason of a group whose init runs once and
+// had its session, but was cut off by the end of the run: none of the group's
+// own sessions was asked for (errDeviceSharedInitRunning).
+const DeviceSharedInitRunning = "the shared init was still running when the run ended"
+
+// deviceTeardownNotInTime is the reason of a shared teardown's session that
+// the teardown's time limit cut off (errDeviceTeardownNotInTime).
+const deviceTeardownNotInTime = "no session opened in time for the shared teardown: raise APEXLOAD_TEARDOWN_TIMEOUT"
+
+// deviceEndReasons are the errors the engine itself gives a session.
+var deviceEndReasons = []string{DeviceStillOpening, DeviceSharedInitRunning, deviceTeardownNotInTime}
+
 const (
 	deviceSessionNotRequested = "the session could not be requested: check the script's Appium settings"
 	deviceSessionRefused      = "the Appium server refused the session"
@@ -62,9 +74,12 @@ var deviceSessionReasons = map[string]string{
 	deviceHelperOwnLimit:  ErrorClassTimeout,
 	deviceHelperNotInTime: ErrorClassTimeout,
 
+	deviceTeardownNotInTime: ErrorClassTimeout,
+
 	deviceServerUnreachable: ErrorClassConnection,
 
 	DeviceStillOpening:        ErrorClassOther,
+	DeviceSharedInitRunning:   ErrorClassOther,
 	deviceSessionNotRequested: ErrorClassOther,
 	deviceSessionRefused:      ErrorClassOther,
 	deviceHostNotAllowed:      ErrorClassOther,
@@ -186,8 +201,10 @@ func DeviceSessionReason(said string) string {
 		return reason
 	}
 	said = strings.ToLower(strings.TrimSpace(said))
-	if strings.Contains(said, DeviceStillOpening) {
-		return DeviceStillOpening
+	for _, reason := range deviceEndReasons {
+		if strings.Contains(said, strings.ToLower(reason)) {
+			return reason
+		}
 	}
 	asked, requested := DeviceSessionAnswer(said)
 	if !requested {

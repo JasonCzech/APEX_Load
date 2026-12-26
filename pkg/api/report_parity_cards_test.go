@@ -586,6 +586,10 @@ func compareDeviceExperienceParity(t *testing.T, c parityCase, snapshot blockPar
 	resources := parityCSVByKey(rows, "device_experience_resource")
 	var steps, failed int64
 	for _, values := range devices {
+		// The one row of a session that never opened is no step.
+		if strings.HasPrefix(values["status"], "Never started: ") {
+			continue
+		}
 		n, _ := strconv.ParseInt(values["steps"], 10, 64)
 		f, _ := strconv.ParseInt(values["failed_steps"], 10, 64)
 		steps, failed = steps+n, failed+f

@@ -230,6 +230,9 @@ func writeArchiveSummariesCSV(items []IntervalSummaryRecord, writer io.Writer) e
 		return err
 	}
 	for _, item := range items {
+		// A session record can hold the driver's words. The item keeps them:
+		// the route's JSON answer is for the run's own page.
+		device, _ := plainDeviceSummary(item.Device)
 		if err := csvWriter.Write([]string{
 			formatArchiveCSVTime(item.Timestamp),
 			item.TestID,
@@ -254,7 +257,7 @@ func writeArchiveSummariesCSV(items []IntervalSummaryRecord, writer io.Writer) e
 			formatArchiveCSVJSON(item.BrowserByDevice),
 			formatArchiveCSVJSON(item.Telemetry),
 			formatArchiveCSVJSON(item.TelemetryStatus),
-			formatArchiveCSVJSON(item.Device),
+			formatArchiveCSVJSON(device),
 		}); err != nil {
 			return err
 		}

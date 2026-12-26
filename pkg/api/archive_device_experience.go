@@ -1071,9 +1071,9 @@ func (a *archiveDeviceExperienceAccumulator) result(in deviceExperienceInputs) *
 		case e.failure != nil:
 			name = e.failure.name()
 		case name == "":
-			name = fmt.Sprintf("%s, VUser %d", e.key.group, e.key.vuser)
+			name = e.key.group + ", " + deviceVUserName(e.key.vuser, true)
 		case uses[name] > 1:
-			name = fmt.Sprintf("%s (%s, VUser %d)", name, e.key.group, e.key.vuser)
+			name = fmt.Sprintf("%s (%s, %s)", name, e.key.group, deviceVUserName(e.key.vuser, true))
 		}
 		if e.session != nil {
 			name = deviceTitle(name, e.session.Model)

@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const baselineComparisonRuleVersion = "baseline-comparison-v5"
+const baselineComparisonRuleVersion = "baseline-comparison-v6"
 const maxBaselineComparisonWindows = 128
 const maxBaselineComparisonCells = 4096
 
@@ -135,6 +135,9 @@ type BaselineComparisonSnapshot struct {
 	// deviceRuns are each run's device step and transaction runs, by run ID, while its
 	// verdict is made (holdBaselineTimesForLostDeviceRuns).
 	deviceRuns map[string]map[baselineDeviceStep]*baselineDeviceStepRuns
+	// deviceFaults are each run's failed device sessions, by run ID and group,
+	// for the same time (holdBaselineForMissingDeviceRuns).
+	deviceFaults map[string]map[string]*baselineDeviceFaults
 }
 
 // BaselineMetricSLAComparison is one metric SLA across the compared runs.

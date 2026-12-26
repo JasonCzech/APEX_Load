@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
@@ -78,6 +79,12 @@ const (
 	// baseline lost clearly more runs (failed or not timed): its P90 lacks
 	// them, so a slower current P90 they could explain is not judged.
 	baselineDeviceBaselineLost = "The baseline had more runs that failed or were not timed"
+	// baselineDeviceNothingMeasured, baselineDevicesUnopened and
+	// baselineDeviceRunsMissing start the reasons of
+	// holdBaselineForMissingDeviceRuns. The dashboard's advice reads them.
+	baselineDeviceNothingMeasured = "Nothing was measured on the devices of a group in the current run"
+	baselineDevicesUnopened       = "More devices never opened a session than in the baseline"
+	baselineDeviceRunsMissing     = "Fewer runs were measured than in the baseline"
 )
 
 func isBaselineDeviceMetric(metric string) bool {
@@ -524,9 +531,9 @@ func compareBaselineDevices(current *baselineComparisonRun, baselines []*baselin
 		case !shared[key.label]:
 			return key.label
 		case key.label == "":
-			return fmt.Sprintf("%s, VUser %d", key.group, key.vuser)
+			return fmt.Sprintf("%s, %s", key.group, deviceVUserName(key.vuser, true))
 		}
-		return fmt.Sprintf("%s (%s, VUser %d)", key.label, key.group, key.vuser)
+		return fmt.Sprintf("%s (%s, %s)", key.label, key.group, deviceVUserName(key.vuser, true))
 	}
 	ordered := make([]baselineDeviceKey, 0, len(keys))
 	for key := range keys {
@@ -799,6 +806,7 @@ func evaluateBaselineDeviceRegression(s *BaselineComparisonSnapshot, metrics []s
 		}
 	}
 	holdBaselineTimesForLostDeviceRuns(s, metrics, v)
+	holdBaselineForMissingDeviceRuns(s, metrics, v)
 	// A requested device metric that no row compared with a baseline is not
 	// a pass against that baseline, whatever the others gave.
 	currentRows := slices.ContainsFunc(s.Devices, func(row BaselineComparisonRow) bool { return row.Current != nil })
@@ -807,6 +815,11 @@ func evaluateBaselineDeviceRegression(s *BaselineComparisonSnapshot, metrics []s
 		for _, metric := range metrics {
 			if !isBaselineDeviceMetric(metric) || judged[pair{b.ID, metric}] {
 				continue
+			}
+			if slices.ContainsFunc(v.Evidence, func(e BaselineRegressionEvidence) bool {
+				return e.RowID == "" && e.BaselineID == b.ID && e.Metric == metric
+			}) {
+				continue // held for a group that measured nothing
 			}
 			reason := "No selected device step is in both runs with a UI time to compare"
 			if metric == baselineDeviceLaunchP90Metric {
@@ -840,7 +853,10 @@ type baselineDeviceStep struct {
 // baselineDeviceStepRuns are its runs: failed ones, and successful ones whose
 // time is not known. The response times leave both out. The already ones are a
 // step's successful runs without a time because its screen was already there.
-type baselineDeviceStepRuns struct{ runs, failed, untimed, already int64 }
+// The lifecycle ones are runs of the script's init and teardown, which also run
+// again after a session renewal, so their number says nothing of what was
+// measured.
+type baselineDeviceStepRuns struct{ runs, failed, untimed, already, lifecycle int64 }
 
 // maxBaselineDeviceSteps bounds the steps and transactions a run counts by
 // name; the runs of further ones count together, under no name.
@@ -851,11 +867,46 @@ const maxBaselineDeviceSteps = 2048
 // report's bounds nor a report that cannot be read hides a run. A successful
 // run counts as not timed when it is tagged so, as the response times go by
 // that tag, and its screen was not already there. A transaction's row does not
-// say that, so such a run counts as not timed there. A launch without a launch time has no tag: the response times
-// include it.
-func (r *baselineComparisonRun) countDeviceRun(tx *TransactionEvent, group string) {
+// say that, so such a run counts as not timed there. A launch without a launch
+// time has no tag: the response times include it. A row the engine wrote itself
+// (baselineDeviceEngineRow) is no step: it is counted apart, and engineRow is
+// true.
+func (r *baselineComparisonRun) countDeviceRun(tx *TransactionEvent, group string) (engineRow bool) {
+	faults := r.deviceGroupFaults(group)
+	row := baselineDeviceEngineRow(tx)
+	rows := &faults.own
+	if tx.VUserID < 0 {
+		rows = &faults.shared
+	} else {
+		faults.opened[tx.VUserID] = faults.opened[tx.VUserID] || row != baselineDeviceRowUnopened
+	}
+	switch row {
+	case baselineDeviceRowUnopened:
+		rows.unopened++
+		return true
+	case baselineDeviceRowLost:
+		rows.lost++
+		return true
+	case baselineDeviceRowNoData:
+		rows.noData++
+		return true
+	}
+	lifecycle := tx.Phase == "init" || tx.Phase == "teardown"
+	transaction := tx.BusinessTransaction || tx.Population == "transaction"
+	switch {
+	case lifecycle:
+		faults.lifecycle = true
+		if tx.Phase == "init" && !tx.Success {
+			rows.failedInit++
+		}
+	case tx.VUserID >= 0 && (tx.Success || !transaction):
+		// A failed transaction alone shows no measurement: one that a failed
+		// init step left open is closed, as failed, when its virtual user
+		// ends. When a step ran in it, that step has its own row.
+		faults.measured = true
+	}
 	key := baselineDeviceStep{group: group, step: tx.ActionName}
-	if tx.BusinessTransaction || tx.Population == "transaction" {
+	if transaction {
 		key.step, key.transaction = cmp.Or(tx.SourceTransaction, tx.ActionName), true
 	}
 	if r.deviceRuns[key] == nil {
@@ -871,6 +922,9 @@ func (r *baselineComparisonRun) countDeviceRun(tx *TransactionEvent, group strin
 	}
 	count := r.deviceRuns[key]
 	count.runs++
+	if lifecycle {
+		count.lifecycle++
+	}
 	switch {
 	case !tx.Success:
 		count.failed++
@@ -880,6 +934,170 @@ func (r *baselineComparisonRun) countDeviceRun(tx *TransactionEvent, group strin
 	default:
 		count.untimed++
 	}
+	return false
+}
+
+// The rows of a device group that the engine writes itself, only when
+// something failed: the session of a virtual user did not open, a lost one
+// could not be opened again, or its data ran out.
+const (
+	baselineDeviceRowUnopened = metricSLADeviceSessionAction
+	baselineDeviceRowLost     = "session renewal"
+	baselineDeviceRowNoData   = "data source"
+)
+
+// baselineDeviceEngineRow is which of those a row is ("" is a row of the
+// script). A script's step can have such a name, but its row names the device
+// server it ran against, or took time.
+func baselineDeviceEngineRow(tx *TransactionEvent) string {
+	if tx.Success || tx.BusinessTransaction || tx.Population == "transaction" || tx.DurationMs != 0 {
+		return ""
+	}
+	switch tx.ActionName {
+	case baselineDeviceRowUnopened:
+		if tx.Phase == "init" {
+			return baselineDeviceRowUnopened
+		}
+	case baselineDeviceRowLost:
+		if strings.HasPrefix(tx.ErrorMessage, protocol.SessionLostPrefix) || strings.HasPrefix(tx.ErrorMessage, engine.DeviceNotReopened) {
+			return baselineDeviceRowLost
+		}
+	case baselineDeviceRowNoData:
+		if tx.DependencyType == "" {
+			return baselineDeviceRowNoData
+		}
+	}
+	return ""
+}
+
+// baselineDeviceFaultRows count the engine's own rows, and the failed rows of
+// init, which end their virtual user (or the group, in its shared init). Those
+// are rows of the script, so text does not name them.
+type baselineDeviceFaultRows struct{ unopened, lost, noData, failedInit int64 }
+
+// baselineDeviceFaults are what the engine's own rows say of a device group,
+// and which of its virtual users have a row that shows an opened session. The
+// shared rows are of the session of the group's shared init (a VUser below 0),
+// which is no device of the group. A group has measured when a virtual user of
+// it has a row of the script outside init and teardown, other than a failed
+// transaction's alone; lifecycle says that it has rows of those two.
+type baselineDeviceFaults struct {
+	own, shared baselineDeviceFaultRows
+	opened      map[int]bool
+	measured    bool
+	lifecycle   bool
+}
+
+// nothingMeasured says how the group measured nothing ("" when it measured). A
+// script may have steps in init and teardown only: when its init steps passed
+// and the engine wrote no row of its own, that is no failure, and the group is
+// judged by the rows it has.
+func (f *baselineDeviceFaults) nothingMeasured() string {
+	happened := f.text()
+	failedInit := f.own.failedInit + f.shared.failedInit
+	switch {
+	case f.measured:
+		return ""
+	case !f.lifecycle:
+		if happened != "" {
+			return "where " + happened
+		}
+		return "which has no recorded step"
+	case failedInit == 0 && happened == "":
+		return ""
+	}
+	what := "where only init or teardown steps ran"
+	if failedInit > 0 {
+		what += ", and an init step failed (" + reportCountNoun(failedInit, "time", "times") + ")"
+	}
+	if happened != "" {
+		what += ", and " + happened
+	}
+	return what
+}
+
+// deviceGroupFaults is the group's record, made when it has none.
+func (r *baselineComparisonRun) deviceGroupFaults(group string) *baselineDeviceFaults {
+	if r.deviceFaults[group] == nil {
+		if r.deviceFaults == nil {
+			r.deviceFaults = map[string]*baselineDeviceFaults{}
+		}
+		r.deviceFaults[group] = &baselineDeviceFaults{opened: map[int]bool{}}
+	}
+	return r.deviceFaults[group]
+}
+
+// neverOpened is how many of the group's virtual users never had a session.
+func (f *baselineDeviceFaults) neverOpened() (count, users int64) {
+	for _, opened := range f.opened {
+		if !opened {
+			count++
+		}
+	}
+	return count, int64(len(f.opened))
+}
+
+// text says what happened ("" when nothing did).
+func (f baselineDeviceFaultRows) text() string {
+	var parts []string
+	add := func(count int64, what string) {
+		if count > 0 {
+			parts = append(parts, what+" ("+reportCountNoun(count, "time", "times")+")")
+		}
+	}
+	add(f.unopened, "a device session did not open")
+	add(f.lost, "a lost device session could not be opened again")
+	add(f.noData, "a virtual user's data could not be loaded")
+	return strings.Join(parts, ", and ")
+}
+
+// text says what happened to the group's virtual users and to its shared init
+// ("" when nothing did).
+func (f *baselineDeviceFaults) text() string {
+	parts := make([]string, 0, 2)
+	if own := f.own.text(); own != "" {
+		parts = append(parts, own)
+	}
+	if shared := f.shared.text(); shared != "" {
+		parts = append(parts, "in the group's shared init "+shared)
+	}
+	return strings.Join(parts, ", and ")
+}
+
+// missingRunsText says what can have cost the group runs ("" when nothing did):
+// what text says, and init steps that failed. The shared init counts only when
+// asked for.
+func (f *baselineDeviceFaults) missingRunsText(shared bool) string {
+	var parts []string
+	add := func(rows baselineDeviceFaultRows, where, step string) {
+		var what []string
+		if rows.failedInit > 0 {
+			what = append(what, step+" failed ("+reportCountNoun(rows.failedInit, "time", "times")+")")
+		}
+		if text := rows.text(); text != "" {
+			what = append(what, text)
+		}
+		if len(what) > 0 {
+			parts = append(parts, where+strings.Join(what, ", and "))
+		}
+	}
+	add(f.own, "", "an init step")
+	if shared {
+		add(f.shared, "in the group's shared init ", "a step")
+	}
+	return strings.Join(parts, ", and ")
+}
+
+// deviceFaultWarnings name, per group, the engine's rows that the
+// comparison's rows leave out.
+func (r *baselineComparisonRun) deviceFaultWarnings() []string {
+	var out []string
+	for _, group := range slices.Sorted(maps.Keys(r.deviceFaults)) {
+		if text := r.deviceFaults[group].text(); text != "" {
+			out = append(out, "Device group "+group+": "+text+". These are not steps of the script, so no row compares them")
+		}
+	}
+	return out
 }
 
 // baselineUnmatchedStepLost says that a step the baseline does not have under
@@ -1040,6 +1258,137 @@ func holdBaselineTimesForLostDeviceRuns(s *BaselineComparisonSnapshot, metrics [
 			for _, key := range own {
 				if !named[key.group] {
 					hold(ownRose[key])
+				}
+			}
+		}
+	}
+}
+
+// baselineDeviceGroupSelected says whether the verdict is about a device group
+// that measured nothing. It is when the acceptance groups name it. Otherwise
+// chosen steps or transactions are not known to be the group's then, unless the
+// baseline has them, so one that no compared row has may be; one that only
+// other groups have is theirs.
+func baselineDeviceGroupSelected(s *BaselineComparisonSnapshot, group string) bool {
+	anyIdentity := s.Request
+	anyIdentity.RegressionIdentities = nil
+	if !baselineRegressionSelects(anyIdentity, BaselineComparisonRow{Group: group, Protocol: "appium"}) {
+		return false
+	}
+	if len(s.Request.RegressionIdentities) == 0 || slices.Contains(s.Request.RegressionGroups, group) {
+		return true
+	}
+	return slices.ContainsFunc(s.Request.RegressionIdentities, func(name string) bool {
+		elsewhere := false
+		for _, rows := range [][]BaselineComparisonRow{s.Transactions, s.Devices} {
+			for _, row := range rows {
+				if row.Name != name {
+					continue
+				}
+				if row.Group == group {
+					return true
+				}
+				elsewhere = true
+			}
+		}
+		return !elsewhere
+	})
+}
+
+// holdBaselineForMissingDeviceRuns keeps a verdict from passing when devices of
+// a judged group measured nothing, or clearly less because their session or an
+// init step failed or their data ran out. Such a gap leaves no step row: there
+// is one row for each failed attempt, however many runs it cost. So the attempts
+// hold nothing by themselves.
+//
+// A group whose devices measured nothing in the current run holds every metric,
+// whatever the baseline did: no row stands for it when the baseline measured
+// nothing either. Init and teardown steps measure nothing, but a script that has
+// no others is not held for that alone (nothingMeasured). Otherwise only the
+// response times and the error rate are held, as the throughput judges fewer
+// runs itself: when clearly more of the group's
+// devices than in the baseline never opened a session, or when it has such rows
+// and what is judged ran clearly less often, by the limits of
+// baselineTimesLostRise. A row of the shared init counts for that
+// only when fewer devices than in the baseline have rows (a generator whose
+// shared init failed starts none). What is judged is compared over the steps
+// (transactions) both runs have, so that a new or removed one is not taken for
+// missing runs, and without the runs of init and teardown. The evidence names no
+// row.
+func holdBaselineForMissingDeviceRuns(s *BaselineComparisonSnapshot, metrics []string, v *BaselineRegressionVerdict) {
+	transactions := s.Request.Population == "transaction"
+	currentFaults := s.deviceFaults[s.Current.ID]
+	for _, b := range s.Baselines {
+		current, baseline := s.deviceRuns[s.Current.ID], s.deviceRuns[b.ID]
+		for _, group := range slices.Sorted(maps.Keys(currentFaults)) {
+			faults := currentFaults[group]
+			hold := func(metric, reason string) {
+				v.Unavailable++
+				v.Evidence = append(v.Evidence, BaselineRegressionEvidence{BaselineID: b.ID, Metric: metric, Status: "not_evaluated", Reason: reason})
+			}
+			if nothing := faults.nothingMeasured(); nothing != "" {
+				if baselineDeviceGroupSelected(s, group) {
+					for _, metric := range metrics {
+						hold(metric, baselineDeviceNothingMeasured+": group "+group+", "+nothing)
+					}
+				}
+				continue
+			}
+			never, users := faults.neverOpened()
+			var neverBefore, usersBefore int64
+			if before := s.deviceFaults[b.ID][group]; before != nil {
+				neverBefore, usersBefore = before.neverOpened()
+			}
+			happened := faults.missingRunsText(false)
+			if happened == "" && users < usersBefore {
+				happened = faults.missingRunsText(true)
+			}
+			if happened == "" {
+				continue
+			}
+			judged := func(step baselineDeviceStep) bool {
+				return step.group == group && step.transaction == transactions && baselineRegressionSelects(s.Request, BaselineComparisonRow{Name: step.step, Group: group, Protocol: "appium"})
+			}
+			var ran, ranBefore, all, allBefore int64
+			selected := false
+			for step, runs := range current {
+				if judged(step) {
+					selected = true
+					all += runs.runs - runs.lifecycle
+				}
+			}
+			for step, runs := range baseline {
+				if !judged(step) {
+					continue
+				}
+				selected = true
+				allBefore += runs.runs - runs.lifecycle
+				if now := current[step]; now != nil {
+					ran += now.runs - now.lifecycle
+					ranBefore += runs.runs - runs.lifecycle
+				}
+			}
+			if !selected {
+				continue
+			}
+			if ranBefore == 0 {
+				ran, ranBefore = all, allBefore
+			}
+			for _, metric := range metrics {
+				what := "response times leave"
+				switch metric {
+				case "successful_mean", "successful_p95", "successful_p99":
+				case "error_rate_pct":
+					what = "error rate leaves"
+				default:
+					continue
+				}
+				points := baselineTimesLostPoints(metric, s.Policy)
+				// One device is a whole device: no least number of them.
+				if over := never*usersBefore - neverBefore*users; over > 0 && 100*float64(over)/float64(users*usersBefore) >= points {
+					hold(metric, fmt.Sprintf("%s: %s against %s, in group %s. The %s their runs out", baselineDevicesUnopened, baselineDeviceShare(never, users), baselineDeviceShare(neverBefore, usersBefore), group, what))
+				} else if missing := ranBefore - ran; ranBefore > 0 && baselineDeviceClearlyMore(missing, ranBefore, 0, ranBefore, points) {
+					hold(metric, fmt.Sprintf("%s: %d against %d (%.1f%% fewer), on all devices of group %s. In the current run %s. The %s these runs out", baselineDeviceRunsMissing, ran, ranBefore, 100*float64(missing)/float64(ranBefore), group, happened, what))
 				}
 			}
 		}

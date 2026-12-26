@@ -332,6 +332,7 @@ func TestWithoutTheCapabilityNothingChanges(t *testing.T) {
 	for _, waits := range []map[string]float64{noXCUIWaits(), freezeWaits()} {
 		fake := &fakeAppium{looks: 2, xcui: fakeXCUITest{waits: waits}}
 		device := startShop(t, fake, nil)
+		fake.onFreeze(func(z *fakeFreeze) { z.infoAsks = 0 }) // The session asks once as it opens.
 		for i, action := range []protocol.Action{tap(nil), ready(time.Second), wait("Search", time.Second), activateShop, terminateShop, wait("Gone", 300*time.Millisecond)} {
 			if i == 4 {
 				setStates(fake, appStateNotRunning)
@@ -870,6 +871,7 @@ func TestScriptWithoutATimedTapIsNotChecked(t *testing.T) {
 	t.Parallel()
 	fake := &fakeAppium{looks: 2, launch: &fakeLaunch{state: appStateForeground}}
 	device := startFreezeShop(t, fake, nil)
+	fake.onFreeze(func(z *fakeFreeze) { z.infoAsks = 0 }) // The session asks once as it opens.
 	for range 2 {
 		for _, action := range []protocol.Action{activateShop, wait("Search", time.Second), tap(map[string]any{"settle": "none"}), typing(time.Second), snap(), wait("Search", time.Second)} {
 			if result := run(t, device, action); !result.Success {
@@ -1091,6 +1093,7 @@ func TestAnotherProcessIsNotTheApp(t *testing.T) {
 		fake := &fakeAppium{looks: 2}
 		set(&fake.xcui.freeze)
 		device := startFreezeShop(t, fake, nil)
+		fake.onFreeze(func(z *fakeFreeze) { z.infoAsks = 0 }) // The session asks once as it opens.
 		checked(t, device)
 		fake.onFreeze(func(z *fakeFreeze) { z.until = time.Now().Add(2 * time.Second) })
 		result := run(t, device, wait("Search", 20*time.Second))

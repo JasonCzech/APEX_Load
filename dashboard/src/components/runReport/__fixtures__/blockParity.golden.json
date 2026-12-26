@@ -656,12 +656,12 @@
           },
           {
             "label": "Steps run",
-            "value": "1,289",
+            "value": "1,286",
             "tone": "neutral"
           },
           {
             "label": "Steps failed",
-            "value": "6",
+            "value": "3",
             "tone": "warn"
           }
         ],

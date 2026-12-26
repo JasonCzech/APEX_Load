@@ -10,6 +10,7 @@ import { reportTime } from '../runReport/metricVocabulary'
 import { nearestTimelineTick } from '../runReport/timelineSampling'
 import {
   deviceEventMarks,
+  deviceVUserName,
   expandedIterationsShown,
   LANE_METRIC_VIEWS,
   laneSamplesEmptyText,
@@ -88,7 +89,7 @@ function DeviceLaneRow({ lane, state, videoNotes, pixelsNote, points, from, to, 
   const deviceLabel = lane.session?.device_label || lane.label
   const series = useMemo(() => view.series.map(item => ({ ...item, key: deviceSeriesKey(item.metric, deviceLabel) })), [view, deviceLabel])
   const chartRows = useMemo(() => points.filter(point => typeof point.timestampMs === 'number' && series.some(item => typeof point[item.key] === 'number')), [points, series])
-  const facts = [lane.group, lane.vuserId !== undefined ? `VUser ${lane.vuserId}` : undefined, lane.session?.device_tag ? `Device ${lane.session.device_tag}` : undefined].filter(Boolean).join(' · ')
+  const facts = [lane.group, lane.vuserId !== undefined ? deviceVUserName(lane.vuserId, Boolean(lane.session)) : undefined, lane.session?.device_tag ? `Device ${lane.session.device_tag}` : undefined].filter(Boolean).join(' · ')
   const session = lane.session
   // An iOS session says what it ran on; the lane's label need not hold it.
   const conditions = session?.device_kind ? [

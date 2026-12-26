@@ -1864,8 +1864,8 @@ server also needs `device_ios_v2`.
   not responding** in the error breakdown. Its evidence (`device_crash`) holds
   the exception, the top stack frames and the log time, scrubbed like any
   other evidence. A crash between iterations fails the next step, marked
-  "detected before the step began". A step whose own command succeeded is
-  then not counted as a screen transition or an app launch. A crash of a
+  "detected before the step began". A step whose own command succeeded, or whose crash
+  was from before it began, is then not counted as a screen transition or an app launch. A crash of a
   watched app that is not the one in front (the capabilities' app after the
   script switched to another) is counted and shown on the step
   (`device_background_crash`, warning `appium_background_app_crash`), but
@@ -1879,7 +1879,10 @@ server also needs `device_ios_v2`.
   that crash is the step's result and the app is started again.
 - **After a crash.** The next step starts the app that crashed again first,
   if it is still the app in front (not counted as a launch, not part of its
-  time). A start that fails is tried again before a later step, three times in all. Protocol
+  time). A start that fails is tried again before a later step, three times in all. On an iPad that is also so when the app then runs only in the background, unless the script sent it there or opened another app with a launch or activate step.
+  If a tap or a link brought another app to the front instead, APEX notices that only on your own
+  Appium server with the XCUITest driver, and only for an app that the script used before.
+  Otherwise it can bring the app that crashed to the front again, over the other one. Protocol
   behavior & session › **Relaunch
   after a crash** (`config.appium.evidence.relaunch_after_crash`) turns this
   off.
@@ -1951,20 +1954,23 @@ nor the reading of the log is part of the step's time.
   it again before APEX asks. On your own Appium server with the XCUITest driver, APEX
   compares the app's process right before and right after such a step. If it is a new process, a warm
   launch is counted as a cold one, with the warning `appium_launch_mode_mismatch`. If the iPad
-  does not name the process right before the step, the launch counts as cold only if iOS
-  logged that the app ended. If the log does not show it or cannot be read, the launch
+  does not name the process right before the step, APEX compares with the last one it knows, and
+  the launch counts as cold only if iOS logged that the app ended after APEX last saw it running. If the log does not show it or cannot be read, the launch
   stays warm, without a warning. If iOS
   logged a crash, the step fails with `app_crash:`, also when the launch itself failed because
   its screen did not come. A warm launch that opens the app from behind another app is
-  compared with the process that APEX read last, which can be from an earlier step.
+  compared with the process that APEX read last, which can be from an earlier step or from the
+  opening of the session.
 - **An app that iOS started again between two steps.** In Single App Mode, for example,
   iPadOS can start a crashed app again before APEX asks. APEX notices this only at the next
-  warm launch of the app in front, or `mobile: backgroundApp` with a time, when the process is another one
-  than before. If iOS logged a crash, it counts, and that step fails with `app_crash:` and
-  "detected before the step began". The launch itself still counts as a warm one.
+  warm launch of the app, also one from behind another app, or `mobile: backgroundApp` with a
+  time, when the process is another one than before. If iOS logged a crash, it counts, and that
+  step fails with `app_crash:` and "detected before the step began". The step is then not counted
+  as an app launch. If iOS logged another end, for example to free memory, nothing is counted and
+  the launch stays a warm one.
 - **Crashes that APEX can miss.** The process cannot be compared on a device cloud, when the
-  iPad does not name the app's process, or when the script itself had put the app in the
-  background before the launch. Such a crash is then not counted, nor is one after which iPadOS started the app again between two steps if no such step follows, and a cold launch can be
+  iPad does not name the app's process after the step, or when it does not name it before the step
+  and APEX knows no earlier one. Such a crash is then not counted, nor is one after which iPadOS started the app again between two steps if no such step follows, or if a step other than a launch, or APEX after a crash, opened the app last and no such step came between that and the crash. A cold launch can also be
   counted as a warm one. A crash in the background is also missed when the device's log no
   longer holds it or cannot be read. When a step returns from another app to the tested app,
   and the tested app crashes before APEX has seen it in front, a crash that iOS logged is
@@ -2990,11 +2996,16 @@ generator opened, stays readable there.
   can any other group while a load group with a list still runs. Goals that hold only SLAs
   are allowed.
 - **No phone opened.** If a run has only device groups, with a list or without one, and no
-  session opened, it ends **FAILED** with "no device session could be opened". For a group
-  without a list a short reason follows. The Appium driver's own words are not in the run's
-  error, as they can name the device: read them in the report's **Device** tab. That
-  includes a run you
-  stop before the first phone has opened; an aborted run stays **ABORTED**. Beside a load
+  session opened, it ends **FAILED** with "no device session could be opened". That
+  includes a run you stop before the first phone has opened; an aborted run stays
+  **ABORTED**. For a group without a list a short reason follows. The Appium driver's own
+  words are not in the run's error, as they can name the device: read them in the report's
+  **Device** tab, in the lane of the virtual user whose session did not open. With
+  **Init/teardown once per group**, a shared init whose session did not open has a lane of
+  its own, named after the group, such as "Mobile, shared init". If the time ran out while
+  the steps of the shared init were still running, the reason says so. A shared teardown whose
+  session does not open does not change the run's results: it is only a line in the
+  generator's log. Beside a load
   group the run completes, and its report warns that the group has no device results.
 - **Lost generator.** Losing a generator that runs one of the devices fails the whole run,
   its load groups included, even when the run tolerates generator loss. The devices are
@@ -3162,7 +3173,30 @@ change the answer, the steps decide. In that case losses that are spread thinly 
 many steps, with no single step clearly worse, can still pass: check the step table's
 **Not timed** counts as well. When the steps decide, a step that clearly lost runs and has no
 step of the same name in the baseline, because it is new or was renamed, also leaves the
-response times **Not evaluated**. When the report of a
+response times **Not evaluated**. A device session that fails is not a step, so a short
+outage alone changes nothing. Three things in the current run do prevent a pass:
+
+- **No device of a selected group measured anything**, for example because no session
+  opened, or because an init step failed on every device. Init and teardown steps do not
+  count as measured. All acceptance metrics are then **Not evaluated**, also when the
+  baseline measured nothing either. An init step that APEX ends before it reaches the device,
+  such as one with a parameter that has no value, leaves no failed step and is not seen here. A script that has steps only in init is not affected
+  while they all pass and no device session fails. To judge only the other groups, enter
+  them under **Acceptance groups**.
+- **More devices than in the baseline never opened a session.** The response times and the
+  error rate are **Not evaluated** when the share of such devices is up by 2 percentage
+  points or more (1 for the successful P99). One device can be enough.
+- **Fewer runs were measured**, and a device session or an init step failed, or the data ran
+  out. The response times and the error rate are **Not evaluated** when the group's steps (or
+  transactions, if you compare those) ran at least 2% less often than in the baseline (1% for the successful
+  P99), and at least 3 runs are missing. Only the steps or transactions chosen for acceptance
+  count, over all devices of the group. Init and teardown steps do not count.
+
+These are the default limits. They follow the error-rate threshold: twice its value, and
+once for the successful P99. A failed session of a group's shared init is listed as a
+warning and is not counted as a device.
+
+When the report of a
 run cannot be read, the response times of a group that ran on an iPad or iPhone on your own
 Appium server are **Not evaluated**, because nothing shows whether the devices were in the
 same conditions. The other way round, when the baseline lost clearly more runs than the
@@ -3748,7 +3782,7 @@ The report is arranged as questions, one section each:
 - **Errors** — error rate by class over time, the recurring error patterns and SOAP
   faults by code and category; the tab shows the largest population's error count, and
   **Show failed events** opens the Events card on every event with errors. A run with no
-  errors reads one line, such as "No errors in 31,972 requests and 31,963 transactions." For a device script the patterns give APEX's own short reason, because the Appium driver's words can name the device: read those in the **Device** tab. The error list of a running test gives the same short reason, so the support bundle and **Shared SLA incident history** hold it too. For a debug run of a device script, the support bundle also gives the short reasons; the debugger shows the full error. Downloads give the short reasons too: the dataset, the archive, the transactions file and CSV, the interval summaries file, the browser diagnostics ZIP, and the report in every format, JSON included. They also leave out the device's log lines, stack frames and message of an app crash, and keep its kind, its signal or exception class, its counts and its times. So a run imported from a dataset shows only those in its **Device** tab; the full error and the crash's log lines stay with the original run. When a device run's interval summaries hold a driver's words, the dataset and archive ZIPs carry them as JSONL only, without the Parquet copy.
+  errors reads one line, such as "No errors in 31,972 requests and 31,963 transactions." For a device script the patterns give APEX's own short reason, because the Appium driver's words can name the device: read those in the **Device** tab. The error list of a running test gives the same short reason, so the support bundle and **Shared SLA incident history** hold it too. For a debug run of a device script, the support bundle also gives the short reasons; the debugger and its exports show the full error. Downloads give the short reasons too: the dataset, the archive, the transactions file and CSV, the interval summaries file and CSV, the **Download HAR** file of a transaction in the run report, the browser diagnostics ZIP, and the report in every format, JSON included. They also leave out the device's log lines, stack frames and message of an app crash, and keep its kind, its signal or exception class, its counts and its times. So a run imported from a dataset shows only those in its **Device** tab; the full error and the crash's log lines stay with the original run. When a device run's interval summaries hold a driver's words, the dataset and archive ZIPs carry them as JSONL only, without the Parquet copy, and **Download summaries Parquet** is refused for that run: use the JSONL file.
 - **Infrastructure** — the load generators' resource peaks, UDP limits and HTTP/3
   preflight checks with their CPU, memory, network, disk and GC lanes; then the **System
   under test**: monitor and observability evidence and imported dashboards, or "No
@@ -3953,7 +3987,8 @@ interval table. Audit exports omit performance charts by profile design.
 
 `JSONL` and `Parquet` are not rendered report documents — they are the run's raw
 archive datasets (transactions, resource samples, interval summaries), downloaded per
-artifact for analysis in your own tooling.
+artifact for analysis in your own tooling. For a device script, failed rows give APEX's
+short reasons, as the run's other downloads do.
 
 The **Analysis tables** ZIP contains row-based CSV files with stable `run_id` fields
 and a data guide. Executive and Engineer reports include run summary,

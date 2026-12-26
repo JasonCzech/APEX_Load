@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -115,7 +116,11 @@ func TestDeviceSessionStepsHandler(t *testing.T) {
 		if reply := harDownloadRequest(t, server, deviceStepsPath("Nobody", 1), "device-viewer", harViewer); reply.Code != http.StatusNotFound {
 			t.Fatalf("an unknown group: %d", reply.Code)
 		}
-		for _, key := range []string{"x.TW9iaWxl", "1", "-1.TW9iaWxl", "+1.TW9iaWxl", "01.TW9iaWxl", "1.%21%21", "1_0.TW9iaWxl",
+		// The group's shared init and teardown, which this run has none of.
+		if reply := harDownloadRequest(t, server, deviceStepsPath("Mobile", sharedLifecycleVUserID), "device-viewer", harViewer); reply.Code != http.StatusNotFound {
+			t.Fatalf("no shared session: %d", reply.Code)
+		}
+		for _, key := range []string{"x.TW9iaWxl", "1", "-2.TW9iaWxl", "+1.TW9iaWxl", "01.TW9iaWxl", "1.%21%21", "1_0.TW9iaWxl",
 			// Past the engine's int: refused, not wrapped.
 			"9223372036854775808.TW9iaWxl", "99999999999999999999.TW9iaWxl"} {
 			if reply := harDownloadRequest(t, server, deviceBase+"/sessions/"+key+"/steps", "device-viewer", harViewer); reply.Code != http.StatusBadRequest {
@@ -154,7 +159,9 @@ func TestDeviceSessionKeyRoundTrips(t *testing.T) {
 	}{{"Mobile", 1}, {"", 0}, {"iOS / Android · 设备", 12}, {"a.b.c", 7},
 		// A distributed run's later groups have ids in shard namespaces past
 		// 2^31.
-		{"Mobile", 2147483648}, {"Mobile", 4294967294}, {"Mobile", math.MaxInt64}} {
+		{"Mobile", 2147483648}, {"Mobile", 4294967294}, {"Mobile", math.MaxInt64},
+		// The group's shared init and teardown.
+		{"Mobile", -1}} {
 		key := DeviceSessionKey(tc.group, tc.vuser)
 		if strings.ContainsAny(key, "/?#%") {
 			t.Fatalf("key %q is not one path segment", key)
@@ -162,6 +169,11 @@ func TestDeviceSessionKeyRoundTrips(t *testing.T) {
 		group, vuser, ok := parseDeviceSessionKey(key)
 		if !ok || group != tc.group || vuser != tc.vuser {
 			t.Fatalf("%q -> %q %d %v", key, group, vuser, ok)
+		}
+	}
+	for _, key := range []string{"-2.TW9iaWxl", "-01.TW9iaWxl", "-.TW9iaWxl", "+1.TW9iaWxl", "-1TW9iaWxl"} {
+		if _, _, ok := parseDeviceSessionKey(key); ok {
+			t.Fatalf("key %q was read", key)
 		}
 	}
 	accumulator := newArchiveDeviceSessionAccumulator()
@@ -478,5 +490,25 @@ func TestArchiveReportListsUnopenedDeviceSessions(t *testing.T) {
 	}
 	if unopened := report.DeviceSessionsUnopened[0]; unopened.VUserID != 2 || unopened.FailedSteps != 1 || !strings.Contains(unopened.FailureReason, "could not create the appium session") {
 		t.Fatalf("unopened %+v", unopened)
+	}
+}
+
+// The session of a group's shared init (VUser -1) is no device observer: the
+// report lists it when it did not open, and the device SLAs do not call the
+// run's devices unopened for it.
+func TestSharedLifecycleSessionIsNoUnopenedDeviceForTheSLAs(t *testing.T) {
+	sessions := newMetricSLADeviceSessions([]TestGroup{{Name: "Mobile", Protocol: "appium"}})
+	failed := TransactionEvent{Group: "Mobile", VUserID: sharedLifecycleVUserID, ActionName: metricSLADeviceSessionAction, Phase: "init", ErrorMessage: "the session did not open"}
+	sessions.sessions.merge(failed)
+	if listed, _ := sessions.sessions.unopened(); len(listed) != 1 || listed[0].VUserID != sharedLifecycleVUserID {
+		t.Fatalf("the report lists %+v", listed)
+	}
+	if names, more := sessions.unopened(); len(names) != 0 || more != 0 {
+		t.Fatalf("the device SLAs name %q and %d more", names, more)
+	}
+	failed.VUserID = 3
+	sessions.sessions.merge(failed)
+	if names, _ := sessions.unopened(); !slices.Equal(names, []string{"Mobile VUser 3"}) {
+		t.Fatalf("the device SLAs name %q", names)
 	}
 }

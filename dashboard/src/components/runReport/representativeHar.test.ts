@@ -51,6 +51,32 @@ describe('representative HAR export', () => {
     expect(failed.response).toMatchObject({ status: 503, _error: 'upstream unavailable' })
   })
 
+  it('gives the short reason of a failed device row, never the driver\'s words', () => {
+    const said = 'appium unknown error: the screen is locked on Jane\'s iPad (00008103-000A1B2C3D4E5F60)'
+    const reason = 'the Appium server reported an error on the step: unknown error'
+    const renewal = 'the device session ended and could not be opened again: the Appium server did not find the device'
+    const log = representativeHarLog([{ title: 'Failed Order', data: { ...data, requests: [
+      row({ ordinal: 2, action_name: 'Tap pay', dependency_type: 'appium', success: false, error_class: 'other', error_message: said, error_reason: reason }),
+      // The row of a session renewal names no dependency.
+      row({ ordinal: 3, offset_ms: 5, action_name: 'session renewal', success: false, error_class: 'session_lost', error_message: `session_lost: ${said}`, error_reason: renewal }),
+      row({ ordinal: 4, offset_ms: 9, action_name: 'GET /pay', dependency_type: 'http', success: false, status_code: 502, error_class: 'http_5xx', error_message: 'upstream unavailable' }),
+    ] } }])
+    expect(log.log.entries.map(entry => entry.response._error)).toEqual([reason, renewal, 'upstream unavailable'])
+    expect(JSON.stringify(log)).not.toMatch(/Jane|00008103|screen is/)
+  })
+
+  it('gives a device row\'s error class when the answer has no short reason', () => {
+    const said = 'appium unknown error: the screen is locked on Jane\'s iPad (00008103-000A1B2C3D4E5F60)'
+    const log = representativeHarLog([{ title: 'Failed Order', data: { ...data, requests: [
+      row({ ordinal: 2, action_name: 'Tap pay', dependency_type: 'Appium', success: false, error_class: 'other', error_message: said }),
+      row({ ordinal: 3, offset_ms: 5, action_name: 'session renewal', success: false, error_class: 'session_lost', error_message: `session_lost: could not reopen the appium session: ${said}` }),
+      row({ ordinal: 4, offset_ms: 7, action_name: 'Tap back', dependency_type: 'appium', success: false, error_message: said }),
+      row({ ordinal: 5, offset_ms: 9, action_name: 'GET /pay', dependency_type: 'http', success: false, status_code: 502, error_class: 'http_5xx', error_message: 'upstream unavailable' }),
+    ] } }])
+    expect(log.log.entries.map(entry => entry.response._error)).toEqual(['other', 'session_lost', 'failed', 'upstream unavailable'])
+    expect(JSON.stringify(log)).not.toMatch(/Jane|00008103|screen is/)
+  })
+
   it('never exports what the drill-down did not carry', () => {
     const text = JSON.stringify(representativeHarLog([{ title: 'P95 Checkout', data }]))
     // No request or response content, no cookies or headers, no invented http(s) address.

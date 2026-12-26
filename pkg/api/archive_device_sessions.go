@@ -132,13 +132,26 @@ type DeviceSelectorPosition struct {
 	PlatformVersion string `json:"platform_version,omitempty"`
 }
 
+// deviceVUserName is what a report calls a device session's VUser. The session
+// of a group's shared init and teardown is no VUser's; only its init can be
+// listed as not opened. The dashboard uses the same words (deviceLaneModel.ts).
+func deviceVUserName(vuser int, opened bool) string {
+	switch {
+	case vuser != sharedLifecycleVUserID:
+		return fmt.Sprintf("VUser %d", vuser)
+	case opened:
+		return "shared init/teardown"
+	}
+	return "shared init"
+}
+
 // name is what a report calls the VUser: by its device's place in the list
 // ("Phones, device 2 (Galaxy S24, Android 14)"), or by its number. The
 // dashboard's device lanes use the same words (deviceLaneModel.ts).
 func (u DeviceSessionUnopened) name() string {
 	selector := u.DeviceSelector
 	if selector == nil {
-		return fmt.Sprintf("%s, VUser %d", u.Group, u.VUserID)
+		return u.Group + ", " + deviceVUserName(u.VUserID, false)
 	}
 	var about []string
 	if selector.Name != "" {

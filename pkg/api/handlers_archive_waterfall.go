@@ -1238,6 +1238,7 @@ func archiveWaterfallRowOf(tx *TransactionEvent, ordinal int64, population strin
 	}
 	if !tx.Success {
 		row.ErrorClass = rowErrorClass(tx)
+		row.ErrorReason, _ = plainDeviceRowError(*tx)
 	}
 	if tx.TraceSent != nil && *tx.TraceSent {
 		row.TraceID = tx.TraceID

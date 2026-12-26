@@ -164,7 +164,7 @@ func runDeviceKindNotes(sessions *archiveDeviceSessionAccumulator) []string {
 	byText := map[string][]string{}
 	for key, row := range sessions.rows {
 		if text := deviceKindText(string(row.record.DeviceKind)); text != "" {
-			byText[text] = append(byText[text], fmt.Sprintf("%s VUser %d", key.group, key.vuser))
+			byText[text] = append(byText[text], key.group+" "+deviceVUserName(key.vuser, true))
 		}
 	}
 	var notes []string

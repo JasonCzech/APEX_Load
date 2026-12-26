@@ -12,6 +12,14 @@
     "reason": "the session was still opening when the run ended"
   },
   {
+    "said": "the shared init was still running when the run ended",
+    "reason": "the shared init was still running when the run ended"
+  },
+  {
+    "said": "no session opened in time for the shared teardown: raise APEXLOAD_TEARDOWN_TIMEOUT",
+    "reason": "no session opened in time for the shared teardown: raise APEXLOAD_TEARDOWN_TIMEOUT"
+  },
+  {
     "said": "the script has a device list, but the VUser was given no device of it",
     "reason": "the script's device list has no device for this virtual user"
   },

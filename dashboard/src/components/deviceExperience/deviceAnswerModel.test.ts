@@ -69,6 +69,15 @@ describe('a device session that never opened', () => {
     expect(answer(experience([unopened('x', { failure_reason_plain: 'WebDriverAgent (the helper app) did not start: unlock the iPad.' })]))).toBe('The iPad’s session never opened: WebDriverAgent (the helper app) did not start: unlock the iPad. Nothing was measured on it.')
   })
 
+  it('names a shared init that opened no session, and does not count it among the devices', () => {
+    const shared = unopened('x', { name: 'Mobile, shared init', vuser_id: -1, failure_reason_plain: 'no device was free' })
+    expect(answer(experience([shared]))).toBe('The shared init of Mobile opened no device session: no device was free. Nothing was measured on a device.')
+    expect(answer(experience([shared, device({ steps: 10, failed_steps: 0 })]))).toBe('The shared init of Mobile opened no device session: no device was free. 10 step runs, 0 failed, 0 crashes. No step has a UI time.')
+    const busy = unopened('x', { group: 'Tablet', failure_reason_plain: 'the Appium server did not find the device' })
+    expect(answer(experience([shared, device({ steps: 10, failed_steps: 0 }), busy]))).toMatch(/^The shared init of Mobile opened no device session: no device was free\. 1 of the 2 device sessions listed never opened: /)
+    expect(answer(experience([shared, busy]))).toBe('The shared init of Mobile opened no device session: no device was free. The device’s session never opened: the Appium server did not find the device. Nothing was measured on it.')
+  })
+
   it('says how many of several never opened, and still answers for the others', () => {
     const busy = unopened('start the appium session: appium session not created: no device available', { failure_reason_plain: 'no device was free' })
     expect(answer(experience([busy, busy]))).toBe('No device session opened (2 tried): no device was free. Nothing was measured on a device.')

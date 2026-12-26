@@ -200,13 +200,14 @@ func TestIOSWarmLaunchOfAnAppThatEndedUnseen(t *testing.T) {
 	}
 }
 
-// The process is asked for before the app is sent away when it is not known.
+// The process is asked for before the app is sent away and after it is back.
 func TestIOSWarmLaunchNotesTheProcess(t *testing.T) {
 	fake := &fakeAppium{}
 	device := startShop(t, fake, nil)
 	setStates(fake, appStateForeground, appStateForeground, appStateBackground, appStateForeground)
+	opened := fake.xcui.freeze.infoAsks
 	run(t, device, protocol.Action{Name: "Launch", Type: launchStep, Target: "Search", Params: map[string]any{"mode": LaunchWarm}})
-	if fake.xcui.freeze.infoAsks != 2 || device.ios.process != shopPID {
+	if fake.xcui.freeze.infoAsks-opened != 2 || device.ios.process != shopPID {
 		t.Fatalf("%d asks, known %v", fake.xcui.freeze.infoAsks, device.ios.process == shopPID)
 	}
 }
@@ -505,6 +506,85 @@ func TestIOSRestartThatFailedButOpenedTheAppIsOver(t *testing.T) {
 				t.Errorf("%d starts, %d crashes, restart pending %v, %s in front", activated(fake)-opened, device.crash.crashes, device.crash.relaunch, device.ios.name)
 			}
 		})
+	}
+}
+
+// failingStarts makes the next starts of an app fail; each calls onStart first.
+func failingStarts(device *Appium, fails int, onStart func()) {
+	client := device.driver.client
+	device.driver.client = &http.Client{Transport: roundTrip(func(request *http.Request) (*http.Response, error) {
+		if fails > 0 && request.GetBody != nil {
+			body, _ := request.GetBody()
+			if sent, _ := io.ReadAll(body); strings.Contains(string(sent), "mobile: activateApp") {
+				fails--
+				onStart()
+				return nil, errors.New("no answer")
+			}
+		}
+		return client.Do(request)
+	})}
+}
+
+// A restart that failed and left the app in the background is tried again: the
+// app is not open. Another app that was in front since the crash changes nothing.
+func TestIOSRestartThatLeftTheAppInTheBackgroundIsTriedAgain(t *testing.T) {
+	for name, other := range map[string]bool{"home screen in front": false, "another app in front since the crash": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var fake *fakeAppium
+			var device *Appium
+			app := shopApp
+			if other {
+				app = mapsApp
+				fake, device = behindMaps(t)
+				appIs(fake, shopApp, appStateForeground)
+			} else {
+				fake = &fakeAppium{}
+				device = startShop(t, fake, nil)
+			}
+			run(t, device, snap())
+			logged(fake, 0, boardExit(app, segvExit))
+			appIs(fake, app, appStateNotRunning)
+			if result := run(t, device, snap()); !isCrash(result) {
+				t.Fatalf("%q", result.ErrorMessage)
+			}
+			opened := activated(fake)
+			failingStarts(device, 1, func() { appIs(fake, app, appStateBackground) })
+			if result := run(t, device, snap()); appNote(result) != AppLeftFront || !device.crash.relaunch || device.ios.name != app {
+				t.Fatalf("restart pending %v, %s expected in front, %v", device.crash.relaunch, device.ios.name, appNote(result))
+			}
+			again := run(t, device, snap())
+			if again.ProtocolEvidence[DeviceRelaunchEvidence] == nil || activated(fake)-opened != 1 || device.crash.relaunch || device.crash.crashes != 1 {
+				t.Errorf("%d starts, %d crashes, restart pending %v", activated(fake)-opened, device.crash.crashes, device.crash.relaunch)
+			}
+			appIs(fake, app, appStateForeground)
+			run(t, device, snap())
+			if activated(fake)-opened != 1 {
+				t.Errorf("%d starts", activated(fake)-opened)
+			}
+		})
+	}
+}
+
+// A step that sends the app to the background after a failed restart is what
+// the script wants: the app is not brought back.
+func TestIOSFailedRestartIsOverOnceTheScriptHidesTheApp(t *testing.T) {
+	fake := &fakeAppium{}
+	device := startShop(t, fake, nil)
+	logged(fake, 0, boardExit(shopApp, segvExit))
+	appIs(fake, shopApp, appStateNotRunning)
+	if result := run(t, device, snap()); !isCrash(result) {
+		t.Fatalf("%q", result.ErrorMessage)
+	}
+	opened := activated(fake)
+	failingStarts(device, 1, func() { appIs(fake, shopApp, appStateBackground) })
+	home := protocol.Action{Name: "Home", Type: "appium_execute", Params: map[string]any{"script": "mobile: pressButton", "args": map[string]any{"name": "home"}}}
+	if result := run(t, device, home); !result.Success {
+		t.Fatalf("%q", result.ErrorMessage)
+	}
+	run(t, device, snap())
+	if activated(fake) != opened || device.crash.relaunch {
+		t.Errorf("%d starts, restart pending %v", activated(fake)-opened, device.crash.relaunch)
 	}
 }
 
@@ -894,6 +974,107 @@ func TestIOSAppThatIOSStartedAgainBetweenSteps(t *testing.T) {
 				t.Errorf("%d questions for the process, %v", fake.xcui.freeze.infoAsks-asks, result.Duration)
 			}
 			// It runs already, and the crash is counted once.
+			opened := activated(fake)
+			if after := run(t, device, snap()); !after.Success || activated(fake) != opened || device.crash.crashes != test.crashes {
+				t.Errorf("%d crashes, started again %v, %q", device.crash.crashes, activated(fake) != opened, after.ErrorMessage)
+			}
+		})
+	}
+}
+
+// The same when the iPad does not name the process right before the launch, or
+// when the app is launched from behind another one: the end that iOS logged is
+// from before the app was last seen running, so it counts as before the step.
+// The process is known from an earlier launch or from the opening session.
+func TestIOSAppThatIOSStartedAgainBeforeALaunchThatCouldNotAsk(t *testing.T) {
+	warm := protocol.Action{Name: "Launch", Type: launchStep, Target: "Search", Params: map[string]any{"mode": LaunchWarm}}
+	for name, test := range map[string]struct {
+		launched, unnamed, behind, read, fails bool
+		exit                                   string
+		crashes                                int
+	}{
+		"not named":                             {launched: true, unnamed: true, exit: segvExit, crashes: 1},
+		"not named, read for another":           {launched: true, unnamed: true, read: true, exit: segvExit, crashes: 1},
+		"not named, memory":                     {launched: true, unnamed: true, exit: jetsamExit},
+		"behind":                                {launched: true, behind: true, exit: segvExit, crashes: 1},
+		"behind, read for another":              {launched: true, behind: true, read: true, exit: segvExit, crashes: 1},
+		"first launch of the session":           {exit: segvExit, crashes: 1},
+		"first launch of the session, no crash": {exit: jetsamExit},
+		// A launch whose screen does not come is no failed launch either when
+		// the crash is from before it.
+		"not named, launch fails":         {launched: true, unnamed: true, fails: true, exit: segvExit, crashes: 1},
+		"not named, memory, launch fails": {launched: true, unnamed: true, fails: true, exit: jetsamExit},
+		"behind, launch fails":            {launched: true, behind: true, fails: true, exit: segvExit, crashes: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeAppium{}
+			device := startShop(t, fake, nil)
+			states := func() {
+				setStates(fake, appStateForeground, appStateForeground, appStateBackground, appStateForeground)
+			}
+			if test.launched {
+				states()
+				run(t, device, warm)
+			}
+			if device.ios.process != shopPID {
+				t.Fatal("the process is not known")
+			}
+			if test.behind {
+				appIs(fake, shopApp, appStateBackground)
+				run(t, device, activateApp(mapsApp))
+			}
+			// Entries have whole milliseconds.
+			time.Sleep(20 * time.Millisecond)
+			logged(fake, 0, boardExit(shopApp, test.exit))
+			fake.mu.Lock()
+			fake.xcui.freeze.infoPID = shopPID + 7
+			fake.mu.Unlock()
+			// It is seen running well after that.
+			time.Sleep(frontAnswerLag + hostClockStep)
+			if result := run(t, device, snap()); !result.Success {
+				t.Fatalf("%q", result.ErrorMessage)
+			}
+			if test.read {
+				if _, err := device.readHostLog(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.unnamed {
+				fake.mu.Lock()
+				fake.xcui.freeze.infoApp = mapsApp
+				fake.mu.Unlock()
+				client := device.driver.client
+				device.driver.client = &http.Client{Transport: roundTrip(func(request *http.Request) (*http.Response, error) {
+					if request.GetBody != nil {
+						body, _ := request.GetBody()
+						if sent, _ := io.ReadAll(body); strings.Contains(string(sent), "mobile: backgroundApp") {
+							fake.mu.Lock()
+							fake.xcui.freeze.infoApp = ""
+							fake.mu.Unlock()
+						}
+					}
+					return client.Do(request)
+				})}
+			}
+			fake.mu.Lock()
+			fake.xcui.app.stateOf = nil
+			fake.mu.Unlock()
+			states()
+			launch, counted := warm, LaunchWarm
+			if test.fails {
+				launch.Target, launch.Params = "Orders", map[string]any{"mode": LaunchWarm, "timeout_ms": float64(300)}
+			}
+			if test.crashes == 1 {
+				counted = ""
+			}
+			result := run(t, device, launch)
+			if device.crash.crashes != test.crashes || isCrash(result) != (test.crashes == 1) || slices.Contains(result.WarningCodes, WarningLaunchModeMismatch) || result.Success != (test.crashes == 0 && !test.fails) || result.DeviceLaunch != counted {
+				t.Fatalf("%d crashes, launch %q, %v, %q", device.crash.crashes, result.DeviceLaunch, result.WarningCodes, result.ErrorMessage)
+			}
+			if test.crashes == 1 && (!strings.Contains(result.ErrorMessage, "SIGSEGV") || !strings.Contains(result.ErrorMessage, "detected before the step began") || strings.Contains(result.ErrorMessage, "this step started it again")) {
+				t.Errorf("%q", result.ErrorMessage)
+			}
 			opened := activated(fake)
 			if after := run(t, device, snap()); !after.Success || activated(fake) != opened || device.crash.crashes != test.crashes {
 				t.Errorf("%d crashes, started again %v, %q", device.crash.crashes, activated(fake) != opened, after.ErrorMessage)

@@ -3,14 +3,20 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/internal/testlog"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	_ "github.com/jasonczech/apexload/pkg/protocol/appium"
 )
@@ -335,4 +341,213 @@ func (s *initFailureIterationSink) OnIterationAborted(int, int64, time.Time, tim
 }
 func (s *initFailureIterationSink) OnVUserInitFailed(int, error) {
 	s.initFailures.Add(1)
+}
+
+// A group whose init runs once opens a session of its own for it. When that
+// does not open, the run fails, and the row is where the driver's words are;
+// none of the group's VUsers opens a session, so there is one row.
+func TestAppiumSharedInitFailureWritesOneDeviceSessionRow(t *testing.T) {
+	server := appiumSessionServer(t, 0)
+	sink := &allResultsSink{}
+	script := appiumInitFailureScript(server.URL)
+	script.Init = []dsl.Action{{Name: "Sign in", Type: "appium_tap", Target: "id=ok", Params: map[string]any{"settle": "none"}}}
+	mge := newDeviceEngine(t, 10*time.Second, GroupConfig{Name: "Mobile", Script: script, VUsers: 3, InitStrategy: "at_once", ResultSink: sink})
+	if _, err := mge.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "init-once failed") {
+		t.Fatalf("Run = %v", err)
+	}
+	rows := deviceSessionRows(sink)
+	if len(rows) != 1 {
+		t.Fatalf("device session rows = %d, want 1", len(rows))
+	}
+	assertDeviceSessionRow(t, rows[0], "Mobile", lifecycleVUserID, server.URL)
+}
+
+// The shared teardown opens a session too. When that does not open the run
+// stands, and the measured devices keep their results: a log line with a short
+// reason says it, and no row. Its time limit ends it the same way.
+func TestAppiumSharedTeardownFailureWritesNoDeviceSessionRow(t *testing.T) {
+	t.Run("refused", func(t *testing.T) {
+		server := appiumSessionServer(t, 1)
+		log := runWithFailedSharedTeardown(t, server.URL)
+		if !strings.Contains(log, "no device was free") || strings.Contains(log, "no device available") {
+			t.Fatalf("log = %s", log)
+		}
+	})
+	t.Run("out of time", func(t *testing.T) {
+		t.Setenv("APEXLOAD_TEARDOWN_TIMEOUT", "300ms")
+		hub := newDeviceHub(t)
+		var asked atomic.Int32
+		held := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/session" && asked.Add(1) > 1 {
+				_, _ = io.Copy(io.Discard, r.Body)
+				<-r.Context().Done()
+				return
+			}
+			hub.serve(w, r)
+		}))
+		t.Cleanup(func() { held.CloseClientConnections(); held.Close() })
+		log := runWithFailedSharedTeardown(t, held.URL)
+		if !strings.Contains(log, deviceTeardownNotInTime) || strings.Contains(log, deviceRunEnded) {
+			t.Fatalf("log = %s", log)
+		}
+	})
+}
+
+// captureDefaultLog takes the process log for the test; logged gives its text.
+func captureDefaultLog(t *testing.T) (logged func() string) {
+	t.Helper()
+	logs := &lockedLog{}
+	testlog.SetDefault(t, slog.New(slog.NewTextHandler(logs, nil)))
+	return func() string {
+		logs.mu.Lock()
+		defer logs.mu.Unlock()
+		return logs.buf.String()
+	}
+}
+
+func runWithFailedSharedTeardown(t *testing.T, serverURL string) (log string) {
+	t.Helper()
+	logged := captureDefaultLog(t)
+	sink := &allResultsSink{}
+	script := appiumInitFailureScript(serverURL)
+	script.Config.RunLogic.Iterations = 1
+	script.Teardown = []dsl.Action{{Name: "Sign out", Type: "appium_tap", Target: "id=ok", Params: map[string]any{"settle": "none"}}}
+	mge := newDeviceEngine(t, 10*time.Second, GroupConfig{Name: "Mobile", Script: script, VUsers: 1, InitStrategy: "at_once", ResultSink: sink})
+	if _, err := mge.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if rows := deviceSessionRows(sink); len(rows) != 0 {
+		t.Fatalf("device session rows = %+v, want none", rows)
+	}
+	log = logged()
+	if !strings.Contains(log, "failed to init lifecycle protocol") || !strings.Contains(log, "phase=teardown") {
+		t.Fatalf("log = %s", log)
+	}
+	return log
+}
+
+// The run's duration can end while the shared init is still opening its
+// session. The row and the log say so, and so does the group's own reason; a
+// stop leaves none.
+func TestSharedInitCutOffByTheEndOfTheRunWritesItsRow(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(*MultiGroupEngine) error
+		rows int
+	}{
+		{"the duration ends", func(mge *MultiGroupEngine) error {
+			return mge.AdjustDuration(mge.ActiveElapsed() + 50*time.Millisecond)
+		}, 1},
+		{"the run is stopped", func(mge *MultiGroupEngine) error { mge.GracefulStop(); return nil }, 0},
+		{"the run is aborted", func(mge *MultiGroupEngine) error { mge.Stop(); return nil }, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logged := captureDefaultLog(t)
+			hub := newDeviceHub(t)
+			release := holdDeviceSessions(hub)
+			script := observerScript(hub.URL)
+			script.Init = script.Actions
+			sink := &allResultsSink{}
+			mge := newDeviceEngine(t, 5*time.Minute, GroupConfig{Name: "iPads", Script: script, VUsers: 2, InitStrategy: "at_once", ResultSink: sink})
+			wait := startEngine(t, mge)
+			eventually(t, "the session is asked for", func() bool { return len(hub.askedFor()) == 1 })
+			if err := tc.end(mge); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "the launch closes", func() bool {
+				mge.mu.Lock()
+				defer mge.mu.Unlock()
+				return mge.launchCtx.Err() != nil
+			})
+			// The run deletes a session that opens after it was given up.
+			close(release)
+			if _, err := wait(); err != nil {
+				t.Fatal(err)
+			}
+			rows := deviceSessionRows(sink)
+			if len(rows) != tc.rows || strings.Contains(logged(), "failed to init lifecycle protocol") != (tc.rows > 0) {
+				t.Fatalf("%d rows, want %d; log = %s", len(rows), tc.rows, logged())
+			}
+			if err := mge.GroupDeviceSessionError("iPads"); errors.Is(err, errDeviceStillOpening) != (tc.rows > 0) {
+				t.Fatalf("the group's reason = %v", err)
+			}
+			if tc.rows == 0 {
+				return
+			}
+			if row := rows[0]; row.Success || row.VUserID != lifecycleVUserID || row.Phase != "init" || !strings.HasPrefix(row.ErrorMessage, errDeviceStillOpening.Error()+" (after ") {
+				t.Fatalf("row = %+v", row)
+			}
+			if !strings.Contains(logged(), DeviceStillOpening) {
+				t.Fatalf("log = %s", logged())
+			}
+		})
+	}
+}
+
+// The duration can also end while the steps of the shared init run. Its session
+// opened, so there is no "Device session" row, but the group's reason says why
+// none of its devices did; a stop leaves none.
+func TestSharedInitStillRunningAtTheEndOfTheRunIsTheGroupsReason(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(*MultiGroupEngine) error
+		want error
+	}{
+		{"the duration ends", func(mge *MultiGroupEngine) error {
+			return mge.AdjustDuration(mge.ActiveElapsed() + 50*time.Millisecond)
+		}, errDeviceSharedInitRunning},
+		{"the run is stopped", func(mge *MultiGroupEngine) error { mge.GracefulStop(); return nil }, nil},
+		{"the run is aborted", func(mge *MultiGroupEngine) error { mge.Stop(); return nil }, nil},
+	} {
+		for _, steps := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s, %d steps", tc.name, steps), func(t *testing.T) {
+				hub := newDeviceHub(t)
+				stepping, release := make(chan struct{}), make(chan struct{})
+				var once sync.Once
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if strings.HasSuffix(r.URL.Path, "/element") {
+						once.Do(func() { close(stepping) })
+						select {
+						case <-release:
+						case <-r.Context().Done():
+							return
+						}
+					}
+					hub.serve(w, r)
+				}))
+				t.Cleanup(func() { server.CloseClientConnections(); server.Close() })
+				script := observerScript(server.URL)
+				script.Init = slices.Repeat(script.Actions, steps)
+				sink := &allResultsSink{}
+				mge := newDeviceEngine(t, 5*time.Minute, GroupConfig{Name: "iPads", Script: script, VUsers: 2, InitStrategy: "at_once", ResultSink: sink})
+				wait := startEngine(t, mge)
+				select {
+				case <-stepping:
+				case <-time.After(10 * time.Second):
+					t.Fatal("the shared init ran no step")
+				}
+				if err := tc.end(mge); err != nil {
+					t.Fatal(err)
+				}
+				eventually(t, "the launch closes", func() bool {
+					mge.mu.Lock()
+					defer mge.mu.Unlock()
+					return mge.launchCtx.Err() != nil
+				})
+				close(release)
+				if _, err := wait(); err != nil {
+					t.Fatal(err)
+				}
+				if err := mge.GroupDeviceSessionError("iPads"); !errors.Is(err, tc.want) {
+					t.Fatalf("the group's reason = %v, want %v", err, tc.want)
+				}
+				if opened, _ := mge.GroupDevicesOpened("iPads"); opened != 0 || len(hub.askedFor()) != 1 {
+					t.Fatalf("%d devices opened, %d sessions asked for", opened, len(hub.askedFor()))
+				}
+				if rows := deviceSessionRows(sink); len(rows) != 0 {
+					t.Fatalf("device session rows = %+v, want none", rows)
+				}
+			})
+		}
+	}
 }

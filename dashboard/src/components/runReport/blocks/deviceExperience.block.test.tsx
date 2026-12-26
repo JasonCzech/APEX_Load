@@ -71,13 +71,20 @@ describe('device experience block', () => {
     const host = await mount(<DeviceExperienceStage ctx={ctx} view={{}} />)
     const snapshot = await snapshotDeviceExperience(ctx, host, { capture: fakeCapture })
     expect(snapshot.tables?.map(table => table.caption)).toEqual(['Devices', 'Device outcomes', 'Step timings', 'Device resources'])
-    expect(snapshot.facts?.map(fact => [fact.label, fact.value])).toEqual([['Devices', '2'], ['Steps run', '13'], ['Steps failed', '2']])
+    expect(snapshot.facts?.map(fact => [fact.label, fact.value])).toEqual([['Devices', '2'], ['Steps run', '12'], ['Steps failed', '1']])
     expect(snapshot.figures).toHaveLength(1)
     expect(snapshot.figures?.[0].title).toBe('UI time against active VUsers: Pixel 8')
     expect(snapshot.figures?.[0].alt).toContain('highest 600 ms')
     expect(snapshot.scope).toBe('Device observers · whole run')
     // The figure carries the stage's legend: which line is which, and its axis.
     expect(fakeCapture.mock.calls[fakeCapture.mock.calls.length - 1]?.[1]?.legend?.map(item => [item.label, Boolean(item.dashed)])).toEqual([['Slowest UI time (ms, left axis)', false], ['Active VUsers (right axis)', true]])
+  })
+
+  it('counts no step for a session that never opened, a shared init or a device', async () => {
+    const shared = { ...experience.devices[1], name: 'Mobile, shared init', vuser_id: -1 }
+    const facts = async (devices: RunArchiveDeviceExperience['devices']) => (await snapshotDeviceExperience(context({ device_experience: { devices } }), null)).facts?.map(fact => [fact.label, fact.value, fact.tone])
+    expect(await facts([shared])).toEqual([['Devices', '0', 'neutral'], ['Steps run', '0', 'neutral'], ['Steps failed', '0', 'neutral']])
+    expect(await facts([shared, experience.devices[1]])).toEqual([['Devices', '1', 'neutral'], ['Steps run', '0', 'neutral'], ['Steps failed', '0', 'neutral']])
   })
 
   it('rounds an exact half to even, as Go does, and groups thousands', () => {

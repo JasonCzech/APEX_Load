@@ -1827,8 +1827,11 @@ func TestDevicePassEndsInAnOutage(t *testing.T) {
 	}
 	logged := captureDeviceRetentionLog(t)
 	server.deleteExpiredDeviceEvidence(context.Background())
-	if got := strings.Count(logged.String(), "was not deleted yet"); got != maxDeviceEvidenceRunsFailed {
+	if got := strings.Count(logged.String(), "could not check whether"); got != maxDeviceEvidenceRunsFailed {
 		t.Fatalf("%d failed runs in one pass, want %d: %s", got, maxDeviceEvidenceRunsFailed, logged)
+	}
+	if strings.Contains(logged.String(), "was not deleted yet") {
+		t.Fatalf("a run that could not be read is logged as one with device files: %s", logged)
 	}
 	if got := strings.Count(logged.String(), "too many runs failed"); got != 1 {
 		t.Fatalf("%d lines for the end of the pass, want 1: %s", got, logged)
@@ -1844,6 +1847,199 @@ func TestDevicePassEndsInAnOutage(t *testing.T) {
 	if got := deletedDeviceRuns(t, server, ids...); got != len(ids) {
 		t.Fatalf("%d of %d runs done after the outage", got, len(ids))
 	}
+}
+
+// Archives that can never be read, of runs with or without a device, do not
+// keep the due device runs waiting: those are done within two passes.
+func TestUnreadableArchivesDoNotKeepDueDeviceRunsWaiting(t *testing.T) {
+	for name, tc := range map[string]struct {
+		broken, due               int
+		brokenDevices, dueDevices bool // the stored groups say the run had a device
+		passes                    int
+	}{
+		"device runs go first":                    {broken: 45, due: 10, dueDevices: true, passes: 1},
+		"runs that failed go last":                {broken: 2*maxDeviceEvidenceRunsFailed - 1, due: 15, passes: 2},
+		"unreadable device runs do not go first":  {broken: 12, due: 10, brokenDevices: true, passes: 2},
+		"unreadable device runs that failed last": {broken: 19, due: 15, brokenDevices: true, dueDevices: true, passes: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server, broken, due := unreadableAndDueRuns(t, tc.broken, tc.brokenDevices, tc.due, tc.dueDevices)
+			logged := captureDeviceRetentionLog(t)
+			for range tc.passes {
+				logged.Reset()
+				server.deleteExpiredDeviceEvidence(context.Background())
+				if got := strings.Count(logged.String(), "could not check whether"); got > maxDeviceEvidenceRunsFailed {
+					t.Fatalf("%d failed runs in one pass, want at most %d", got, maxDeviceEvidenceRunsFailed)
+				}
+			}
+			if got := deletedDeviceRuns(t, server, due...); got != len(due) {
+				t.Fatalf("%d of %d due device runs done after %d passes with %d unreadable archives", got, len(due), tc.passes, len(broken))
+			}
+		})
+	}
+}
+
+// A device run that failed only for a while is tried again early, not after
+// every unreadable archive of a run without a device.
+func TestDeviceRunThatFailedOnceIsTriedAgainEarly(t *testing.T) {
+	server, _, due := unreadableAndDueRuns(t, 45, false, 4, true)
+	for _, id := range due {
+		path := filepath.Join(resolveArchiveRoot(), id, runArchiveManifestFileName)
+		if err := os.Rename(path, path+".away"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server.deleteExpiredDeviceEvidence(context.Background())
+	for _, id := range due {
+		if _, failed := deviceEvidenceFailed.Load(id); !failed {
+			t.Fatalf("fixture: %s did not fail", id)
+		}
+		path := filepath.Join(resolveArchiveRoot(), id, runArchiveManifestFileName)
+		if err := os.Rename(path+".away", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server.deleteExpiredDeviceEvidence(context.Background())
+	if got := deletedDeviceRuns(t, server, due...); got != len(due) {
+		t.Fatalf("%d of %d device runs done in the pass after their failure", got, len(due))
+	}
+	for _, id := range due {
+		if _, failed := deviceEvidenceFailed.Load(id); failed {
+			t.Fatalf("the failure of %s is still remembered", id)
+		}
+	}
+}
+
+// lastReadArchive remembers which run's archive record was read last.
+type lastReadArchive struct {
+	*storage.SQLiteStore
+	id string
+}
+
+func (s *lastReadArchive) GetRunArchive(id string) (*storage.RunArchiveRecord, error) {
+	s.id = id
+	return s.SQLiteStore.GetRunArchive(id)
+}
+
+// A run whose publication always runs out of disk ends each pass that comes to
+// it, and does not keep the runs behind it waiting: neither a device run that
+// failed before nor one whose groups do not name the device observer, also when
+// the run waited for room in between.
+func TestRunThatAlwaysRunsOutOfDiskDoesNotEndEveryPass(t *testing.T) {
+	server, _, ids := unreadableAndDueRuns(t, 0, false, 2, true)
+	store := &lastReadArchive{SQLiteStore: server.store.(*storage.SQLiteStore)}
+	server.runner.archiveStore = sqliteOverlay(store)
+	full, failedBefore := ids[0], ids[1]
+	const unnamed = "unnamed-run"
+	addExpiredDeviceRun(t, server, store.SQLiteStore, unnamed, 8*24*time.Hour)
+
+	// The free disk is read when a run is admitted, right before its
+	// publication reads the floor it keeps free.
+	t.Setenv(envArchivePublicationMinFreeBytes, "1")
+	noRoom := false
+	optionalEvidenceFreeBytes = func(string) (int64, error) {
+		floor := "1"
+		if store.id == full {
+			floor = "1125899906842624"
+			if noRoom {
+				return 0, nil
+			}
+		}
+		return 1 << 40, os.Setenv(envArchivePublicationMinFreeBytes, floor)
+	}
+	failure := func(id string, at time.Time) deviceEvidenceFailure {
+		return deviceEvidenceFailure{manifestSHA256: archivedManifestDigest(server.runner.tests[id]), at: at}
+	}
+	t.Cleanup(func() { deviceEvidenceFailed.Delete(full) })
+	// Both failed before, the full one first: its new failure must renew the time.
+	old := time.Now().Add(-2 * time.Hour)
+	deviceEvidenceFailed.Store(full, failure(full, old))
+	deviceEvidenceFailed.Store(failedBefore, failure(failedBefore, old.Add(time.Hour)))
+
+	logged := captureDeviceRetentionLog(t)
+	server.deleteExpiredDeviceEvidence(context.Background())
+	if got := deletedDeviceRuns(t, server, failedBefore, unnamed); got != 0 || !strings.Contains(logged.String(), "no disk space to republish") {
+		t.Fatalf("%d runs done, want the pass to end at the first run: %s", got, logged)
+	}
+	value, _ := deviceEvidenceFailed.Load(full)
+	if remembered, _ := value.(deviceEvidenceFailure); !remembered.noSpace || !remembered.at.After(old.Add(time.Hour)) {
+		t.Errorf("remembered %+v, want the new failure", value)
+	}
+	server.deleteExpiredDeviceEvidence(context.Background())
+	if got := deletedDeviceRuns(t, server, failedBefore, unnamed); got != 2 {
+		t.Fatalf("%d of the 2 other runs done in the second pass: %s", got, logged)
+	}
+
+	noRoom = true
+	server.deleteExpiredDeviceEvidence(context.Background())
+	noRoom = false
+	const later = "later-run"
+	addExpiredDeviceRun(t, server, store.SQLiteStore, later, 8*24*time.Hour)
+	server.deleteExpiredDeviceEvidence(context.Background())
+	if got := deletedDeviceRuns(t, server, later); got != 1 {
+		t.Fatalf("a run behind the one that waited for room is not done: %s", logged)
+	}
+	if deletedDeviceRuns(t, server, full) != 0 {
+		t.Fatal("fixture: the run that has no disk space was done")
+	}
+}
+
+// The failures are remembered only for runs that still exist, and hold back
+// only the archive that failed.
+func TestDevicePassForgetsFailuresOfOtherArchives(t *testing.T) {
+	server, broken, _ := unreadableAndDueRuns(t, 3, false, 1, false)
+	server.deleteExpiredDeviceEvidence(context.Background())
+	order := func() []string {
+		var ids []string
+		for _, test := range deviceEvidenceSweepOrder(server.deviceEvidenceRetentionSettings(), server.runner.listOperationalTestSnapshots()) {
+			ids = append(ids, test.ID)
+		}
+		return ids
+	}
+	server.runner.mu.Lock()
+	delete(server.runner.tests, broken[0])
+	republished := *server.runner.tests[broken[1]].Archive
+	republished.ManifestSHA256 = strings.Repeat("a", 64)
+	server.runner.tests[broken[1]].Archive = &republished
+	server.runner.mu.Unlock()
+	if ids := order(); len(ids) != 3 || ids[2] != broken[2] {
+		t.Fatalf("order %v, want only %s last", ids, broken[2])
+	}
+	if _, kept := deviceEvidenceFailed.Load(broken[0]); kept {
+		t.Fatal("the failure of a run that is gone is still remembered")
+	}
+}
+
+// unreadableAndDueRuns is a server with old runs whose manifest is gone and
+// runs with due device files, in no order.
+func unreadableAndDueRuns(t *testing.T, broken int, brokenDevices bool, due int, dueDevices bool) (*Server, []string, []string) {
+	t.Helper()
+	free := optionalEvidenceFreeBytes
+	t.Cleanup(func() { optionalEvidenceFreeBytes = free })
+	optionalEvidenceFreeBytes = func(string) (int64, error) { return 1 << 40, nil }
+	server, first := expiredDeviceRun(t, 8*24*time.Hour)
+	store := server.store.(*storage.SQLiteStore)
+	add := func(record *storage.RunArchiveRecord, device bool) string {
+		if device {
+			server.runner.mu.Lock()
+			server.runner.tests[record.TestID].Groups = []TestGroup{{Name: "device", Protocol: "appium"}}
+			server.runner.mu.Unlock()
+		}
+		return record.TestID
+	}
+	dueIDs := []string{add(first, dueDevices)}
+	for i := 1; i < due; i++ {
+		dueIDs = append(dueIDs, add(addExpiredDeviceRun(t, server, store, fmt.Sprintf("due-run-%d", i), 8*24*time.Hour), dueDevices))
+	}
+	var brokenIDs []string
+	for i := range broken {
+		record := addExpiredDeviceRun(t, server, store, fmt.Sprintf("unreadable-run-%d", i), 8*24*time.Hour)
+		if err := os.Remove(record.ManifestPath); err != nil {
+			t.Fatal(err)
+		}
+		brokenIDs = append(brokenIDs, add(record, brokenDevices))
+	}
+	return server, brokenIDs, dueIDs
 }
 
 // A dropped publication whose local copy cannot be removed now still has the

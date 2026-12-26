@@ -59,6 +59,9 @@ type baselineComparisonRun struct {
 	// deviceRuns count the run's device step and transaction runs by group,
 	// over all devices (countDeviceRun).
 	deviceRuns map[baselineDeviceStep]*baselineDeviceStepRuns
+	// deviceFaults are, by group, what the engine's own rows say of its
+	// device observers (countDeviceRun).
+	deviceFaults map[string]*baselineDeviceFaults
 	// iosGroups are the groups whose archive rows name an iOS device
 	// (noteIOSGroup), also when the run report cannot be read.
 	iosGroups map[string]bool
@@ -128,6 +131,11 @@ func (s *Server) readBaselineComparisonRun(ctx context.Context, t *ManagedTest, 
 		canonicalGroups[canonical] = true
 		r.originalGroups[canonical] = g.Name
 		groups[g.Name] = g.Protocol
+		if g.VUsers > 0 && strings.EqualFold(strings.TrimSpace(g.Protocol), "appium") {
+			// Also a device group without a single row is one that measured
+			// nothing (holdBaselineForMissingDeviceRuns).
+			r.deviceGroupFaults(canonical)
+		}
 	}
 	groupNames := []string{""}
 	for name := range groups {
@@ -194,8 +202,13 @@ func (s *Server) readBaselineComparisonRun(ctx context.Context, t *ManagedTest, 
 	err = forEachArchiveTransactionContext(ctx, record, func(tx *TransactionEvent) error {
 		if strings.EqualFold(strings.TrimSpace(groups[tx.Group]), "appium") {
 			group := cmp.Or(p.GroupMappings[t.ID+"/"+tx.Group], tx.Group)
-			r.countDeviceRun(tx, group)
 			r.noteIOSGroup(tx, group)
+			if r.countDeviceRun(tx, group) {
+				// Not a step of the script: only a failed attempt has a row,
+				// so it has no counterpart to compare
+				// (holdBaselineForMissingDeviceRuns).
+				return nil
+			}
 		}
 		if archiveEventPopulation(*tx) != request.Population {
 			return nil
@@ -296,6 +309,7 @@ func (s *Server) readBaselineComparisonRun(ctx context.Context, t *ManagedTest, 
 	if err != nil {
 		return nil, err
 	}
+	r.warnings = append(r.warnings, r.deviceFaultWarnings()...)
 	if len(r.windows) == 0 {
 		r.warnings = append(r.warnings, "No stable observed load window contains 60 seconds after the 30-second settling period")
 	}
@@ -393,6 +407,7 @@ func compareBaselineRuns(current *baselineComparisonRun, baselines []*baselineCo
 	qualifications := map[string][]string{}
 	groupConditions := map[string]map[string]string{}
 	out.deviceRuns = map[string]map[baselineDeviceStep]*baselineDeviceStepRuns{current.identity.ID: current.deviceRuns}
+	out.deviceFaults = map[string]map[string]*baselineDeviceFaults{current.identity.ID: current.deviceFaults}
 	keys := map[baselineTransactionKey]bool{}
 	for k := range current.transactions {
 		keys[k] = true
@@ -401,6 +416,7 @@ func compareBaselineRuns(current *baselineComparisonRun, baselines []*baselineCo
 		out.Baselines = append(out.Baselines, b.identity)
 		out.Telemetry = append(out.Telemetry, b.telemetry)
 		out.deviceRuns[b.identity.ID] = b.deviceRuns
+		out.deviceFaults[b.identity.ID] = b.deviceFaults
 		groupConditions[b.identity.ID] = baselineGroupConditions(current, b)
 		for _, warning := range b.warnings {
 			out.Warnings = append(out.Warnings, b.identity.Name+": "+warning)

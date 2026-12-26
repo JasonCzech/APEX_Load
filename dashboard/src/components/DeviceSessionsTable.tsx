@@ -1,5 +1,7 @@
 import type { DeviceSession } from '../types'
 import { appBuildText } from './deviceAppText'
+import { SHARED_LIFECYCLE_VUSER } from './deviceExperience/deviceAnswerModel'
+import { deviceVUserName } from './deviceExperience/deviceLaneModel'
 import { deviceHeatText, deviceModelText, deviceWindowText } from './deviceConditions'
 
 interface DeviceSessionsTableProps {
@@ -44,7 +46,7 @@ export default function DeviceSessionsTable({ rows, omitted = 0, stale = 0 }: De
             {rows.map(row => (
               <tr key={`${row.group}\u0000${row.vuser_id}`}>
                 <td>{row.group}</td>
-                <td className="num">{row.vuser_id}</td>
+                <td className="num">{row.vuser_id === SHARED_LIFECYCLE_VUSER ? deviceVUserName(row.vuser_id, true) : row.vuser_id}</td>
                 <td>{providerLabel(row.provider)}</td>
                 <td>
                   {deviceModelText([row.manufacturer, row.model].filter(Boolean).join(' '), row.device_kind) || '—'}

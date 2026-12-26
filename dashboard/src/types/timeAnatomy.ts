@@ -278,6 +278,12 @@ export interface ArchiveWaterfallRow {
   interrupted?: boolean
   error_class?: string
   error_message?: string
+  /**
+   * APEX's own short reason, on a failed row of a device script only. A file
+   * built from the rows holds this instead of that row's error_message: the
+   * driver's words can name the device.
+   */
+  error_reason?: string
   /** Sums to duration_ms. */
   phases: RunArchivePhaseMeans
   clamped?: boolean

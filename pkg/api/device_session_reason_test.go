@@ -13,6 +13,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/distributed/generatorrpc"
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	appiumprotocol "github.com/jasonczech/apexload/pkg/protocol/appium"
 	"github.com/jasonczech/apexload/pkg/storage"
@@ -167,6 +168,10 @@ func TestNotedDeviceSessionErrors(t *testing.T) {
 	noteRemoteDeviceSessionErrorsLocked(noted, []generatorrpc.GroupMetric{{Name: "iPad", DeviceSessionError: "start the appium session: Jane's iPad"}, {Name: "iPad", DeviceSessionError: "start the appium session: timed out"}})
 	group := TestGroup{Name: "iPad", Protocol: "appium", VUsers: 1}
 	if got, want := withDeviceSessionError([]TestGroup{group}, noDeviceOpenedError, noted.remoteDeviceErrors), noDeviceOpenedError+": the Appium server refused the session. See the run's Device tab for details."; got != want {
+		t.Fatalf("%q, want %q", got, want)
+	}
+	cutOff := map[string]string{"iPad": engine.DeviceSharedInitRunning}
+	if got, want := withDeviceSessionError([]TestGroup{group}, noDeviceOpenedError, cutOff), noDeviceOpenedError+": the shared init was still running when the run ended. See the run's Device tab for details."; got != want {
 		t.Fatalf("%q, want %q", got, want)
 	}
 }

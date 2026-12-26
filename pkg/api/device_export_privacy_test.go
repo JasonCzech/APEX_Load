@@ -369,6 +369,16 @@ func TestDatasetExportEvidenceHoldsNoDriverTextAndNoDeviceLog(t *testing.T) {
 	dataset := unzipExport(t, getExport(t, server, base+"/dataset"))
 	summaries := map[string]string{"file": string(getExport(t, server, base+"/archive/files/interval_summaries.jsonl")), "dataset": dataset["interval_summaries.jsonl"],
 		"archive": unzipExport(t, getExport(t, server, base+"/archive"))["interval_summaries.jsonl"]}
+	// The CSV of the same intervals holds the summary in one column.
+	table, err := csv.NewReader(bytes.NewReader(getExport(t, server, base+"/archive/summaries?format=csv"))).ReadAll()
+	if err != nil || len(table) != 2 {
+		t.Fatalf("%d CSV records, %v", len(table), err)
+	}
+	summaries["CSV"] = `{"total_transactions":1,"device":` + table[1][slices.Index(table[0], "device_json")] + `}`
+	requireNoDriverWords(t, "summaries CSV", strings.Join(table[1], "\n"))
+	if page := string(getExport(t, server, base+"/archive/summaries")); !strings.Contains(page, "adb: device") {
+		t.Error("the page's own answer lost the full text")
+	}
 	for where, text := range summaries {
 		requireNoDriverWords(t, "summaries, "+where, text)
 		var row IntervalSummaryRecord
@@ -396,6 +406,50 @@ func TestDatasetExportEvidenceHoldsNoDriverTextAndNoDeviceLog(t *testing.T) {
 	steps := string(getExport(t, server, base+"/archive/device/sessions/"+DeviceSessionKey("iPad", 2)+"/steps"))
 	if !strings.Contains(steps, "AndroidRuntime") || !strings.Contains(steps, "Input dispatching") {
 		t.Error("the Device tab lost the crash's log lines")
+	}
+}
+
+// A row of the waterfall routes has APEX's short reason beside the full error
+// when it is a failed row of a device script, for the HAR that the run report
+// builds from it, and only then. A row that names no dependency has it too.
+func TestDeviceWaterfallRowsHoldTheShortReason(t *testing.T) {
+	server, run, _ := deviceExportServer(t)
+	base := "/api/v1/tests/" + run.ID + "/archive/transactions"
+	var page struct {
+		Transactions []TransactionEvent `json:"transactions"`
+	}
+	if err := json.Unmarshal(getExport(t, server, base), &page); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"Device session":  "the device session did not open: the Appium server did not find the device",
+		"session renewal": "the device session ended and could not be opened again: the Appium server did not find the device",
+		"Search":          "the Appium server reported an error on the step: unknown error",
+		"Open order":      "no element matched within 15s",
+		"Cart":            "",
+		"browser_click":   "",
+	}
+	seen := 0
+	for _, tx := range page.Transactions {
+		reason, ok := want[tx.ActionName]
+		if !ok {
+			continue
+		}
+		seen++
+		body := getExport(t, server, base+"/"+tx.EventID+"/waterfall")
+		var waterfall ArchiveTransactionWaterfall
+		if err := json.Unmarshal(body, &waterfall); err != nil {
+			t.Fatal(err)
+		}
+		if got := waterfall.Root; got.ErrorReason != reason || got.ErrorMessage != tx.ErrorMessage || got.ErrorMessage == "" {
+			t.Errorf("%s: reason %q, error %q; want %q, %q", tx.ActionName, got.ErrorReason, got.ErrorMessage, reason, tx.ErrorMessage)
+		}
+		if held := strings.Contains(string(body), `"error_reason"`); held != (reason != "") {
+			t.Errorf("%s: the field is there: %v", tx.ActionName, held)
+		}
+	}
+	if seen != len(want) {
+		t.Fatalf("%d rows checked, want %d", seen, len(want))
 	}
 }
 

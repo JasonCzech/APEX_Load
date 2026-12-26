@@ -70,6 +70,10 @@ const (
 	// archive, and one that failed before that (the database or the bucket is
 	// down) is likely to be followed by the same failure of every other run.
 	maxDeviceEvidenceRunsFailed = 10
+	// maxDeviceEvidenceRunsRetriedEarly bounds the device runs one sweep tries
+	// again, after an earlier failure, before the runs without a device: half
+	// of the failures, so that neither kind keeps the other waiting.
+	maxDeviceEvidenceRunsRetriedEarly = maxDeviceEvidenceRunsFailed / 2
 	// deviceEvidenceFreeSpaceCopies and deviceEvidenceFreeSpaceReserve are
 	// the free disk a deletion needs before it starts: this many times the
 	// copy it writes, plus the reserve for the runs in progress.
@@ -89,6 +93,9 @@ var (
 	errDeviceDeletionPending = errors.New("enough old archive copies are waiting to be removed")
 	// errDeviceDeletionNotDue stops a publication that would delete nothing.
 	errDeviceDeletionNotDue = errors.New("no device files of this run may be deleted now")
+	// errDeviceEvidenceNotChecked is a run whose archive or database row could
+	// not be read, so whether it has device files to delete is not known.
+	errDeviceEvidenceNotChecked = errors.New("the run could not be read")
 )
 
 // envDeviceEvidenceRetentionDays overrides the setting from the controller's
@@ -363,7 +370,80 @@ var (
 	// deviceEvidenceSettled remembers, per run, the manifest digest that
 	// needs no further work, so a sweep reads each manifest once.
 	deviceEvidenceSettled sync.Map
+	// deviceEvidenceFailed remembers, per run, the last failure of a sweep, so
+	// the next ones take the run later. It only changes the order. Each sweep
+	// drops the runs that are gone.
+	deviceEvidenceFailed sync.Map
 )
+
+// deviceEvidenceFailure is a run's last failed deletion: the digest of the
+// manifest it had, and when. A run with another manifest since is not held
+// back by it.
+type deviceEvidenceFailure struct {
+	manifestSHA256 string
+	at             time.Time
+	noSpace        bool // its publication ran out of disk, which ends the sweep
+}
+
+// deviceEvidenceSweepOrder is the order in which a sweep takes the runs that
+// may be due. An archive that can never be read (its folder is gone, say)
+// fails in every sweep, and the runs without a device are read too, so enough
+// of them would use up the failures of each sweep and keep the due device
+// runs waiting. Hence: device runs, a few device runs that failed before,
+// other runs, and last the rest of those that failed before. The ones tried
+// longest ago go first among the failed; the others keep their random order.
+// A run whose publication ran out of disk ended its sweep, so it is never one
+// of the early ones: it would end each sweep before the other runs.
+func deviceEvidenceSweepOrder(settings ArchiveRetentionSettings, tests []*ManagedTest) []*ManagedTest {
+	present := make(map[string]bool, len(tests))
+	failedAt := make(map[string]time.Time)
+	var device, other, failedDevice, failedLast []*ManagedTest
+	for _, test := range tests {
+		if test == nil {
+			continue
+		}
+		present[test.ID] = true
+		if !deviceEvidenceMayBeDue(settings, test) {
+			continue
+		}
+		hasDevice := runHasDeviceObserver(test.Groups)
+		value, _ := deviceEvidenceFailed.Load(test.ID)
+		failure, failed := value.(deviceEvidenceFailure)
+		if failed && failure.manifestSHA256 == archivedManifestDigest(test) {
+			failedAt[test.ID] = failure.at
+			if hasDevice && !failure.noSpace {
+				failedDevice = append(failedDevice, test)
+			} else {
+				failedLast = append(failedLast, test)
+			}
+		} else if hasDevice {
+			device = append(device, test)
+		} else {
+			other = append(other, test)
+		}
+	}
+	deviceEvidenceFailed.Range(func(id, _ any) bool {
+		if !present[id.(string)] {
+			deviceEvidenceFailed.Delete(id)
+		}
+		return true
+	})
+	oldestFirst := func(a, b *ManagedTest) int { return failedAt[a.ID].Compare(failedAt[b.ID]) }
+	slices.SortStableFunc(failedDevice, oldestFirst)
+	early := min(len(failedDevice), maxDeviceEvidenceRunsRetriedEarly)
+	last := slices.Concat(failedDevice[early:], failedLast)
+	slices.SortStableFunc(last, oldestFirst)
+	return slices.Concat(device, failedDevice[:early], other, last)
+}
+
+// archivedManifestDigest is the digest of the run's manifest as this
+// controller holds it in memory, empty when it has none.
+func archivedManifestDigest(test *ManagedTest) string {
+	if test.Archive == nil {
+		return ""
+	}
+	return test.Archive.ManifestSHA256
+}
 
 // deviceEvidenceDeletion is one publication's deletion: the files to leave
 // out, the manifest that records it, and what the audit event says of it.
@@ -994,9 +1074,8 @@ func deviceEvidenceMayBeDue(settings ArchiveRetentionSettings, test *ManagedTest
 
 // deleteExpiredDeviceEvidence republishes, without their device files, the
 // archives whose device evidence is past its retention. A run that fails is
-// logged and tried again by the next sweep. The runs come in no fixed order,
-// so runs that always fail do not keep the same others waiting. A controller
-// that no longer leads stops at once.
+// logged and tried again by a later sweep, after the runs that did not fail
+// (deviceEvidenceSweepOrder). A controller that no longer leads stops at once.
 func (s *Server) deleteExpiredDeviceEvidence(ctx context.Context) {
 	if !s.deletesDeviceEvidence() {
 		return
@@ -1028,7 +1107,7 @@ func (s *Server) deleteExpiredDeviceEvidence(ctx context.Context) {
 			slog.Warn("not enough free disk to delete the expired device evidence of some runs; it is tried again at the next pass", "runs", noRoom)
 		}
 	}()
-	for _, test := range tr.listOperationalTestSnapshots() {
+	for _, test := range deviceEvidenceSweepOrder(settings, tr.listOperationalTestSnapshots()) {
 		if ctx.Err() != nil || published >= maxDeviceEvidenceRunsPerSweep {
 			return
 		}
@@ -1036,14 +1115,20 @@ func (s *Server) deleteExpiredDeviceEvidence(ctx context.Context) {
 			slog.Warn("the other expired device evidence waits for the next pass: too many runs failed in this one", "runs_failed", failed)
 			return
 		}
-		if !deviceEvidenceMayBeDue(settings, test) {
-			continue
-		}
 		if pending >= maxDeviceEvidencePendingBytes {
 			slog.Info("the other expired device evidence waits for the next pass: old archive copies must be removed first", "copies_bytes", pending)
 			return
 		}
 		written, done, err := tr.deleteRunDeviceEvidence(ctx, test.ID, pending)
+		if errors.Is(err, errDeviceDeletionPending) || errors.Is(err, errDeviceDeletionNoRoom) {
+			// It could be read, and only waits for room. That does not show that
+			// its publication would no longer run out of disk.
+			if value, _ := deviceEvidenceFailed.Load(test.ID); value != nil && !value.(deviceEvidenceFailure).noSpace {
+				deviceEvidenceFailed.Delete(test.ID)
+			}
+		} else if err == nil {
+			deviceEvidenceFailed.Delete(test.ID)
+		}
 		if errors.Is(err, errDeviceDeletionPending) {
 			// Only this run does not fit; a smaller one still may.
 			if written <= maxDeviceEvidencePendingBytes {
@@ -1071,7 +1156,14 @@ func (s *Server) deleteExpiredDeviceEvidence(ctx context.Context) {
 		}
 		if err != nil {
 			failed++
-			slog.Warn("device evidence past its retention was not deleted yet; it is tried again", "test_id", test.ID, "error", err)
+			// Also when the run failed before: with its old time it would stay
+			// the first of the failed ones.
+			deviceEvidenceFailed.Store(test.ID, deviceEvidenceFailure{manifestSHA256: archivedManifestDigest(test), at: time.Now(), noSpace: isArchiveSpaceError(err)})
+			if errors.Is(err, errDeviceEvidenceNotChecked) {
+				slog.Warn("could not check whether a finished run has device files past their retention; it is tried again", "test_id", test.ID, "error", err)
+			} else {
+				slog.Warn("device evidence past its retention was not deleted yet; it is tried again", "test_id", test.ID, "error", err)
+			}
 		}
 		if isArchiveSpaceError(err) {
 			slog.Warn("no disk space to republish an archive; no other expired device evidence is deleted until the next pass")
@@ -1217,8 +1309,11 @@ func (tr *TestRunner) deleteRunDeviceEvidence(ctx context.Context, testID string
 	ctx, cancel := tr.archiveOperationContext(ctx)
 	defer cancel()
 	due, err := tr.dueDeviceEvidence(ctx, testID)
-	if err != nil || due == nil {
-		return 0, false, err
+	if err != nil {
+		return 0, false, fmt.Errorf("%w: %w", errDeviceEvidenceNotChecked, err)
+	}
+	if due == nil {
+		return 0, false, nil
 	}
 	// A publication already under way is left to its worker, which leaves
 	// the expired files out of the version it makes.

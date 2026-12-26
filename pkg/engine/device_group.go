@@ -26,6 +26,14 @@ import (
 // refused it: the run's duration was over before its session was ready.
 var errDeviceStillOpening = errors.New(DeviceStillOpening)
 
+// errDeviceSharedInitRunning is why a group has no results although its shared
+// init had a session: the run's duration was over before that init was done.
+var errDeviceSharedInitRunning = errors.New(DeviceSharedInitRunning)
+
+// errDeviceTeardownNotInTime is why a shared teardown did not run: its time
+// limit was over before its session was ready.
+var errDeviceTeardownNotInTime = errors.New(deviceTeardownNotInTime)
+
 // noDevicePlace is the place in the group (vuserIdentity.local) of an added
 // VUser that still waits for one: see awaitDevicePlace.
 const noDevicePlace = -1
@@ -255,6 +263,41 @@ func (mge *MultiGroupEngine) settleCutOffDevice(group GroupConfig, protoConfig m
 	}
 	mge.recordDeviceSessionInitFailure(group, vuserProtoConfig(protoConfig, runtimeID), runtimeID, askedAt, errDeviceStillOpening)
 	mge.deviceSettled(group, device, errDeviceStillOpening)
+}
+
+// settleCutOffSharedInit records why a group whose init runs once has no
+// results, when the run's duration ended while that init was opening its
+// session: its VUsers wait for it and open none, so nothing else would say so.
+// err is what the init returned, nil when its session opened too late for a
+// step. It reports false, and records nothing, for any other end.
+func (mge *MultiGroupEngine) settleCutOffSharedInit(group GroupConfig, config map[string]any, startedAt time.Time, err error) bool {
+	if !mge.deviceCutOff(group, lifecycleVUserID) {
+		return false
+	}
+	if err == nil || errors.Is(err, context.Canceled) {
+		err = errDeviceStillOpening
+	}
+	groupLogger(group).Error("failed to init lifecycle protocol", "group", group.Name, "phase", "init", "err", protocolInitLogError(group.Script, group.LogHandler, err))
+	mge.recordDeviceSessionInitFailure(group, config, lifecycleVUserID, startedAt, err)
+	mge.noteSharedInitError(group, err)
+	return true
+}
+
+// noteSharedInitCutOff keeps why a group whose init runs once has no results,
+// when the run's duration ended during that init's steps. It writes no row:
+// the init's session opened, and its steps have theirs.
+func (mge *MultiGroupEngine) noteSharedInitCutOff(group GroupConfig) {
+	if mge.deviceCutOff(group, lifecycleVUserID) {
+		mge.noteSharedInitError(group, errDeviceSharedInitRunning)
+	}
+}
+
+func (mge *MultiGroupEngine) noteSharedInitError(group GroupConfig, err error) {
+	mge.mu.Lock()
+	defer mge.mu.Unlock()
+	if counts := mge.deviceSessions[group.Name]; counts != nil && counts.firstError == nil {
+		counts.firstError = err
+	}
 }
 
 // claimRetiringDevicesLocked gives the reservations, by VUser id, of the

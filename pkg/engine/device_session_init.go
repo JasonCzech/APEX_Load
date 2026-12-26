@@ -23,7 +23,9 @@ const deviceSessionInitFailureAction = "Device session"
 // how long the open took. A group with an IterationSink (debug and
 // calibration runs) counts the failure there instead, and the caller skips
 // a VUser or launch that was being cancelled. The row of a VUser with a
-// device list says which entry it was, as no session record can.
+// device list says which entry it was, as no session record can. A group whose
+// init runs once writes it for that init's session, as lifecycleVUserID; its
+// shared teardown writes none.
 func (mge *MultiGroupEngine) recordDeviceSessionInitFailure(group GroupConfig, config map[string]any, vuserID int, startedAt time.Time, err error) {
 	if err == nil || group.IterationSink != nil || group.Script == nil || !strings.EqualFold(strings.TrimSpace(group.Script.Protocol), "appium") {
 		return

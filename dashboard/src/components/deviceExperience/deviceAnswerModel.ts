@@ -97,14 +97,20 @@ const NOT_REQUESTED_REASONS: readonly Reason[] = [
   { match: /was not uploaded to the device provider/, text: 'the app file was not uploaded to the device provider' },
 ]
 
-const STILL_OPENING = 'the session was still opening when the run ended'
+/** What the engine itself says of a session. */
+const END_REASONS: readonly string[] = [
+  'the session was still opening when the run ended',
+  'the shared init was still running when the run ended',
+  'no session opened in time for the shared teardown: raise APEXLOAD_TEARDOWN_TIMEOUT',
+]
 const NO_ERROR_RECORDED = 'the session did not open; no error was recorded'
 const SESSION_REQUEST = 'start the appium session'
 
 function reasonOfError(error: string): string {
   const said = error.trim().toLowerCase()
   if (said === '' || said === NO_ERROR_RECORDED) return ''
-  if (said.includes(STILL_OPENING)) return STILL_OPENING
+  const ended = END_REASONS.find(reason => said.includes(reason.toLowerCase()))
+  if (ended) return ended
   const reasonIn = (reasons: readonly Reason[], text: string) => reasons.find(item => item.match.test(text))?.text
   const request = said.indexOf(SESSION_REQUEST)
   // A renewal that is refused without asking again repeats the last session's own error, without the opening.
@@ -128,9 +134,32 @@ function unopenedReason(device: DeviceExperienceDevice): string {
   return plainUnopenedReason(device).replace(/\.$/, '') || 'no error was recorded'
 }
 
-/** The device sessions that never opened, said first; '' when every one opened. */
+/** The VUser id on the rows of a group's shared init and teardown, which none of its VUsers runs. */
+export const SHARED_LIFECYCLE_VUSER = -1
+
+/** The session of a group's shared init that never opened: it is none of the group's devices. */
+export const isUnopenedSharedInit = (device: Pick<DeviceExperienceDevice, 'started' | 'vuser_id'>) => !device.started && device.vuser_id === SHARED_LIFECYCLE_VUSER
+
+/** The steps that ran on a device. The one row of a session that never opened is its failed opening, not a step. */
+export function deviceStepTotals(devices: readonly DeviceExperienceDevice[]): { steps: number; failed: number } {
+  const started = devices.filter(device => device.started)
+  return {
+    steps: started.reduce((sum, device) => sum + device.steps, 0),
+    failed: started.reduce((sum, device) => sum + device.failed_steps, 0),
+  }
+}
+
+/** The sessions that never opened, said first, a group's shared init before its devices; '' when every one opened. */
 function unopenedText(experience: RunArchiveDeviceExperience): { text: string; all: boolean } {
-  const { devices } = experience
+  const shared = experience.devices.filter(isUnopenedSharedInit)
+  const devices = unopenedDevicesText(experience, experience.devices.filter(device => !isUnopenedSharedInit(device)))
+  if (shared.length === 0) return devices
+  const text = shared.map(device => `The shared init${device.group ? ` of ${device.group}` : ''} opened no device session: ${unopenedReason(device)}.`).join(' ')
+  if (shared.length === experience.devices.length && !experience.devices_omitted) return { text: `${text} Nothing was measured on a device.`, all: true }
+  return { text: [text, devices.text].filter(Boolean).join(' '), all: devices.all }
+}
+
+function unopenedDevicesText(experience: RunArchiveDeviceExperience, devices: readonly DeviceExperienceDevice[]): { text: string; all: boolean } {
   const unopened = devices.filter(device => !device.started)
   if (unopened.length === 0) return { text: '', all: false }
   const why = [...new Set(unopened.map(unopenedReason))].join('; ')
@@ -164,16 +193,15 @@ function stepText(worst: DeviceExperienceTiming | undefined): string {
 export function deviceAnswer(experience: RunArchiveDeviceExperience, rows: readonly DeviceExperienceTiming[]): string {
   const unopened = unopenedText(experience)
   if (unopened.all) return unopened.text
-  const devices = experience.devices
+  const devices = experience.devices.filter(device => !isUnopenedSharedInit(device))
   const sum = (values: Array<number | undefined>) => values.reduce<number>((total, value) => total + (value ?? 0), 0)
   const remainders = experience.unattributed_crashes ?? []
   const crashes = sum([...devices.map(device => device.crashes), ...remainders.map(item => item.crashes)])
   const notResponding = sum([...devices.map(device => device.not_responding), ...remainders.map(item => item.not_responding)])
   const unknown = devices.filter(device => device.crashes === undefined).length
   const closed = sum(devices.map(device => device.crashes_closed_from_outside))
-  // The one row of a device that never opened is its failed opening, not a step.
-  const started = devices.filter(device => device.started)
-  const parts = [`${counted(sum(started.map(device => device.steps)), 'step run')}`, `${count(sum(started.map(device => device.failed_steps)))} failed`]
+  const ran = deviceStepTotals(devices)
+  const parts = [counted(ran.steps, 'step run'), `${count(ran.failed)} failed`]
   if (unknown < devices.length) parts.push(`${count(crashes)} ${crashes === 1 ? 'crash' : 'crashes'}${closed > 0 ? ` (${count(closed)} of them the app closed from outside)` : ''}`)
   if (notResponding > 0) parts.push(`${count(notResponding)} not responding`)
   if (unknown) parts.push(`crashes not known on ${counted(unknown, 'device VUser')}`)

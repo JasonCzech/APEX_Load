@@ -2358,6 +2358,10 @@ type groupLifecycleBlockOutcome struct {
 	err             error
 }
 
+// lifecycleVUserID is the VUser id on the rows of a group's shared init and
+// teardown, which no VUser of the group runs.
+const lifecycleVUserID = -1
+
 func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx context.Context, group GroupConfig, protoConfig map[string]any, actions []dsl.Action, phase string) (outcome groupLifecycleBlockOutcome) {
 	actionCtx = mge.runtimePause.bind(mge.runtimeResources.bind(actionCtx, group.Name), group.Name)
 	boundaryCtx = mge.runtimePause.bind(mge.runtimeResources.bind(boundaryCtx, group.Name), group.Name)
@@ -2384,19 +2388,35 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 		boundaryCtx,
 	)
 	lifecycleConfig := withDebugEvidenceProtoConfig(protoConfig, group, 0)
+	initStartedAt := time.Now()
 	initErr := callProtocolInit(initCtx, vuProto, lifecycleConfig, group.RedactionConfig)
 	progress := mge.metrics.registerMessagingProgressWithRedaction(vuProto, group.Name, mge.runtimeResources, func() *RedactionConfig { return group.RedactionConfig }, phase)
 	progress.publishBrowser(group.ResultSink, group.Region, func() *RedactionConfig { return group.RedactionConfig })
 	if err := initErr; err != nil {
 		detachInitAdmission()
+		// A shared teardown whose session does not open cost no measurement: it
+		// is a log line only.
+		cutOff := false
+		if phase == "init" {
+			if cutOff = mge.settleCutOffSharedInit(group, lifecycleConfig, initStartedAt, err); !cutOff && boundaryCtx.Err() == nil && actionCtx.Err() == nil {
+				mge.recordDeviceSessionInitFailure(group, lifecycleConfig, lifecycleVUserID, initStartedAt, err)
+			}
+		}
 		func() {
 			defer cancelInit()
 			defer recoverVUserGoroutine(-1, func() *RedactionConfig { return group.RedactionConfig })
 			runProtocolTeardownWithMessagingProgress(vuProto, progress, func() *RedactionConfig { return group.RedactionConfig })
 		}()
-		if boundaryCtx.Err() != nil &&
+		// A device group's teardown block has contexts of its own: they end by
+		// its time limit, which is a session that did not open.
+		if cutOff || boundaryCtx.Err() != nil && (phase != "teardown" || !deviceScript(group.Script)) &&
 			(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 			return groupLifecycleBlockOutcome{}
+		}
+		// The limit reaches the session request as a cancel, which reads as the
+		// end of the run. A server's own refusal keeps its reason.
+		if phase == "teardown" && deviceScript(group.Script) && errors.Is(boundaryCtx.Err(), context.DeadlineExceeded) && errors.Is(err, context.Canceled) {
+			err = errDeviceTeardownNotInTime
 		}
 		groupLogger(group).Error("failed to init lifecycle protocol", "group", group.Name, "phase", phase, "err", protocolInitLogError(group.Script, group.LogHandler, err))
 		return groupLifecycleBlockOutcome{err: err}
@@ -2430,6 +2450,9 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 	// lifecycle boundary before creating any user-phase cleanup obligation.
 	if boundaryCtx.Err() != nil || actionCtx.Err() != nil {
 		blockSettled = true
+		if phase == "init" {
+			mge.settleCutOffSharedInit(group, lifecycleConfig, initStartedAt, nil)
+		}
 		return groupLifecycleBlockOutcome{}
 	}
 
@@ -2442,7 +2465,7 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 		browserInteractionVersion:    group.BrowserInteractionEvidenceVersion,
 		browserDocumentProofVersion:  group.BrowserDocumentProofVersion,
 		browserAuthoredDefinition:    group.BrowserAuthoredDefinition,
-		ID:                           -1,
+		ID:                           lifecycleVUserID,
 		TotalVUsers:                  group.VUsers,
 		ParameterAllocation:          groupParameterAllocation(group, 0),
 		Group:                        group.Name,
@@ -2490,6 +2513,9 @@ func (mge *MultiGroupEngine) runGroupLifecycleBlock(actionCtx, boundaryCtx conte
 	}
 	if !completed && !stoppedByContext {
 		outcome.err = fmt.Errorf("%s lifecycle action failed", phase)
+	}
+	if phase == "init" && stoppedByContext {
+		mge.noteSharedInitCutOff(group)
 	}
 	blockSettled = true
 	return outcome

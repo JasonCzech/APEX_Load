@@ -65,18 +65,30 @@ func DeviceSessionKey(group string, vuser int) string {
 	return strconv.Itoa(vuser) + "." + base64.RawURLEncoding.EncodeToString([]byte(group))
 }
 
+// sharedLifecycleVUserID is the VUser id on the rows of a group's shared
+// init and teardown ("Init/teardown once per group"), which no VUser of the
+// group runs. It is the only negative id a session key may hold.
+const sharedLifecycleVUserID = -1
+
 // parseDeviceSessionKey reads a DeviceSessionKey back. The VUser id is any
 // id the engine's int holds (a distributed run's shard namespaces put every
 // group after the first past 2^31): digits only, no sign, no leading zero
-// but "0" itself.
+// but "0" itself; or exactly "-1", the group's shared init and teardown.
 func parseDeviceSessionKey(key string) (group string, vuser int, ok bool) {
 	head, tail, found := strings.Cut(key, ".")
-	if !found || head == "" || len(head) > 19 || strings.Trim(head, "0123456789") != "" {
+	if !found {
 		return "", 0, false
 	}
-	vuser, err := strconv.Atoi(head)
-	if err != nil || vuser < 0 || strconv.Itoa(vuser) != head {
-		return "", 0, false
+	vuser = sharedLifecycleVUserID
+	if head != strconv.Itoa(sharedLifecycleVUserID) {
+		if head == "" || len(head) > 19 || strings.Trim(head, "0123456789") != "" {
+			return "", 0, false
+		}
+		var err error
+		vuser, err = strconv.Atoi(head)
+		if err != nil || vuser < 0 || strconv.Itoa(vuser) != head {
+			return "", 0, false
+		}
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(tail)
 	if err != nil || len(raw) > 1024 {

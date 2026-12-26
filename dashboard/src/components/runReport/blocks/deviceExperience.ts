@@ -1,5 +1,5 @@
 import { appBuildText } from '../../deviceAppText'
-import { plainUnopenedReason } from '../../deviceExperience/deviceAnswerModel'
+import { deviceStepTotals, isUnopenedSharedInit, plainUnopenedReason } from '../../deviceExperience/deviceAnswerModel'
 import { deviceModelText, deviceOSText, deviceWindowText } from '../../deviceConditions'
 import { deviceOmissionReasonText } from '../../deviceOmissionText'
 import type { FigureLegendItem } from './captureFigure'
@@ -353,10 +353,11 @@ export async function snapshotDeviceExperience(ctx: BlockContext, host: HTMLElem
   }
   if (cut.length) notes.push(`The first ${count(REPORT_LIMITS.tableRows)} rows are shown in ${cut.length === 1 ? cut[0] : `${cut.slice(0, -1).join(', ')} and ${cut[cut.length - 1]}`}; the CSV export lists every row.`)
   const devices = experience.devices
+  const ran = deviceStepTotals(devices)
   const facts = [
-    snapshotFact('Devices', count(devices.length)),
-    snapshotFact('Steps run', count(devices.reduce((sum, device) => sum + device.steps, 0))),
-    snapshotFact('Steps failed', count(devices.reduce((sum, device) => sum + device.failed_steps, 0)), devices.some(device => device.failed_steps > 0) ? 'warn' : 'neutral'),
+    snapshotFact('Devices', count(devices.filter(device => !isUnopenedSharedInit(device)).length)),
+    snapshotFact('Steps run', count(ran.steps)),
+    snapshotFact('Steps failed', count(ran.failed), ran.failed > 0 ? 'warn' : 'neutral'),
   ]
   let figures: SnapshotFigure[] = []
   if (host && (experience.charts?.length ?? 0) > 0) {

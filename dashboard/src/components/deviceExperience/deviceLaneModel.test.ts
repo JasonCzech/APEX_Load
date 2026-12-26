@@ -80,7 +80,7 @@ describe('deviceLanes', () => {
       ['Pixel 8', false, false],
       ['Tablet', true, true],
     ])
-    expect(lanes[1].emptyReason).toMatch(/^No device session record in this group\. Its VUsers may not have started/)
+    expect(lanes[1].emptyReason).toBe('No device session record in this group. Its VUsers may not have started, or their sessions did not open. If a session failed to open, the generator log gives a short reason.')
   })
 
   it('says a group may be among the sessions the report leaves out, not that none started', () => {
@@ -121,6 +121,16 @@ describe('deviceLanes', () => {
       ],
     })
     expect(lanes.map(lane => lane.label)).toEqual(['Phones, device 2 (Galaxy S24, Android 14)', 'Phones, device 3 (OS 17)', 'Phones, device 4'])
+  })
+
+  it('names the session of a shared init and teardown, which is no VUser', () => {
+    const lanes = deviceLanes({ groups: [{ name: 'Mobile', protocol: 'appium' }] as never }, {
+      device_sessions: [session('Mobile', 1, 'Pixel 8'), session('Mobile', -1, 'Pixel 8')],
+      device_sessions_unopened: [{ group: 'Tablet', vuser_id: -1, session_key: '-1.VGFibGV0', failure_reason: 'no device available', steps: 1, failed_steps: 1 }],
+    })
+    // The unopened one is named as the server names it (TestSharedInitIsNamedInReports).
+    expect(lanes.map(lane => lane.label)).toEqual(['Pixel 8 · shared init/teardown', 'Pixel 8 · VUser 1', 'Tablet, shared init'])
+    expect(lanes[2].emptyReason).toBe('No device session record for the group’s shared init. Its one step failed. First error: no device available')
   })
 
   it('keeps lane labels unique: by VUser, then by group', () => {

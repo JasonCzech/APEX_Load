@@ -2238,8 +2238,11 @@ cannot be brought back.
   free. An archive whose new copy is larger than 5 GiB is rewritten only when no other copy
   is waiting; until then the log gives, at each pass that meets such runs, how many it met
   (at most 25, so there can be more) and the ID and size of one. A pass also stops once 25
-  runs did not fit, these large ones included, or once 10 archives could not be rewritten.
-  With object storage these limits count the controller's local disk only.
+  runs did not fit, these large ones included, or once 10 runs failed because their archive
+  could not be read or rewritten. Runs without a device can be among them: the log then says
+  that APEX could not check the run. Later passes take most of the failed runs last, so they
+  do not keep the others waiting. With object storage the disk limits count the controller's
+  local disk only.
 - **Copies on another controller's disk.** With object storage and controllers that do not share
   a staging directory, the controller that archived a run can keep its own local copy, with the
   device files, after another controller deleted them from the bucket. APEX does not serve that
@@ -2277,8 +2280,15 @@ reason.
 
 **Logs give short reasons for device steps.** The generator's and the controller's logs give
 APEX's own short reason for a failed device step or session, because the Appium driver's
-words can name the device. Read the full error in the run's **Device** tab. An error APEX found
-itself, such as a missing parameter or secret, is logged in full.
+words can name the device. They also leave out the selector and the name of a missing step
+setting. Read the full error of a failed step, or of a session that did not open, in the run's
+**Device** tab. The session of a shared teardown (**Init/teardown once per group**) that
+does not open is not in that tab: the log line is all there is. If it says that no session
+opened in time for the shared teardown, raise `APEXLOAD_TEARDOWN_TIMEOUT` (30 s unless set)
+on the generator. A session that did not
+close cleanly (`protocol teardown failed`) is not in that tab either: read the Appium
+server's own log. An error that APEX finds before it asks the
+device, such as a missing parameter or secret, is normally logged in full.
 
 **A device that does not open no longer fails a run with load.** This is about Appium
 groups without a device list, on Android too, except arrival-rate groups and groups of

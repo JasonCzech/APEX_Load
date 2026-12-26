@@ -99,14 +99,22 @@ func (a *Appium) stillClosing(s *iosApp) bool {
 // that it is there while the expected one is not: a tap in the other app came
 // back to it, say, and no step opened it. An app that stopped in front and is
 // still to be started again stays the expected one: the other may be in front
-// only because it stopped.
+// only because it stopped. That is over once a start whose command failed left
+// it running and the other came to the front after that start.
 func (a *Appium) followFront() {
-	if !a.notInFront() || a.crash.relaunch && a.crash.relaunchApp == a.crash.app {
+	w := a.crash
+	restart := w.relaunch && w.relaunchApp == w.app
+	if !a.notInFront() || restart && (w.relaunchTries == 0 || a.ios.state < appStateSuspended) {
 		return
 	}
-	at := slices.IndexFunc(a.ios.behind, func(b iosApp) bool { return b.answered && b.state == appStateForeground })
+	at := slices.IndexFunc(a.ios.behind, func(b iosApp) bool {
+		return b.answered && b.state == appStateForeground && (!restart || b.frontSince.After(w.relaunchSent))
+	})
 	if at < 0 {
 		return
+	}
+	if restart {
+		w.relaunch, w.relaunchTries = false, 0
 	}
 	back := a.ios.behind[at]
 	a.crash.bringForward(back.name, a.crash.watchedFrom(back.name))
@@ -202,12 +210,15 @@ func (a *Appium) takeExit(app string, aliveFrom time.Time) appExit {
 // resumedApp is an app that a step sent to the background and brought back:
 // its process before that (0: not known), when it surely ran, and the launch
 // step that did it (nil: mobile: backgroundApp with a time). unsure: the
-// process may be one from before the app was last seen in front.
+// process may be one from before the app was last seen in front. processFrom is
+// when process was asked for, and exit an end since then that noteExits kept.
 type resumedApp struct {
-	process   int
-	unsure    bool
-	aliveFrom time.Time
-	launch    *launchOutcome
+	process     int
+	processFrom time.Time
+	exit        appExit
+	unsure      bool
+	aliveFrom   time.Time
+	launch      *launchOutcome
 }
 
 // goesAndComesBack reports mobile: backgroundApp with a time.
@@ -259,14 +270,14 @@ func (a *Appium) noteProcess(ctx context.Context, action *protocol.Action) {
 func (s *iosApp) resumes(action *protocol.Action, commandErr error, launch *launchOutcome) *resumedApp {
 	switch {
 	case launch != nil && launch.startedOK && launch.bundle == s.name:
-		resumed := &resumedApp{process: s.process, unsure: s.cameBack, aliveFrom: s.aliveFrom, launch: launch}
+		resumed := &resumedApp{process: s.process, processFrom: s.processFrom, exit: s.exit, unsure: s.cameBack, aliveFrom: s.aliveFrom, launch: launch}
 		if launch.terminated || launch.stateBefore == appStateNotRunning {
 			// Known to be a new process: it is only noted, for the next launch.
 			resumed.process = 0
 		}
 		return resumed
 	case commandErr == nil && s.process != 0 && goesAndComesBack(action):
-		return &resumedApp{process: s.process, unsure: s.cameBack, aliveFrom: s.aliveFrom}
+		return &resumedApp{process: s.process, processFrom: s.processFrom, exit: s.exit, unsure: s.cameBack, aliveFrom: s.aliveFrom}
 	}
 	return nil
 }
@@ -276,7 +287,9 @@ func (s *iosApp) resumes(action *protocol.Action, commandErr error, launch *laun
 // state never said so: the crash that iOS logged for it is returned, also when
 // the launch that started it again failed, and a measured launch that was taken
 // for a warm one was a cold one (countColdAfterAll). Where the process it had
-// is not sure, only an end that iOS logged shows that.
+// is not sure, only an end that iOS logged shows that. An end from before the app
+// was last seen running is one that iPadOS started it again after, before the
+// step: its crash counts as that, and the launch is still a warm one.
 func (a *Appium) endedUnseen(ctx context.Context, s *iosApp) []crashEvent {
 	was := s.resumed
 	s.resumed = nil
@@ -288,16 +301,28 @@ func (a *Appium) endedUnseen(ctx context.Context, s *iosApp) []crashEvent {
 	if was.process == 0 || s.process == 0 || s.process == was.process {
 		return nil
 	}
-	exit := a.stopReason(ctx, s.name, was.aliveFrom)
-	if was.launch != nil && was.launch.measured && (!was.unsure || !exit.at.IsZero()) {
+	since := was.aliveFrom
+	if !was.processFrom.IsZero() && was.processFrom.Before(since) {
+		since = was.processFrom
+	}
+	if s.exit.reason == "" {
+		s.exit = was.exit
+	}
+	exit := a.stopReason(ctx, s.name, since)
+	before := !exit.at.IsZero() && !exit.at.After(was.aliveFrom)
+	if was.launch != nil && was.launch.measured && !before && (!was.unsure || !exit.at.IsZero()) {
 		s.cold = was.launch
 	}
 	if !exit.crashed {
 		return nil
 	}
 	s.startedAgain = true
+	message := ownStartedAgain
+	if before {
+		message = ownRunningAgain
+	}
 	return []crashEvent{{kind: crashKindCrash, app: s.name, at: time.Now().UTC(), source: crashSourceLog, reasoned: true,
-		exception: exit.reason, message: ownStartedAgain}}
+		exception: exit.reason, message: message, beforeStep: before}}
 }
 
 // countColdAfterAll counts a launch as cold that found the app in the

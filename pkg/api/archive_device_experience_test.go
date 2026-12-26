@@ -21,6 +21,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/dsl"
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 )
 
@@ -1254,5 +1255,26 @@ func TestDeviceChartLegendClearsLongZoneTimes(t *testing.T) {
 	short := string(svgLineChart(title, "ms", "07:24:50 UTC", "07:26:45 UTC", series))
 	if !strings.Contains(short, fmt.Sprintf(`viewBox="0 0 %d %d"`, reportChartWidth, reportChartHeight)) || !strings.Contains(short, fmt.Sprintf(`y="%d" width="10"`, reportChartHeight-reportChartPadB+11)) {
 		t.Fatalf("UTC times moved the legend: %s", short)
+	}
+}
+
+// The session of a group's shared init and teardown is named as what it is, not
+// as a VUser, in the report's rows and in what the report prints of them. The
+// dashboard's lanes use the same words (deviceLaneModel.test.ts).
+func TestSharedInitIsNamedInReports(t *testing.T) {
+	acc := newArchiveDeviceExperienceAccumulator(nil, nil)
+	report := &RunArchiveReport{DeviceExperience: acc.result(deviceExperienceInputs{
+		sessions: []DeviceSession{{Group: "Mobile", VUserID: -1, DeviceLabel: "Pixel 8"}, {Group: "Mobile", VUserID: 1, DeviceLabel: "Pixel 8"}, {Group: "Phones", VUserID: -1}},
+		unopened: []DeviceSessionUnopened{{Group: "Tablet", VUserID: -1, FailureReason: engine.DeviceStillOpening + " (after 300 s)", Steps: 1, FailedSteps: 1}},
+	})}
+	var names []string
+	for _, row := range buildDeviceExperienceView(report).Devices.Rows {
+		names = append(names, row[0].Text)
+	}
+	if want := []string{"Pixel 8 (Mobile, shared init/teardown)", "Pixel 8 (Mobile, VUser 1)", "Phones, shared init/teardown", "Tablet, shared init"}; !slices.Equal(names, want) {
+		t.Fatalf("names %q, want %q", names, want)
+	}
+	if status := buildDeviceExperienceView(report).Devices.Rows[3][1].Text; status != "Never started: "+engine.DeviceStillOpening {
+		t.Fatalf("status %q", status)
 	}
 }

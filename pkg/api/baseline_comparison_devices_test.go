@@ -1104,3 +1104,320 @@ func TestDeviceStepRunsAreReadFromTheArchive(t *testing.T) {
 		t.Fatalf("groups with an iPad: %v", run.iosGroups)
 	}
 }
+
+// The engine writes rows of its own when a device session fails, and only
+// then. They are no steps, so a short outage holds nothing; the runs a device
+// did not measure do, with the reason that they are missing. Read from the
+// archive, in both populations.
+func TestFailedDeviceSessionsHoldOnlyWhenRunsAreMissing(t *testing.T) {
+	type side struct {
+		runs                         []int // of each virtual user; -1 is a session that never opened
+		renewals, noData, failedStep int
+		shared                       bool     // the group's shared init got no session
+		initRuns                     int      // times the script's ten init steps ran
+		initOnly                     []string // of each virtual user, rows besides its runs: "passed" or "failed" init steps, "open" is a failed one that left a transaction open, or a failed "teardown"
+		sharedInit                   string   // the same for a step of the shared init
+		exported                     bool     // the errors are worded as an exported run's
+		stepName                     string
+		http                         bool // an HTTP group measured too
+	}
+	server, store := baselineTestServer(t)
+	read := func(id, population string, s side) *baselineComparisonRun {
+		test := comparisonArchiveFixture(t, server, store, id, 100, 100)
+		dir := server.runner.archives[id].ArchivePath
+		manifest, err := loadRunArchiveManifestFromRecord(server.runner.archives[id])
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest.Provenance.Groups[1].Protocol = "appium"
+		manifest.InitialProvenance.Groups[1].Protocol = "appium"
+		data, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		at := manifest.Provenance.StartedAt.Add(40 * time.Second)
+		untimed := map[string]string{protocol.DeviceTransitionDimension: protocol.DeviceTransitionNotTimed}
+		var rows []any
+		engineRow := func(vuser int, name, phase, dependency, message string) {
+			rows = append(rows, TransactionEvent{Timestamp: at, Group: "search", VUserID: vuser, ActionName: name, Phase: phase, DependencyType: dependency, ErrorMessage: message})
+		}
+		notOpened, notReopened := "appium session not created: no device (after 30 s)", "session_lost: could not reopen the appium session (attempt 1): connection refused"
+		if s.exported {
+			notOpened, notReopened = engine.DeviceNotOpened+"x", engine.DeviceNotReopened+"x"
+		}
+		failed := s.failedStep
+		for i, runs := range s.runs {
+			if runs < 0 {
+				engineRow(i+1, "Device session", "init", "appium", notOpened)
+			}
+			for run := range runs {
+				for _, name := range []string{"Home", cmp.Or(s.stepName, "Open order")} {
+					transaction := "Order"
+					step := TransactionEvent{Timestamp: at, Group: "search", VUserID: i + 1, ActionName: name, DependencyType: "appium", Success: true, DurationMs: 100}
+					if name == "Home" {
+						transaction = "Home"
+						if run%2 == 0 {
+							step.PropertyDimensions = untimed
+							step.ProtocolEvidence = map[string]any{deviceStepEvidenceKey: map[string]any{protocol.DeviceStepReadyBeforeTapKey: true}}
+						}
+					} else if failed > 0 {
+						failed--
+						step.Success = false
+					}
+					whole := step
+					whole.Population, whole.ActionName, whole.SourceTransaction, whole.ProtocolEvidence = "transaction", "end", transaction, nil
+					rows = append(rows, step, whole)
+				}
+			}
+		}
+		for range s.initRuns {
+			for step := range 10 {
+				rows = append(rows, TransactionEvent{Timestamp: at, Group: "search", VUserID: 1, ActionName: fmt.Sprintf("Start %d", step), Phase: "init", DependencyType: "appium", Success: true, DurationMs: 100})
+			}
+		}
+		lifecycleRow := func(vuser int, what string) {
+			for _, phase := range []string{"init", "teardown"} {
+				success := phase == "init" && what != "failed" && what != "open"
+				if phase == "teardown" && what != "teardown" {
+					continue
+				}
+				rows = append(rows, TransactionEvent{Timestamp: at, Group: "search", VUserID: vuser, ActionName: "Open app " + phase, Phase: phase, DependencyType: "appium", Success: success, DurationMs: 100})
+			}
+		}
+		for i, what := range s.initOnly {
+			lifecycleRow(i+1, what)
+			if what == "open" {
+				// The engine closes it when the virtual user ends, after init.
+				rows = append(rows, TransactionEvent{Timestamp: at, Group: "search", VUserID: i + 1, ActionName: "Sign in", SourceTransaction: "Sign in", Population: "transaction", BusinessTransaction: true, Phase: "action", ErrorMessage: "source transaction ended without a matching end marker", DurationMs: 100})
+			}
+		}
+		if s.sharedInit != "" {
+			lifecycleRow(-1, s.sharedInit)
+		}
+		if s.http {
+			for range 200 {
+				rows = append(rows,
+					TransactionEvent{Timestamp: at, Group: "checkout", ActionName: "request", DependencyType: "http", Success: true, DurationMs: 100},
+					TransactionEvent{Timestamp: at, Group: "checkout", ActionName: "end", SourceTransaction: "Purchase", Population: "transaction", Success: true, DurationMs: 100})
+			}
+		}
+		for range s.renewals {
+			engineRow(1, "session renewal", "", "", notReopened)
+		}
+		for range s.noData {
+			engineRow(1, "data source", "", "", "no rows left")
+		}
+		if s.shared {
+			engineRow(-1, "Device session", "init", "appium", notOpened)
+		}
+		writeJSONL(t, filepath.Join(dir, "transactions.jsonl"), rows...)
+		run, err := server.readBaselineComparisonRun(t.Context(), test, BaselineComparisonRequest{Population: population}, defaultBaselineComparisonPolicy())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	three := []int{150, 150, 150}
+	const nothing = "Nothing was measured on the devices of a group in the current run: group search, "
+	const missing, unopened = "Fewer runs were measured than in the baseline: ", "More devices never opened a session than in the baseline: "
+	number := 0
+	for name, tc := range map[string]struct {
+		current, baseline side
+		identity, metric  string
+		groups            []string
+		reason            string // "" passes
+		rowsHeld          bool   // rows are held too
+		lifecycleRows     bool   // the actions have rows of init and teardown with too few runs, which no hold explains
+	}{
+		"three failed renewals that cost two runs": {current: side{runs: []int{298}, renewals: 3}, baseline: side{runs: []int{300}}},
+		"the same, exported":                       {current: side{runs: []int{298}, renewals: 3, exported: true}, baseline: side{runs: []int{300}}},
+		"twenty attempts that cost no run":         {current: side{runs: []int{300}, renewals: 20}, baseline: side{runs: []int{300}}},
+		"an outage of the baseline only":           {current: side{runs: []int{300}}, baseline: side{runs: []int{200}, renewals: 20}},
+		"fewer runs without a failed session":      {current: side{runs: []int{200}}, baseline: side{runs: []int{300}}},
+		"1.7% of the runs, P95":                    {current: side{runs: []int{295}, renewals: 3}, baseline: side{runs: []int{300}}},
+		"a third of the runs": {current: side{runs: []int{200}, renewals: 20}, baseline: side{runs: []int{300}},
+			reason: missing + "400 against 600 (33.3% fewer), on all devices of group search. In the current run a lost device session could not be opened again (20 times). The response times leave these runs out"},
+		"a third of the runs, exported":                                      {current: side{runs: []int{200}, renewals: 20, exported: true}, baseline: side{runs: []int{300}}, reason: missing + "400 against 600"},
+		"a third of the runs, although the baseline had failed renewals too": {current: side{runs: []int{200}, renewals: 1}, baseline: side{runs: []int{300}, renewals: 20}, reason: missing + "400 against 600"},
+		"a third of the runs, one is chosen":                                 {identity: "chosen", current: side{runs: []int{200}, renewals: 20}, baseline: side{runs: []int{300}}, reason: missing + "200 against 300"},
+		"a third of the runs, error rate": {metric: "error_rate_pct", current: side{runs: []int{200}, renewals: 20}, baseline: side{runs: []int{300}},
+			reason: missing + "400 against 600 (33.3% fewer), on all devices of group search. In the current run a lost device session could not be opened again (20 times). The error rate leaves these runs out"},
+		"the data ran out": {current: side{runs: []int{200}, noData: 1}, baseline: side{runs: []int{300}},
+			reason: missing + "400 against 600 (33.3% fewer), on all devices of group search. In the current run a virtual user's data could not be loaded (1 time)."},
+		"one device of three never opened": {current: side{runs: []int{150, 150, -1}}, baseline: side{runs: three},
+			reason: unopened + "1 of 3 (33.3%) against 0 of 3 (0.0%), in group search. The response times leave their runs out"},
+		"one device of three never opened, the others ran more": {current: side{runs: []int{225, 225, -1}}, baseline: side{runs: three}, reason: unopened + "1 of 3"},
+		"one device of three never opened in both":              {current: side{runs: []int{150, 150, -1}}, baseline: side{runs: []int{150, 150, -1}}},
+		// An older archive can have such a row for the shared teardown.
+		"the shared teardown got no session, 5% fewer runs": {current: side{runs: []int{95, 95, 95}, shared: true}, baseline: side{runs: []int{100, 100, 100}}},
+		"a generator whose shared init got no session": {current: side{runs: []int{150, 150}, shared: true}, baseline: side{runs: three},
+			reason: missing + "600 against 900 (33.3% fewer), on all devices of group search. In the current run in the group's shared init a device session did not open (1 time)."},
+		"init steps that ran again do not stand for missing runs": {current: side{runs: []int{200}, renewals: 5, initRuns: 21}, baseline: side{runs: []int{300}, initRuns: 1}, reason: missing + "400 against 600", rowsHeld: true},
+		"no device opened in either run": {current: side{http: true, runs: []int{-1, -1}}, baseline: side{http: true, runs: []int{-1, -1}},
+			reason: nothing + "where a device session did not open (2 times)"},
+		"no device opened in either run, error rate":    {metric: "error_rate_pct", current: side{http: true, runs: []int{-1}}, baseline: side{http: true, runs: []int{-1}}, reason: nothing},
+		"no device opened in either run, throughput":    {metric: "successful_throughput", current: side{http: true, runs: []int{-1}}, baseline: side{http: true, runs: []int{-1}}, reason: nothing},
+		"no device opened in either run, device metric": {metric: "device_ui_p90", current: side{http: true, runs: []int{-1}}, baseline: side{http: true, runs: []int{-1}}, reason: nothing},
+		"no device opened, the baseline measured": {current: side{http: true, runs: []int{-1, -1}}, baseline: side{http: true, runs: []int{150, 150}},
+			reason: nothing + "where a device session did not open (2 times)", rowsHeld: true},
+		"no device opened in either run, another group is judged":           {groups: []string{"checkout"}, current: side{http: true, runs: []int{-1}}, baseline: side{http: true, runs: []int{-1}}},
+		"no device opened in either run, a step of another group is chosen": {identity: "other", current: side{http: true, runs: []int{-1}}, baseline: side{http: true, runs: []int{-1}}},
+		"no device opened in either run, its step is chosen":                {identity: "chosen", current: side{http: true, runs: []int{-1}}, baseline: side{http: true, runs: []int{-1}}, reason: nothing},
+		"the shared init got no session in either run": {current: side{http: true, shared: true}, baseline: side{http: true, shared: true},
+			reason: nothing + "where in the group's shared init a device session did not open (1 time)"},
+		"the device group has no row at all": {current: side{http: true}, baseline: side{http: true}, reason: nothing + "which has no recorded step"},
+		"init failed inside a transaction on every device, another group's name is chosen": {identity: "other", groups: []string{"checkout", "search"},
+			current: side{http: true, initOnly: []string{"open", "open"}}, baseline: side{http: true, initOnly: []string{"open", "open"}},
+			reason: nothing + "where only init or teardown steps ran, and an init step failed (2 times)", rowsHeld: true},
+		"init failed on one device of three": {current: side{runs: []int{150, 150}, initOnly: []string{"passed", "passed", "failed"}}, baseline: side{runs: three, initOnly: []string{"passed", "passed", "passed"}},
+			reason: missing + "600 against 900 (33.3% fewer), on all devices of group search. In the current run an init step failed (1 time). The response times leave these runs out", rowsHeld: true},
+		"init failed on one device of three, error rate": {metric: "error_rate_pct", current: side{runs: []int{150, 150}, initOnly: []string{"passed", "passed", "failed"}}, baseline: side{runs: three, initOnly: []string{"passed", "passed", "passed"}},
+			reason: missing + "600 against 900 (33.3% fewer), on all devices of group search. In the current run an init step failed (1 time). The error rate leaves these runs out", rowsHeld: true},
+		"init failed once, 1.7% of the runs": {current: side{runs: []int{295}, initOnly: []string{"failed"}}, baseline: side{runs: []int{300}, initOnly: []string{"passed"}}, rowsHeld: true, lifecycleRows: true},
+		"init failed and a session was lost": {current: side{runs: []int{200}, renewals: 2, initOnly: []string{"failed"}}, baseline: side{runs: []int{300}, initOnly: []string{"passed"}},
+			reason: missing + "400 against 600 (33.3% fewer), on all devices of group search. In the current run an init step failed (1 time), and a lost device session could not be opened again (2 times).", rowsHeld: true},
+		"a generator whose shared init failed": {current: side{runs: []int{150, 150}, sharedInit: "failed"}, baseline: side{runs: three, sharedInit: "passed"},
+			reason: missing + "600 against 900 (33.3% fewer), on all devices of group search. In the current run in the group's shared init a step failed (1 time).", rowsHeld: true},
+		"init failed on every device in both runs": {current: side{http: true, initOnly: []string{"failed", "failed"}}, baseline: side{http: true, initOnly: []string{"failed", "failed"}},
+			reason: nothing + "where only init or teardown steps ran, and an init step failed (2 times)", rowsHeld: true},
+		"init failed on every device, throughput":            {metric: "successful_throughput", current: side{http: true, initOnly: []string{"failed"}}, baseline: side{http: true, initOnly: []string{"failed"}}, reason: nothing + "where only init or teardown steps ran, and", rowsHeld: true},
+		"init failed on every device, the baseline measured": {current: side{http: true, initOnly: []string{"failed"}}, baseline: side{http: true, runs: []int{150}}, reason: nothing + "where only init or teardown steps ran, and an init step failed (1 time)", rowsHeld: true},
+		"an init step failed, but a device measured":         {current: side{runs: []int{300}, sharedInit: "failed"}, baseline: side{runs: []int{300}}, rowsHeld: true, lifecycleRows: true},
+		"the shared init's step failed":                      {current: side{http: true, sharedInit: "failed"}, baseline: side{http: true, sharedInit: "failed"}, reason: nothing + "where only init or teardown steps ran, and an init step failed (1 time)", rowsHeld: true},
+		"the session was lost after init": {current: side{http: true, initOnly: []string{"passed"}, renewals: 1}, baseline: side{http: true, initOnly: []string{"passed"}, renewals: 1},
+			reason: nothing + "where only init or teardown steps ran, and a lost device session could not be opened again (1 time)", rowsHeld: true},
+		"the data ran out after init": {current: side{http: true, initOnly: []string{"passed"}, noData: 1}, baseline: side{http: true, initOnly: []string{"passed"}},
+			reason: nothing + "where only init or teardown steps ran, and a virtual user's data could not be loaded (1 time)", rowsHeld: true},
+		"init passed on one device, the other never opened": {current: side{http: true, runs: []int{0, -1}, initOnly: []string{"passed"}}, baseline: side{http: true, initOnly: []string{"passed", "passed"}},
+			reason: nothing + "where only init or teardown steps ran, and a device session did not open (1 time)", rowsHeld: true},
+		"a script with init steps only":                 {current: side{http: true, initOnly: []string{"passed", "passed"}}, baseline: side{http: true, initOnly: []string{"passed", "passed"}}, lifecycleRows: true},
+		"a script with init steps only, all shared":     {current: side{http: true, sharedInit: "passed"}, baseline: side{http: true, sharedInit: "passed"}, lifecycleRows: true},
+		"a script with init and a teardown that failed": {current: side{http: true, initOnly: []string{"teardown"}}, baseline: side{http: true, initOnly: []string{"teardown"}}, lifecycleRows: true},
+		"init failed, another group is judged":          {groups: []string{"checkout"}, current: side{http: true, initOnly: []string{"failed"}}, baseline: side{http: true, initOnly: []string{"failed"}}},
+		"no device opened in either run, its group is named and another group has the chosen name": {identity: "other", groups: []string{"checkout", "search"}, current: side{http: true, runs: []int{-1}}, baseline: side{http: true, runs: []int{-1}},
+			reason: nothing + "where a device session did not open (1 time)"},
+		"a step that failed is still a step": {current: side{runs: []int{300}, failedStep: 45, renewals: 3}, baseline: side{runs: []int{300}},
+			reason: "More runs failed than in the baseline: 45 of 300 (15.0%) against 0 of 300 (0.0%), for step Open order"},
+		"a step with the name of the engine's row": {current: side{runs: []int{300}, failedStep: 45, stepName: "session renewal"}, baseline: side{runs: []int{300}, stepName: "session renewal"},
+			reason: "More runs failed than in the baseline: 45 of 300 (15.0%) against 0 of 300 (0.0%), for step session renewal"},
+	} {
+		for _, population := range []string{"transaction", "action"} {
+			number++
+			request := BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, Population: population, RegressionMetrics: []string{cmp.Or(tc.metric, "successful_p95")}}
+			if tc.identity != "" {
+				request.RegressionIdentities = []string{map[string]string{"transaction": "Order", "action": "Open order"}[population]}
+			}
+			if tc.identity == "other" {
+				request.RegressionIdentities = []string{map[string]string{"transaction": "Purchase", "action": "request"}[population]}
+			}
+			request.RegressionGroups = tc.groups
+			current, baseline := read(fmt.Sprintf("current-%d", number), population, tc.current), read(fmt.Sprintf("baseline-%d", number), population, tc.baseline)
+			out := compareBaselineRuns(current, []*baselineComparisonRun{baseline}, request, defaultBaselineComparisonPolicy())
+			var held []string
+			for _, e := range out.Verdict.Evidence {
+				if e.Status == "not_evaluated" && !((tc.rowsHeld || tc.lifecycleRows && population == "action") && e.RowID != "") {
+					held = append(held, e.Reason)
+				}
+			}
+			status := "passed"
+			if tc.lifecycleRows && population == "action" {
+				status = "not_evaluated"
+			}
+			if tc.reason == "" && (out.Verdict.Status != status || len(held) > 0) || tc.reason != "" && (out.Verdict.Status != "not_evaluated" || len(held) != 1 || !strings.HasPrefix(held[0], tc.reason)) {
+				t.Errorf("%s, %s: %s %q", name, population, out.Verdict.Status, held)
+			}
+			for _, row := range out.Transactions {
+				if tc.current.stepName == "" && (row.Name == "session renewal" || row.Name == "Device session" || row.Name == "data source") {
+					t.Errorf("%s, %s: the engine's row is compared: %s", name, population, row.Name)
+				}
+			}
+			if noted := slices.ContainsFunc(current.warnings, func(w string) bool { return strings.HasPrefix(w, "Device group search: ") }); noted != (tc.current.renewals+tc.current.noData > 0 || slices.Contains(tc.current.runs, -1) || tc.current.shared) {
+				t.Errorf("%s, %s: warnings %q", name, population, current.warnings)
+			}
+		}
+	}
+}
+
+// No device of the group measured anything.
+func TestNoDeviceSessionAtAllIsNotAPass(t *testing.T) {
+	current, baseline := &baselineComparisonRun{}, &baselineComparisonRun{}
+	for vuser := range 3 {
+		current.countDeviceRun(&TransactionEvent{ActionName: "Device session", Phase: "init", DependencyType: "appium", VUserID: vuser + 1}, "devices")
+		baseline.countDeviceRun(&TransactionEvent{ActionName: "Open order", Success: true, DurationMs: 100, VUserID: vuser + 1}, "devices")
+	}
+	snapshot := &BaselineComparisonSnapshot{Policy: defaultBaselineComparisonPolicy(), Current: BaselineRunIdentity{ID: "current"}, Baselines: []BaselineRunIdentity{{ID: "baseline"}},
+		Request:      BaselineComparisonRequest{Population: "action"},
+		deviceRuns:   map[string]map[baselineDeviceStep]*baselineDeviceStepRuns{"current": current.deviceRuns, "baseline": baseline.deviceRuns},
+		deviceFaults: map[string]map[string]*baselineDeviceFaults{"current": current.deviceFaults, "baseline": baseline.deviceFaults}}
+	v := &BaselineRegressionVerdict{}
+	holdBaselineForMissingDeviceRuns(snapshot, []string{"successful_p95"}, v)
+	if len(v.Evidence) != 1 || !strings.HasPrefix(v.Evidence[0].Reason, "Nothing was measured on the devices of a group in the current run: group devices, where a device session did not open (3 times)") {
+		t.Fatalf("evidence %+v", v.Evidence)
+	}
+}
+
+// The PDF says why a comparison has no verdict, or regressed, as the HTML does.
+func TestBaselinePDFNamesTheVerdictReasons(t *testing.T) {
+	out := compareBaselineRuns(deviceComparisonRun("current", nil), []*baselineComparisonRun{deviceComparisonRun("baseline", nil)}, BaselineComparisonRequest{BaselineIDs: []string{"baseline"}}, defaultBaselineComparisonPolicy())
+	out.Transactions = []BaselineComparisonRow{{ID: "tx/0", Name: "Order"}, {ID: "tx/1", Name: "Browse"}, {ID: "tx/2", Name: "Pay"}}
+	const reason = "More runs failed than in the baseline: 20 of 150 (13.3%) against 0 of 150 (0.0%), for transaction Order"
+	out.Verdict = &BaselineRegressionVerdict{Status: "not_evaluated", Evidence: []BaselineRegressionEvidence{
+		{BaselineID: "baseline", Metric: "successful_p95", Status: "not_evaluated", Reason: reason},
+		{BaselineID: "baseline", RowID: "tx/0", Metric: "error_rate_pct", Status: "passed", Current: p90(0), Baseline: p90(0)},
+		{BaselineID: "baseline", RowID: "tx/0", Metric: "successful_p99", Status: "not_evaluated", Reason: "Unavailable"},
+		{BaselineID: "baseline", RowID: "tx/1", Metric: "successful_p99", Status: "not_evaluated", Reason: "Unavailable"},
+		{BaselineID: "baseline", RowID: "tx/2", Metric: "successful_p95", Status: "regressed", Current: p90(250), Baseline: p90(150)},
+	}}
+	var lines []string
+	baselineComparisonReportRenderer().PDF(&runArchiveHTMLReportData{Report: &RunArchiveReport{BaselineComparison: out}}, &lines)
+	at := slices.Index(lines, "Regression verdict: not_evaluated")
+	want := []string{
+		"successful_p95: Regressed · Pay · baseline baseline · current 250 / baseline 150",
+		"successful_p95: Not evaluated · baseline baseline · " + reason,
+		"successful_p99: Not evaluated · 2 rows · baseline baseline · Unavailable",
+	}
+	if at < 0 || len(lines) < at+4 || !slices.Equal(lines[at+1:at+4], want) || strings.Contains(strings.Join(lines, "\n"), "error_rate_pct") {
+		t.Fatalf("lines %q", lines)
+	}
+}
+
+// Rows with one name are told apart by group and load window, and many of them
+// leave room for the rest of the section.
+func TestBaselinePDFTellsRowsApartAndStopsAtALimit(t *testing.T) {
+	window := func(load, from, to float64) *BaselineLoadWindow {
+		return &BaselineLoadWindow{Load: load, BaselineComparisonWindow: BaselineComparisonWindow{StartSeconds: from, EndSeconds: to}}
+	}
+	out := &BaselineComparisonSnapshot{Transactions: []BaselineComparisonRow{
+		{ID: "tx/0", Name: "Order", Group: "web", Window: window(100, 30, 90)},
+		{ID: "tx/1", Name: "Order", Group: "web", Window: window(200, 120, 180)},
+		{ID: "tx/2", Name: "Order", Group: "iPads", Window: window(2, 30, 90)},
+		{ID: "tx/3", Name: "Pay", Group: "web", Window: window(100, 30, 90)},
+	}, Verdict: &BaselineRegressionVerdict{Status: "regressed"}}
+	regressed := func(id string, value float64) {
+		out.Verdict.Evidence = append(out.Verdict.Evidence, BaselineRegressionEvidence{BaselineID: "b", RowID: id, Metric: "successful_p95", Status: "regressed", Current: p90(value), Baseline: p90(100)})
+	}
+	for i := range 4 {
+		regressed(fmt.Sprintf("tx/%d", i), 250)
+	}
+	want := []string{
+		"successful_p95: Regressed · Order · group web · 100 VUsers, 30-90 s · baseline b · current 250 / baseline 100",
+		"successful_p95: Regressed · Order · group web · 200 VUsers, 120-180 s · baseline b · current 250 / baseline 100",
+		"successful_p95: Regressed · Order · group iPads · 2 VUsers, 30-90 s · baseline b · current 250 / baseline 100",
+		"successful_p95: Regressed · Pay · baseline b · current 250 / baseline 100",
+	}
+	lines := baselineVerdictReasonLines(out)
+	// The three rows named Order have the same figures, but are not one check.
+	if !slices.Equal(lines, want) {
+		t.Fatalf("lines %q", lines)
+	}
+	for i := range 40 {
+		regressed("tx/3", float64(300+i))
+	}
+	lines = baselineVerdictReasonLines(out)
+	if len(lines) != maxBaselineVerdictReasonLines+1 || lines[len(lines)-1] != "and 32 more that did not pass" {
+		t.Fatalf("%d lines, last %q", len(lines), lines[len(lines)-1])
+	}
+}

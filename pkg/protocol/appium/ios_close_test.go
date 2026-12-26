@@ -664,6 +664,7 @@ func TestTeardownDoesNotSwitchTheCheckOn(t *testing.T) {
 	t.Parallel()
 	fake := &fakeAppium{looks: 2}
 	device := startFreezeShop(t, fake, nil)
+	fake.onFreeze(func(z *fakeFreeze) { z.infoAsks = 0 }) // The session asks once as it opens.
 	device.BeginTeardownSteps()
 	result := run(t, device, tap(nil))
 	if writes := freezeWrites(fake); !result.Success || len(writes) != 0 || fake.xcui.freeze.infoAsks != 0 || device.freeze.unproven {

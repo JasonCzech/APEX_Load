@@ -717,6 +717,44 @@ func TestDeviceThatGoesSilentIsNotJudgedOnItsFirstSamples(t *testing.T) {
 	}
 }
 
+// A group's shared init that opened no session is no device going silent: a
+// phone that a session of the same id reported before (each generator runs a
+// shared init of its own) is judged over the time it was there. A step of a
+// script that has the row's name still counts.
+func TestUnopenedSharedInitDoesNotMarkADeviceSilent(t *testing.T) {
+	memory := deviceSLA("memory", analysis.DeviceSLAMetricMemPSS, "max", "lte", 400)
+	for name, test := range map[string]struct {
+		vuser int
+		step  bool
+		want  string
+	}{
+		"the shared init opened no session": {sharedLifecycleVUserID, false, "pass"},
+		"a shared step lost its session":    {sharedLifecycleVUserID, true, "not_evaluated"},
+		"a device observer did not reopen":  {1, false, "not_evaluated"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			archive := newMetricSLAArchive(t, 10*time.Minute, resolved(memory, "scenario"))
+			archive.deviceRows(everyTenSeconds(func(i int, at time.Time) metricSLADeviceRow {
+				phones := []deviceLabel{{label: "pixel-8", metrics: map[string]float64{protocol.DeviceMetricMemPSSMB: 300}}}
+				if i < 6 {
+					phones = append(phones, deviceLabel{label: "pixel-7", metrics: map[string]float64{protocol.DeviceMetricMemPSSMB: 300}})
+				}
+				return deviceIntervalRow(at, phones...)
+			})...)
+			failed := deviceStepAt(test.vuser, "", 65*time.Second, false)
+			failed.ActionName, failed.Phase, failed.ErrorMessage = metricSLADeviceSessionAction, "init", "no device available"
+			if test.step {
+				failed.ErrorMessage = protocol.SessionLostPrefix + " the device disconnected"
+				failed.ProtocolEvidence = map[string]any{deviceStepEvidenceKey: map[string]any{"step": 2}}
+			}
+			archive.transactionRows(deviceStepAt(test.vuser, "pixel-7", 50*time.Second, true), failed, deviceStepAt(2, "pixel-8", 590*time.Second, true))
+			if got := archive.evaluate()[0]; got.Status != test.want {
+				t.Fatalf("status = %s, want %s: %+v", got.Status, test.want, got)
+			}
+		})
+	}
+}
+
 func TestDeviceThatOpenedButReportedNothingIsUnjudged(t *testing.T) {
 	archive := newMetricSLAArchive(t, 10*time.Minute, resolved(crashGate("no-crashes"), "scenario"), resolved(crashGate("default-gate"), "system_default"))
 	archive.deviceRows(everyTenSeconds(func(_ int, at time.Time) metricSLADeviceRow {
@@ -909,6 +947,20 @@ func TestDeviceSessionThatNeverOpenedLeavesTheGateUnjudged(t *testing.T) {
 	}
 	if results[1].Status != "pass" {
 		t.Fatalf("a default judges the devices that reported: %+v", results[1])
+	}
+}
+
+// A shared init that opened no session is no device the gate has to judge.
+func TestUnopenedSharedInitLeavesTheGateJudged(t *testing.T) {
+	archive := newMetricSLAArchive(t, 10*time.Minute, resolved(crashGate("no-crashes"), "scenario"))
+	archive.deviceRows(everyTenSeconds(func(_ int, at time.Time) metricSLADeviceRow {
+		return deviceIntervalRow(at, deviceLabel{label: "pixel-7", watch: true})
+	})...)
+	failed := deviceStepAt(sharedLifecycleVUserID, "", time.Second, false)
+	failed.ActionName, failed.Phase, failed.ErrorMessage = metricSLADeviceSessionAction, "init", "no device available"
+	archive.transactionRows(failed, deviceStepRow(1, "pixel-7"))
+	if got := archive.evaluate()[0]; got.Status != "pass" || len(got.Series) != 1 {
+		t.Fatalf("the gate with an unopened shared init: %+v", got)
 	}
 }
 

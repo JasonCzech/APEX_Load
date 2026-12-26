@@ -755,3 +755,45 @@ func TestDeviceMatrixNeedsNewGenerator(t *testing.T) {
 		t.Fatalf("run on an older generator: %s %q, %d assignments", test.Status, test.Error, len(client.assignments))
 	}
 }
+
+// A run whose time is over while the shared init of its only group still runs
+// says so in its error: the init's own session opened, so no session's error
+// could.
+func TestLocalRunThatEndsDuringTheSharedInitSaysWhy(t *testing.T) {
+	appium := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/session":
+			_, _ = io.WriteString(w, `{"value":{"sessionId":"s1","capabilities":{}}}`)
+		case strings.HasSuffix(r.URL.Path, "/element"):
+			// The sign-in takes longer than the run.
+			select {
+			case <-time.After(4 * time.Second):
+			case <-r.Context().Done():
+			}
+			_, _ = io.WriteString(w, `{"value":{"element-6066-11e4-a5d6-4a0f6f0ba3b9":"e1"}}`)
+		default:
+			_, _ = io.WriteString(w, `{"value":null}`)
+		}
+	}))
+	t.Cleanup(appium.Close)
+	t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
+	server, _ := newRuntimeOverrideTestServer(t)
+	script := deviceListScript("observer", "Observer")
+	script.Config.Appium.ServerURL = appium.URL
+	script.Init = []dsl.Action{{Name: "Sign in", Type: "appium_tap", Target: "id=ok", Params: map[string]any{"settle": "none"}}}
+	server.runner.StoreScript(script)
+	request := deviceRunRequest(CreateGroupEntry{Name: "Mobile", ScriptID: "observer", VUsers: 2, InitStrategy: "at_once"})
+	request.Duration = "2s"
+	test, err := server.runner.CreateTest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.runner.StartTest(test.ID); err != nil {
+		t.Fatal(err)
+	}
+	ended := waitForTestStatusWithin(t, server.runner, test.ID, 60*time.Second, "FAILED")
+	if want := noDeviceOpenedError + ": " + engine.DeviceSharedInitRunning + deviceSessionDetails; ended.Error != want {
+		t.Fatalf("error = %q, want %q", ended.Error, want)
+	}
+}

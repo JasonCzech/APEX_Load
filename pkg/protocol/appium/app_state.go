@@ -76,6 +76,9 @@ type iosApp struct {
 	// frontAt is when the app was last seen in front, closedAt when the
 	// script closed it (zero once it runs again).
 	frontAt, closedAt time.Time
+	// frontSince is when an app that was not in front was first asked and
+	// answered that it is.
+	frontSince time.Time
 	// aliveFrom is the latest time the app surely had not stopped yet: when
 	// the last command that opened it was sent or, if later, just before it
 	// was last seen in front. An exit logged before that is an older one.
@@ -176,6 +179,11 @@ func (a *Appium) startAppState(ctx context.Context) {
 		pending := a.recordPending
 		_, _ = a.askAppState(ctx, hubProbeTimeout)
 		a.recordPending = pending
+		if s := &a.ios; a.readsStopReason() && s.answered && s.state == appStateForeground && !a.driver.looks.now().needsLook {
+			// For the first step that compares it (noteProcess).
+			s.processFrom = time.Now()
+			s.process = a.appProcess(ctx, s.name)
+		}
 	}
 }
 
@@ -244,8 +252,10 @@ func (a *Appium) askAppState(ctx context.Context, limit time.Duration) (again bo
 		return false, nil
 	}
 	again, err = s.note(state, asked, now)
-	if w := a.crash; state >= appStateSuspended && w.relaunch && w.relaunchTries > 0 && w.relaunchApp == s.name {
-		// A start whose command failed opened it after all.
+	if w := a.crash; state == appStateForeground && w.relaunch && w.relaunchTries > 0 && w.relaunchApp == s.name {
+		// A start whose command failed opened it after all. One that only runs
+		// in the background is still to be started, unless the script went on to
+		// another app (followFront, followAppControl).
 		w.relaunch, w.relaunchTries = false, 0
 	}
 	if s.stopped != nil {
@@ -278,6 +288,9 @@ func (s *iosApp) note(state int, asked, now time.Time) (again bool, err error) {
 		}
 		if s.process != 0 && state == appStateForeground && s.state != appStateForeground {
 			s.cameBack = true
+		}
+		if state == appStateForeground && s.state != appStateForeground {
+			s.frontSince = asked
 		}
 		s.state, s.closedAt, s.ended, s.unread = state, time.Time{}, false, false
 		if alive := asked.Add(-frontAnswerLag); alive.After(s.aliveFrom) {
@@ -597,6 +610,11 @@ func (a *Appium) followAppControl(action *protocol.Action, commandErr error, lau
 		// left running is seen running again.
 		s.closed()
 		a.forgetRefusedLooks()
+	}
+	if w := a.crash; hidesApp(action) && commandErr == nil && w.relaunch && w.relaunchTries > 0 && w.relaunchApp == s.name {
+		// The script wants it in the background: a restart that failed before
+		// this step is not tried again.
+		w.relaunch, w.relaunchTries = false, 0
 	}
 	if brought == "" && s.state == appStateForeground && !sent.IsZero() && a.settleMode(action) == SettleNone {
 		s.unsure = sent

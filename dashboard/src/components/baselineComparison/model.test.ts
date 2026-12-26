@@ -48,6 +48,23 @@ describe('baseline comparison presentation', () => {
     expect(verdictAdvice(snapshot)).not.toContain('clearly more failed or untimed runs')
   })
 
+  it('explains a default verdict held back by failed device sessions', () => {
+    const advice = (reason: string) => verdictAdvice({
+      setup: [], transactions: [], devices: [], request: { baseline_ids: ['a'] },
+      verdict: { status: 'not_evaluated', metrics: ['successful_p95'], evidence: [{ row_id: '', baseline_id: 'a', metric: 'successful_p95', status: 'not_evaluated', reason }] },
+    } as unknown as ComparisonSnapshot)
+    const missing = advice('Fewer runs were measured than in the baseline: 400 against 600 (33.3% fewer), on all devices of group search. In the current run a lost device session could not be opened again (20 times). The response times leave these runs out')
+    expect(missing).toContain('measured clearly fewer runs than in the baseline because a device session or an init step failed, or its data ran out')
+    const unopened = advice('More devices never opened a session than in the baseline: 1 of 3 (33.3%) against 0 of 3 (0.0%), in group search. The response times leave their runs out')
+    expect(unopened).toContain('more devices than in the baseline never opened a session')
+    const nothing = advice('Nothing was measured on the devices of a group in the current run: group search, where a device session did not open (3 times)')
+    expect(nothing).toContain('a selected device group measured nothing in the current run')
+    expect(nothing).not.toContain('never opened a session')
+    const initOnly = advice('Nothing was measured on the devices of a group in the current run: group search, where only init or teardown steps ran, and an init step failed (2 times)')
+    expect(initOnly).toContain('Init and teardown steps do not count as measured')
+    for (const text of [missing, unopened, nothing]) expect(text).not.toMatch(/new or was renamed|clearly more failed or untimed runs/)
+  })
+
   it('does not invent a percentage for zero or missing baselines', () => {
     expect(difference(10, 0)).toBe('+10 · baseline zero')
     expect(difference(10, undefined)).toBe('Unavailable')

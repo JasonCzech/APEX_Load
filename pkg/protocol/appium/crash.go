@@ -175,8 +175,10 @@ type crashWatch struct {
 	relaunch    bool
 	relaunchApp string
 	crashed     bool
-	// relaunchTries counts the starts of it that failed.
+	// relaunchTries counts the starts of it that failed, and relaunchSent is
+	// when the last start was sent.
 	relaunchTries int
+	relaunchSent  time.Time
 	// down: a crash of the app was counted and it was not started since,
 	// so a failed step that finds it not running is no new crash. closed:
 	// the script closed the app itself (a terminate step), so finding it
@@ -853,7 +855,8 @@ func (a *Appium) checkCrashes(ctx context.Context, action *protocol.Action, resu
 		switch {
 		case event.front:
 			front = append(front, event)
-			pending = pending || i < len(events)
+			// One found only now can be from before the step too (endedUnseen).
+			pending = pending || i < len(events) || event.beforeStep
 		default:
 			background = append(background, event)
 		}
@@ -1140,6 +1143,7 @@ func (a *Appium) relaunchAfterCrash(ctx context.Context, action *protocol.Action
 	err := a.driver.execute(relaunchCtx, a.session, "mobile: activateApp", appArgs(app), nil)
 	took := time.Since(started)
 	evidence["relaunch_ms"] = milliseconds(took)
+	w.relaunchSent = sent
 	if err != nil {
 		evidence["error"] = boundReason(err.Error())
 		if ctx.Err() == nil {

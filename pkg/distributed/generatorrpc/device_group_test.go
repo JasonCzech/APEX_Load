@@ -1,14 +1,18 @@
 package generatorrpc
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -394,4 +398,90 @@ func TestDevicesOpenedIsReadAgainAtTheEnd(t *testing.T) {
 	if got := stopped.groupStats["Load"]; got.DevicesOpenedReported {
 		t.Fatal("a load group reports a device count")
 	}
+}
+
+// On a separate generator too, a shared init whose session does not open
+// leaves its row, once, in the archive the controller collects; a shared
+// teardown leaves none, and the measured devices' rows stay as they were.
+func TestSharedInitThatOpensNoSessionLeavesItsRow(t *testing.T) {
+	t.Run("init", func(t *testing.T) {
+		rows := archivedSharedLifecycleRows(t, 0, func(script *dsl.Script) { script.Init = script.Actions })
+		if len(rows) != 1 || rows[0].ActionName != "Device session" || rows[0].VUserID != -1 || rows[0].Success || rows[0].Phase != "init" || !strings.Contains(rows[0].ErrorMessage, "the driver said no") {
+			t.Fatalf("rows = %+v", rows)
+		}
+	})
+	t.Run("teardown", func(t *testing.T) {
+		rows := archivedSharedLifecycleRows(t, 1, func(script *dsl.Script) {
+			script.Teardown = script.Actions
+			script.Config.RunLogic.Iterations = 1
+		})
+		if len(rows) == 0 {
+			t.Fatal("the device's own rows are gone")
+		}
+		for _, row := range rows {
+			if row.ActionName == "Device session" || row.VUserID < 0 || !row.Success {
+				t.Fatalf("row = %+v", row)
+			}
+		}
+	})
+}
+
+// archivedSharedLifecycleRows runs a group whose init and teardown run once
+// against a server that opens the first sessions only, one VUser for each (3
+// for none), and gives the rows of its archive.
+func archivedSharedLifecycleRows(t *testing.T, sessions int32, shape func(*dsl.Script)) []archiveTransactionEvent {
+	t.Helper()
+	var asked atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/session" && asked.Add(1) > sessions:
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"value":{"error":"session not created","message":"the driver said no"}}`))
+		case r.URL.Path == "/session":
+			_, _ = w.Write([]byte(`{"value":{"sessionId":"s1","capabilities":{}}}`))
+		case strings.HasSuffix(r.URL.Path, "/element"):
+			_, _ = w.Write([]byte(`{"value":{"element-6066-11e4-a5d6-4a0f6f0ba3b9":"e1"}}`))
+		default:
+			_, _ = w.Write([]byte(`{"value":null}`))
+		}
+	}))
+	defer server.Close()
+	archives := t.TempDir()
+	t.Setenv("APEXLOAD_ARCHIVE_DIR", archives)
+	service := deviceTestService(t)
+	var script dsl.Script
+	if err := json.Unmarshal(deviceTestScript(t, server.URL), &script); err != nil {
+		t.Fatal(err)
+	}
+	shape(&script)
+	content, err := json.Marshal(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := deviceTestAssignment(content, cmp.Or(sessions, 3))
+	request.InitStrategy, request.ParameterPopulation, request.DeviceBaseOffset = "at_once", 0, nil
+	if ack, err := service.AssignWork(context.Background(), request); err != nil || !ack.GetAccepted() {
+		t.Fatalf("ack = %+v, %v", ack, err)
+	}
+	if ack, err := service.CommitWork(context.Background(), &pb.WorkCommitRequest{TestId: "run"}); err != nil || !ack.GetAccepted() {
+		t.Fatalf("commit = %+v, %v", ack, err)
+	}
+	waitUntil(t, "the run ends", func() bool { _, ended := terminalDevicesOpened(service); return ended })
+	var rows []archiveTransactionEvent
+	if err := filepath.WalkDir(archives, func(path string, _ os.DirEntry, err error) error {
+		if err != nil || filepath.Base(path) != "transactions.jsonl" {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		for _, line := range strings.Split(strings.TrimSpace(string(content)), "\n") {
+			var row archiveTransactionEvent
+			if json.Unmarshal([]byte(line), &row) == nil {
+				rows = append(rows, row)
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return rows
 }
