@@ -76,6 +76,10 @@ Each trial records:
   replay of anything else fails, and so does scoring an assessment that read anything
   else, or a baseline where the trial has none. A controlled trial without them is a
   corpus gap.
+- `read_beside`, optional: the digests of what the trial's analysis read beside the
+  archives: what the providers answered after the run (`enrichment`) and the project's
+  mapping and metric-kind decisions. They cannot be pinned, so the scores count, as
+  `other_evidence`, the trials whose assessment read something else.
 - `replayed_digests`, written by a replay: what the replaying engine takes a pinned
   digest to be, by the pin, where an earlier engine took it to be something else.
 - `faults`, optional: the fault journal's entries the labels were taken from, each
@@ -100,7 +104,7 @@ trials only when asked to, with `--split held_out` or `--split all`.
 | Fault classes | at least 8, each with at least 20 trials |
 | Healthy controls | at least 100 |
 | Special cases | at least one fault trial each of misleading correlation, missing evidence and generator bottleneck |
-| Labels | a `target_entity` for every root, and a `symptom` target, in each fault trial that expects a root |
+| Labels | a `target_entity` for every root and every consequence, and a `symptom` target, in each fault trial that expects a root |
 | Top-1 recovery on held-out controlled faults | ≥ 80% |
 | Top-3 recovery on held-out controlled faults | ≥ 90% |
 | Unsupported high-confidence conclusions | 0 |
@@ -109,7 +113,8 @@ trials only when asked to, with `--split held_out` or `--split all`.
 A trial counts for top-1 when its first hypothesis is an expected root, and for
 top-3 when one is within the first three. Where all of `n` roots must be found,
 top-3 needs every one within the first `n` + 2. A labelled consequence counts
-for neither, but at high confidence it is no wrong conclusion either.
+for neither, but at high confidence, in the place its label gives, it is no wrong
+conclusion either.
 
 The minimums are judged on the whole corpus, both splits, whichever split
 is scored. The scores also report abstention, per-class recall, agreement
@@ -118,8 +123,8 @@ got its right answer, and onset error. Onset
 error is given as the share of top-1 recoveries whose earliest cause began
 within one minute of the fault, plus its median and 90th percentile. Every
 share of trials carries a Wilson 95% interval. A wrong conclusion is any high-confidence
-hypothesis on a control, or one whose signature a fault trial expects neither as a
-root nor as a consequence. A trial whose label does not say which hypothesis is right
+hypothesis on a control, or one that a fault trial expects, by signature and place,
+neither as a root nor as a consequence. A trial whose label does not say which hypothesis is right
 (only a validity verdict, say) is left out. An assessment that lost hypotheses to a size limit
 (`hypotheses_cut`) may have lost a wrong one: unless it lists one, its trial is left
 out of that rate, the bar is not met and the corpus is not ready. `multi_fault` and
@@ -168,20 +173,21 @@ which is about the minimums above and about one engine version.
 
 ### Several faults
 
-Measured over the trials that expect several signatures at once
-(`expected_signatures` with two or more entries, not `any`):
+`trials` are those with two roots or more, all of which must be found: one fault with
+its consequences has nothing to be told apart from. `secondary_trials` are those that
+expect two signatures or more, consequences included.
 
 | Measure | Meaning |
 | --- | --- |
 | `fault_recall` | The share of the roots found, each within the first `n` + 2 where the trial has `n` |
 | `root_precision` | Of the hypotheses that follow from no other (no `secondary_to`), the share that are an expected root |
-| `secondary_accuracy` | Of the hypotheses that name a `secondary_to` or are an expected consequence, the share that are both, and whose `secondary_to` leads back to an expected root |
+| `secondary_accuracy` | Over `secondary_trials`: of the hypotheses that name a `secondary_to` or are an expected consequence, the share that are both, and whose `secondary_to` leads back to an expected root |
 
 ## Reliability
 
 `reliability` in the scores says how far a stated confidence can be believed.
 Only a trial's first hypothesis counts, so one trial is one observation. It is
-right when the trial expects its signature, as a root or a consequence. On a
+right when the trial expects it, by signature and place, as a root or a consequence. On a
 healthy control, or a trial that expects no supported hypothesis, any is wrong.
 Trials that expect only a validity verdict or a `supported` outcome do not say
 which hypothesis is right and are counted as `unlabelled`.
@@ -251,14 +257,17 @@ apexctl rca eval --corpus docs/qa/rca-eval --split held_out --replay --api https
 ```
 
 The same manifest and assessments always give byte-identical scores. A
-replay re-analyzes each trial's frozen run archive. It fails, and leaves that
-trial's saved assessment as it was, when the run or its baseline is gone, when an
+replay re-analyzes each controlled trial's frozen run archive. Its assessments are saved
+in the corpus together, once every trial is in and, for held-out trials, the ledger has
+taken them. Until then the corpus is as it was. Field trials are left out, as their runs
+may be on another controller: `--replay --field` replays them, and scores them alone. A
+replay fails when the run or its baseline is gone, when an
 archive no longer matches the hashes its manifest records, or when its evidence
 digest is not the pinned one. A pin made under an earlier engine still holds: the
 controller also states what earlier engines took the digest to be. The project's
 mapping and metric-kind decisions and what its providers answered after an analysis
 (`enrichment`) are not pinned, and a replay reads today's. It warns when they are not
-those the saved assessment read.
+those of `read_beside`, and the scores count such trials as `other_evidence`.
 Scores list each engine version the controlled trials' came from; a mix of versions is a corpus gap,
 and held-out assessments of more than one are not scored at all.
 
@@ -276,7 +285,8 @@ nothing, and neither does a change of how assessments are scored. Another result
 assessments or the held-out trials changed: it needs a new version, which any change
 of the engine or its parameters makes. Collect the whole corpus before the first
 evaluation: while it is short of a minimum, both are refused unless `--unfinished` says
-that the engine version's one evaluation is to be spent on it. Field trials are not part
+that the engine version's one evaluation is to be spent on it. The same goes for
+assessments that are not fit to be judged by, such as one that lost hypotheses to a size limit. Field trials are not part
 of an evaluation, and may be promoted later. Commit the ledger with the assessments. Calibration trials may be scored
 as often as wanted, and added later.
 
@@ -293,9 +303,10 @@ apexctl rca eval --corpus docs/qa/rca-eval --gate
 
 It scores the committed held-out assessments and changes nothing. It fails when:
 
-- there are no held-out trials (`no corpus`), which is so today and stays so until
-  trials are collected. While the manifest and the ledger are both empty, the weekly run
-  only warns that nothing was judged; one on request fails;
+- the corpus is still being collected (`no corpus`), which is so today: it is short of a
+  minimum above, and no engine was ever judged by it. The weekly run then only warns
+  that nothing was judged; one on request fails. From the first evaluation in the
+  ledger on, a corpus that lacks anything is a failure like any other;
 - the corpus is not ready or a bar is not met;
 - the assessments are of another engine version than the build's, archive adapter
   included: replay them on the lab host after each change of the engine;
@@ -304,6 +315,15 @@ It scores the committed held-out assessments and changes nothing. It fails when:
 - the evaluation is not in `ledger.json`, or is there with other assessments.
 
 It replays nothing, because the run archives are on the lab host only.
+
+Until then no workflow measures the engine's accuracy. `go test ./pkg/api` runs three
+seeds of each [synthetic run](../TEST_PROGRAM.md) in every CI run. These are only run by
+hand, by `scripts/run-optin-suites.sh --all` or as the test program says, so a change of
+the engine can break them and leave CI green:
+
+- all 50 seeds (`APEXLOAD_RCA_SYNTHETIC`), and with them how many of the 50 each run may
+  miss or be misled on;
+- the real runs, from capture to assessment (`APEXLOAD_RCA_E2E`).
 
 ## Calibrating
 
@@ -354,7 +374,7 @@ the test fails: missed onsets could not be judged.
 Each pair of an alarm threshold and a relative floor needs a table of what chance gives
 with it, or no change is set aside as chance. `pkg/rca/fdr_null.json` is the default
 pair's, 8 and 0.05. As any of the three floors may be tried with any threshold, there are
-eight more to make first. Each took under five minutes on a laptop with 10 cores:
+eight more to make first. Each took under five minutes on a laptop with 14 cores:
 
 ```bash
 for h in 5 6 8; do for floor in 0.025 0.05 0.1; do
