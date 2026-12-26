@@ -86,7 +86,7 @@ func (s *Server) rcaPhaseAttributionInput(ctx, readCtx context.Context, record *
 		return nil, nil, ctxErr
 	}
 	if err != nil {
-		return nil, []rca.Limitation{unavailable("the run's time anatomy", err)}, nil
+		return nil, []rca.Limitation{unavailable(detailRunAnatomy, err)}, nil
 	}
 	var limitations []rca.Limitation
 	var baselineAnatomy *RunArchiveTimeAnatomy
@@ -96,7 +96,7 @@ func (s *Server) rcaPhaseAttributionInput(ctx, readCtx context.Context, record *
 			return nil, nil, ctxErr
 		}
 		if err != nil {
-			limitations = append(limitations, unavailable("the baseline's time anatomy", err))
+			limitations = append(limitations, unavailable(detailBaselineAnatomy, err))
 		} else {
 			baselineAnatomy = baselineReport.TimeAnatomy
 		}

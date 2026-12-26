@@ -16,6 +16,12 @@ import (
 // llmRun is seconds of one-second summaries in which about rate requests a
 // second finish, whose first token takes ttft ms at a second.
 func llmRun(seed int64, seconds int, rate float64, ttft func(rng *rand.Rand, second float64) float64) *llmCollector {
+	return llmMixedRun(seed, seconds, rate, 0, ttft)
+}
+
+// llmMixedRun is llmRun with unstreamed more requests in each second that do not
+// stream, and so have no such times.
+func llmMixedRun(seed int64, seconds int, rate float64, unstreamed int64, ttft func(rng *rand.Rand, second float64) float64) *llmCollector {
 	rng := rand.New(rand.NewSource(seed))
 	windows := secondWindows(seconds)
 	took := make([][]float64, seconds)
@@ -24,13 +30,14 @@ func llmRun(seed int64, seconds int, rate float64, ttft func(rng *rand.Rand, sec
 	}
 	for i, results := range took {
 		n := int64(len(results))
-		summary := &engine.LLMSummary{Requests: n, StreamedRequests: n}
+		summary := &engine.LLMSummary{Requests: n + unstreamed, StreamedRequests: n}
 		metrics := &LiveLLMMetrics{IntervalSummary: summary}
 		if n > 0 {
 			slices.Sort(results)
 			summary.P95TTFTMs, summary.P95TPOTMs = results[len(results)-1], 20
-			metrics.IntervalRequests, metrics.IntervalOutputTokensPerSec = n, float64(n)*100
+			metrics.IntervalOutputTokensPerSec = float64(n) * 100
 		}
+		metrics.IntervalRequests = summary.Requests
 		windows[i].LLM = metrics
 	}
 	return newLLMCollector(windows, []rca.LoadLevel{{Start: exemplarFixtureStart, End: exemplarFixtureStart.Add(time.Duration(seconds) * time.Second), VUsers: 5}})
@@ -48,7 +55,10 @@ func llmAnomalies(c *llmCollector) ([]rca.Anomaly, []rca.Limitation) {
 // raises nothing.
 func TestRCALLMSeriesOfFewRequests(t *testing.T) {
 	const seconds = 3600
-	for _, rate := range []float64{.3, 1, 8} {
+	for _, tc := range []struct {
+		rate       float64
+		unstreamed int64
+	}{{.3, 0}, {1, 0}, {8, 0}, {.35, 30}} {
 		found, falsely := 0, 0
 		for seed := range int64(6) {
 			step := func(slower float64) func(rng *rand.Rand, second float64) float64 {
@@ -61,7 +71,7 @@ func TestRCALLMSeriesOfFewRequests(t *testing.T) {
 				}
 			}
 			of := func(slower float64) bool {
-				anomalies, _ := llmAnomalies(llmRun(seed, seconds, rate, step(slower)))
+				anomalies, _ := llmAnomalies(llmMixedRun(seed, seconds, tc.rate, tc.unstreamed, step(slower)))
 				return slices.ContainsFunc(anomalies, func(a rca.Anomaly) bool { return !a.FDRRejected && strings.HasSuffix(a.Series, "/ttft_p95_ms") })
 			}
 			if of(2.5) {
@@ -72,7 +82,7 @@ func TestRCALLMSeriesOfFewRequests(t *testing.T) {
 			}
 		}
 		if found < 6 || falsely > 0 {
-			t.Errorf("%g a second: found in %d of 6 runs, falsely in %d", rate, found, falsely)
+			t.Errorf("%+v a second: found in %d of 6 runs, falsely in %d", tc, found, falsely)
 		}
 	}
 }
@@ -81,6 +91,18 @@ func TestRCALLMSeriesOfFewRequests(t *testing.T) {
 func TestRCALLMSeriesTooThin(t *testing.T) {
 	_, limitations := llmAnomalies(llmRun(1, 1800, .05, func(*rand.Rand, float64) float64 { return 400 }))
 	if limitationCodes(limitations) != rca.LimitationThinBuckets {
+		t.Fatalf("%+v", limitations)
+	}
+	// However many more do not stream: those say nothing of a first token, and
+	// keep their own windows.
+	mixed := newRCASeriesReader(-1, rca.MaxSeriesPoints)
+	limitations = llmMixedRun(1, 1800, .05, 30, func(*rand.Rand, float64) float64 { return 400 }).addTo(mixed, rcaIdentityScope{})
+	ttft, throttle := mixed.series["transaction/llm/ttft_p95_ms"], mixed.series["transaction/llm/throttle_rate"]
+	if limitationCodes(limitations) != rca.LimitationThinBuckets || ttft == nil || !ttft.Thin || throttle == nil || throttle.Thin || len(throttle.Points) != 1800 || throttle.Points[9].Count < 30 || throttle.Bucket != time.Second {
+		t.Fatalf("%+v %+v %+v", limitations, ttft, throttle)
+	}
+	// A run in which nothing streams has no first token to be told of.
+	if limitations = llmMixedRun(1, 60, 1e-9, 1, nil).addTo(newRCASeriesReader(-1, 100), rcaIdentityScope{}); len(limitations) != 0 {
 		t.Fatalf("%+v", limitations)
 	}
 	reader := newRCASeriesReader(-1, 100)

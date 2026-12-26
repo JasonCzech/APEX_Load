@@ -27,6 +27,8 @@ type llmCollector struct {
 }
 
 // llmInterval is what finished in one interval, or in several joined ones.
+// streamed are the requests its token times are of: one that does not stream has
+// none.
 type llmInterval struct {
 	requests, streamed, throttled int64
 	tokens                        float64
@@ -64,12 +66,14 @@ func newLLMCollector(summaries []IntervalSummaryRecord, levels []rca.LoadLevel) 
 		if !streamed {
 			continue
 		}
-		to.streamed = m.IntervalSummary.StreamedRequests
+		if to.streamed = m.IntervalSummary.StreamedRequests; to.streamed <= 0 {
+			to.streamed = to.requests // Times without a count of their own.
+		}
 		if finiteNonNegative(ttft) {
-			to.ttft = []weightedValue{{ttft, max(to.streamed, 1)}}
+			to.ttft = []weightedValue{{ttft, to.streamed}}
 		}
 		if finiteNonNegative(tpot) {
-			to.tpot = []weightedValue{{tpot, max(to.streamed, 1)}}
+			to.tpot = []weightedValue{{tpot, to.streamed}}
 		}
 	}
 	return c
@@ -101,12 +105,34 @@ func p95(values []weightedValue) (float64, bool) {
 	return values[len(values)-1].value, true
 }
 
-func (c *llmCollector) needs(maxPoints int) rowNeeds {
+// llmRequests and llmStreamed are the requests a series' values are of: its
+// windows are as wide as it takes to hold enough of those.
+func llmRequests(i *llmInterval) int64 { return i.requests }
+func llmStreamed(i *llmInterval) int64 { return i.streamed }
+
+func (c *llmCollector) needs(of func(*llmInterval) int64, maxPoints int) rowNeeds {
 	counts := make([]int, len(c.intervals)-c.first)
-	for i, interval := range c.intervals[c.first:] {
-		counts[i] = int(interval.requests)
+	for i := range counts {
+		counts[i] = int(of(&c.intervals[c.first+i]))
 	}
 	return c.rows.needs(c.first, counts, rca.P95MinSamples, 0, maxPoints)
+}
+
+// joined are the run's windows for values of those requests, and what finished in
+// each.
+func (c *llmCollector) joined(of func(*llmInterval) int64, maxPoints int) (rowGrid, []rowWindow, []llmInterval) {
+	needs := c.needs(of, maxPoints)
+	grid := needs.agree(nil)
+	if c.peer != nil && c.peer.first >= 0 {
+		theirs := c.peer.needs(of, maxPoints)
+		grid = needs.agree(&theirs)
+	}
+	windows, to := c.rows.join(c.first, grid)
+	out := make([]llmInterval, len(windows))
+	for i, at := range to {
+		out[at].join(c.intervals[c.first+i])
+	}
+	return grid, windows, out
 }
 
 // addTo adds the run's series of its language model requests (ttft_p95_ms,
@@ -128,51 +154,42 @@ func (c *llmCollector) addTo(reader *rcaSeriesReader, scope rcaIdentityScope) []
 			dimension, key = of, rest[:at]
 		}
 	}
-	needs := c.needs(reader.maxPoints)
-	grid := needs.agree(nil)
-	if c.peer != nil && c.peer.first >= 0 {
-		theirs := c.peer.needs(reader.maxPoints)
-		grid = needs.agree(&theirs)
+	templatesOn := func(grid rowGrid) *transactionTemplates {
+		templates, _ := newTransactionSeries(dimension, scope, -1, reader.maxPoints).templatesFor(key, grid.widest)
+		for _, s := range []*rca.Series{&templates.ttft, &templates.tpot, &templates.outputTokensPerSec, &templates.throttleRate} {
+			s.RunLevel, s.Widths = true, c.rows.levelWidths(grid)
+		}
+		return templates
 	}
-	windows, to := c.rows.join(c.first, grid)
-	joined := make([]llmInterval, len(windows))
-	for i, at := range to {
-		joined[at].join(c.intervals[c.first+i])
+	point := func(w rowWindow, value float64, valid bool, count int64) rca.SeriesPoint {
+		if !valid {
+			return rca.SeriesPoint{At: w.start}
+		}
+		return rca.SeriesPoint{At: w.start, Value: value, Valid: true, Count: addCount(0, count)}
 	}
-	filed := newTransactionSeries(dimension, scope, -1, reader.maxPoints)
-	templates, _ := filed.templatesFor(key, grid.widest)
-	for _, s := range []*rca.Series{&templates.ttft, &templates.tpot, &templates.outputTokensPerSec, &templates.throttleRate} {
-		s.RunLevel, s.Widths = true, c.rows.levelWidths(grid)
+	grid, windows, joined := c.joined(llmRequests, reader.maxPoints)
+	templates := templatesOn(grid)
+	for i, w := range windows {
+		of := &joined[i]
+		// Where nothing finished, that is no tokens, and no rate.
+		reader.add(&templates.outputTokensPerSec, point(w, of.tokens/w.seconds, w.seconds > 0 && (of.requests > 0 || !of.incomplete), 0))
+		// A rate of few requests weighs as few when intervals are merged.
+		reader.add(&templates.throttleRate, point(w, float64(of.throttled)/float64(of.requests)*100, of.requests > 0, of.requests))
 	}
+	grid, windows, joined = c.joined(llmStreamed, reader.maxPoints)
+	templates = templatesOn(grid)
 	used, thin := 0, 0
 	for i, w := range windows {
 		of := &joined[i]
-		at := rca.SeriesPoint{At: w.start}
-		point := func(value float64, valid bool) rca.SeriesPoint {
-			p := at
-			p.Value, p.Valid = value, valid
-			return p
+		if of.streamed > 0 {
+			if used++; of.streamed < rca.P95MinSamples {
+				thin++
+			}
 		}
-		if of.requests <= 0 {
-			// Nothing finished: that is no tokens, and no times or rates.
-			reader.add(&templates.ttft, at)
-			reader.add(&templates.tpot, at)
-			reader.add(&templates.throttleRate, at)
-			reader.add(&templates.outputTokensPerSec, point(0, !of.incomplete))
-			continue
-		}
-		if used++; of.requests < rca.P95MinSamples {
-			thin++
-		}
-		ttft, tpot := point(p95(of.ttft)), point(p95(of.tpot))
-		ttft.Count, tpot.Count = addCount(0, of.streamed), addCount(0, of.streamed)
-		reader.add(&templates.ttft, ttft)
-		reader.add(&templates.tpot, tpot)
-		reader.add(&templates.outputTokensPerSec, point(of.tokens/w.seconds, w.seconds > 0))
-		// A rate of few requests weighs as few when intervals are merged.
-		throttle := point(float64(of.throttled)/float64(of.requests)*100, true)
-		throttle.Count = addCount(0, of.requests)
-		reader.add(&templates.throttleRate, throttle)
+		ttft, ok := p95(of.ttft)
+		reader.add(&templates.ttft, point(w, ttft, ok, of.streamed))
+		tpot, ok := p95(of.tpot)
+		reader.add(&templates.tpot, point(w, tpot, ok, of.streamed))
 	}
 	for _, id := range []string{templates.ttft.ID, templates.tpot.ID} {
 		if s := reader.series[id]; s != nil && float64(thin) > rca.ThinSeriesShare*float64(used) {
@@ -182,6 +199,6 @@ func (c *llmCollector) addTo(reader *rcaSeriesReader, scope rcaIdentityScope) []
 	if thin == 0 {
 		return nil
 	}
-	return []rca.Limitation{{Code: rca.LimitationThinBuckets, Detail: fmt.Sprintf("%d of the %d windows of up to %s in which language model requests finished held fewer than %d, too few for a p95 of the time to the first token or per token",
+	return []rca.Limitation{{Code: rca.LimitationThinBuckets, Detail: fmt.Sprintf("%d of the %d windows of up to %s in which streamed language model requests finished held fewer than %d, too few for a p95 of the time to the first token or per token",
 		thin, used, grid.widest.Round(time.Second), rca.P95MinSamples)}}
 }

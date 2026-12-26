@@ -121,8 +121,6 @@ class Collection:
                     raise LabError(f"{trial['id']}: {fault['kind']} says that the system is well, so it goes with no other fault")
                 rcafaults.parameters(fault["kind"], self.changes(fault))
             self.request(trial, 1)
-        if any(fault["kind"] == "generator" for trial in self.left() for fault in trial["faults"]):
-            lab.generator()  # Whether one is named and runs is said now, and not in the middle of a run.
 
     @staticmethod
     def changes(fault: dict) -> list[str]:
@@ -370,6 +368,8 @@ class Collection:
 
     def collect(self, limit: int | None = None) -> int:
         """Collect what is left, or so many trials of it."""
+        if any(fault["kind"] == "generator" for trial in self.left() for fault in trial["faults"]):
+            self.lab.generator()  # Whether one is named and runs is said now, and not in the middle of a run.
         self.resume()
         done = 0
         for trial in self.left():

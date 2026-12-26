@@ -283,6 +283,30 @@ func TestRCAEnrichmentBounds(t *testing.T) {
 	}
 }
 
+// The events from before the windows only say which are usual, so however large they
+// are they leave half of the room to those of the windows still to be asked about.
+func TestRCAEnrichmentKeepsRoomForTheWindows(t *testing.T) {
+	out := &rcaEnrichment{Windows: []rcaEnrichmentWindow{{From: eventAt(1000), To: eventAt(1060)}}}
+	large := func(id string, at float64) monitorprovider.Diagnostic {
+		return monitorprovider.Diagnostic{ID: id, Kind: "event", TimestampUTC: eventAt(at), Summary: strings.Repeat("x", 10<<10)}
+	}
+	var before, within []monitorprovider.Diagnostic
+	for i := range 200 {
+		before = append(before, large(fmt.Sprintf("before-%d", i), 500))
+	}
+	for i := range 45 {
+		within = append(within, large(fmt.Sprintf("within-%d", i), 1030))
+	}
+	room := &enrichmentRoom{seen: map[string]bool{}}
+	if !room.keep(out, "tenant", providerAnswer{Diagnostics: before}) || len(out.Diagnostics) < 40 {
+		t.Fatalf("%d of the earlier events", len(out.Diagnostics))
+	}
+	earlier := len(out.Diagnostics)
+	if room.keep(out, "tenant", providerAnswer{Diagnostics: within}) || len(out.Diagnostics) != earlier+len(within) {
+		t.Fatalf("%d of the window's %d events, after %d earlier ones", len(out.Diagnostics)-earlier, len(within), earlier)
+	}
+}
+
 func TestRCAEnrichmentWindows(t *testing.T) {
 	anomaly := func(id, role string, from, to, z float64) rca.Anomaly {
 		return rca.Anomaly{ID: id, Role: role, Onset: eventAt(from), End: eventAt(to), PeakZ: z}

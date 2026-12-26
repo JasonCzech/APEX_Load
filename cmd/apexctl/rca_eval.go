@@ -138,10 +138,17 @@ func executeRCAEval(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := checkRCALedger(*corpus, manifest, assessments, *split, *gate, *unfinished); err != nil {
+	// What the ledger refuses is not saved, and what could not be saved is not
+	// logged: the engine version's one evaluation is then still to be had. Nothing is
+	// shown before both are done.
+	ledger, err := checkRCALedger(*corpus, manifest, assessments, *split, *gate, *unfinished)
+	if err != nil {
 		return err
 	}
 	if err := replayed.save(*corpus); err != nil {
+		return err
+	}
+	if err := writeRCALedger(*corpus, ledger); err != nil {
 		return err
 	}
 	body, err := json.MarshalIndent(scores, "", "  ")
@@ -207,6 +214,11 @@ const rcaNoCorpus = "no corpus"
 // a failure like any other.
 func checkRCACollected(corpus string, manifest rca.EvalManifest) error {
 	gaps := manifest.CorpusGaps()
+	// The committed corpus has a ledger from the start. Without it nobody can tell
+	// that no engine was judged yet.
+	if _, err := os.Stat(filepath.Join(corpus, "ledger.json")); err != nil {
+		return fmt.Errorf("the corpus's ledger of evaluations cannot be read: %w", err)
+	}
 	ledger, err := readRCALedger(corpus)
 	if err != nil || len(gaps) == 0 || len(ledger.Evaluations) > 0 {
 		return err
@@ -214,38 +226,47 @@ func checkRCACollected(corpus string, manifest rca.EvalManifest) error {
 	return &verdictError{exitCodeTestFailure, rcaNoCorpus + ": its trials are still being collected, so nothing was judged: " + strings.Join(gaps, "; ")}
 }
 
-// checkRCALedger logs a scoring that includes held-out trials, or with gate
-// checks that it is logged and of this build's engine. What is not fit to judge an
-// engine by is not logged unless unfinished says so.
-func checkRCALedger(corpus string, manifest rca.EvalManifest, assessments map[string]rca.Assessment, split string, gate, unfinished bool) error {
+// checkRCALedger returns the ledger with a scoring that includes held-out trials
+// added, for writeRCALedger, or nil when there is nothing to add. With gate it
+// checks that the scoring is logged and of this build's engine. What is not fit to
+// judge an engine by is refused unless unfinished says so.
+func checkRCALedger(corpus string, manifest rca.EvalManifest, assessments map[string]rca.Assessment, split string, gate, unfinished bool) (*rca.EvalLedger, error) {
 	if split == rca.SplitCalibration || len(manifest.ControlledHeldOut()) == 0 {
-		return nil
+		return nil, nil
 	}
 	scores, err := rca.ScoreEvaluation(manifest, assessments, rca.SplitHeldOut)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	evaluation, err := rca.NewHeldOutEvaluation(manifest, assessments, scores, time.Now())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ledger, err := readRCALedger(corpus)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	added, err := ledger.Record(evaluation)
 	switch {
 	case gate && evaluation.Engine != rcaBuildEngine():
-		return &verdictError{exitCodeTestFailure, fmt.Sprintf("the held-out assessments are of engine %s, and this build's is %s: replay them on the lab's controller", evaluation.Engine, rcaBuildEngine())}
+		return nil, &verdictError{exitCodeTestFailure, fmt.Sprintf("the held-out assessments are of engine %s, and this build's is %s: replay them on the lab's controller", evaluation.Engine, rcaBuildEngine())}
 	case err != nil:
-		return err
+		return nil, err
 	case !added:
-		return nil
+		return nil, nil
 	case gate:
-		return &verdictError{exitCodeTestFailure, "the held-out assessments are not in ledger.json: score them with --split held_out, and commit it with them"}
+		return nil, &verdictError{exitCodeTestFailure, "the held-out assessments are not in ledger.json: score them with --split held_out, and commit it with them"}
 	case !unfinished && !scores.CorpusReady:
-		return &verdictError{exitCodeTestFailure, "the assessments are not fit to judge an engine version by, which is done once: " + strings.Join(scores.Gaps, "; ") +
+		return nil, &verdictError{exitCodeTestFailure, "the assessments are not fit to judge an engine version by, which is done once: " + strings.Join(scores.Gaps, "; ") +
 			". Nothing was logged. Put that right, or add --unfinished to spend this engine's evaluation on what there is"}
+	}
+	return &ledger, nil
+}
+
+// writeRCALedger logs what checkRCALedger returned, if anything.
+func writeRCALedger(corpus string, ledger *rca.EvalLedger) error {
+	if ledger == nil {
+		return nil
 	}
 	body, err := json.MarshalIndent(ledger, "", "  ")
 	if err != nil {
@@ -421,8 +442,8 @@ func noteOtherRCAInputs(corpus string, t rca.EvalTrial, now rca.InputDigests) {
 
 // save puts the replayed assessments in the corpus, and in its manifest what the
 // replaying engine takes the pinned digests to be, so that each is known as its
-// trial's. One that is stopped halfway is mended by the same replay again, whose
-// result the ledger has already.
+// trial's. One that is stopped halfway is mended by replaying again: the ledger does
+// not have its result yet.
 func (r rcaReplay) save(corpus string) error {
 	if len(r.trials) == 0 {
 		return nil

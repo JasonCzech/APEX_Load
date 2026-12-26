@@ -558,13 +558,16 @@ func (s *Server) handleGetRCAHistory(w http.ResponseWriter, r *http.Request) {
 	out.ProjectID, out.ScenarioID = project, scenario.ID
 	out.LastGoodText = "No earlier analyzed run was valid and met its acceptance criteria."
 	if len(entries) > 0 {
-		good, err := lastGoodRCARun(store, project, scenario.ID, entries[0])
+		good, older, err := lastGoodRCARun(store, project, scenario.ID, entries)
 		if err != nil {
 			fail(err)
 			return
 		}
 		if environment := entries[0].workload.Environment; environment != "" {
 			out.LastGoodText = "No earlier analyzed run in the environment " + environment + " was valid and met its acceptance criteria."
+			if older {
+				out.LastGoodText = "No earlier analyzed run in the environment " + environment + " that was valid and met its acceptance criteria was found among those looked at. Older runs were not looked at."
+			}
 		}
 		if good != nil {
 			out.LastGood = &RCAHistoryRunRef{TestID: good.TestID, TestName: name(good.TestID), AnalysisID: good.AnalysisID, StartedAt: good.RunStartedAt}
@@ -579,19 +582,27 @@ func (s *Server) handleGetRCAHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// lastGoodRCARun is the newest run before one that was valid and met its
-// acceptance criteria, but for those that say they were against another
-// environment. It looks past as many of them as a history looks back.
-func lastGoodRCARun(store storage.RCAHistoryStore, project, scenario string, of rcaHistoryEntry) (*storage.RCAAnalysisIndex, error) {
+// lastGoodRCARun is the newest run before the first of entries that was valid and
+// met its acceptance criteria, but for those that say they were against another
+// environment. Beyond the entries, the newest first, it looks past as many of
+// them as a history looks back; older says that it stopped there.
+func lastGoodRCARun(store storage.RCAHistoryStore, project, scenario string, entries []rcaHistoryEntry) (good *storage.RCAAnalysisIndex, older bool, err error) {
+	of := entries[0]
 	before := of.index.RunStartedAt
+	for _, e := range entries[1:] {
+		if e.index.RunStartedAt.Before(of.index.RunStartedAt) && e.index.Acceptance == rca.AcceptancePassed && e.index.Validity == rca.ValidityValid && !environmentsDiffer(of.workload.Environment, e.workload.Environment) {
+			return &e.index, false, nil
+		}
+		before = e.index.RunStartedAt
+	}
 	for range rcaHistoryLookback {
 		good, err := store.LastGoodRCARun(project, scenario, before, rca.AcceptancePassed, rca.ValidityValid)
 		if err != nil || good == nil || !environmentsDiffer(of.workload.Environment, rcaHistoryEntryOf(*good).workload.Environment) {
-			return good, err
+			return good, false, err
 		}
 		before = good.RunStartedAt
 	}
-	return nil, nil
+	return nil, true, nil
 }
 
 func (h *RCAHistory) markAccepted(accepted map[string]*ReportAcceptedCause) {

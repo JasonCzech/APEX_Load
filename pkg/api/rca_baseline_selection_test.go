@@ -670,24 +670,82 @@ func TestRCABrokenCandidateSettlesTheSelection(t *testing.T) {
 	}
 }
 
-// A run that would have been chosen before the one that was, had it been
-// readable, is looked at again by the next request.
-func TestRCAUnreadableNewerRunIsLookedAtAgain(t *testing.T) {
+// A run that has a baseline keeps it, though a run that would have come before it
+// could not be read then: selecting again, while the store still fails, would
+// leave it with no comparison. The receipt names the other, for a request to name.
+func TestRCAChosenBaselineOutlivesAnUnreadableNewerRun(t *testing.T) {
 	server, store := baselineTestServer(t)
 	scenarioRun(t, server, store, "rca-run", "scenario", 0, 100, changeFlow)
 	scenarioRun(t, server, store, "newer", "scenario", 3, 0, nil)
 	scenarioRun(t, server, store, "older", "scenario", 5, 0, nil)
 	restore := unreadableFile(t, server.runner.archives["newer"].ManifestPath)
-	if _, payload := automaticAnalysis(t, server, store); payload.Request.BaselineTestID != "older" {
-		t.Fatalf("%+v", payload.BaselineSelection)
+	_, first := automaticAnalysis(t, server, store)
+	if s := first.BaselineSelection; s == nil || s.SelectedTestID != "older" || len(s.Rejected) != 1 || s.Rejected[0].TestID != "newer" || !slices.Equal(s.Rejected[0].Reasons, []string{rca.ReasonArchiveUnreadable}) {
+		t.Fatalf("%+v", s)
+	}
+	ask := func(baseline string) rcaAnalysisPayload {
+		t.Helper()
+		analysis, _, err := server.queueRCAAnalysis(context.Background(), storage.DefaultProjectID, "rca-run", server.runner.archives["rca-run"], rcaAnalysisRequest{BaselineTestID: baseline}, storage.RCAOriginRequested)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rcaAnalysisPayloadOf(analysis)
+	}
+	if again := ask(""); again.Request.BaselineTestID != "older" || again.Inputs != first.Inputs {
+		t.Fatalf("%+v", again.BaselineSelection)
 	}
 	restore()
-	analysis, _, err := server.queueRCAAnalysis(context.Background(), storage.DefaultProjectID, "rca-run", server.runner.archives["rca-run"], rcaAnalysisRequest{}, storage.RCAOriginRequested)
-	if err != nil {
-		t.Fatal(err)
+	if named := ask("newer"); named.Request.BaselineTestID != "newer" {
+		t.Fatalf("%+v", named)
 	}
-	if again := rcaAnalysisPayloadOf(analysis); again.Request.BaselineTestID != "newer" {
-		t.Fatalf("%+v", again.BaselineSelection)
+}
+
+// Each kind of evidence is counted by itself: what other evidence, or the
+// engine's own budget, cost earlier analyses says nothing of this one.
+func TestRCAReadsAreCountedByKind(t *testing.T) {
+	passing := []rca.Limitation{
+		{Code: rca.LimitationStageSkipped, Detail: detailBaselineComparison + "not read"},
+		{Code: rca.LimitationStageSkipped, Detail: detailImportedSeries + "not read"},
+		{Code: rca.LimitationRollingInterrupted, Detail: "2 of the 4 runs could not be read just then"},
+		{Code: limitationPhaseAttributionInterrupted, Detail: detailRunAnatomy + " was not built"},
+		{Code: limitationPhaseAttributionInterrupted, Detail: detailBaselineAnatomy + " was not built"},
+	}
+	for i, l := range passing {
+		read := rcaRepeatedReads[i]
+		others := map[string]int{}
+		for _, other := range rcaRepeatedReads {
+			if other.what != read.what {
+				others[other.what] = 5
+			}
+		}
+		if got := settleRCAReads([]rca.Limitation{l}, others); got[0] != l || !rca.CutByBudget(got) {
+			t.Errorf("%s, after others failed: %+v", read.what, got)
+		}
+		before := map[string]int{}
+		for n := 1; n <= maxRCAReadAttempts+1; n++ {
+			got := settleRCAReads([]rca.Limitation{l}, before)
+			if last := n >= maxRCAReadAttempts; rca.CutByBudget(got) == last || last && (got[0].Code != read.standing || !strings.Contains(got[0].Detail, fmt.Sprintf("in %d analyses", n))) {
+				t.Errorf("%s, time %d: %+v", read.what, n, got)
+			}
+			// A settled one counts too, so that the next says how often it was so.
+			unread := rcaUnreadEvidence(got)
+			if _, ok := unread[read.what]; !ok || len(unread) != 1 {
+				t.Errorf("%s, time %d: %v", read.what, n, unread)
+			}
+			before[read.what]++
+		}
+	}
+	for _, l := range []rca.Limitation{
+		{Code: rca.LimitationStageSkipped, Detail: "hypotheses: the analysis budget ran out first"},
+		{Code: limitationRollingBaselineCut, Detail: "1 of the 4 runs could not be read whole"},
+		{Code: rca.LimitationBudgetTruncated, Detail: rca.BudgetWallTime + ": 1.0 s allowed, 2.0 s used"},
+	} {
+		if unread := rcaUnreadEvidence([]rca.Limitation{l}); len(unread) != 0 {
+			t.Errorf("%+v: %v", l, unread)
+		}
+		if got := settleRCAReads([]rca.Limitation{l}, map[string]int{"baseline": 5, "rolling baseline": 5}); got[0] != l {
+			t.Errorf("%+v", got)
+		}
 	}
 }
 
@@ -762,6 +820,36 @@ func TestRCABaselineUnreadableWhileAnalyzed(t *testing.T) {
 		restore()
 		if _, named, created := analyze(t, server, store, rcaAnalysisRequest{BaselineTestID: "good"}); !created || named.Assessment == nil || len(named.Assessment.Changes) == 0 || rcaLimitation(named.Assessment, limitationDetectionEvidenceCut) {
 			t.Fatalf("%v %+v", created, named)
+		}
+	})
+	t.Run("its first failure is not final after the engine's budget cut others", func(t *testing.T) {
+		server, store, path := setup(t)
+		for i := range maxRCAReadAttempts {
+			origin := storage.RCAOriginRequested
+			if i == 0 {
+				origin = storage.RCAOriginAutomatic
+			}
+			analysis, created, err := server.queueRCAAnalysis(context.Background(), storage.DefaultProjectID, "rca-run", server.runner.archives["rca-run"], rcaAnalysisRequest{}, origin)
+			if err != nil || !created {
+				t.Fatal(created, err)
+			}
+			now, payload := time.Now(), rcaAnalysisPayloadOf(analysis)
+			if _, err := store.ClaimRCAAnalysis("w", now, time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			payload.Assessment = &rca.Assessment{Limitations: []rca.Limitation{{Code: rca.LimitationBudgetTruncated, Detail: rca.BudgetWallTime + ": 1.0 s allowed, 2.0 s used"}}}
+			body, _ := json.Marshal(payload)
+			if ok, err := store.CompleteRCAAnalysisFenced(analysis.ID, "w", storage.RCAStateCompleted, body, now, "", "", 0); err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+		}
+		restore := unreadableFile(t, path)
+		if payload, created := automatic(t, server, store); !created || !rcaLimitation(payload.Assessment, rca.LimitationStageSkipped) || rcaLimitation(payload.Assessment, limitationDetectionEvidenceCut) {
+			t.Fatalf("%v %+v", created, payload.Assessment.Limitations)
+		}
+		restore()
+		if payload, created := automatic(t, server, store); !created || payload.Unread["baseline"] != 1 || len(payload.Assessment.Changes) == 0 {
+			t.Fatalf("%v %+v", created, payload)
 		}
 	})
 	t.Run("a named one fails, to be asked again", func(t *testing.T) {

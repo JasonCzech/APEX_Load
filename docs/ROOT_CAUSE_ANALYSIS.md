@@ -487,8 +487,14 @@ evidence.
   the run it is compared with, however short: a p95 of few results is lower
   than one of many. Its long thin stretches are kept as well. The language model
   series of the interval summaries join intervals in the same way, up to a minute,
-  so a slow model that finishes few requests has no gaps. An interval in which
-  nothing finished is no tokens per second, not a missing value. p95 series whose
+  so a slow model that finishes few requests has fewer gaps: those of the time to
+  the first token and per token until they hold 20 streamed requests, which are
+  the only ones that have these times, and those of tokens per second and the
+  throttle rate until they hold 20 of any kind. The summaries keep each interval's
+  p95 and not its results, so the p95 of joined intervals takes every result to
+  have been as long as its interval's p95, and reads high. A window in which
+  nothing finished, however wide, is no tokens per second, and a gap in the other
+  three. p95 series whose
   windows still differ are not compared (`insufficient_baseline`). Each
   transaction (each action, in a run that authored none) also gives
   `transaction/<name>/p50_ms` (5 results in a window) and `p99_ms` (100) as
@@ -549,7 +555,7 @@ evidence.
   quarter of the analysis's wall-time budget and 128 native queries, so the
   run's own evidence is always judged (what they leave out is
   `detection_evidence_cut`, and `stage_skipped` when time ran out, after which an
-  identical request analyzes the run again, in at most three analyses in all). A read the single native-analysis slot refuses
+  identical request analyzes the run again, until three analyses have lacked some). A read the single native-analysis slot refuses
   is retried with backoff, and concurrent analyses queue their reads in
   arrival order. A slot still busy at the read budget before any imported
   series was read fails the analysis, which an identical request retries,
@@ -2144,7 +2150,8 @@ device's launch and screen times.
   read time, or failed with any other error, is noted as
   `phase_attribution_interrupted`; like a wall-time budget cut, that
   assessment does not answer an identical request, which is analyzed
-  again. Either way the analysis goes on; only the caller's own
+  again. Once three analyses could not build it, it is
+  `phase_attribution_unavailable` and the assessment is reused. Either way the analysis goes on; only the caller's own
   cancellation stops it.
 - **Kind of failure.** When one kind of failure carries at least half of an
   error symptom's added rate, it adds 0.5 to the signature that explains it,
@@ -2469,8 +2476,9 @@ What the engine is tuned by is `rca.Params`: the detection parameters, validity
 rules, signature weights, lead margin and knee ratio. `rca.Analyze` takes
 `rca.DefaultParams`, and the engine version's fingerprint covers them all.
 `rca.AnalyzeWith` takes others, for the opt-in `TestRCACalibration` in `pkg/api`,
-which compares candidates over the calibration trials' archives, refuses held-out
-trials and their runs as a baseline, and only reports. How evidence is pooled into series and load levels before
+which compares candidates over the controlled calibration trials' archives, refuses held-out
+trials and their runs as a baseline, chooses nothing while the corpus is below its own
+minimums, and only reports. How evidence is pooled into series and load levels before
 the analysis always follows the defaults. `TestAssessmentsOfAnEngineVersionStay`
 fails when the assessments of fixed inputs change and the engine version does not.
 No corpus has been collected yet, so nothing has been calibrated: the detection,
@@ -2656,7 +2664,9 @@ summary's view lists its own findings the same way, with no hypothesis.
   that answers only some of what it is asked is `enrichment_partial` and is
   still asked about the other times.
   `enrichment_partial` says that the requests or the time ran out, or that more
-  was recorded than the 500 diagnostics, 400 entities and 1 MiB kept. A cluster
+  was recorded than the 500 diagnostics, 400 entities and 1 MiB kept. What was
+  recorded only in the fifteen minutes before takes at most half of the diagnostics
+  and half of the size. A cluster
   that may have forgotten a time (more than an hour ago, and no event as old is
   left) is `enrichment_partial` too; another provider
   whose retention has passed answers with nothing, which is not told from
@@ -2715,9 +2725,11 @@ summary's view lists its own findings the same way, with no hypothesis.
     analysis. A later request for the same archive that names no baseline, or
     that one, keeps it. A selection that failed is no choice to keep to: the
     next request goes by the last one that completed, or makes it again. One that
-    chose none while an earlier run could not be read just then failed too, and so
-    did one that could not read a run it may have preferred. Once the run's
-    archive has changed, the next request that names none makes the selection again.
+    chose none while an earlier run could not be read just then failed too. One that
+    chose a run is kept to even if a newer one could not be read: the receipt lists
+    that one as refused (`candidate_archive_unavailable`), and a request can name it.
+    Once the run's archive has changed, the next request that names none makes the
+    selection again.
     An analysis whose baseline was chosen, here or by a browser policy in mode
     `latest_compatible`, says `baseline_automatic`: leave the baseline out to ask
     it again. A run that a `pinned_run` policy names was not chosen, so naming it
@@ -2727,9 +2739,10 @@ summary's view lists its own findings the same way, with no hypothesis.
   - The chosen run's archive has half of what the run's own leaves of the
     evidence read time. Past that, or when its store did not answer just then, the
     analysis goes on without it and says so
-    (`stage_skipped`), and an identical request is analyzed again. After three
-    analyses that could not read it (or the rolling runs, the time anatomy or the
-    imported series) the answer stands. An analysis
+    (`stage_skipped`), and an identical request is analyzed again. Once three
+    analyses could not read it, the answer stands. The rolling runs, the run's time
+    anatomy, the baseline's and the imported series are counted in the same way, each
+    by itself. An analysis
     queued by a request that named its baseline has all of it, and fails past
     it. A request that an analysis already queued, running or completed answers
     changes nothing in that one: naming the baseline it chose does not give it
@@ -2738,8 +2751,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   - A run of the rolling baseline that could not be read whole is left out of it
     (`rolling_baseline_cut`); the analysis goes on. When time, memory or its
     archive's store failed instead, `rolling_baseline_interrupted` says so, and
-    the same request analyzes the run again rather than get this answer, in at
-    most three analyses.
+    the same request analyzes the run again rather than get this answer, until
+    three analyses could not read them all.
   - With no qualified run, no saved scenario, or a selection that failed or
     ran out of time, the analysis runs without a baseline and says so
     (`no_qualified_baseline`).
@@ -2947,6 +2960,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   its causes, as `cause_record`; analyses from before it have no
   record of the places, so they give `recurring` or `unknown` only. The last good
   run is the newest earlier one that was valid and passed its acceptance criteria.
+  When only older runs than those looked at are left, the text says so and not that
+  there is none.
   Runs without a scenario have no history. The history is read from
   `rca_hypothesis_index` (migration 124), written in the transaction that completes
   or imports an analysis and deleted with the run's other analysis rows; older

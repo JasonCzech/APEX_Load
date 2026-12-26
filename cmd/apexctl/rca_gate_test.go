@@ -102,12 +102,25 @@ func wantRCAVerdict(t *testing.T, err error, says string) {
 	}
 }
 
+// emptyRCALedger gives a corpus the ledger the committed one starts with.
+func emptyRCALedger(t *testing.T, corpus string) []byte {
+	t.Helper()
+	path := filepath.Join(corpus, "ledger.json")
+	writeJSONFile(t, path, rca.EvalLedger{Schema: rca.EvalLedgerSchema, Evaluations: []rca.HeldOutEvaluation{}})
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
 func TestRCAGateFailsOnASeededRegression(t *testing.T) {
 	good := rcaGateCorpus(t, rcaBuildEngine(), 0)
+	unjudged := emptyRCALedger(t, good)
 	// It is not logged yet, and the gate does not log it.
 	_, err := rcaEval(good, "--gate")
 	wantRCAVerdict(t, err, "not in ledger.json")
-	if _, err := os.Stat(filepath.Join(good, "ledger.json")); !os.IsNotExist(err) {
+	if body, err := os.ReadFile(filepath.Join(good, "ledger.json")); err != nil || !bytes.Equal(body, unjudged) {
 		t.Fatalf("the gate wrote the ledger: %v", err)
 	}
 	if _, err := rcaEval(good, "--split", "held_out"); err != nil {
@@ -161,14 +174,22 @@ func TestRCAGateFailsClosed(t *testing.T) {
 	committed := filepath.Join("..", "..", "docs", "qa", "rca-eval")
 	empty := t.TempDir()
 	writeJSONFile(t, filepath.Join(empty, "manifest.json"), rca.EvalManifest{Schema: rca.EvalManifestSchema, Trials: []rca.EvalTrial{}})
-	for _, args := range [][]string{{"--gate"}, {"--split", "held_out", "--require-bars"}} {
+	for _, args := range [][]string{{"--split", "held_out", "--require-bars"}, {"--gate"}} {
+		if args[0] == "--gate" {
+			// Without its ledger, no corpus is known never to have been judged.
+			var verdict *verdictError
+			if _, err := rcaEval(empty, args...); err == nil || errors.As(err, &verdict) || strings.Contains(err.Error(), "no corpus") || !strings.Contains(err.Error(), "ledger") {
+				t.Fatalf("a corpus without a ledger: %v", err)
+			}
+			emptyRCALedger(t, empty)
+		}
 		out, err := rcaEval(empty, args...)
 		wantRCAVerdict(t, err, "no corpus")
 		if out != "" {
 			t.Fatalf("scores without a corpus: %s", out)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(empty, "ledger.json")); !os.IsNotExist(err) {
+	if ledger, err := readRCALedger(empty); err != nil || len(ledger.Evaluations) != 0 {
 		t.Fatal("an evaluation of nothing was logged")
 	}
 	if manifest, err := readRCAEvalManifest(committed); err != nil {
@@ -181,6 +202,7 @@ func TestRCAGateFailsClosed(t *testing.T) {
 	// engine was judged, or none is missing, there is.
 	partial := rcaGateCorpus(t, rcaBuildEngine(), 0)
 	editRCACorpus(t, partial, func(m *rca.EvalManifest) { m.Trials = m.Trials[:40] })
+	emptyRCALedger(t, partial)
 	_, err := rcaEval(partial, "--gate")
 	wantRCAVerdict(t, err, "no corpus: its trials are still being collected")
 	if _, err := rcaEval(partial, "--split", "held_out", "--unfinished"); err != nil {
@@ -188,6 +210,13 @@ func TestRCAGateFailsClosed(t *testing.T) {
 	}
 	if _, err = rcaEval(partial, "--gate"); strings.Contains(err.Error(), "no corpus") {
 		t.Fatalf("a corpus an engine was judged by: %v", err)
+	}
+	// Taking the ledger away does not make it one that is still being collected.
+	if err := os.Remove(filepath.Join(partial, "ledger.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = rcaEval(partial, "--gate"); err == nil || strings.Contains(err.Error(), "no corpus") {
+		t.Fatalf("a corpus whose ledger is gone: %v", err)
 	}
 	// Assessments of another engine say nothing about this build's.
 	old := rcaGateCorpus(t, "e1", 0)
@@ -283,6 +312,11 @@ func TestRCAEvalScoresOnlyTheTrialsOwnAssessment(t *testing.T) {
 			tc.trial(corpus, held)
 		})
 		_, err := rcaEval(corpus, "--split", "held_out")
+		if _, stat := os.Stat(filepath.Join(corpus, "ledger.json")); os.IsNotExist(stat) {
+			emptyRCALedger(t, corpus)
+		} else if tc.want != "" {
+			t.Errorf("%s was logged", name)
+		}
 		_, gate := rcaEval(corpus, "--gate")
 		if tc.want == "" {
 			if err != nil || gate != nil {
@@ -294,9 +328,6 @@ func TestRCAEvalScoresOnlyTheTrialsOwnAssessment(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("%s: %v", name, err)
 			}
-		}
-		if _, err := os.Stat(filepath.Join(corpus, "ledger.json")); !os.IsNotExist(err) {
-			t.Errorf("%s was logged", name)
 		}
 	}
 }
@@ -340,6 +371,9 @@ func TestTheAccuracyWorkflowTellsACorpusBeingCollectedFromAFailure(t *testing.T)
 	}
 	collecting := rcaGateCorpus(t, rcaBuildEngine(), 0)
 	editRCACorpus(t, collecting, func(m *rca.EvalManifest) { m.Trials = m.Trials[:40] })
+	emptyRCALedger(t, collecting)
+	unknown := rcaGateCorpus(t, rcaBuildEngine(), 0)
+	editRCACorpus(t, unknown, func(m *rca.EvalManifest) { m.Trials = m.Trials[:40] })
 	judged := rcaGateCorpus(t, rcaBuildEngine(), 0)
 	editRCACorpus(t, judged, func(m *rca.EvalManifest) { m.Trials = m.Trials[:40] })
 	if _, err := rcaEval(judged, "--split", "held_out", "--unfinished"); err != nil {
@@ -362,6 +396,7 @@ func TestTheAccuracyWorkflowTellsACorpusBeingCollectedFromAFailure(t *testing.T)
 		"some trials":                {collecting, "schedule", false},
 		"some trials, on request":    {collecting, "workflow_dispatch", true},
 		"an engine was judged by it": {judged, "schedule", true},
+		"its ledger is gone":         {unknown, "schedule", true},
 		"its trials are gone":        {gone, "schedule", true},
 		"a manifest that is broken":  {broken, "schedule", true},
 	} {

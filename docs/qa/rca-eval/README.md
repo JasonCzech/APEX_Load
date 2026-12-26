@@ -258,8 +258,9 @@ apexctl rca eval --corpus docs/qa/rca-eval --split held_out --replay --api https
 
 The same manifest and assessments always give byte-identical scores. A
 replay re-analyzes each controlled trial's frozen run archive. Its assessments are saved
-in the corpus together, once every trial is in and, for held-out trials, the ledger has
-taken them. Until then the corpus is as it was. Field trials are left out, as their runs
+in the corpus together, once every trial is in and, for held-out trials, the ledger
+would take them. Until then the corpus is as it was. The ledger has them once they are
+saved, so a replay whose assessments could not be saved spends no evaluation. Field trials are left out, as their runs
 may be on another controller: `--replay --field` replays them, and scores them alone. A
 replay fails when the run or its baseline is gone, when an
 archive no longer matches the hashes its manifest records, or when its evidence
@@ -307,6 +308,8 @@ It scores the committed held-out assessments and changes nothing. It fails when:
   minimum above, and no engine was ever judged by it. The weekly run then only warns
   that nothing was judged; one on request fails. From the first evaluation in the
   ledger on, a corpus that lacks anything is a failure like any other;
+- there is no `ledger.json`: the committed corpus has had one from the start, and
+  without it nothing says that no engine was judged yet;
 - the corpus is not ready or a bar is not met;
 - the assessments are of another engine version than the build's, archive adapter
   included: replay them on the lab host after each change of the engine;
@@ -339,13 +342,19 @@ APEXLOAD_RCA_CALIBRATION_OUT=/lab/calibration.json \
 go test ./pkg/api -run '^TestRCACalibration$' -count=1 -timeout 24h -v
 ```
 
-It fails with `no corpus` when the manifest has no calibration trials, and refuses to
+It uses the controlled calibration trials alone: a field trial's archive may be on
+another controller, and nothing is fitted to field trials. It fails with `no corpus`
+when the manifest has none, and refuses to
 read a held-out one, also as the baseline of a calibration trial or one of the runs of
 its rolling baseline. A manifest in which a calibration trial names a held-out trial's
 run as its baseline is not valid. It works on a copy of the database and only reads the archives,
 which must be whole and hold the evidence the trials pin. Set
 `APEXLOAD_RCA_CALIBRATION_WORKDIR` to the directory the controller ran in when its
 archive directory was a relative path. All calibration evidence is held in memory.
+
+While the corpus is below its own minimums, the report says `"usable": false` and names
+what is lacking in `gaps`. It then compares every candidate with the defaults and
+chooses none, as one trial that falls otherwise by chance could decide a value.
 
 It tries one group of parameters after another, each from what the groups before it
 chose:

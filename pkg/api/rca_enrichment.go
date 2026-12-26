@@ -425,10 +425,10 @@ func inEnrichmentWindows(windows []rcaEnrichmentWindow, d monitorprovider.Diagno
 type enrichmentRoom struct {
 	seen map[string]bool
 	// earlier are the diagnostics from before the windows, which may take half
-	// of the room.
-	earlier  int
-	bytes    int
-	entities int
+	// of the room, by number and by size.
+	earlier, earlierBytes int
+	bytes                 int
+	entities              int
 }
 
 // keep adds an answer and reports whether some of it had no room.
@@ -457,14 +457,21 @@ func (r *enrichmentRoom) keep(out *rcaEnrichment, source string, answer provider
 			continue
 		}
 		row := RunMonitorDiagnostic{SourceID: source, Diagnostic: d}
+		had := r.bytes
 		if len(out.Diagnostics) >= rcaEnrichmentMaxDiagnostics || i >= inside && r.earlier >= rcaEnrichmentMaxDiagnostics/2 || !fits(row) {
 			cut = true
 			continue
 		}
-		r.seen[key] = true
 		if i >= inside {
+			size := r.bytes - had
+			if r.earlierBytes+size > rcaEnrichmentMaxBytes/2 {
+				r.bytes, cut = had, true
+				continue
+			}
 			r.earlier++
+			r.earlierBytes += size
 		}
+		r.seen[key] = true
 		out.Diagnostics = append(out.Diagnostics, row)
 	}
 	var entities []monitorprovider.Entity

@@ -51,7 +51,11 @@ func executeRCAConfidence(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := checkRCALedger(*corpus, manifest, assessments, rca.SplitHeldOut, false, false); err != nil {
+	ledger, err := checkRCALedger(*corpus, manifest, assessments, rca.SplitHeldOut, false, false)
+	if err != nil {
+		return err
+	}
+	if err := writeRCALedger(*corpus, ledger); err != nil {
 		return err
 	}
 	model, err := json.MarshalIndent(fit.Model, "", "  ")

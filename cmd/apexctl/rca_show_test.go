@@ -8,8 +8,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func rcaShowOutput(t *testing.T, body string, args ...string) string {
@@ -34,8 +37,9 @@ const rcaShowBody = `{"analysis_id":"a1","revision":2,"state":"completed","compl
 	"view":{"outcome":"supported","summary":"Checkout slowed.","decision":"Hold the release.","validity":"suspect","validity_reasons":["generator_cpu"],"acceptance":"breached",
 		"hypotheses":[{"rank":1,"title":"Database *wait*","confidence":"medium","severity":"major","onset":"2026-12-20T14:05:00Z","accepted":{"text":"Accepted until Monday."},
 			"explains":["Checkout p95"],"impact":["Devices: 2 of 3"],"chain":["Database waits rose 20 s before."],"reasons":["The evidence began after the symptom."],"falsification":"Waits that stay flat.","disproof":"Not met. Waits rose.","probability_text":"about 80% were right","contradicting":["CPU was idle."],
-			"next_steps":[{"kind":"check","text":"Read the slow queries"},{"kind":"link","text":"Open the dashboard","url":"https://apm.example/d_1"},{"kind":"link","text":"Do not open","url":"javascript:alert(1)"}],"owner":"Database team"}],
-		"unexplained":["Login p95"],"limitations":["Short run."],"notes":["The archive changed since."],"baseline_selection":"Run b1 was chosen.","changes":["The build differs."],"changes_with_build":["The build differs (commit abc)."],
+			"next_steps":[{"kind":"check","text":"Read the slow queries"},{"kind":"link","text":"Open the dashboard","url":"https://apm.example/d_1"},{"kind":"link","text":"Do not open","url":"javascript:alert(1)"}],"owner":"Database team"},
+			{"rank":2,"title":"Slow dependency","confidence":"medium","place_only":true,"consequence":true,"relation":["Follows from #1 Database wait"],"limitations":["Only the place is known."],"added_time":"80% of it was in the call."}],
+		"faults":["#1 Database wait, with #2 Slow dependency"],"load_response":["Checkout stopped growing at 40 users."],"unexplained":["Login p95"],"limitations":["Short run."],"notes":["The archive changed since."],"baseline_selection":"Run b1 was chosen.","changes":["The build differs."],"changes_with_build":["The build differs (commit abc)."],
 		"targets":[{"target":"Checkout p95 under 2 s","status":"fail","findings":["It rose at 14:05.","And again."]}],"confidence_model":["Model m1."],"change_tests":["Symptoms: 4 tests for a change."],"narrative":{"claims":[{"kind":"what","text":"Checkout slowed."},{"kind":"certainty","text":"Suspect run (a load generator held high CPU)."},{"kind":"missing","text":"No database metrics."}]},
 		"causes_summary":"3 known causes were considered.","causes":[{"title":"Database wait","status":"supported","reason":"Waits rose."},{"title":"CPU or memory pressure","status":"ruled_out","reason":"CPU stayed flat."},{"title":"Garbage collection","status":"not_measured","reason":"Nothing measured it.","measure_with":["Connect the JVM pack."]}]},
 	"device_excerpts":[{"device":"Tablet A","vuser_id":3,"from":"2026-12-20T14:04:55Z","to":"2026-12-20T14:05:05Z","omitted_lines":4,"incomplete":true,"lines":[{"line":1,"at":"2026-12-20T14:05:00Z","level":"E","text":"crash \u001b[31m| <b>"}]}],
@@ -46,7 +50,7 @@ func TestRCAShowFormats(t *testing.T) {
 		t.Fatalf("the default is not the controller's JSON:\n%s", got)
 	}
 	table := rcaShowOutput(t, rcaShowBody, "--format", "table")
-	for _, want := range []string{"Checkout slowed.\n", "Decision: Hold the release.", "RANK  CAUSE", "1     Database *wait*  medium", "2026-12-20 14:05:00 UTC", "Accepted until Monday.", "- Devices: 2 of 3",
+	for _, want := range []string{"Checkout slowed.\n", "Decision: Hold the release.", "RANK  CAUSE", "1     Database *wait*  ", "2026-12-20 14:05:00 UTC", "Accepted until Monday.", "- Devices: 2 of 3",
 		"- CPU was idle.", "- Open the dashboard: https://apm.example/d_1", "- Do not open\n", "Database team", "- Login p95", "Probability: about 80% were right", "How it was judged\nHow confidence was measured\n  - Model m1.\nChanges tested against chance\n  - Symptoms: 4 tests for a change.\n", "- No database metrics.", "- Short run.", "Log of Tablet A, VUser 3", "14:05:00.000 E crash [31m| <b>", "(4 more)",
 		"does not hold all", "video of Tablet A, VUser 3, at 2026-12-20 14:05:00 UTC, Pay: session.mp4", "Analysis a1, revision 2, completed 2026-12-20 15:00:00 UTC."} {
 		if !strings.Contains(table, want) {
@@ -61,6 +65,12 @@ func TestRCAShowFormats(t *testing.T) {
 	}
 	for _, want := range []string{"Checkout slowed.\nNote\n  - The archive changed since.\n", "Baseline\n  - Run b1 was chosen.\n", "What differs from the baseline's setup\n  - The build differs (commit abc).\n",
 		"Limits breached\n  - Checkout p95 under 2 s (fail): It rose at 14:05.; And again.\n"} {
+		if !strings.Contains(table, want) {
+			t.Errorf("no %q in\n%s", want, table)
+		}
+	}
+	for _, want := range []string{"2     Slow dependency (where, not why) (follows from another)  medium", "\nFaults and what follows from them\n  - #1 Database wait, with #2 Slow dependency\n", "2. Slow dependency\nRelated causes\n  - Follows from #1 Database wait\n",
+		"Added time: 80% of it was in the call.\n", "Limits of this finding\n  - Only the place is known.\n", "As the load grew\nWhat ran out or bent\n  - Checkout stopped growing at 40 users.\n"} {
 		if !strings.Contains(table, want) {
 			t.Errorf("no %q in\n%s", want, table)
 		}
@@ -85,6 +95,70 @@ func TestRCAShowFormats(t *testing.T) {
 	if data, err := os.ReadFile(file); err != nil || string(data) != markdown {
 		t.Fatalf("%v\n%s", err, data)
 	}
+}
+
+// Everything the controller's view says in words is shown, or is left out here
+// with the reason why.
+func TestRCAShowLeavesNoTextOut(t *testing.T) {
+	document, err := os.ReadFile(filepath.Join("..", "..", "docs", "swagger.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The path's own lines: the whole document takes seconds to decode.
+	_, after, found := strings.Cut(string(document), "\n  /api/v1/tests/{id}/archive/root-cause/v2:\n")
+	if !found {
+		t.Fatal("the document has no such path")
+	}
+	own, _, _ := strings.Cut(after, "\n  /")
+	type schema struct {
+		Type       string             `yaml:"type"`
+		Items      *schema            `yaml:"items"`
+		Properties map[string]*schema `yaml:"properties"`
+	}
+	var path struct {
+		Get struct {
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema schema `yaml:"schema"`
+				} `yaml:"content"`
+			} `yaml:"responses"`
+		} `yaml:"get"`
+	}
+	if err := yaml.Unmarshal([]byte(own), &path); err != nil {
+		t.Fatal(err)
+	}
+	view := path.Get.Responses["200"].Content["application/json"].Schema.Properties["view"]
+	if view == nil || view.Properties["hypotheses"] == nil || view.Properties["hypotheses"].Items == nil {
+		t.Fatal("the document has no view with hypotheses")
+	}
+	leftOut := map[string]string{
+		"analysis_id": "shown from the response", "completed_at": "shown from the response",
+		"source": "says which engine it is of", "schema_version": "says which engine it is of", "engine": "says which engine it is of",
+		"confidence":   "the run summary's, which this route never gives",
+		"next_actions": "the leading cause's next steps, shown with it",
+
+		"hypotheses.id": "a name for programs", "hypotheses.cause_key": "a name for programs", "hypotheses.disproof_status": "said by disproof",
+		"hypotheses.detail":    "the run summary's, which this route never gives",
+		"hypotheses.competing": "each is a cause of its own in the list", "hypotheses.path": "the evidence names its places",
+		"hypotheses.evidence":      "where in the archive the evidence is, for the bundle",
+		"hypotheses.onset_symptom": "one of those it explains", "hypotheses.window_end": "not said in words", "hypotheses.ended_at": "not said in words",
+		"hypotheses.recovery": "a code",
+	}
+	check := func(prefix string, says map[string]*schema, shown reflect.Type) {
+		fields := map[string]bool{}
+		for i := range shown.NumField() {
+			fields[shown.Field(i).Tag.Get("json")] = true
+		}
+		for name, property := range says {
+			text := property.Type == "string" || property.Type == "array" && property.Items != nil && property.Items.Type == "string"
+			if why := leftOut[prefix+name]; text && fields[name] == (why != "") {
+				t.Errorf("%s%s: shown %v, left out because %q", prefix, name, fields[name], why)
+			}
+		}
+	}
+	shown := reflect.TypeOf(rcaShown{}.View).Elem()
+	check("", view.Properties, shown)
+	check("hypotheses.", view.Properties["hypotheses"].Items.Properties, reflect.TypeOf(rcaShownCause{}))
 }
 
 func TestRCAShowFormatsOfOtherAnswers(t *testing.T) {
