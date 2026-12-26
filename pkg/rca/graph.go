@@ -276,8 +276,7 @@ func DependencyLabel(kind, target string) string {
 	if kind == "" {
 		return target
 	}
-	switch kind {
-	case "http", "websocket", "soap", "java_http":
+	if webDependency(kind) {
 		// One host, however a script wrote it: letter case, or its scheme's own
 		// port. What follows a # is an operation, whose case counts.
 		host, operation, named := strings.Cut(target, "#")
@@ -298,6 +297,17 @@ func CanonicalDependency(label string) string {
 	}
 	return DependencyLabel(kind, target)
 }
+
+// webDependency reports whether a dependency type is reached by URL, so that a
+// target without a port is on its scheme's own.
+func webDependency(kind string) bool {
+	switch kind {
+	case "http", "websocket", "soap", "java_http":
+		return true
+	}
+	return false
+}
+
 func DependencyNodeID(label string) string { return NodeDependency + ":" + label }
 
 // entityNodePrefix starts every provider entity's node ID.
@@ -345,6 +355,9 @@ type graphBuilder struct {
 	// broad are the bound sources that cover many workloads or hosts.
 	broad  map[string]int
 	shared map[string]bool
+	// targets are what the run's calls named each dependency node by: one node
+	// may have been reached on several ports, or written in several ways.
+	targets map[string][]string
 }
 
 func (b *graphBuilder) node(n GraphNode) *GraphNode {
@@ -453,7 +466,7 @@ func BuildGraph(input GraphInput, budgeter *Budgeter) (Graph, []Limitation) {
 		budgeter = NewBudgeter(DefaultBudget, nil, nil)
 	}
 	limitations := append([]Limitation{}, input.Limitations...)
-	b := &graphBuilder{nodes: map[string]*GraphNode{}, edges: map[string]*GraphEdge{}, aliases: map[string]string{}, placeholders: map[string]bool{}, broad: map[string]int{}, shared: map[string]bool{}}
+	b := &graphBuilder{nodes: map[string]*GraphNode{}, edges: map[string]*GraphEdge{}, aliases: map[string]string{}, placeholders: map[string]bool{}, broad: map[string]int{}, shared: map[string]bool{}, targets: map[string][]string{}}
 
 	// What the run recorded: actions, the dependencies they reached and the
 	// transactions that enclosed them.
@@ -481,6 +494,9 @@ func BuildGraph(input GraphInput, budgeter *Budgeter) (Graph, []Limitation) {
 			attributes["host"] = host
 		}
 		dependency := b.node(GraphNode{ID: DependencyNodeID(label), Kind: NodeDependency, Label: label, Type: call.DependencyType, Attributes: attributes}).ID
+		if !slices.Contains(b.targets[dependency], call.Target) {
+			b.targets[dependency] = append(b.targets[dependency], call.Target)
+		}
 		b.edge(GraphEdge{Kind: EdgeCalls, From: action, To: dependency, Confidence: ConfidenceExplicit, Provenance: ProvenanceArchiveRows, Used: true})
 	}
 

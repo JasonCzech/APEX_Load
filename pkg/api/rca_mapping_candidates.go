@@ -31,14 +31,17 @@ const (
 // decided: the dependency, what it may be, and what approving it would do in
 // each run that saw it.
 type RCAMappingCandidate struct {
-	ID         string `json:"id"`
-	Dependency string `json:"dependency"`
-	Target     string `json:"target"`
-	Label      string `json:"label"`
-	Type       string `json:"type,omitempty"`
-	Provider   string `json:"provider,omitempty"`
-	EntityID   string `json:"entity_id,omitempty"`
-	NodeID     string `json:"node_id,omitempty"`
+	ID string `json:"id"`
+	// OtherIDs are what other runs' reports call it, where they wrote the
+	// dependency otherwise.
+	OtherIDs   []string `json:"other_ids,omitempty"`
+	Dependency string   `json:"dependency"`
+	Target     string   `json:"target"`
+	Label      string   `json:"label"`
+	Type       string   `json:"type,omitempty"`
+	Provider   string   `json:"provider,omitempty"`
+	EntityID   string   `json:"entity_id,omitempty"`
+	NodeID     string   `json:"node_id,omitempty"`
 	// Ambiguous says a run offered more than one target for the dependency.
 	Ambiguous bool `json:"ambiguous"`
 	// Gain is the most levels of confidence approval would add to a hypothesis
@@ -104,6 +107,9 @@ type rcaMappingOffers struct {
 		MappingOpportunities []rca.MappingOpportunity `json:"mapping_opportunities"`
 	} `json:"assessment"`
 	dependencies map[string]bool
+	// ids are the offers' IDs by rcaMappingPair, more than one where the analysis
+	// wrote a dependency in several ways.
+	ids map[string][]string
 	// read are the decisions the analysis was made with.
 	read []rca.GraphMapping
 }
@@ -138,12 +144,11 @@ func rcaAnalysisMappingOffers(store storage.RCAStore, analysis *storage.RCAAnaly
 	// Labels are compared with those of decisions and of other analyses, so ones
 	// from before are read as they are given now. Two that are one then keep the
 	// offer that helps more, which is listed first.
-	seen := map[string]bool{}
+	offers.ids = map[string][]string{}
 	offers.Assessment.MappingOpportunities = slices.DeleteFunc(offers.Assessment.MappingOpportunities, func(offer rca.MappingOpportunity) bool {
 		pair := rcaMappingPair(offer.Dependency, offer.Target)
-		again := seen[pair]
-		seen[pair] = true
-		return again
+		offers.ids[pair] = append(offers.ids[pair], offer.ID)
+		return len(offers.ids[pair]) > 1
 	})
 	for i := range offers.Assessment.MappingOpportunities {
 		offer := &offers.Assessment.MappingOpportunities[i]
@@ -186,14 +191,21 @@ func (o *rcaMappingOffers) decided(offer rca.MappingOpportunity, mappings []rca.
 }
 
 // changed are the run's dependencies the decisions about which are now others
-// than those read, but for an approval said to change nothing in it. A decision
-// made and undone since changes nothing.
+// than those read, but for an approval said to change nothing in it, and
+// rejections beside an approval of the dependency, which decide nothing. A
+// decision made and undone since changes nothing.
 func (o *rcaMappingOffers) changed(read, now []rca.GraphMapping) []string {
+	approved := map[string]bool{}
+	for _, m := range now {
+		if m.Decision == rca.MappingApproved {
+			approved[m.Dependency] = true
+		}
+	}
 	type decision struct{ dependency, target, verdict string }
 	set := func(mappings []rca.GraphMapping) map[decision]bool {
 		out := map[decision]bool{}
 		for _, m := range mappings {
-			if o.dependencies[m.Dependency] {
+			if o.dependencies[m.Dependency] && (m.Decision == rca.MappingApproved || !approved[m.Dependency]) {
 				out[decision{m.Dependency, rcaMappingTarget(m.Provider, m.EntityID, m.NodeID), m.Decision}] = true
 			}
 		}
@@ -355,6 +367,11 @@ func (s *Server) handleRCAMappingCandidates(w http.ResponseWriter, r *http.Reque
 			if candidate == nil {
 				candidate = &RCAMappingCandidate{ID: offer.ID, Dependency: offer.Dependency, Target: offer.Target, Label: offer.Label, Type: offer.Type, Provider: offer.Provider, EntityID: offer.EntityID, NodeID: offer.NodeID}
 				found[pair] = candidate
+			}
+			for _, id := range offers.ids[pair] {
+				if id != candidate.ID && !slices.Contains(candidate.OtherIDs, id) {
+					candidate.OtherIDs = append(candidate.OtherIDs, id)
+				}
 			}
 			candidate.Ambiguous = candidate.Ambiguous || offer.Ambiguous
 			candidate.Gain = max(candidate.Gain, offer.Gain)

@@ -211,9 +211,11 @@ func (b *graphBuilder) bindSources(sources []GraphSource, observations []GraphOb
 		node.Attributes["service"] = service
 		matched := false
 		for _, answers := range []func(*GraphNode) bool{
-			func(d *GraphNode) bool { return d.Label == service },
-			func(d *GraphNode) bool { return d.Attributes["target"] == service },
-			func(d *GraphNode) bool { return bindsHost(service, d) },
+			func(d *GraphNode) bool {
+				return d.Label == CanonicalDependency(service) && bindsPort(service, d.Type, b.targets[d.ID])
+			},
+			func(d *GraphNode) bool { return slices.Contains(b.targets[d.ID], service) },
+			func(d *GraphNode) bool { return bindsHost(service, d, b.targets[d.ID]) },
 		} {
 			for _, id := range dependencies {
 				if answers(b.nodes[id]) {
@@ -277,28 +279,40 @@ func nameBindings(names []string) string {
 	return fmt.Sprintf("%s and %d more", strings.Join(names[:maxNamedBindings], "; "), len(names)-maxNamedBindings)
 }
 
-// bindsHost reports whether a binding names a dependency's host. One that
-// names a port, a dependency type or an operation names only what is on that
-// port, of that type or that operation.
-func bindsHost(service string, d *GraphNode) bool {
+// bindsHost reports whether a binding names the host of a dependency the run
+// called by targets. One that names a port, a dependency type or an operation
+// names only what is on that port, of that type or that operation.
+func bindsHost(service string, d *GraphNode, targets []string) bool {
 	host := d.Attributes["host"]
-	if host == "" {
-		return false
-	}
-	if d.Type != "" {
-		service = strings.TrimPrefix(service, d.Type+":")
-	}
-	if DependencyHost(service) != host {
+	if host == "" || DependencyHost(untyped(service, d.Type)) != host {
 		return false
 	}
 	// What follows a # in a URL is no operation.
 	if at, operation, named := strings.Cut(service, "#"); named && !strings.Contains(at, "/") {
-		if _, called, _ := strings.Cut(d.Attributes["target"], "#"); called != operation {
+		if _, called, _ := strings.Cut(d.Label, "#"); called != operation {
 			return false
 		}
 	}
-	bound, target := targetPort(service), targetPort(d.Attributes["target"])
-	return bound == "" || target == "" || bound == target
+	return bindsPort(service, d.Type, targets)
+}
+
+// bindsPort reports whether a binding names no port, or one a target is on. A
+// web target without a port is on 80 or 443, which it does not say; another
+// type's may be on any.
+func bindsPort(service, kind string, targets []string) bool {
+	bound := targetPort(untyped(service, kind))
+	return bound == "" || slices.ContainsFunc(targets, func(target string) bool {
+		port := targetPort(target)
+		return port == bound || port == "" && (!webDependency(kind) || bound == "80" || bound == "443")
+	})
+}
+
+// untyped is a binding without the dependency type it may begin with.
+func untyped(service, kind string) string {
+	if kind == "" {
+		return service
+	}
+	return strings.TrimPrefix(service, kind+":")
 }
 
 // targetPort is the port a target names, or "".

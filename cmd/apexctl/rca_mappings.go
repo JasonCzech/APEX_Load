@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -188,15 +189,16 @@ func (c *ApiClient) rcaMappingCandidate(ctx context.Context, scope url.Values, i
 	var response struct {
 		Candidates []struct {
 			rcaMapping
-			ID    string `json:"id"`
-			Label string `json:"label"`
+			ID       string   `json:"id"`
+			OtherIDs []string `json:"other_ids"`
+			Label    string   `json:"label"`
 		} `json:"candidates"`
 	}
 	if err := json.Unmarshal(data, &response); err != nil {
 		return rcaMapping{}, fmt.Errorf("decode mapping candidates: %w", err)
 	}
 	for _, candidate := range response.Candidates {
-		if candidate.ID == id {
+		if candidate.ID == id || slices.Contains(candidate.OtherIDs, id) {
 			if candidate.NodeID == "" {
 				candidate.EntityName = clipBytes(candidate.Label, 256)
 			}

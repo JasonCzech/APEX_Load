@@ -246,6 +246,35 @@ func TestRCAMappingDecisionUndoneOutdatesNothing(t *testing.T) {
 	}
 }
 
+// Decisions are compared by what they decide: beside an approval of the
+// dependency a rejection decides nothing, and without one it does.
+func TestRCAMappingRejectionBesideAnApprovalOutdatesNothing(t *testing.T) {
+	const api = "http:api.shop.local"
+	mapping := func(entity, decision string) rca.GraphMapping {
+		return rca.GraphMapping{Dependency: api, Provider: "dynatrace", EntityID: entity, Decision: decision}
+	}
+	approved, same, other := mapping("1", rca.MappingApproved), mapping("1", rca.MappingRejected), mapping("2", rca.MappingRejected)
+	helps, idle := &rcaMappingOffers{dependencies: map[string]bool{api: true}}, &rcaMappingOffers{dependencies: map[string]bool{api: true}}
+	idle.Assessment.MappingOpportunities = []rca.MappingOpportunity{{Dependency: api, Target: rca.EntityNodeID("dynatrace", "1")}}
+	for name, c := range map[string]struct {
+		offers    *rcaMappingOffers
+		read, now []rca.GraphMapping
+		changed   bool
+	}{
+		"a rejection of the approved pair deleted": {helps, []rca.GraphMapping{same, approved}, []rca.GraphMapping{approved}, false},
+		"another target rejected":                  {helps, []rca.GraphMapping{approved}, []rca.GraphMapping{approved, other}, false},
+		"the approval deleted":                     {helps, []rca.GraphMapping{approved, other}, []rca.GraphMapping{other}, true},
+		"both deleted":                             {helps, []rca.GraphMapping{approved, other}, nil, true},
+		"approved beside a rejection":              {helps, []rca.GraphMapping{other}, []rca.GraphMapping{approved, other}, true},
+		"approved to no effect":                    {idle, []rca.GraphMapping{other}, []rca.GraphMapping{approved, other}, false},
+		"a rejection alone deleted":                {helps, []rca.GraphMapping{other}, nil, true},
+	} {
+		if got := c.offers.changed(c.read, c.now); (len(got) > 0) != c.changed {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
 // A decision or an older analysis that wrote the host otherwise is about the
 // same dependency.
 func TestRCAMappingLabelsFromBeforeAreTheSameDependency(t *testing.T) {
@@ -276,6 +305,13 @@ func TestRCAMappingLabelsFromBeforeAreTheSameDependency(t *testing.T) {
 	got := rcaMappingCandidates(t, server)
 	if len(got.Candidates) != 2 {
 		t.Fatalf("%+v", got.Candidates)
+	}
+	// Whichever run it was read from first, each report's ID leads to it.
+	for _, c := range got.Candidates {
+		ids := append([]string{c.ID}, c.OtherIDs...)
+		if c.EntityID == "SERVICE-1" && (len(ids) != 3 || !slices.Contains(ids, "old") || !slices.Contains(ids, "older")) || c.EntityID == "SERVICE-9" && len(ids) != 1 {
+			t.Fatalf("%s: %v", c.EntityID, ids)
+		}
 	}
 	for _, c := range got.Candidates {
 		if c.Dependency != "http:api.shop.local" || c.RunCount != map[string]int{"SERVICE-1": 2, "SERVICE-9": 1}[c.EntityID] {

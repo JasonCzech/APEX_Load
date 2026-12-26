@@ -202,7 +202,7 @@ func TestMappingCandidatesFromPointLabels(t *testing.T) {
 func TestBindingPorts(t *testing.T) {
 	dependency := &GraphNode{Type: "http", Attributes: map[string]string{"target": "https://api.shop.local:8443/cart", "host": "api.shop.local"}}
 	for service, want := range map[string]bool{"api.shop.local": true, "api.shop.local:8443": true, "http:api.shop.local": true, "api.shop.local:9090": false, "http://u@api.shop.local:9090/x": false, "shop.local": false} {
-		if got := bindsHost(service, dependency); got != want {
+		if got := bindsHost(service, dependency, []string{dependency.Attributes["target"]}); got != want {
 			t.Errorf("%s: %t", service, got)
 		}
 	}
@@ -286,6 +286,9 @@ func TestSourceBindingReach(t *testing.T) {
 		{Transaction: "cart", Action: "Get", DependencyType: "soap", Target: "api.shop.local#Get"},
 		{Transaction: "cart", Action: "Stock", DependencyType: "grpc", Target: "api.shop.local:443"},
 	}
+	other := GraphCall{Transaction: "cart", Action: "GET /cart", DependencyType: "http", Target: "api.shop.local:8443"}
+	bare, database := several[0], GraphCall{Transaction: "cart", Action: "SELECT", DependencyType: "database", Target: "db.shop.local"}
+	const api8443 = "http:api.shop.local:8443"
 	const api, operation, grpc = "http:api.shop.local", "soap:api.shop.local#Get", "grpc:api.shop.local:443"
 	for _, c := range []struct {
 		calls   []GraphCall
@@ -304,6 +307,19 @@ func TestSourceBindingReach(t *testing.T) {
 		{[]GraphCall{secure}, "http:api.shop.local:80", nil},
 		{[]GraphCall{plain}, "api.shop.local:443", nil},
 		{[]GraphCall{plain}, "http:api.shop.local:443", nil},
+		// Both ports are one node, whichever was called first.
+		{[]GraphCall{plain, secure}, "http:api.shop.local:443", []string{api}},
+		{[]GraphCall{secure, plain}, "http:api.shop.local:80", []string{api}},
+		{[]GraphCall{plain, secure}, "api.shop.local:443", []string{api}},
+		{[]GraphCall{secure, plain}, "API.shop.local:80", []string{api}},
+		{[]GraphCall{secure, plain}, "api.shop.local:8443", nil},
+		// No port is 80 or 443, and no other.
+		{[]GraphCall{bare, other}, "http:API.shop.local:8443", []string{api8443}},
+		{[]GraphCall{bare, other}, "http:API.shop.local", []string{api}},
+		{[]GraphCall{bare, other}, "http:api.shop.local:443", []string{api}},
+		{[]GraphCall{bare}, "http:api.shop.local:8443", nil},
+		{[]GraphCall{bare}, "api.shop.local:9090", nil},
+		{[]GraphCall{database}, "db.shop.local:5432", []string{"database:db.shop.local"}},
 		{several, "api.shop.local:443", []string{grpc}},
 		{several, "api.shop.local:80", []string{api, operation}},
 		{several, "API.shop.local", []string{grpc, api, operation}},

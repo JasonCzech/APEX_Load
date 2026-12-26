@@ -182444,6 +182444,7 @@ export interface operations {
               "id": string;
               "label": string;
               "node_id"?: string;
+              "other_ids"?: Array<string>;
               "provider"?: string;
               "run_count": number;
               "runs": Array<{

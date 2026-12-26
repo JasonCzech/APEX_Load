@@ -112,7 +112,7 @@ When summarizing or critiquing a run's v2 root-cause analysis:
 
 A hypothesis stays at low confidence while nothing connects its evidence to the symptom, often because a dependency's match in monitoring is undecided.
 
-1. Read `rca_mapping_candidates`. Candidates come with `gain` (levels of confidence), and per run each hypothesis's confidence `before` and `after`. A hypothesis names its own in `mapping_opportunity_ids`.
+1. Read `rca_mapping_candidates`. Candidates come with `gain` (levels of confidence), and per run each hypothesis's confidence `before` and `after`. A hypothesis names its own in `mapping_opportunity_ids`: match these with a candidate's `id` or its `other_ids`, which reports of other runs use.
 2. Check that the dependency and the target are the same thing. A gain says what approval would do, not that the match is right; an `ambiguous` dependency matched several targets.
 3. Decide with `rca_mapping_create` (`confirm: true`). If the pair has a decision (`409`), read it with `rca_mapping_list` and revise it with `rca_mapping_update` at the revision you read. The list also holds deleted decisions, with `deleted: true`: they decide nothing, and their pair takes a new `rca_mapping_create`.
 4. Queue `run_rca_analyze` for the affected runs with the same `baseline_test_id`, `browser_symptoms` and `enrich` (without `enrich`, what its providers answered is not asked for again), then compare the new assessment.

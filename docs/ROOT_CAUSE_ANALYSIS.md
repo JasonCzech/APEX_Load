@@ -1138,9 +1138,12 @@ decisions frozen into the evidence revision.
   the monitoring form) says which dependency it measures, so a run whose only
   monitoring is Prometheus can reach medium or high confidence. The binding is
   matched against the dependencies' labels (`http:payments.shop.local`), else
-  their targets, else their hosts (one that names a port or, as `host#operation`,
-  an operation matches only that), and the first of these any dependency answers to gives it a
-  `measured_by` edge. Every series and event of the source is then of that
+  their targets, else their hosts, and the first of these any dependency answers
+  to gives it a `measured_by` edge. One that names a port or, as
+  `host#operation`, an operation matches only that. A web dependency (HTTP,
+  WebSocket, SOAP) called on both 80 and 443 is one dependency and answers to
+  either; one called without a port answers to both too, as the run did not
+  record which it was. Other types called without a port answer to any. Every series and event of the source is then of that
   dependency too. By itself that allows medium confidence, and high when the
   same series also began before the symptom. The walk ends at the source: its
   `monitors` edges are never followed, so two dependencies are not connected by
@@ -1225,13 +1228,16 @@ decisions frozen into the evidence revision.
   10 runs with their impact (those approval changes something in first) and the
   baseline, `browser_symptoms` and `enrich` their analysis was asked with. Analyses keep
   the evidence they froze, so pairs decided since, and every candidate of a
-  dependency approved since, are left out. `analyses_unjudged` counts analyses
+  dependency approved since, are left out. `other_ids` are the IDs a candidate
+  has in other runs' reports, where an earlier version labeled the dependency
+  otherwise; `apexctl rca mappings approve --candidate` takes those too. `analyses_unjudged` counts analyses
   with undecided mappings that do not say what they would do, because an older
   engine made them or they were cut short; analyzing those runs again lists
   them. `outdated` lists those of the 50 runs analyzed with other decisions
   about their dependencies than there are now, one having been made, turned
-  round or deleted, and names the dependencies; a decision undone since, or an
-  approval said to change nothing in a run, does not outdate it.
+  round or deleted, and names the dependencies; a decision undone since, an
+  approval said to change nothing in a run, or a rejection beside an approval of
+  the same dependency does not outdate it.
 - **Deciding.** The run report's Root cause panel (**Dependency mappings**, and
   **Review mapping** on a hypothesis) and Settings › Workspaces › Root-cause
   mappings (project administrators) list the candidates, those of one
