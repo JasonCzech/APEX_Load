@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { useApi } from '../../hooks/useApi'
 import type { RcaAnalysisResponse, ReportAcceptedCause, ReportRootCauseSummary } from '../../types/rca'
@@ -76,20 +76,20 @@ export function rcaSummaryWithLatest(summary: ReportRootCauseSummary | undefined
 // useRootCauseSummary keeps a report's root-cause summary current while the
 // run's newest analysis is queued or running: it polls that analysis until
 // it ends, then returns the summary updated with it and calls onSettled, so
-// the page can reload what depends on the newest analysis.
+// the page can reload what depends on the newest analysis. A summary read before
+// the analysis ended goes on calling it pending, whatever else in it changes, so
+// what the polls said of an analysis is kept and it is never polled again.
 export function useRootCauseSummary(testId: string, summary: ReportRootCauseSummary | undefined, onSettled?: () => void): ReportRootCauseSummary | undefined {
   const api = useApi()
-  const [current, setCurrent] = useState(summary)
+  const [polled, setPolled] = useState<{ testId: string; id: string; response: RcaAnalysisResponse } | null>(null)
   const settled = useRef(onSettled)
   settled.current = onSettled
-  const pendingID = summary && pendingState(summary.state) ? summary.latest?.analysis_id : undefined
+  const latestID = summary && pendingState(summary.state) ? summary.latest?.analysis_id : undefined
+  const known = polled && polled.testId === testId && polled.id === latestID ? polled.response : undefined
+  const pendingID = known && !pendingState(known.state) ? undefined : latestID
 
   useEffect(() => {
-    setCurrent(summary)
-  }, [summary])
-
-  useEffect(() => {
-    if (!summary || !pendingID) return
+    if (!pendingID) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     let delay = POLL_MS
@@ -101,13 +101,9 @@ export function useRootCauseSummary(testId: string, summary: ReportRootCauseSumm
       try {
         const next = await api.getRootCauseAnalysis(testId, pendingID, { signal: controller.signal })
         if (controller.signal.aborted) return
-        if (pendingState(next.state)) {
-          setCurrent(prev => (prev ? rcaSummaryWithResponse(prev, next) : prev))
-          poll()
-          return
-        }
-        setCurrent(prev => (prev ? rcaSummaryWithResponse(prev, next) : prev))
-        settled.current?.()
+        setPolled({ testId, id: pendingID, response: next })
+        if (pendingState(next.state)) poll()
+        else settled.current?.()
       } catch {
         // A failed poll keeps polling, so a brief outage does not leave the
         // analysis shown as pending for good.
@@ -119,7 +115,7 @@ export function useRootCauseSummary(testId: string, summary: ReportRootCauseSumm
       controller.abort()
       if (timer) clearTimeout(timer)
     }
-  }, [api, pendingID, summary, testId])
+  }, [api, pendingID, testId])
 
-  return current
+  return useMemo(() => (summary && known ? rcaSummaryWithResponse(summary, known) : summary), [known, summary])
 }

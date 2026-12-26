@@ -437,7 +437,7 @@
   {
     "id": "deployment_rollout_percent",
     "name": "deployment_rollout_percent",
-    "expression": "100 * clamp_min(1 - sum by (namespace, deployment) (kube_deployment_status_replicas_updated{job=\"kube-state-metrics\",namespace=\"checkout\"}) / sum by (namespace, deployment) (kube_deployment_spec_replicas{job=\"kube-state-metrics\",namespace=\"checkout\"}), 0)",
+    "expression": "100 * clamp_min(1 - sum by (namespace, deployment) (kube_deployment_status_replicas_updated{job=\"kube-state-metrics\",namespace=\"checkout\"}) / sum by (namespace, deployment) (kube_deployment_status_replicas{job=\"kube-state-metrics\",namespace=\"checkout\"}), 0)",
     "unit": "%",
     "semantics": "gauge",
     "allowed_labels": [
@@ -445,7 +445,7 @@
       "deployment"
     ],
     "min_series": 1,
-    "freshness_expression": "min by (namespace, deployment) (label_replace(timestamp(kube_deployment_status_replicas_updated{job=\"kube-state-metrics\",namespace=\"checkout\"}), \"apex_operand\", \"0\", \"\", \"\") or label_replace(timestamp(kube_deployment_spec_replicas{job=\"kube-state-metrics\",namespace=\"checkout\"}), \"apex_operand\", \"1\", \"\", \"\"))",
+    "freshness_expression": "min by (namespace, deployment) (label_replace(timestamp(kube_deployment_status_replicas_updated{job=\"kube-state-metrics\",namespace=\"checkout\"}), \"apex_operand\", \"0\", \"\", \"\") or label_replace(timestamp(kube_deployment_status_replicas{job=\"kube-state-metrics\",namespace=\"checkout\"}), \"apex_operand\", \"1\", \"\", \"\"))",
     "max_sample_age_seconds": 90
   },
   {

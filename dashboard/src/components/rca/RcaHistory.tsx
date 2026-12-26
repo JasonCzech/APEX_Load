@@ -64,8 +64,8 @@ function RevisionDiff({ diff }: { diff: RcaRevisionDiff }) {
 }
 
 // RcaHistory says whether a run's causes are new, came back or are gone since
-// the last comparable run of its scenario, and what differs from the run's
-// earlier analysis. It is read when opened, and all of it is the server's words.
+// the last comparable run of its scenario, and what differs between
+// two of the run's analyses, told from the older to the newer. It is read when opened, and all of it is the server's words.
 export default function RcaHistory({ testId, analysisId, projectId, scenarioId }: { testId: string; analysisId: string; projectId?: string; scenarioId?: string }) {
   const api = useApi()
   const [open, setOpen] = useState(false)
@@ -74,14 +74,20 @@ export default function RcaHistory({ testId, analysisId, projectId, scenarioId }
   const other = against?.of === analysisId ? against.id : ''
   const scenario = projectId && scenarioId ? { projectId, scenarioId } : null
   const history = useLoaded<History>(open && scenario ? JSON.stringify([scenario, testId, analysisId, limit]) : null, options => api.getRootCauseHistory(scenario!.projectId, scenario!.scenarioId, { run: testId, ...(limit ? { limit } : {}) }, options))
-  const diff = useLoaded<RcaRevisionDiff>(open ? JSON.stringify([testId, analysisId, other]) : null, options => other ? api.getRootCauseRevisionDiff(testId, analysisId, options, other) : api.getRootCauseRevisionDiff(testId, analysisId, options))
-  // The revisions stay to choose from while the next comparison is read.
-  const [choices, setChoices] = useState<{ of: string; revisions: NonNullable<RcaRevisionDiff['revisions']> } | null>(null)
-  const read = diff.value?.revisions
+  // The other revisions of the run, and the shown one's own number, as read with
+  // it. They stay to choose from while the next comparison is read.
+  const [choices, setChoices] = useState<{ of: string; revision: number; revisions: NonNullable<RcaRevisionDiff['revisions']> } | null>(null)
+  const known = choices?.of === analysisId ? choices : null
+  // The server tells what the first analysis has that the second had not, so the
+  // newer of the two is always the first, whichever is shown.
+  const newer = known?.revisions.some(r => r.analysis_id === other && r.revision > known.revision)
+  const [after, before] = newer ? [other, analysisId] : [analysisId, other]
+  const diff = useLoaded<RcaRevisionDiff>(open ? JSON.stringify([testId, after, before]) : null, options => before ? api.getRootCauseRevisionDiff(testId, after, options, before) : api.getRootCauseRevisionDiff(testId, after, options))
+  const read = diff.value
   useEffect(() => {
-    if (read) setChoices({ of: analysisId, revisions: read })
+    if (read?.revisions && read.analysis.analysis_id === analysisId) setChoices({ of: analysisId, revision: read.analysis.revision, revisions: read.revisions })
   }, [analysisId, read])
-  const others = choices?.of === analysisId ? choices.revisions : []
+  const others = known?.revisions || []
   const told = history.value
   const [current, ...earlier] = told?.runs || []
   return <details data-report-focus="rca-history" onToggle={event => setOpen(event.currentTarget.open)}>

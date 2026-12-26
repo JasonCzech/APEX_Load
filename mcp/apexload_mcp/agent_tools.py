@@ -394,21 +394,28 @@ EVENT_TEXT = " (event of "
 UNCONNECTED_EVENTS_TEXT = "series of provider events had one near a symptom"
 UNCONNECTED_EVENTS_CODE = "provider_events_unconnected"
 
+# What a kept error answer holds that the target wrote, and how much of each is
+# passed on.
+SNAPSHOT_TEXT = ("response_body", "html", "page_title", "text")
+SNAPSHOT_TEXT_LIMIT = 64 * 1024
+
 
 def fence_untrusted_rca(data: Any) -> Any:
     """An answer with what its root-cause analyses quote of others inside the
     untrusted boundary, wherever in it they are: each device log line, for any app
     on a device can write its log; the text of each observation and error detail,
-    which quotes what the target answered; the first failure's message; and the
-    titles of events. The controller fences a bundle only (a dashboard reads the
+    which quotes what the target answered; the first failure's message; the titles
+    of events; the findings of a run's summary and report, whose words quote the
+    commonest error; and each error pattern with the answer kept for it. The
+    controller fences a bundle only (a dashboard reads the
     same analysis as it is), so text it fenced is taken out of its boundary,
     cleaned and put back."""
 
-    def text(value: Any) -> Any:
+    def text(value: Any, limit: int = 2048) -> Any:
         if not isinstance(value, str) or not value:
             return value
         value = value.removeprefix(UNTRUSTED_OPEN).removesuffix(UNTRUSTED_CLOSE)
-        return UNTRUSTED_OPEN + sanitize_untrusted_text(value, 2048) + UNTRUSTED_CLOSE
+        return UNTRUSTED_OPEN + sanitize_untrusted_text(value, limit) + UNTRUSTED_CLOSE
 
     def field(item: Any, key: str) -> Any:
         return {**item, key: text(item[key])} if isinstance(item, dict) and key in item else item
@@ -427,6 +434,22 @@ def fence_untrusted_rca(data: Any) -> Any:
         item = each(item, "hypotheses", lambda entry: each(each(entry, "evidence", quoting), "contradicting", quoting))
         return each(item, "limitations", quoting)
 
+    def fields(item: Any, *keys: str) -> Any:
+        for key in keys:
+            item = field(item, key)
+        return item
+
+    def snapshot(value: Any) -> Any:
+        if isinstance(value, list):
+            return [snapshot(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        return {key: text(item, SNAPSHOT_TEXT_LIMIT) if key in SNAPSHOT_TEXT and isinstance(item, str) else snapshot(item) for key, item in value.items()}
+
+    def pattern(item: Any) -> Any:
+        item = fields(item, "sample", "signature")
+        return {**item, "snapshot": snapshot(item["snapshot"])} if isinstance(item, dict) and "snapshot" in item else item
+
     def walk(value: Any) -> Any:
         if isinstance(value, list):
             return [walk(item) for item in value]
@@ -434,6 +457,9 @@ def fence_untrusted_rca(data: Any) -> Any:
             return value
         out = {key: walk(item) for key, item in value.items()}
         out = each(out, "device_excerpts", lambda entry: each(entry, "lines", lambda line: field(line, "text")))
+        out = each(out, "top_findings", lambda entry: field(entry, "detail"))
+        out = each(out, "generated_findings", lambda entry: fields(entry, "observed", "evidence"))
+        out = each(out, "error_patterns", pattern)
         for key in ("view", "root_cause_view"):
             if key in out:
                 out[key] = view(out[key])

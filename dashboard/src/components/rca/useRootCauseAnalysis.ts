@@ -13,15 +13,20 @@ const NONE_ENDED: RcaAnalysisResponse[] = []
 
 const pending = (state?: string) => state === 'queued' || state === 'running'
 
+// without is a list with one of an entry taken out.
+const without = (list: string[], entry: string) => list.filter((_, i) => i !== list.indexOf(entry))
+
 export interface RootCauseAnalysisModel {
   response: RcaAnalysisResponse | null
   loading: boolean
   error: string
+  // requesting and cancelling are of the run shown; one asked of another run may
+  // still be under way.
   requesting: boolean
   requestError: string
-  // cancelError says why an analysis could not be cancelled; it means nothing
-  // once that analysis has ended.
-  cancelError: string
+  // cancelError says which analysis could not be cancelled, and why; it means
+  // nothing of another one, nor once that analysis has ended.
+  cancelError: { analysisId: string; text: string } | null
   // request queues an analysis and resolves to it, or null when the
   // controller refused it (requestError says why).
   request: (body?: RcaAnalysisRequest) => Promise<RcaAnalysisResponse | null>
@@ -45,25 +50,31 @@ export function useRootCauseAnalysis(testId: string, analysisId: string | undefi
   const [response, setResponse] = useState<RcaAnalysisResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [requesting, setRequesting] = useState(false)
+  const [requesting, setRequesting] = useState<string[]>([])
   const [requestError, setRequestError] = useState('')
-  const [cancelling, setCancelling] = useState(false)
-  const [cancelError, setCancelError] = useState('')
+  const [cancelling, setCancelling] = useState<string[]>([])
+  const [cancelError, setCancelError] = useState<RootCauseAnalysisModel['cancelError']>(null)
   const [ended, setEnded] = useState<{ testId: string; list: RcaAnalysisResponse[] }>({ testId, list: [] })
   const [reloadKey, setReloadKey] = useState(0)
   const shownKey = useRef('')
   const shownTestID = useRef(testId)
   shownTestID.current = testId
+  // shown is the analysis on screen and the run it was read for.
+  const shown = useRef<{ testId: string; id?: string }>({ testId })
+  const show = useCallback((of: string, next: RcaAnalysisResponse | null) => {
+    shown.current = { testId: of, id: next?.analysis_id }
+    setResponse(next)
+  }, [])
 
   useEffect(() => {
     // A reload of the same analysis keeps it shown until the new copy
-    // arrives; another run or analysis starts empty.
+    // arrives, and so does a route that comes to name the one shown; another
+    // run or analysis starts empty.
     const key = JSON.stringify([testId, analysisId || '', enabled])
     if (shownKey.current !== key) {
       shownKey.current = key
-      setResponse(null)
+      if (!(enabled && analysisId && shown.current.testId === testId && shown.current.id === analysisId)) show(testId, null)
       setRequestError('')
-      setCancelError('')
     }
     setError('')
     if (!enabled || !testId) {
@@ -84,7 +95,7 @@ export function useRootCauseAnalysis(testId: string, analysisId: string | undefi
           ? await api.getRootCauseAnalysis(testId, id, { signal: controller.signal })
           : await api.getRootCauseAssessment(testId, { signal: controller.signal }))
         if (controller.signal.aborted) return
-        setResponse(next)
+        show(testId, next)
         setError('')
         if (pending(next.state) && next.analysis_id) poll(next.analysis_id)
       } catch (err) {
@@ -102,10 +113,10 @@ export function useRootCauseAnalysis(testId: string, analysisId: string | undefi
       controller.abort()
       if (timer) clearTimeout(timer)
     }
-  }, [api, analysisId, enabled, reloadKey, testId])
+  }, [api, analysisId, enabled, reloadKey, show, testId])
 
   const request = useCallback(async (body: RcaAnalysisRequest = {}) => {
-    setRequesting(true)
+    setRequesting(prev => [...prev, testId])
     setRequestError('')
     try {
       return normalizeRcaResponse(await api.requestRootCauseAnalysis(testId, body))
@@ -113,17 +124,16 @@ export function useRootCauseAnalysis(testId: string, analysisId: string | undefi
       if (shownTestID.current === testId) setRequestError(getErrorMessage(err, 'Unable to start a root-cause analysis'))
       return null
     } finally {
-      setRequesting(false)
+      setRequesting(prev => without(prev, testId))
     }
   }, [api, testId])
 
   const reload = useCallback(() => setReloadKey(key => key + 1), [])
 
   const cancel = useCallback(async (id: string) => {
-    const key = shownKey.current
-    setCancelling(true)
+    setCancelling(prev => [...prev, testId])
     setRequestError('')
-    setCancelError('')
+    setCancelError(null)
     try {
       const next = normalizeRcaResponse(await api.cancelRootCauseAnalysis(testId, id).catch((err: unknown) => {
         if ((err as { status?: number } | null)?.status !== 409) throw err
@@ -131,19 +141,17 @@ export function useRootCauseAnalysis(testId: string, analysisId: string | undefi
       }))
       if (shownTestID.current === testId) setEnded(prev => ({ testId, list: [...(prev.testId === testId ? prev.list : []), next] }))
       // Shown at once, so a failed reload does not leave it pending.
-      if (shownKey.current === key) setResponse(prev => (prev?.analysis_id === id ? next : prev))
+      setResponse(prev => (prev?.analysis_id === id ? next : prev))
       reload()
       return next
     } catch (err) {
-      // The error belongs to the analysis it was asked for, not one the
-      // route moved on to meanwhile.
-      if (shownKey.current === key) setCancelError(getErrorMessage(err, 'Unable to cancel the root-cause analysis'))
+      setCancelError({ analysisId: id, text: getErrorMessage(err, 'Unable to cancel the root-cause analysis') })
       // The analysis is still polled; a reload that failed too would end that.
       return null
     } finally {
-      setCancelling(false)
+      setCancelling(prev => without(prev, testId))
     }
   }, [api, reload, testId])
 
-  return { response, loading, error, requesting, requestError, cancelError, request, cancelling, cancel, ended: ended.testId === testId ? ended.list : NONE_ENDED, reload }
+  return { response, loading, error, requesting: requesting.includes(testId), requestError, cancelError, request, cancelling: cancelling.includes(testId), cancel, ended: ended.testId === testId ? ended.list : NONE_ENDED, reload }
 }

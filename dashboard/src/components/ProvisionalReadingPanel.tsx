@@ -2,7 +2,7 @@ import { useId } from 'react'
 
 import type { ProvisionalReading } from '../types/provisionalReading'
 import { formatTimeOfDay } from '../utils/dateTime'
-import { provisionalLevelText, provisionalReadingKey, provisionalSummaryText } from './provisionalReadingModel'
+import { provisionalLevelText, provisionalOrderText, provisionalReadingKey, provisionalSummaryText } from './provisionalReadingModel'
 import { formatRcaDuration, rcaMovedVerb, rcaServerText } from './rca/rcaModel'
 import './ProvisionalReadingPanel.css'
 
@@ -34,7 +34,7 @@ function Reading({ reading, heading: Heading = 'h4' }: { reading: ProvisionalRea
       ) : (
         <div>
           <Heading>{reading.order_unclear || reading.level.read_from ? 'What moved' : 'What moved first'}</Heading>
-          {reading.order_unclear && <p>Which of these moved first cannot be told: their start times are too close for how exactly they are known.</p>}
+          {reading.order_unclear && <p>{provisionalOrderText(reading)}</p>}
           <ul>
             {reading.changes.map((change, index) => (
               <li key={index}>

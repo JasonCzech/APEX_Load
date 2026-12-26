@@ -50,6 +50,7 @@ import { useExecutionTestPolling } from './useExecutionTestPolling'
 import { useNavigationGuard, useNavigationGuardRunner, type NavigationGuard } from '../hooks/NavigationGuardProvider'
 import { useHasTopbarContributionProvider, useTopbarContribution } from '../hooks/TopbarContributionProvider'
 import RunReportDiagnostics from './runReport/RunReportDiagnostics'
+import { rcaDraftGuards } from './rca/rcaDrafts'
 import RootCausePanel, { type RcaHypothesisActions } from './rca/RootCausePanel'
 import BusinessKeyLookup from './runReport/BusinessKeyLookup'
 import { formatRcaWindow, rcaHypothesisWindow, rcaPatternHypotheses, rcaSignatureLabel, rcaTimelineOverlays, rcaToldHypothesis, type RcaSummaryAction } from './rca/rcaModel'
@@ -205,7 +206,7 @@ interface Props {
   onEditScript?: (scriptId: string, projectId?: string, returnTo?: string) => void
   onOpenScenario?: (scenarioId: string, projectId?: string, returnTo?: string) => void
   onOpenCommandCenter: (id?: string) => void
-  onNavigateReport: (next: { lens?: ReportLens; compare?: string; comparisonId?: string; section?: ReportSection; transaction?: string; population?: MetricPopulation; focus?: ReportFocus } & RootCauseRouteState) => void
+  onNavigateReport: (next: { lens?: ReportLens; compare?: string; comparisonId?: string; section?: ReportSection; transaction?: string; population?: MetricPopulation; focus?: ReportFocus } & RootCauseRouteState, options?: { retainedGuardIds?: readonly string[] }) => void
 }
 
 // runHasBrowserArea: the Browser area appears for runs with browser groups or
@@ -455,6 +456,8 @@ export default function RunReportPage({
   // The report's release trend feeds Release readiness (and the exports read it too), so it is requested here.
   const archiveModel = useExecutionArchiveModel(archivedTest, true, compareId, populationChoice, globalArchiveScope)
   const rootCause = useRootCauseAnalysis(testId, initialRootCause?.analysis, Boolean(archivedTest?.archive))
+  const shownTestID = useRef(testId)
+  shownTestID.current = testId
   const reportRootCauseSummary = archiveModel.archiveReport?.root_cause_summary
   const rootCauseSummaryInput = useMemo(() => [...rootCause.ended, rootCause.response].reduce(rcaSummaryWithLatest, reportRootCauseSummary), [reportRootCauseSummary, rootCause.ended, rootCause.response])
   const liveRootCause = useRootCauseSummary(testId, rootCauseSummaryInput, rootCause.reload)
@@ -1799,7 +1802,11 @@ export default function RunReportPage({
   }
 
   const navigateRootCause = (next: RootCauseRouteState & { focus?: ReportFocus }) => {
-    onNavigateReport({ lens: activeLens, compare: compareId || undefined, comparisonId: initialComparisonId, section: 'time', focus: undefined, ...next })
+    const target = { lens: activeLens, compare: compareId || undefined, comparisonId: initialComparisonId, section: 'time' as const, focus: undefined, ...next }
+    // What is typed in the panel stays while it shows the same analysis.
+    const typed = next.analysis && next.analysis === rootCause.response?.analysis_id ? rcaDraftGuards() : []
+    if (typed.length > 0) onNavigateReport(target, { retainedGuardIds: typed })
+    else onNavigateReport(target)
   }
 
   const openRootCause = (action: RcaSummaryAction) => {
@@ -1823,6 +1830,8 @@ export default function RunReportPage({
   const rootCauseOpen = Boolean(rootCause.response?.presented && rootCause.response.analysis_enabled !== false)
   const analyzeAgainstBaseline = canPublishConfluence && rootCauseOpen ? async (baselineId: string): Promise<string> => {
     const next = await rootCause.request({ baseline_test_id: baselineId })
+    // A reply that arrives after the page moved to another run is not its analysis.
+    if (shownTestID.current !== testId) return ''
     if (!next?.analysis_id) {
       navigateRootCause({ focus: 'root-cause' })
       throw new Error('The analysis could not be started; the Root cause panel says why.')

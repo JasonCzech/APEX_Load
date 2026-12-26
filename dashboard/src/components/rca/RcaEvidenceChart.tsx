@@ -24,6 +24,9 @@ function axisStart(series: RcaChartSeries): number {
   return series.onset && low > 0 && span > 0 && span < high * 0.25 ? low - span / 4 : Math.min(0, low)
 }
 
+// axisText says that a panel is not drawn from zero, where a change looks larger.
+const axisText = (series: RcaChartSeries) => axisStart(series) > 0 ? `the axis starts at ${axisNumber(axisStart(series))}, not at 0` : ''
+
 const axisNumber = (value: number) => value.toLocaleString(undefined, { maximumSignificantDigits: 5 })
 
 function rangeText(series: RcaChartSeries): string {
@@ -42,7 +45,7 @@ function SeriesPanel({ chart, series, syncId, last }: { chart: RcaHypothesisChar
   const lone = (i: number) => rows[i]?.value != null && rows[i - 1]?.value == null && rows[i + 1]?.value == null
   return (
     <div className="rca-timeline-panel" role="img" aria-label={seriesTitle(series)}>
-      <p className="rca-timeline-axis" aria-hidden="true">{seriesTitle(series)}</p>
+      <p className="rca-timeline-axis" aria-hidden="true">{seriesTitle(series)}{axisText(series) && `; ${axisText(series)}`}</p>
       <ResponsiveContainer width="100%" height={last ? 118 : 96}>
         <ComposedChart data={rows} syncId={syncId} margin={{ top: 6, right: 16, bottom: 4, left: 4 }} accessibilityLayer={false}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
@@ -76,7 +79,7 @@ export default function RcaEvidenceChart({ chart }: { chart: RcaHypothesisChart 
           {chart.series.map(series => (
             <li key={`${series.role}/${series.series || ''}`} data-role={series.role}>
               <span className="rca-marker" aria-hidden="true" />
-              <strong>{series.role_title}:</strong> {series.title}{rangeText(series)}
+              <strong>{series.role_title}:</strong> {series.title}{rangeText(series)}{axisText(series) && `; ${axisText(series)}`}
               {series.onset && <>{series.changed_throughout ? `; it ${RCA_THROUGHOUT_TEXT}` : '; it began to change at'} {formatRcaTime(series.onset)}{series.onset_uncertainty_ms ? <> ± {formatRcaDuration(series.onset_uncertainty_ms * 1e6)}</> : null}</>}
             </li>
           ))}

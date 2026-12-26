@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { RcaAnalysisResponse, RcaAssessment, RcaHypothesis } from '../../../types/rca'
+import type { RcaAnalysisResponse, RcaAssessment, RcaHypothesis, ReportRootCause } from '../../../types/rca'
 import { normalizeRcaAssessment, rcaConfidenceLabel, rcaSignatureLabel } from '../../rca/rcaModel'
 import { rcaTestImpact, rcaTestAssessment, rcaTestReportView } from '../../rca/rcaTestFixture'
 import { rootCauseBlock, snapshotRootCause } from './rootCause'
@@ -40,8 +40,9 @@ const assessment = (extra: Partial<RcaAssessment> = {}): RcaAssessment => ({
   ...extra,
 })
 
-const rootCause = (presented: boolean, value: RcaAssessment = assessment()) => ({
-  response: { analysis_id: 'a-1', revision: 3, origin: 'requested', presented, assessment: value } as unknown as RcaAnalysisResponse,
+// A completed analysis comes with the server's view of it.
+const rootCause = (presented: boolean, value: RcaAssessment = assessment(), view?: Partial<ReportRootCause>) => ({
+  response: { analysis_id: 'a-1', revision: 3, origin: 'requested', presented, assessment: value, ...(view ? { view: { hypotheses: [], ...view } } : {}) } as unknown as RcaAnalysisResponse,
   loading: false,
   error: '',
 })
@@ -112,26 +113,31 @@ describe('root cause block', () => {
   })
 
   it('names the tables it has no room for', async () => {
-    const a = rcaTestAssessment()
-    const target = { id: 't', source: 'transaction_rule', name: 'Checkout', metric: 'p95_duration_ms', comparator: 'lte', threshold: 500, unit: 'ms', status: 'fail' }
-    a.anomalies[1].contributions = [{ action: 'POST /pay', node: 'action:POST /pay', delta_ms: 270, share_pct: 90, basis: 'earlier_intervals' }]
-    a.anomalies[1].success_shift = 'failures_only'
-    a.state_symptoms = [{ target, state: 'no_onset' }] as unknown as RcaAssessment['state_symptoms']
-    const presented = rootCause(true, normalizeRcaAssessment(a))
-    presented.response.view = rcaTestReportView({ changes: ['Build changed'] })
+    const change = 'Checkout · p95 latency (+300 ms, against earlier intervals at the same load) from 2026-10-05 12:03:20 UTC'
+    const presented = rootCause(true, normalizeRcaAssessment(rcaTestAssessment()), rcaTestReportView({
+      changes: ['Build changed'], targets: [{ target: 'Checkout: p95 duration ≤ 500 ms', status: 'fail', findings: [change] }],
+      contributions: [{ change, steps: ['POST /pay: +270 ms mean, 90% of the change'] }], errors: [{ change, details: ['Only failed results changed'] }],
+    }))
     const snapshot = await snapshotRootCause(context({}, { rootCause: presented }))
     expect(snapshot.tables).toHaveLength(6)
-    expect(snapshot.notes?.[0]).toBe('On the page only: steps behind each change; results behind each change; the count of causes considered, left out.')
-    expect(snapshot.tables!.map(t => t.caption)).toContain('Anomalies')
+    expect(snapshot.notes?.[0]).toBe('On the page only: changed since the baseline; steps behind each change; results behind each change; the count of causes considered, left out.')
+    expect(snapshot.tables!.map(t => t.caption)).toEqual(['Hypotheses', 'What the analysis found', 'Causes considered', 'Anomalies', 'Breached targets', 'Limitations'])
+  })
+
+  it('lists the limitations of the analysis and of each hypothesis', async () => {
+    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment(), rcaTestReportView({ limitations: ['Only the 200 largest changes were kept', 'Read from 2026-10-05 12:03:20 UTC on'] })) }))
+    const rows = snapshot.tables!.find(t => t.caption === 'Limitations')!.rows
+    expect(rows.map(row => row[0])).toEqual(['The analysis', 'The analysis', '#1 Resource pressure'])
+    expect(rows[0][1]).toBe('Only the 200 largest changes were kept')
+    expect(rows[1][1]).not.toContain('UTC')
+    expect(rows[2][1]).toBe('The competing cause Database wait could not be judged: db wait not measured')
   })
 
   it('keeps every caveat when there are more notes than a block holds, and names what it left out', async () => {
     const presented = rootCause(true, assessment({
       validity: { verdict: 'suspect', reasons: ['generator_gc'] } as unknown as RcaAssessment['validity'],
-      baseline_selection: { version: 'baseline_selection.v1', status: 'scenario_unrecorded', inventory_count: 0, inspected: 0 },
-      faults: [{ root: 'h1', members: ['h1', 'h2'], symptoms: [] }],
     }))
-    Object.assign(presented.response, { archive_changed: true, view: { ...rcaTestReportView(), confidence_model: ['Fitted.'], change_tests: ['Tested.'] } })
+    Object.assign(presented.response, { archive_changed: true, view: { ...rcaTestReportView(), baseline_selection: 'No baseline was chosen: the run is of no saved scenario.', faults: ['#1 A, with #2 B'], confidence_model: ['Fitted.'], change_tests: ['Tested.'] } })
     const { notes = [] } = await snapshotRootCause(context({}, { rootCause: presented }))
     expect(notes).toHaveLength(8)
     expect(notes).toContain('This analysis judged an earlier revision of the run\'s archive; evidence archived since is not in it.')
@@ -157,56 +163,49 @@ describe('root cause block', () => {
 
   it('says what follows from what', async () => {
     const value = assessment({ hypotheses: [hypothesis(1, 'database_wait'), hypothesis(2, 'pool_exhaustion', { secondary_to: 'h1' })], faults: [{ root: 'h1', members: ['h1', 'h2'], symptoms: [] }] })
-    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, value) }))
+    const faults = [`#1 Database wait, with #2 ${rcaSignatureLabel('pool_exhaustion')}`]
+    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, value, { faults }) }))
     expect(snapshot.tables![0].rows[1][3]).toBe('No symptom recorded. Follows from #1 Database wait')
     expect(snapshot.notes).toContain(`Faults and what follows from them: #1 Database wait, with #2 ${rcaSignatureLabel('pool_exhaustion')}.`)
   })
 
-  it('lists the steps behind each change', async () => {
-    const anomaly = {
-      id: 'a1', series: 'transaction/Checkout/error_rate', onset: '2026-10-05T12:03:20Z', end: '2026-10-05T12:06:00Z', onset_uncertainty_ns: 0, scope: 'load', direction: 'increase',
-      recovered: false, level: '', effect: 30, unit: '%', peak_z: 9, baseline: {}, evidence: [],
-      contributions: [{ action: 'POST /pay', node: 'action:POST /pay', delta_errors: 600, share_pct: 100, basis: 'baseline_run' }],
-    } as RcaAssessment['anomalies'][number]
-    const snapshot = await snapshotRootCause(context({}, { timeZone: 'UTC', rootCause: rootCause(true, assessment({ anomalies: [anomaly] })) }))
-    const table = snapshot.tables!.find(t => t.caption === 'Steps behind each change')
-    expect(table?.rows).toEqual([['Checkout · error rate', 'The baseline run', expect.stringMatching(/12:03:20/), 'POST /pay: +600 failures, 100% of the change']])
+  it('lists what the server says of each change, with its times in the report\'s zone', async () => {
+    const change = (clock: string) => `Checkout · error rate (+30 pts, against the baseline run) from 2026-10-05 ${clock} UTC`
+    const view = {
+      contributions: ['12:03:20', '12:40:00'].map(clock => ({ change: change(clock), steps: ['POST /pay: +600 failures, 100% of the change'] })),
+      attributions: [{ change: change('12:03:20'), lines: ['The mean changed by +200 ms over 100 instances against 90', 'Server time: +150 ms, 75% of the added time, rising from 2026-10-05 12:03:20 UTC'] }],
+      errors: [{ change: change('12:03:20'), details: ['First at 2026-10-05 12:03:20 UTC in POST /pay, HTTP 503'] }],
+    }
+    const snapshot = await snapshotRootCause(context({}, { timeZone: 'America/Chicago', rootCause: rootCause(true, assessment({ hypotheses: [] }), view) }))
+    const rows = (caption: string) => snapshot.tables!.find(t => t.caption === caption)!.rows
+    // Two alike changes of one series are told apart by when they began.
+    expect(rows('Steps behind each change').map(row => String(row[0]).match(/7:\d\d:\d\d/)?.[0])).toEqual(['7:03:20', '7:40:00'])
+    expect(rows('Steps behind each change')[0][1]).toBe('POST /pay: +600 failures, 100% of the change')
+    expect(rows('Where the added time went').map(row => row[1])).toEqual(['The mean changed by +200 ms over 100 instances against 90', expect.stringMatching(/rising from .*7:03:20/)])
+    expect(rows('Results behind each change')[0][1]).toMatch(/^First at .*7:03:20.* in POST \/pay, HTTP 503$/)
+    expect(JSON.stringify(snapshot.tables)).not.toContain('UTC')
   })
 
-  it('lists where the added time went', async () => {
-    const attributions = [{ symptom: 'a1', transaction: 'Checkout', basis: 'mean', against: 'earlier_intervals', reference_ms: 150, change_ms: 200, error_ms: 4, phases: [], components: [{ action: 'POST /pay', delta_ms: 150, share_pct: 75, calls: 1, reference_calls: 1, count_ms: 0, time_ms: 150 }], residual_ms: 0, instances: 100, reference_instances: 90 }]
-    const anomalies = [{ id: 'a1', series: 'transaction/Checkout/p95_ms' }] as unknown as RcaAssessment['anomalies']
-    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ anomalies, attributions })) }))
-    expect(snapshot.tables!.find(t => t.caption === 'Where the added time went')?.rows.map(row => row[3])).toEqual(['The mean changed by +200 ms over 100 instances against 90', 'POST /pay: +150 ms, 75% of the added time'])
-  })
-
-  it('tells two alike changes of one series apart, and says when a larger one took over', async () => {
+  it('says when a larger change took over', async () => {
     const change = {
       id: 'a1', series: 'transaction/Checkout/error_rate', onset: '2026-10-05T12:03:20Z', end: '2026-10-05T12:06:00Z', onset_uncertainty_ns: 0, scope: 'time', direction: 'increase',
-      recovered: false, superseded: true, level: '', effect: 30, unit: '%', peak_z: 9, baseline: {}, evidence: [], success_shift: 'failures_only',
-      contributions: [{ action: 'POST /pay', node: 'action:POST /pay', delta_errors: 600, share_pct: 100, basis: 'earlier_intervals' }],
+      recovered: false, superseded: true, level: '', effect: 30, unit: '%', peak_z: 9, baseline: {}, evidence: [],
     } as unknown as RcaAssessment['anomalies'][number]
     const anomalies = [change, { ...change, id: 'a2', onset: '2026-10-05T12:40:00Z', superseded: false }]
-    const attributions = anomalies.map(a => ({ symptom: a.id, transaction: 'Checkout', basis: 'mean', against: 'earlier_intervals', reference_ms: 150, change_ms: 200, error_ms: 4, phases: [], components: [], residual_ms: 0, instances: 100, reference_instances: 90 }))
-    const snapshot = await snapshotRootCause(context({}, { timeZone: 'UTC', rootCause: rootCause(true, assessment({ hypotheses: [], anomalies, attributions })) }))
-    for (const caption of ['Steps behind each change', 'Where the added time went', 'Results behind each change']) {
-      const table = snapshot.tables!.find(t => t.caption === caption)!
-      expect(table.columns[2].label).toBe('From')
-      expect(new Set(table.rows.map(row => String(row[2]).match(/12:\d\d:\d\d/)?.[0]))).toEqual(new Set(['12:03:20', '12:40:00']))
-    }
+    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ hypotheses: [], anomalies })) }))
     expect(snapshot.tables!.find(t => t.caption === 'Anomalies')!.rows.map(row => row[4])).toEqual(['No, a larger change took over', 'No'])
   })
 
   it('lists breached targets and does not say nothing was found', async () => {
-    const target = { id: 't', source: 'transaction_rule', name: 'Checkout', metric: 'p95_duration_ms', comparator: 'lte', threshold: 500, unit: 'ms', status: 'fail' }
-    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ outcome: 'no_supported_hypothesis', hypotheses: [], anomalies: [], state_symptoms: [{ target, state: 'not_judged' }] })) }))
-    expect(snapshot.tables!.find(t => t.caption === 'Breached targets')?.rows[0].slice(0, 2)).toEqual(['Checkout: p95 duration ≤ 500 ms', 'Failed'])
+    const targets = [{ target: 'Checkout: p95 duration ≤ 500 ms', status: 'fail', findings: ['No change found at any one steady load'] }]
+    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ outcome: 'no_supported_hypothesis', hypotheses: [] }), { targets }) }))
+    expect(snapshot.tables!.find(t => t.caption === 'Breached targets')?.rows).toEqual([['Checkout: p95 duration ≤ 500 ms', 'Failed', 'No change found at any one steady load']])
     expect(snapshot.notes?.some(note => note.includes('disprove'))).toBe(false)
   })
 
   it('lists what changed since the baseline, without a commit', async () => {
-    const presented = rootCause(true, assessment({ baseline_selection: { version: 'baseline_selection.v1', status: 'scenario_unrecorded', inventory_count: 0, inspected: 0 } }))
-    presented.response.view = rcaTestReportView({ changes: ['Build changed', 'Pacing of shop changed'], changes_with_build: ['Build changed from cafe to beef', 'Pacing of shop changed'] })
+    const presented = rootCause(true)
+    presented.response.view = rcaTestReportView({ baseline_selection: 'No baseline was chosen: the run is of no saved scenario.', changes: ['Build changed', 'Pacing of shop changed'], changes_with_build: ['Build changed from cafe to beef', 'Pacing of shop changed'] })
     const snapshot = await snapshotRootCause(context({}, { rootCause: presented }))
     expect(JSON.stringify(snapshot)).not.toContain('cafe')
     expect(snapshot.tables!.find(t => t.caption === 'Changed since the baseline')?.rows).toEqual([['Build changed'], ['Pacing of shop changed']])
@@ -214,9 +213,8 @@ describe('root cause block', () => {
   })
 
   it('lists what ran out or bends as the load grew', async () => {
-    const response = { series: 'transaction/Checkout/p95_ms', role: 'symptom', kind: 'latency', class: 'bends', load_unit: 'vusers', levels: [], slope_before: 0, slope_after: 20, last_good_load: 30, first_degraded_load: 40, quality: 'strong' }
-    const flat = { ...response, series: 'transaction/Login/p95_ms', class: 'flat', last_good_load: undefined, first_degraded_load: undefined }
-    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ load_response: [response, flat] })) }))
+    const load_response = ['Checkout · p95 latency bends between 30 and 40 VUsers (strong fit)']
+    const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment(), { load_response }) }))
     expect(snapshot.tables!.find(t => t.caption === 'As the load grew')?.rows).toEqual([['Checkout · p95 latency bends between 30 and 40 VUsers (strong fit)']])
   })
 
@@ -237,9 +235,10 @@ describe('root cause block', () => {
     // A breached target without a change has none, whatever its cause's is; the
     // codes behind a doubt of the run's own time are in words.
     const target = { id: 't', source: 'transaction_rule', name: 'Checkout', metric: 'p95_duration_ms', comparator: 'lte', threshold: 500, unit: 'ms', status: 'fail' }
-    const steady = { ...a, state_symptoms: [{ target, state: 'no_onset' }], hypotheses: [{ ...a.hypotheses[0], symptoms: ['t'], confidence_reasons: ['the run was suspect from 10:00:00 to 10:01:00 (generator_gc), during the symptom'] }] } as unknown as RcaAssessment
-    const undated = await snapshotRootCause(context({}, { rootCause: rootCause(true, normalizeRcaAssessment(steady)) }))
-    expect(undated.tables![0].rows[0].slice(9, 11)).toEqual(['No onset: the target was breached without a detected change', 'The run was suspect from 10:00:00 to 10:01:00 UTC (a load generator was often paused for garbage collection), during the symptom'])
+    const doubt = 'the run was suspect from 10:00:00 to 10:01:00 (generator_gc), during the symptom'
+    const steady = { ...a, state_symptoms: [{ target, state: 'no_onset' }], hypotheses: [{ ...a.hypotheses[0], symptoms: ['t'], confidence_reasons: [doubt], confidence_cap: { reason: doubt, window: { start: '2026-10-05T10:00:00Z', end: '2026-10-05T10:01:00Z' } } }] } as unknown as RcaAssessment
+    const undated = await snapshotRootCause(context({}, { timeZone: 'America/Chicago', rootCause: rootCause(true, normalizeRcaAssessment(steady)) }))
+    expect(undated.tables![0].rows[0].slice(9, 11)).toEqual(['No onset: the target was breached without a detected change', expect.stringMatching(/^Limited: The run was suspect from .*5:00:00.* to .*5:01:00.* \(a load generator was often paused for garbage collection\), during the symptom$/)])
   })
 
   it('says when no cause was supported', async () => {

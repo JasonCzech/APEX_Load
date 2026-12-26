@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { NavigationGuardRegisterContext, type NavigationGuard } from '../../hooks/NavigationGuardProvider'
 import { ApiError } from '../../hooks/apiClient'
 import type { RcaMetricKindDecision, RcaMetricKindDefinition } from '../../types/rca'
 import RcaMetricKinds from './RcaMetricKinds'
@@ -25,6 +26,7 @@ describe('RcaMetricKinds', () => {
     root = createRoot(container)
     for (const mock of Object.values(mocks.api)) mock.mockReset().mockResolvedValue({})
     mocks.api.list.mockResolvedValue([])
+    mocks.api.sources.mockResolvedValue([])
     mocks.confirm.mockReset().mockResolvedValue(true)
   })
   afterEach(() => {
@@ -147,7 +149,7 @@ describe('RcaMetricKinds', () => {
   })
 
   it('offers the project\'s sources and queries, and says when what is typed is neither', async () => {
-    mocks.api.sources.mockResolvedValue([{ id: 'src-1', name: 'Shop Prometheus', prometheus: { queries: [{ id: 'pool_used', name: 'Pool in use' }] } }])
+    mocks.api.sources.mockResolvedValue([{ id: 'src-1', name: 'Shop Prometheus', prometheus: { queries: [{ id: 'q-1', name: 'pool_used' }] } }])
     await render()
     expect(Array.from(container.querySelectorAll('datalist option')).map(o => o.getAttribute('value'))).toEqual(['src-1'])
     await set('Source ID', 'Shop Prometheus')
@@ -156,10 +158,93 @@ describe('RcaMetricKinds', () => {
     expect(container.textContent).toContain('No monitor source of this project has this ID')
     await set('Source ID', 'src-1')
     await set('Metric', 'hikaricp_connections_active')
-    expect(container.textContent).toContain('Shop Prometheus has no query with this ID')
-    expect(container.textContent).toContain('Its query IDs: pool_used.')
+    expect(container.textContent).toContain('Shop Prometheus has no metric with this name')
+    expect(container.textContent).toContain('Its metrics: pool_used.')
     await set('Metric', 'pool_used')
     expect(container.querySelector('form [role="note"]')).toBeNull()
+  })
+
+  it('offers the metrics of every kind of source, and warns only where all of them are known', async () => {
+    mocks.api.sources.mockResolvedValue([
+      { id: 'dyna', name: 'Dyna', dynatrace: { metrics: [{ name: 'heap_used' }], grail: [{ name: 'queue_depth', kind: 'metric' }, { name: 'errors', kind: 'log' }] } },
+      { id: 'appd', name: 'AppD', appdynamics: { metrics: [{ name: 'busy_threads' }] } },
+      { id: 'search', name: 'Search', elastic: { indices: [], metrics: [{ name: 'latency' }] } },
+    ])
+    await render()
+    const offered = async (source: string) => {
+      await set('Source ID', source)
+      await set('Metric', 'unknown')
+      return [Array.from(container.querySelectorAll('datalist')[1].querySelectorAll('option')).map(o => o.value), container.textContent!.includes('has no metric with this name')]
+    }
+    expect(await offered('dyna')).toEqual([['heap_used', 'queue_depth'], true])
+    expect(await offered('appd')).toEqual([['busy_threads'], true])
+    expect(await offered('search')).toEqual([['latency'], false])
+  })
+
+  it('ties a warning to its field, and says it once the field is left', async () => {
+    await render()
+    await set('Source ID', 'elsewhere')
+    const input = control('Source ID')!
+    expect(document.getElementById(input.getAttribute('aria-describedby')!)!.textContent).toContain('No monitor source of this project has this ID')
+    const status = () => container.querySelector('form [role="status"]')!.textContent
+    expect(status()).toBe('')
+    await act(async () => { input.focus(); input.blur() })
+    expect(status()).toContain('No monitor source of this project has this ID')
+    await act(async () => input.focus())
+    expect(status()).toBe('')
+  })
+
+  it('says when the monitor sources could not be read', async () => {
+    mocks.api.sources.mockRejectedValue(new ApiError('monitoring is not enabled', 409))
+    await render()
+    await set('Source ID', 'prom')
+    expect(container.textContent).toContain('could not be read, so what you type is not checked against them: monitoring is not enabled')
+    expect(container.textContent).not.toContain('No monitor source of this project has this ID')
+  })
+
+  it('asks before what is typed is left or replaced', async () => {
+    mocks.api.list.mockResolvedValue([decided('a', 3, pool)])
+    const guards = new Map<string, NavigationGuard & { dirty: boolean }>()
+    const register = (guard: NavigationGuard, dirty: boolean) => { guards.set(guard.id, { ...guard, dirty }); return () => { guards.delete(guard.id) } }
+    await act(async () => { root.render(<NavigationGuardRegisterContext.Provider value={register}><RcaMetricKinds projectId="p1" canEdit /></NavigationGuardRegisterContext.Provider>) })
+    const dirty = () => guards.get('rca-draft-metric-kind')!.dirty
+    expect(dirty()).toBe(false)
+    await click('Change what busy of prom measures')
+    expect(dirty()).toBe(false)
+    await set('Limit', '30')
+    expect(dirty()).toBe(true)
+    mocks.confirm.mockResolvedValue(false)
+    await click('Change what busy of prom measures')
+    expect(control('Limit')!.value).toBe('30')
+    mocks.confirm.mockResolvedValue(true)
+    await click('Change what busy of prom measures')
+    expect(control('Limit')!.value).toBe('20')
+    await set('Limit', '30')
+    await act(async () => guards.get('rca-draft-metric-kind')!.discard())
+    expect([dirty(), control('Limit')!.value]).toEqual([false, ''])
+  })
+
+  it('keeps the focus when a decision is deleted, saved or left as it was', async () => {
+    const other = decided('b', 1, { source_id: 'prom', metric: 'other', kind: 'cpu' })
+    mocks.api.list.mockResolvedValueOnce([decided('a', 3, pool), other]).mockResolvedValueOnce([other]).mockResolvedValue([])
+    await render()
+    const press = (label: string) => act(async () => {
+      const button = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+      button.focus()
+      button.click()
+    })
+    await press('Delete the decision about busy of prom')
+    expect(document.activeElement?.getAttribute('data-list-focus')).toBe('b')
+    await press('Change what other of prom measures')
+    await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Cancel')!.click())
+    expect(document.activeElement?.getAttribute('data-list-focus')).toBe('b')
+    await press('Delete the decision about other of prom')
+    expect(document.activeElement?.textContent).toBe('Decisions')
+    await set('Source ID', 'prom')
+    await set('Metric', 'busy')
+    await set('Measures', 'pool')
+    await submit()
+    expect(document.activeElement?.textContent).toBe('Save decision')
   })
 
   it('says when analyses are off for the project', async () => {

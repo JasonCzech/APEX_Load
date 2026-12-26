@@ -125,7 +125,8 @@ describe('RcaMappings', () => {
     const all = rcaTestMappingCandidates()
     const outdated = { ...all, candidates: all.candidates.slice(1), outdated: [{ ...all.candidates[0].runs[0], impact: undefined, dependencies: [cart.dependency] }] }
     mocks.api.candidates.mockResolvedValueOnce(all).mockResolvedValueOnce(outdated).mockResolvedValue(all)
-    mocks.api.list.mockResolvedValueOnce([]).mockResolvedValueOnce([decided('m1', 1, { ...cart, decision: 'approved' })]).mockResolvedValue([])
+    // Read when shown, before the approval and after it.
+    mocks.api.list.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([decided('m1', 1, { ...cart, decision: 'approved' })]).mockResolvedValue([])
     mocks.api.analyzeAgain.mockRejectedValue(new Error('offline'))
     await render()
     await click(named(`Approve: ${CART}`)[0])
@@ -141,7 +142,7 @@ describe('RcaMappings', () => {
     mocks.api.candidates.mockResolvedValueOnce(all).mockResolvedValueOnce({ ...all, candidates: all.candidates.slice(1) }).mockResolvedValue({ ...all, candidates: [] })
     await render()
     await click(named(`Reject: ${CART}`)[0])
-    expect((document.activeElement as HTMLElement).dataset.mappingFocus).toBe('mapping-cart-old')
+    expect((document.activeElement as HTMLElement).dataset.listFocus).toBe('mapping-cart-old')
     await click(document.activeElement!.querySelector('button')!)
     expect(document.activeElement!.textContent).toBe('Undecided (0)')
   })
@@ -164,6 +165,74 @@ describe('RcaMappings', () => {
     mocks.confirm.mockResolvedValue(true)
     await click(named('Approve: http:cart.shop.local is cart-service (Dynatrace)')[0])
     expect(mocks.api.update).toHaveBeenCalled()
+  })
+
+  // Two components of one dependency, neither decided.
+  const second: RcaMappingDefinition = { ...cart, entity_id: 'SERVICE-2', entity_name: 'cart-db', decision: 'approved' }
+  const buttons = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.rca-mapping-candidate button, table button'))
+
+  it('takes no decision until the lists are read again after one', async () => {
+    await render()
+    let read!: (value: unknown) => void
+    mocks.api.candidates.mockReturnValueOnce(new Promise(resolve => { read = resolve }))
+    await click(named(`Approve: ${CART}`)[0])
+    expect(mocks.api.create).toHaveBeenCalledTimes(1)
+    expect(buttons().length).toBeGreaterThan(1)
+    expect(buttons().every(b => b.disabled)).toBe(true)
+    expect(container.querySelector('.ux-notice-success')!.textContent).not.toContain('listed below')
+    await act(async () => read(rcaTestMappingCandidates()))
+    expect(buttons().some(b => b.disabled)).toBe(false)
+  })
+
+  it('takes none while they could not be read again, until a retry reads them', async () => {
+    await render()
+    mocks.api.candidates.mockRejectedValueOnce(new Error('offline'))
+    await click(named(`Approve: ${CART}`)[0])
+    expect(buttons().every(b => b.disabled)).toBe(true)
+    expect(container.querySelector('.ux-notice-success')!.textContent).toContain('could not be read again')
+    await click(Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Retry')!)
+    expect(buttons().some(b => b.disabled)).toBe(false)
+  })
+
+  it('asks before a second component is approved though another person approved the first since', async () => {
+    mocks.confirm.mockResolvedValue(false)
+    await render()
+    mocks.api.list.mockResolvedValue([decided('m2', 1, second)])
+    await click(named(`Approve: ${CART}`)[0])
+    expect(mocks.confirm.mock.calls[0][0]).toContain('already approved as cart-db')
+    expect(mocks.api.create).not.toHaveBeenCalled()
+  })
+
+  it('saves no approval when what stands could not be read', async () => {
+    await render()
+    mocks.api.list.mockRejectedValueOnce(new Error('offline'))
+    await click(named(`Approve: ${CART}`)[0])
+    expect(mocks.api.create).not.toHaveBeenCalled()
+    expect(container.querySelector('[role="alert"]')!.textContent).toContain('offline')
+    expect(buttons().some(b => b.disabled)).toBe(false)
+  })
+
+  it('says whether a decision leaves runs to analyze again', async () => {
+    const all = rcaTestMappingCandidates()
+    await render()
+    await click(named(`Reject: ${CART}`)[0])
+    expect(container.querySelector('.ux-notice-success')!.textContent).toContain('No recent run has to be analyzed again for it.')
+    mocks.api.candidates.mockResolvedValue({ ...all, outdated: [{ ...all.candidates[0].runs[0], impact: undefined }] })
+    await click(named(`Reject: ${CART}`)[0])
+    expect(container.querySelector('.ux-notice-success')!.textContent).toContain('are listed below')
+  })
+
+  it('leaves the focus with somebody who moved on while the lists were read', async () => {
+    const elsewhere = document.createElement('input')
+    document.body.appendChild(elsewhere)
+    await render()
+    let read!: (value: unknown) => void
+    mocks.api.candidates.mockReturnValueOnce(new Promise(resolve => { read = resolve }))
+    await click(named(`Reject: ${CART}`)[0])
+    elsewhere.focus()
+    await act(async () => read(rcaTestMappingCandidates()))
+    expect(document.activeElement).toBe(elsewhere)
+    elsewhere.remove()
   })
 
   it('says when an approval hides a rejection of the same pair', async () => {
@@ -217,9 +286,17 @@ describe('RcaMappings', () => {
     const [cartOffer] = rcaTestMappingCandidates().candidates
     await render({ linked: { ...cartOffer, id: 'mapping-from-before' } })
     expect(container.querySelectorAll('.rca-mapping-candidate')).toHaveLength(3)
-    expect((document.activeElement as HTMLElement).dataset.mappingFocus).toBe('mapping-cart')
+    expect((document.activeElement as HTMLElement).dataset.listFocus).toBe('mapping-cart')
     expect(container.textContent).not.toContain('do not cover')
     expect(container.textContent).not.toContain('no longer awaits a decision')
+  })
+
+  it('finds a linked mapping whose dependency other runs wrote otherwise', async () => {
+    const all = rcaTestMappingCandidates()
+    mocks.api.candidates.mockResolvedValue({ ...all, candidates: [{ ...all.candidates[0], other_ids: ['mapping-otherwise'] }] })
+    await render({ linked: { ...all.candidates[0], id: 'mapping-otherwise', dependency: 'http:CART.shop.local:80' } })
+    expect(container.querySelectorAll('.rca-mapping-candidate')).toHaveLength(1)
+    expect(container.querySelector('.rca-mapping-focused')).not.toBeNull()
   })
 
   it('offers a linked mapping the recent analyses do not list', async () => {
@@ -228,7 +305,7 @@ describe('RcaMappings', () => {
     await render({ linked })
     expect(document.activeElement?.getAttribute('aria-label')).toBe(CART)
     expect(container.textContent).not.toContain('no longer awaits a decision')
-    mocks.api.list.mockResolvedValueOnce([decided('m1', 1, { ...cart, decision: 'approved' })]).mockResolvedValue([])
+    mocks.api.list.mockResolvedValueOnce([]).mockResolvedValueOnce([decided('m1', 1, { ...cart, decision: 'approved' })]).mockResolvedValue([])
     await click(named(`Approve: ${CART}`)[0])
     expect(mocks.api.create).toHaveBeenCalledWith('p1', expect.any(String), { ...cart, decision: 'approved' })
     // The controller does not look at its run, which is offered while the

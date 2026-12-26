@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 
 import type { RootCauseRouteState } from '../../appRouting'
 import type { MetricsHistoryPoint, RunArchiveReport } from '../../types'
@@ -17,7 +18,6 @@ import RcaHistory from './RcaHistory'
 import RcaTimeline from './RcaTimeline'
 import RcaVerdicts, { RcaAcceptance, RcaAcceptedCauses, RcaCurrentVerdicts } from './RcaVerdicts'
 import {
-  formatRcaDuration,
   formatRcaClock,
   formatRcaEffect,
   formatRcaTime,
@@ -35,6 +35,8 @@ import {
   rcaMappingImpactText, rcaMappingTargetText,
   rcaOriginLabel,
   rcaOutcomeLabel,
+  rcaDoubtTimes,
+  rcaOnsetText,
   rcaReasonText,
   rcaRankingSentence,
   rcaSeriesInWords,
@@ -159,6 +161,7 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
   // The ticket, for copying by hand, when the browser would not take it.
   const [ticket, setTicket] = useState('')
+  const ticketRef = useRef<HTMLTextAreaElement>(null)
   // Opening a hypothesis (here, from the run summary or from a link) moves
   // focus to it: its Investigate button is replaced, and the investigation
   // it opens follows it.
@@ -166,7 +169,9 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
   useEffect(() => {
     if (selected) itemRef.current?.focus()
   }, [selected])
+  // The buttons keep the focus while one of them works, so they are not disabled.
   const act = async (run: () => Promise<string>) => {
+    if (busy) return
     setBusy(true)
     setMessage(null)
     try {
@@ -181,7 +186,9 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
     setTicket('')
     const reading = handoff()
     if (await copyFetchedTextToClipboard(reading)) return 'Copied as a ticket, in Markdown.'
-    setTicket(await reading)
+    const text = await reading
+    flushSync(() => setTicket(text))
+    ticketRef.current?.focus()
     throw new Error('The browser did not let the ticket be copied. Select it below and copy it.')
   }
   const title = rcaSignatureLabel(hypothesis.signature)
@@ -190,7 +197,7 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
     <li ref={itemRef} tabIndex={selected ? -1 : undefined} className={`rca-hypothesis${selected ? ' rca-hypothesis-selected' : ''}`} aria-label={`Hypothesis ${hypothesis.rank}: ${title}`}>
       <div className="rca-hypothesis-heading">
         <h4><span className="rca-rank">#{hypothesis.rank}</span> {title}</h4>
-        <span title={told?.reasons?.[0]}><RcaBadge tone={rcaTone(hypothesis.confidence)}>{rcaConfidenceLabel(hypothesis.confidence)}</RcaBadge></span>
+        <span title={told?.reasons?.[0] && rcaDoubtTimes(told.reasons[0], hypothesis.confidence_cap, formatRcaTime)}><RcaBadge tone={rcaTone(hypothesis.confidence)}>{rcaConfidenceLabel(hypothesis.confidence)}</RcaBadge></span>
         {told?.severity && <span title={told.impact?.[0]}><RcaBadge tone={rcaTone(told.severity)}>{rcaImpactLabel(told.severity)}</RcaBadge></span>}
         {told?.accepted && <span title={rcaServerText(told.accepted.text, formatRcaTime)}><RcaBadge tone="info">Accepted</RcaBadge></span>}
         {selected
@@ -205,10 +212,10 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
       {told?.added_time && <p><strong>Added time:</strong> {told.added_time}</p>}
       {(told?.path?.length ?? 0) > 0 && <p><strong>Path:</strong> {told!.path!.join(' → ')}</p>}
       {(told?.chain?.length ?? 0) > 0 && <ul className="rca-chain" aria-label="Evidence chain">{told!.chain!.map(line => <li key={line}>{line}</li>)}</ul>}
-      {hypothesis.confidence_cap && <p><strong>Confidence limited:</strong> {rcaSeriesInWords(assessment, hypothesis.confidence_cap.reason, rcaReasonText)}</p>}
+      {hypothesis.confidence_cap && <p><strong>Confidence limited:</strong> {rcaDoubtTimes(rcaSeriesInWords(assessment, hypothesis.confidence_cap.reason, rcaReasonText), hypothesis.confidence_cap, formatRcaTime)}</p>}
       <details>
         <summary>Why {rcaConfidenceLabel(hypothesis.confidence).toLowerCase()}</summary>
-        <ul>{told?.reasons?.map((reason, i) => <li key={i}>{reason}</li>)}</ul>
+        <ul>{told?.reasons?.map((reason, i) => <li key={i}>{rcaDoubtTimes(reason, hypothesis.confidence_cap, formatRcaTime)}</li>)}</ul>
       </details>
       {told?.probability_text && <p><strong>Probability:</strong> {told.probability_text}</p>}
       <RcaUndecidedMappings assessment={assessment} hypothesis={hypothesis} onReviewMapping={onReviewMapping} />
@@ -227,15 +234,15 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
       {told?.owner && <p><strong>Likely owner:</strong> {told.owner}</p>}
       {(told?.limitations?.length ?? 0) > 0 && <ul className="rca-limitations" aria-label="Hypothesis limitations">{told!.limitations!.map((item, i) => <li key={i}>{item}</li>)}</ul>}
       <div className="rca-hypothesis-actions" role="group" aria-label={`Use hypothesis ${hypothesis.rank}`}>
-        <button type="button" className="btn btn-sm btn-ghost" disabled={busy} title="What, where, when, evidence, next steps and exemplar traces, for whoever can fix it" onClick={() => void act(copyHandoff)}>Copy as ticket</button>
+        <button type="button" className="btn btn-sm btn-ghost" aria-disabled={busy || undefined} title="What, where, when, evidence, next steps and exemplar traces, for whoever can fix it" onClick={() => void act(copyHandoff)}>Copy as ticket</button>
         {actions && <>
-          <button type="button" className="btn btn-sm btn-ghost" disabled={busy} title={`Adds a ${rcaFindingSeverity(told?.severity || hypothesis.impact?.severity)} finding, which you can change in the report builder`} onClick={() => void act(() => actions.recordFinding(hypothesis, assessment))}>Record as finding</button>
-          <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void act(() => actions.annotate(hypothesis, assessment))}>Annotate timeline</button>
-          <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => actions.addNote(hypothesis, assessment)}>Add test note</button>
+          <button type="button" className="btn btn-sm btn-ghost" aria-disabled={busy || undefined} title={`Adds a ${rcaFindingSeverity(told?.severity || hypothesis.impact?.severity)} finding, which you can change in the report builder`} onClick={() => void act(() => actions.recordFinding(hypothesis, assessment))}>Record as finding</button>
+          <button type="button" className="btn btn-sm btn-ghost" aria-disabled={busy || undefined} onClick={() => void act(() => actions.annotate(hypothesis, assessment))}>Annotate timeline</button>
+          <button type="button" className="btn btn-sm btn-ghost" aria-disabled={busy || undefined} onClick={() => { if (!busy) actions.addNote(hypothesis, assessment) }}>Add test note</button>
         </>}
         {message && <span className={message.error ? 'run-report-error' : 'run-report-muted'} role={message.error ? 'alert' : 'status'}>{message.text}</span>}
       </div>
-      {ticket && <textarea className="rca-ticket" readOnly rows={8} aria-label={`Ticket for hypothesis ${hypothesis.rank}`} value={ticket} onFocus={event => event.currentTarget.select()} />}
+      {ticket && <textarea ref={ticketRef} className="rca-ticket" readOnly rows={8} aria-label={`Ticket for hypothesis ${hypothesis.rank}`} value={ticket} onFocus={event => event.currentTarget.select()} />}
     </li>
   )
 }
@@ -356,13 +363,17 @@ export default function RootCausePanel({ testId, model, report, history, history
   const api = useApi()
   const [enrich, setEnrich] = useState(false)
   const [browserSymptoms, setBrowserSymptoms] = useState(false)
-  const [metricKindsOpen, setMetricKindsOpen] = useState(false)
+  // The metric decisions are read when first opened, and stay: closing them loses
+  // nothing of what is typed there.
+  const [metricKindsOpened, setMetricKindsOpened] = useState(false)
   const [mappings, setMappings] = useState<{ open: boolean; linked?: RcaMappingCandidate }>({ open: false })
   // What a cancel here came to; it takes the focus the removed button had.
   const [cancelNotice, setCancelNotice] = useState<{ testId: string; id: string; route?: string; text: string } | null>(null)
   const shownTestID = useRef(testId)
   shownTestID.current = testId
   const noticeRef = useRef<HTMLParagraphElement>(null)
+  // The heading takes the focus of a Retry button, which goes once it is pressed.
+  const headingRef = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     // Only the focus that the removed button left behind, not that of a reader who
     // moved on while it was cancelled.
@@ -373,8 +384,8 @@ export default function RootCausePanel({ testId, model, report, history, history
   const { response, loading, error } = model
   const verdicts = useRcaVerdicts(testId, response?.presented && response.assessment ? response.analysis_id : undefined)
   // Only a project that presents v2 shows the panel. Until a response says
-  // so, it shows only for a link that names an analysis, or to say that the
-  // analysis of a run whose summary has one could not be read.
+  // so, it shows only for a link that names an analysis, or while the analysis
+  // of a run whose summary has one is read or could not be.
   if (response && !response.presented) {
     // An analyst learns the capability exists and who turns it on; others
     // see nothing.
@@ -385,7 +396,7 @@ export default function RootCausePanel({ testId, model, report, history, history
       ? <>{response.analysis_enabled === true ? 'Show them' : 'Turn it on'} in <a href={settingsHref}>Settings › Workspaces › Project analysis</a>.</>
       : `A project administrator ${response.analysis_enabled === true ? 'shows them' : 'turns it on'} in Settings › Workspaces › Project analysis.`}</p>
   }
-  if (!response && !(route.analysis || route.hypothesis) && !(error && liveSummary?.presented)) return null
+  if (!response && !(route.analysis || route.hypothesis) && !((error || loading) && liveSummary?.presented)) return null
   const assessment = response?.assessment
   const pinned = response?.analysis_id ? { analysis: response.analysis_id, rev: response.revision ? String(response.revision) : undefined } : {}
   const selected = assessment?.hypotheses.find(h => h.id === route.hypothesis)
@@ -454,7 +465,7 @@ export default function RootCausePanel({ testId, model, report, history, history
       <div className="run-report-section-heading rca-panel-heading">
         <div>
           <div className="rca-panel-title">
-            <h2>Root cause</h2>
+            <h2 ref={headingRef} tabIndex={-1}>Root cause</h2>
             {assessment && <RcaBadge tone={outcomeTone}>{outcomeText}</RcaBadge>}
           </div>
           <p className="run-report-muted">Generated from the run's archived evidence{response?.revision ? ` · ${rcaOriginLabel(response.origin).toLowerCase()} analysis, revision ${response.revision}` : ''}{response?.completed_at ? ` · ${formatRcaTime(response.completed_at)}` : ''}.</p>
@@ -472,9 +483,9 @@ export default function RootCausePanel({ testId, model, report, history, history
         </div>
       </div>
       {model.requestError && <p className="run-report-error" role="alert">{rcaSentence(model.requestError)}</p>}
-      {model.cancelError && (pending || newerPending) && <p className="run-report-error" role="alert">The analysis was not cancelled: {model.cancelError}</p>}
+      {model.cancelError && ((pending && response?.analysis_id === model.cancelError.analysisId) || (newerPending && latest?.analysis_id === model.cancelError.analysisId)) && <p className="run-report-error" role="alert">The analysis was not cancelled: {model.cancelError.text}</p>}
       {loading && !response && <p role="status">Loading the root-cause analysis…</p>}
-      {error && <p className="run-report-error" role="alert">{error} <button type="button" className="btn btn-sm btn-ghost" onClick={model.reload}>Retry</button></p>}
+      {error && <p className="run-report-error" role="alert">{error} <button type="button" className="btn btn-sm btn-ghost" onClick={() => { headingRef.current?.focus(); model.reload() }}>Retry</button></p>}
       {newerPending && latest && <p><span role="status">{rcaOriginLabel(latest.origin)} analysis revision {latest.revision} is {latest.state}; {route.analysis ? 'this view stays on the analysis you opened. Choose Show latest analysis when it completes.' : 'it replaces this view when it completes.'}</span>{cancelButton(latest.analysis_id)}</p>}
       {assessment && latest?.state === 'failed' && latest.analysis_id !== response?.analysis_id && <p className="run-report-error" role="note">A newer {rcaOriginLabel(latest.origin).toLowerCase()} analysis, revision {latest.revision}, failed; this is an earlier one.{canAnalyze && analysisEnabled ? ' Re-analyze to try again.' : ''}</p>}
       {response?.state === 'none' && !newerPending && (latest?.state === 'failed'
@@ -530,9 +541,9 @@ export default function RootCausePanel({ testId, model, report, history, history
             <Suspense fallback={<LoadingState what="mappings" inline />}><RcaMappings key={projectId} projectId={projectId} canEdit={canAnalyze} linked={mappings.linked} /></Suspense>
           </LazyLoadBoundary>}
         </details>}
-        {projectId && analysisEnabled && <details open={metricKindsOpen} onToggle={event => setMetricKindsOpen(event.currentTarget.open)}>
+        {projectId && analysisEnabled && <details onToggle={event => { if (event.currentTarget.open) setMetricKindsOpened(true) }}>
           <summary>What metrics measure</summary>
-          {metricKindsOpen && <LazyLoadBoundary title="The metric decisions could not be loaded.">
+          {metricKindsOpened && <LazyLoadBoundary title="The metric decisions could not be loaded.">
             <Suspense fallback={<LoadingState what="metric decisions" inline />}><RcaMetricKinds key={projectId} projectId={projectId} canEdit={canAnalyze} /></Suspense>
           </LazyLoadBoundary>}
         </details>}
@@ -571,7 +582,7 @@ export default function RootCausePanel({ testId, model, report, history, history
               <table className="rca-table" data-table-pagination="off">
                 <thead><tr><th scope="col">Series</th><th scope="col">Change</th><th scope="col">Onset</th><th scope="col">Scope</th><th scope="col">Recovered</th></tr></thead>
                 <tbody>{assessment.anomalies.map(a => <tr key={a.id}><th scope="row">{rcaSeriesLabel(assessment, a.series)}</th><td>{formatRcaEffect(a)}</td>
-                  <td>{formatRcaTime(a.onset)}{a.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(a.onset_uncertainty_ns)}` : ''}</td>
+                  <td>{rcaOnsetText(assessment, a, formatRcaTime)}</td>
                   <td>{rcaScopeText(a)}</td><td>{a.recovered ? 'Yes' : a.superseded ? 'No, a larger change took over' : 'No'}</td></tr>)}</tbody>
               </table>
             </div>
@@ -608,7 +619,7 @@ export default function RootCausePanel({ testId, model, report, history, history
           <ul>{assessment.capacity!.map((c, i) => <li key={i}>{rcaSeriesLabel(assessment, c.series)}: {c.knee !== undefined ? `latency bends at about ${formatNumber(c.knee, 1)} ${c.load_unit}` : c.reason || 'no knee found'}</li>)}</ul>
         </details>}
         {response?.analysis_id && <RcaHistory testId={testId} analysisId={response.analysis_id} projectId={projectId} scenarioId={scenarioId} />}
-        {response?.analysis_id && <RcaVerdicts key={response.analysis_id} testId={testId} analysisId={response.analysis_id} hypotheses={assessment.hypotheses.map(h => ({ id: h.id, label: `#${h.rank} ${rcaSignatureLabel(h.signature)}` }))} model={verdicts} canGive={canAnalyze} />}
+        {response?.analysis_id && <RcaVerdicts testId={testId} analysisId={response.analysis_id} hypotheses={assessment.hypotheses.map(h => ({ id: h.id, label: `#${h.rank} ${rcaSignatureLabel(h.signature)}` }))} model={verdicts} canGive={canAnalyze} />}
         {projectId && <RcaAcceptedCauses key={projectId} projectId={projectId} canAccept={canAcceptCauses} accepted={(view?.hypotheses || []).map(h => h.accepted ? `${h.cause_key} ${h.accepted.text}` : '').join('\n')} onChange={model.reload} />}
         {response?.analysis_id && <RcaCritiques testId={testId} analysisId={response.analysis_id} />}
         <p className="rca-provenance run-report-muted">Engine {assessment.inputs.engine} · evidence revision {assessment.inputs.evidence_revision}{assessment.inputs.baseline ? ' · with baseline' : ''}{assessment.inputs.browser_selection ? ` · browser selection receipt …${assessment.inputs.browser_selection.slice(-8)}` : ''}</p>

@@ -2048,8 +2048,11 @@ device's launch and screen times.
   (cluster-wide: they leave out the namespace), `pods_evicted`
   (a count, since a share of the pods rises as healthy ones are scaled away),
   `deployment_replicas_desired` with `deployment_replicas_available`, and
-  `deployment_rollout_percent` (the replicas not yet on the newest version; a
-  rollout that ends between two scrapes is not seen).
+  `deployment_rollout_percent` (the part of the pods a Deployment has that are not
+  of its newest version; a rollout that ends between two scrapes is not seen, nor
+  one of the `Recreate` strategy, which removes every old pod first). A source
+  saved with the earlier expression, which divided by the replicas wanted, keeps it
+  until the query is replaced: it misses the rollout of a single replica.
 - **Phase attribution.** A latency symptom (TTFT and TPOT included) on a
   business transaction also reads that
   transaction's time anatomy from the archive report: where its P95 tail's
@@ -3216,7 +3219,7 @@ was not read.
 
 **What moved first.** Every change has the uncertainty of its start
 (`onset_uncertainty_ms`). When more than one may have been first, `order_unclear`
-is set, those have `may_be_first`, and the panel names no first one. What is
+is set, those have `may_be_first`, and the panel names no first one and says why. What is
 measured on the run's own requests (see **The symptom's own requests**) and seems to
 change before a transaction, an action or a device's launch or screen time does not
 order the two, as they may be its own; what changed later is later. `pattern` says

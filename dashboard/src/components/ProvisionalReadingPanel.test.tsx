@@ -73,6 +73,25 @@ describe('ProvisionalReadingPanel', () => {
     expect(Array.from(container.querySelectorAll('li')).filter(item => item.textContent?.includes('may have been first'))).toHaveLength(2)
   })
 
+  it('says why the first change cannot be told, for starts that are close and for starts minutes apart', async () => {
+    const at = (title: string, onset: string) => ({ ...reading().changes[0], title, onset, onset_uncertainty_ms: 10_000, may_be_first: true })
+    const throttled = at('Throttled requests', '2026-12-20T10:02:00Z')
+    const show2 = (...changes: ReturnType<typeof at>[]) => show([reading({ order_unclear: true, changes })])
+    const close = 'too close for how exactly they are known'
+    const requests = 'measured on requests that may belong to a change that seems to have begun later'
+    await show2(throttled, at('Checkout P95', '2026-12-20T10:02:15Z'))
+    expect(text()).toContain(close)
+    expect(text()).not.toContain(requests)
+    await show2(throttled, at('Checkout P95', '2026-12-20T10:07:00Z'))
+    expect(text()).not.toContain(close)
+    expect(text()).toContain(requests)
+    await show2(throttled, at('Checkout P95', '2026-12-20T10:07:00Z'), at('Search P95', '2026-12-20T10:07:05Z'))
+    expect(text()).toContain(`some start times are ${close}, and some were ${requests}`)
+    // The others are not listed, so why cannot be said.
+    await show2(throttled)
+    expect(text()).toContain('Which of these moved first cannot be told.')
+  })
+
   it('does not say that a change of spread or of the slowest results is a rise', async () => {
     const [change] = reading().changes
     await show([reading({ changes: [{ ...change, pattern: 'dispersion', amount: '+40 ms spread' }, { ...change, title: 'Search P95', pattern: 'tail' }] })])

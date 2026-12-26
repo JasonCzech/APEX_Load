@@ -190,7 +190,7 @@ async def test_device_log_lines_are_fenced(monkeypatch, name):
     assert result["view"] == {"summary": "s", "observations": [{"title": "Errors", "text": first}]}
 
 
-QUOTING_TOOLS = ["apex_rca_bundle", "run_rca_analyze", "run_rca_bundle", "run_rca_status", "run_rca_assessment", "run_archive_report"]
+QUOTING_TOOLS = ["apex_rca_bundle", "run_rca_analyze", "run_rca_bundle", "run_rca_status", "run_rca_assessment", "run_archive_report", "run_archive_root_cause", "run_archive_ai_root_cause"]
 
 
 @pytest.mark.asyncio
@@ -216,6 +216,10 @@ async def test_text_an_analysis_quotes_is_fenced(monkeypatch, name):
             },
             "view": view,
             "root_cause_view": view,
+            "top_findings": [{"title": "Errors", "detail": quoted}],
+            "root_cause": {"top_findings": [{"title": "Errors", "detail": quoted, "evidence": ["error_patterns[0]"]}]},
+            "generated_findings": [{"title": "Recurring error pattern", "observed": quoted, "evidence": quoted}],
+            "error_patterns": [{"signature": quoted, "sample": quoted, "count": 3, "snapshot": {"response_status": 500, "response_body": quoted, "resources": [{"response_body": quoted, "response_body_state": "kept"}]}}],
         }
 
     use_transport(monkeypatch, lambda request: httpx.Response(200, json=body(hostile, event)), [])
@@ -231,7 +235,7 @@ async def test_text_an_analysis_quotes_is_fenced(monkeypatch, name):
     assert agent_tools.fence_untrusted_rca(result) == result
 
 
-@pytest.mark.parametrize("body", [None, [], {"view": None}, {"view": {"observations": None}}, {"view": {"observations": ["x"]}}, {"device_excerpts": "x"}])
+@pytest.mark.parametrize("body", [None, [], {"view": None}, {"view": {"observations": None}}, {"view": {"observations": ["x"]}}, {"device_excerpts": "x"}, {"top_findings": None, "error_patterns": ["x"]}, {"error_patterns": 3}, {"error_patterns": [{"snapshot": None}]}])
 def test_an_analysis_without_device_lines_is_kept(body):
     assert agent_tools.fence_untrusted_rca(body) == body
 

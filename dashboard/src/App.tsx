@@ -4445,7 +4445,7 @@ function AppShell({
                   onEditScript={navigateToScriptEdit}
                   onOpenScenario={navigateToScenarioInspect}
                   currentHash={currentRouteHash}
-                  onNavigateReport={(next) =>
+                  onNavigateReport={(next, options) =>
                     setGuardedView((current) => {
                       if (current.page !== "report") return current;
                       const updated: AppView = {
@@ -4458,7 +4458,7 @@ function AppShell({
                         }
                       }
                       return updated;
-                    }, undefined, { replace: true })
+                    }, undefined, { replace: true, ...options })
                   }
                 />
               )}

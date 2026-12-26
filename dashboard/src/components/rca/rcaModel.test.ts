@@ -10,20 +10,14 @@ import {
   normalizeRcaResponse,
   parseRcaWindow,
   rcaAddedTimeText,
-  rcaAttributionLines,
-  rcaBreachedTargets,
-  rcaLoadResponseText,
-  rcaBaselineSelectionText,
   rcaScopeText,
-  rcaAgainst,
   rcaErrorPatterns,
+  rcaDoubtTimes,
   rcaEvidenceLabel,
   rcaEvidenceLink,
-  rcaFaultLines,
   rcaHypothesisAnomalies,
   rcaHypothesisRelations,
   rcaRelationText,
-  rcaUnexplainedLabels,
   rcaHypothesisWindow,
   rcaLoadSteps,
   rcaClaimText,
@@ -35,6 +29,7 @@ import {
   rcaStateLines,
   rcaTemporalText,
   rcaSummaryLine,
+  rcaReasonText,
   rcaSymptomLabel,
   rcaUnexplainedTargetCount,
   rcaTargetAmounts,
@@ -58,15 +53,7 @@ describe('rcaModel', () => {
     expect(rcaValidityReasonList([])).toBe('')
   })
 
-  it('gathers breached targets, failures first, with or without a change', () => {
-    const a = rcaTestAssessment()
-    const target = { source: 'transaction_rule', metric: 'p95_duration_ms', comparator: 'lte', threshold: 500, unit: 'ms' }
-    a.anomalies[1].targets = [{ ...target, id: 'w', name: 'Checkout', status: 'warning', observed: 1234.5678 }]
-    a.state_symptoms = [{ state: 'no_onset', target: { ...target, id: 's', source: 'transaction_sla', name: 'shop / Search within 200 ms', metric: 'met_pct', comparator: 'gte', threshold: 90, unit: '%', status: 'fail' } }]
-    const found = rcaBreachedTargets(a, iso => iso)
-    expect(found.map(t => t.text)).toEqual(['shop / Search within 200 ms: met by ≥ 90%', 'Checkout: p95 duration ≤ 500 ms, observed 1234.57 ms'])
-    expect(found[0].findings).toEqual(['No change found at any one steady load: it held throughout, was breached only while the load changed, or drifted too slowly to detect'])
-    expect(found[1].findings[0]).toBe('Checkout · p95 latency (+300 ms, against earlier intervals at the same load) from 2026-10-05T12:03:20Z')
+  it('counts the failed targets that no change explains on the summary line', () => {
     expect(rcaSummaryLine(rcaTestSummary({ outcome: 'no_supported_hypothesis', anomaly_count: 0, unexplained_target_count: 1 }))?.text).toBe('No cause supported · 0 changes detected · 1 failed target without one')
   })
 
@@ -74,16 +61,6 @@ describe('rcaModel', () => {
     const [what, when] = rcaTestNarrative.claims
     expect(rcaClaimText(what, () => 'never')).toBe(what.text)
     expect(rcaClaimText(when, iso => `<${iso}>`)).toBe('Checkout · p95 latency began to change at <2026-10-05T12:03:20Z> ± 10 s and had not recovered when its load level ended at <2026-10-05T12:06:00Z>.')
-  })
-
-  it('names the devices that missed a target most', () => {
-    const a = rcaTestAssessment()
-    a.state_symptoms = [{ state: 'no_onset', target: { id: 's', source: 'transaction_sla', name: 'app / Open search: Built-in 2 s target for screen transitions (not set by the script)', metric: 'met_pct', comparator: 'gte', threshold: 95, observed: 75, unit: '%', status: 'fail',
-      threshold_ms: 2000, threshold_source: 'builtin', transitions_only: true, devices: [{ label: 'Pixel 8', judged: 90, missed: 45 }, { label: 'Pixel 7', judged: 90, missed: 2 }], missed_elsewhere: 9 } }]
-    const [found] = rcaBreachedTargets(a, iso => iso)
-    expect(found.text).toBe('app / Open search: Built-in 2 s target for screen transitions (not set by the script): met by ≥ 95%, observed 75%')
-    expect(found.findings[0]).toBe('Missed most on Pixel 8 (45 of 90), Pixel 7 (2 of 90); 9 more misses on other devices, or on ones not known')
-    expect(found.findings).toHaveLength(2)
   })
 
   it('names a breach without a change, and what stayed at its limit', () => {
@@ -151,21 +128,7 @@ describe('rcaModel', () => {
     expect(rcaEvidenceLabel({ id: 'x', kind: 'interval', locator: 'interval_summaries.jsonl#x' })).toBe('interval_summaries.jsonl#x')
   })
 
-  // The Go report states the same lines (TestReportAttributionTexts).
-  it('says where the added time went', () => {
-    const lines = rcaAttributionLines({
-      symptom: 's', transaction: 'Checkout', basis: 'tail_band_mean', against: 'earlier_intervals', reference_ms: 200, change_ms: 200, error_ms: 5,
-      phases: [{ phase: 'server', delta_ms: 210, share_pct: 105, onset: '2026-10-05T12:03:20Z' }, { phase: 'overlap', delta_ms: -10, share_pct: -5 }, { phase: 'dns', delta_ms: 0.2, share_pct: 0.1 }],
-      components: [{ action: 'POST /pay', dependency: 'http:payments', delta_ms: 150, share_pct: 75, calls: 4, reference_calls: 2, count_ms: 150, time_ms: 0 }],
-      residual_ms: 50, instances: 100, reference_instances: 90,
-    }, value => value)
-    expect(lines).toEqual([
-      'The mean of the slowest 5% changed by +200 ms over 100 instances against 90',
-      'Server time: +210 ms, 105% of the added time, rising from 2026-10-05T12:03:20Z',
-      'Overlap between parallel requests: −10 ms, -5% of the added time',
-      'POST /pay (http:payments): +150 ms, 75% of the added time; +150 ms of it from 4.0 calls each instead of 2.0',
-      'Other calls, time outside requests and overlap: +50 ms, 25% of the added time',
-    ])
+  it('says how much of the added time was spent where the cause is', () => {
     const where = { explains_basis: 'mean', explains_where: ['http:payments'] }
     expect(rcaAddedTimeText({ ...where, explains_pct: 75 })).toBe('75% of the added mean time was spent in calls to http:payments')
     expect(rcaAddedTimeText({ ...where, explains_pct: 130, explains_phases: ['dns', 'connect', 'unsplit'] })).toBe('All of the added mean time was spent in the DNS, connect time of calls to http:payments')
@@ -259,20 +222,8 @@ describe('rcaModel', () => {
     expect(rcaTimelineRows([point('2026-10-05T12:00:10Z', 1)], null).map(row => new Date(row.t).toISOString())).toEqual(['2026-10-05T12:00:10.000Z'])
   })
 
-  it('says which run is the baseline', () => {
-    const selection = { version: 'baseline_selection.v1', status: 'selected', inventory_count: 4, inspected: 3, selected_test_id: 'base', acceptance: 'passed', rolling: [1, 2, 3].map(n => ({ test_id: `r${n}`, digest: 'd' })) }
-    expect(rcaBaselineSelectionText(selection)).toBe('Run base was chosen as the baseline: the newest valid earlier run of the scenario at this load that passed its SLA. Its levels are judged by how 3 such runs differ.')
-    expect(rcaBaselineSelectionText({ ...selection, status: 'no_qualified_baseline' })).toBe('No baseline was chosen: none of the scenario\'s earlier runs qualified (4 listed, 3 opened).')
-    expect(rcaBaselineSelectionText()).toBe('')
-  })
-
-  it('says where a series ran out or bends as the load grew', () => {
-    const response = { series: 'transaction/Checkout/p95_ms', role: 'symptom', kind: 'latency', class: 'bends', load_unit: 'vusers', levels: [], slope_before: 0, slope_after: 20, last_good_load: 30, first_degraded_load: 40, quality: 'strong' }
-    expect(rcaLoadResponseText(rcaTestAssessment(), response)).toBe('Checkout · p95 latency bends between 30 and 40 VUsers (strong fit)')
-    expect(rcaLoadResponseText(rcaTestAssessment(), { ...response, load_unit: 'rate', class: 'reaches_bound', bound_at_load: 40 })).toBe('Checkout · p95 latency reached its limit at 40 per second')
-    expect(rcaLoadResponseText(rcaTestAssessment(), { ...response, class: 'expected_with_load', last_good_load: undefined, first_degraded_load: undefined })).toBe('')
+  it('names what a change was found by', () => {
     expect(rcaScopeText({ scope: 'level', level: '40 VUsers' })).toBe('As the load grew (from 40 VUsers)')
-    expect((['time', 'load', 'level'] as const).map(scope => rcaAgainst({ scope }))).toEqual(['earlier intervals at the same load', 'the baseline run', 'what the lower loads predict'])
   })
 
   it('keeps the spans that were not valid and tones the controller statuses', () => {
@@ -306,22 +257,27 @@ describe('rcaTemporalText', () => {
 })
 
 describe('faults', () => {
-  it('says what follows from what, and what nothing explains', () => {
+  it('says what follows from what', () => {
     const a = normalizeRcaAssessment(rcaTestAssessment())
     // An analysis from before faults has none.
-    expect([rcaFaultLines(a), rcaUnexplainedLabels(a), rcaHypothesisRelations(a.hypotheses[1], a)]).toEqual([[], [], []])
+    expect(rcaHypothesisRelations(a.hypotheses[1], a)).toEqual([])
     const [cause, effect] = a.hypotheses
-    a.faults = [{ root: cause.id, members: [cause.id], symptoms: [] }, { root: effect.id, members: [effect.id], symptoms: [] }]
-    expect(rcaFaultLines(a)).toEqual([])
     effect.secondary_to = cause.id
     effect.variants = [{ id: 'v', symptoms: [], confidence: 'low', score: 0.1 }]
-    a.faults = [{ root: cause.id, members: [cause.id, effect.id], symptoms: [] }]
-    a.unexplained_symptoms = ['anomaly-sym']
-    expect(rcaFaultLines(a)).toEqual(['#1 Resource pressure, with #2 Garbage collection'])
-    expect(rcaUnexplainedLabels(a)).toEqual(['Checkout · p95 latency'])
     expect(rcaHypothesisRelations(effect, a)).toEqual(['Follows from #1 Resource pressure', 'Includes 1 other finding of this cause on mostly the same evidence'])
     expect(rcaHypothesisRelations({ ...effect, secondary_to: undefined, variants: undefined, possible_upstream: [cause.id] }, a)).toEqual(['May follow from #1 Resource pressure, which the evidence does not settle'])
     expect(rcaRelationText('leads_to')).toBe('came first and can lead to')
+  })
+  it('gives the time of a doubt in the page\'s zone when the cap has it whole', () => {
+    const at = (iso: string) => `<${iso}>`
+    const window = { start: '2026-10-05T23:59:30Z', end: '2026-10-06T00:01:00.5Z' }
+    const cap = { reason: 'the run was suspect at 2 separate times from 23:59:30 to 00:01:00 (generator_gc), during the symptom', window }
+    const said = rcaReasonText(cap.reason)
+    expect(said).toBe('The run was suspect at 2 separate times from 23:59:30 to 00:01:00 UTC (a load generator was often paused for garbage collection), during the symptom')
+    expect(rcaDoubtTimes(said, cap, at)).toContain(`from <${window.start}> to <${window.end}> (a load`)
+    // Another time stays as it is, and so does one that no cap dates.
+    expect(rcaDoubtTimes('from 10:00:00 to 10:01:00 UTC', cap, at)).toBe('from 10:00:00 to 10:01:00 UTC')
+    expect(rcaDoubtTimes(said, { reason: cap.reason }, at)).toBe(said)
   })
   it('writes every moment the server puts in a text in the page\'s zone', () => {
     const at = (iso: string) => `<${iso}>`
