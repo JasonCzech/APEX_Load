@@ -202,6 +202,20 @@ func TestCloudMissingBucketCanArriveLater(t *testing.T) {
 	}
 }
 
+func TestAzureResourceType(t *testing.T) {
+	const group = "/subscriptions/33333333-3333-3333-3333-333333333333/resourceGroups/test/providers/Microsoft.Compute/"
+	for path, want := range map[string]string{
+		group + "virtualMachines/one":                           "microsoft.compute/virtualmachines",
+		group + "virtualMachineScaleSets/set":                   "microsoft.compute/virtualmachinescalesets",
+		group + "virtualMachineScaleSets/set/virtualMachines/0": "microsoft.compute/virtualmachinescalesets/virtualmachines",
+		"/subscriptions":                                        "",
+	} {
+		if got := azureResourceType(path); got != want {
+			t.Errorf("%s: %q", path, got)
+		}
+	}
+}
+
 func TestAzureMonitorRejectsEquivalentTimestamps(t *testing.T) {
 	start := time.Date(2026, 10, 1, 1, 0, 0, 0, time.UTC)
 	body := `{"interval":"PT1M","value":[{"name":{"value":"CPU"},"unit":"Percent","timeseries":[{"data":[{"timeStamp":"2026-10-01T01:00:00Z","average":1},{"timeStamp":"2026-09-30T21:00:00-04:00","average":2}]}]}]}`

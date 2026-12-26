@@ -181,6 +181,8 @@ func TestRCACloudAveragesOfAGroupAreBlended(t *testing.T) {
 		"most free":        {"cloudwatch", "FreeableMemory", map[string]string{"statistic": "Maximum"}, true},
 		"one instance":     {"cloudwatch", "CPUUtilization", map[string]string{"statistic": "Average", "InstanceId": "i-1"}, false},
 		"a scale set":      {"azure-monitor", "Percentage CPU", map[string]string{"statistic": "Average"}, true},
+		"one machine":      {"azure-monitor", "Percentage CPU", map[string]string{"statistic": "Average", collectoragent.AzureResourceType: "microsoft.compute/virtualmachines"}, false},
+		"set by its type":  {"azure-monitor", "Percentage CPU", map[string]string{"statistic": "Average", collectoragent.AzureResourceType: "microsoft.compute/virtualmachinescalesets"}, true},
 		"a server":         {"azure-monitor", "cpu_percent", map[string]string{"statistic": "Average"}, false},
 		"another's metric": {"linux-hosts", "load_avg_1m", nil, false},
 	} {

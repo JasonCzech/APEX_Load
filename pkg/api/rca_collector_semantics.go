@@ -148,47 +148,44 @@ func (m *rcaMetricSemantics) collected(pack string, point analysis.MetricPoint) 
 	if !found {
 		entry, found = metricsemantics.Lookup(metricsemantics.Canonical, point.MetricName)
 	}
+	over := cloudCombines(pack, point)
 	var semantics signatures.Semantics
 	var role string
 	if found {
-		summed := point.Dimensions["statistic"] == "Sum"
-		semantics, role = typedSemantics(boundThrough(entry, 1, point.Kind == analysis.KindCounter || summed), point.Unit)
-		semantics.Summed = summed
-		semantics.Blended = cloudBlends(pack, point, semantics.Polarity)
+		semantics, role = typedSemantics(boundThrough(entry, 1, point.Kind == analysis.KindCounter || over.summed), point.Unit)
 	}
-	if decision, as, ok := m.decided(key, point.Unit, semantics); ok {
+	if decision, as, ok := m.decided(key, point.Unit, semantics, over); ok {
 		return decision, as
 	}
 	if found {
-		return semantics, role
+		return over.of(semantics), role
 	}
 	return m.named(key, partWords(point.MetricName, point.Dimensions))
 }
 
 // azureOneServer are the Azure metrics of one server, whatever resource has them;
-// those of the others may be of a scale set's or a plan's instances together.
+// those of the others may be of a scale set's or a plan's instances together,
+// unless the resource is itself one instance.
 var azureOneServer = map[string]bool{"cpu_percent": true, "memory_percent": true}
 
-// cloudBlends reports whether a cloud's statistic may stand for several
-// instances. A minute's Average of an Auto Scaling group is one, and so is that
-// of anything whose point does not say it is of one instance.
-func cloudBlends(pack string, point analysis.MetricPoint, polarity string) bool {
+var azureOneInstance = map[string]bool{
+	"microsoft.compute/virtualmachines": true, "microsoft.compute/virtualmachinescalesets/virtualmachines": true, "microsoft.classiccompute/virtualmachines": true,
+}
+
+// cloudCombines is how a cloud's statistic combines several instances. A
+// minute's Average of an Auto Scaling group does, and so does that of anything
+// whose point does not say it is of one instance.
+func cloudCombines(pack string, point analysis.MetricPoint) combined {
+	over := byStatistic(point.Dimensions["statistic"], point.Dimensions)
 	switch pack {
 	case "cloudwatch":
-		for _, name := range collectoragent.CloudInstanceDimensions {
-			if point.Dimensions[name] != "" {
-				return false
-			}
-		}
+		over.single = slices.ContainsFunc(collectoragent.CloudInstanceDimensions, over.names)
 	case "azure-monitor":
-		if azureOneServer[point.MetricName] {
-			return false
-		}
+		over.single = azureOneServer[point.MetricName] || azureOneInstance[point.Dimensions[collectoragent.AzureResourceType]]
 	default:
-		return false
+		over.single = true
 	}
-	statistic := point.Dimensions["statistic"]
-	return statistic != "Sum" && standsForSeveral(statistic, polarity)
+	return over
 }
 
 // sampledMetricsSource names, for decisions and series, the source of what a
@@ -261,7 +258,7 @@ func sampledMetricProfile(name string) string {
 func (m *rcaMetricSemantics) sampled(name string, entry metricsemantics.Entry) (signatures.Semantics, string) {
 	key := sourceMetric{sampledMetricsSource, name}
 	declared, _ := typedSemantics(entry, entry.Unit)
-	if decision, role, ok := m.decided(key, entry.Unit, declared); ok {
+	if decision, role, ok := m.decided(key, entry.Unit, declared, combined{}); ok {
 		return decision, role
 	}
 	if entry.Key != "" {

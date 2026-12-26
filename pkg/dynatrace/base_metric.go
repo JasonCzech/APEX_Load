@@ -5,25 +5,23 @@ import "regexp"
 // oneEntity is a filter that leaves one host, process or pod.
 var oneEntity = regexp.MustCompile(`^\s*(?:and\(\s*)?eq\(\s*"?dt\.entity\.(?:host|process_group_instance|container_group_instance|kubernetes_node|cloud_application_instance)"?\s*,`)
 
-// Merged reports whether a frozen selector makes one series of several that it
-// did not filter down to one host, process or pod.
-func Merged(selector string) bool {
+// Merged reports whether a frozen selector makes one series of several, and
+// whether it filtered them down to those of one host, process or pod, which may
+// still be several disks.
+func Merged(selector string) (merged, onePlace bool) {
 	transforms, err := selectorTransforms(selector)
 	if err != nil {
-		return false
+		return false, false
 	}
-	merged := false
 	for _, transform := range transforms {
 		switch transform.name {
 		case "filter":
-			if oneEntity.MatchString(transform.argument) {
-				return false
-			}
+			onePlace = onePlace || oneEntity.MatchString(transform.argument)
 		case "splitBy", "merge":
 			merged = true
 		}
 	}
-	return merged
+	return merged, onePlace
 }
 
 // BaseMetric reads the metric key a frozen selector queries and whether its
