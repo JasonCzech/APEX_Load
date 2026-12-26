@@ -380,7 +380,7 @@ func (k *kindLevels) decide() signatures.Levels {
 }
 
 // flat says what a series' level at one load adds to its not having changed.
-func (h heldLevels) flat(into *signatures.Levels, group int, connected bool, entity string, noLimit *bool) {
+func (h heldLevels) flat(into *signatures.Levels, group int, of signatures.State, noLimit *bool) {
 	if h.noLimit {
 		*noLimit = true
 		return
@@ -397,16 +397,18 @@ func (h heldLevels) flat(into *signatures.Levels, group int, connected bool, ent
 		}
 		into.Clear = append(into.Clear, e.text())
 	case StateSaturated:
-		into.Saturated = append(into.Saturated, e.signature(connected, entity))
+		into.Saturated = append(into.Saturated, e.signature(of))
 		fallthrough
 	default:
 		into.Unsettled = append(into.Unsettled, e.text()+" before the change too")
 	}
 }
 
-func (e StateEvidence) signature(connected bool, entity string) signatures.State {
+// signature is the level as a signature sees it, of what a series measures.
+func (e StateEvidence) signature(of signatures.State) signatures.State {
 	limit, _ := signatures.LimitOf(e.Kind)
-	return signatures.State{ID: e.ID, Series: e.Series, Kind: e.Kind, Entity: entity, Connected: connected, Excess: limit.Excess(e.Utilization)}
+	of.ID, of.Series, of.Kind, of.Excess = e.ID, e.Series, e.Kind, limit.Excess(e.Utilization)
+	return of
 }
 
 // silence records on a kind that did not move what the levels of its series
@@ -512,7 +514,7 @@ func (s StateSymptom) steady(series map[string]Series, levels []LoadLevel, group
 // levelsFor is what a series' level says of a symptom that held at some loads:
 // it must have been at its limit at all of them to explain it, and have had
 // room at all of them to be ruled out.
-func (h heldLevels) levelsFor(symptom steadySymptom, connected bool, entity string, levels []LoadLevel, groups [][]int, into *signatures.Levels, weak map[string]string, s Series) {
+func (h heldLevels) levelsFor(symptom steadySymptom, of signatures.State, levels []LoadLevel, groups [][]int, into *signatures.Levels, weak map[string]string, s Series) {
 	if h.noLimit {
 		into.Unsettled = append(into.Unsettled, "the limit of "+s.ID+" is not known, so neither is how near it that stayed")
 		return
@@ -554,7 +556,7 @@ func (h heldLevels) levelsFor(symptom steadySymptom, connected bool, entity stri
 		case limit.Usual:
 			weak[most.ID] = fmt.Sprintf("%s near its limit is common in healthy systems, whose caches and heaps fill what they are given", most.Kind)
 		}
-		into.Saturated = append(into.Saturated, most.signature(connected, entity))
+		into.Saturated = append(into.Saturated, most.signature(of))
 	case len(states) == 1 && states[StateHeadroom] > 0 && h.blended:
 		into.Unsettled = append(into.Unsettled, most.blendedText())
 	case len(states) == 1 && states[StateHeadroom] > 0 && whole:

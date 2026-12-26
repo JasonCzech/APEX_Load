@@ -79,7 +79,7 @@ func TestEverySignatureHasACheck(t *testing.T) {
 		if indicator.Direction != "" {
 			o.Direction = indicator.Direction
 		}
-		o.AtBound, o.Beside, o.Replicas = true, besideFor(s), &ReplicaGap{Short: true, ReadyFor: time.Minute}
+		o.AtBound, o.Placed, o.Beside, o.Replicas = true, true, besideFor(s), &ReplicaGap{Short: true, ReadyFor: time.Minute}
 		ctx.Symptom.Recovered, ctx.Observations = true, []Observation{o}
 		r := s.Judge(ctx)
 		r.PhaseExplained = true
@@ -162,6 +162,37 @@ func TestFalsifyWhenTheCauseEndedFirst(t *testing.T) {
 	} {
 		if got := tc.sig.Falsify(tc.ctx, Result{Supporting: tc.r}); got.Status != tc.want || len(got.References) == 0 {
 			t.Errorf("%s: %+v, want %s", name, got, tc.want)
+		}
+	}
+}
+
+// Whether pods ran on a node is what node pressure's check asks. A cluster-wide
+// source bound to a dependency connects every node's conditions to it, and says
+// nothing of that.
+func TestNodePressureIsCheckedOnlyWherePlacementIsKnown(t *testing.T) {
+	bound, placed := cause(KindNodeCondition, true), cause(KindNodeCondition, true)
+	placed.AnomalyID, placed.Placed = "placed", true
+	atLimit := State{ID: "state", Series: "node", Kind: KindNodeCondition, Connected: true}
+	placedLimit := atLimit
+	placedLimit.Placed = true
+	for name, tc := range map[string]struct {
+		r    Result
+		want string
+		refs []string
+	}{
+		"only its source": {Result{Supporting: []Observation{bound}}, FalsificationNotChecked, []string{"cause"}},
+		"the pods' node":  {Result{Supporting: []Observation{placed}}, FalsificationHolds, []string{"placed"}},
+		"both":            {Result{Supporting: []Observation{bound, placed}}, FalsificationHolds, []string{"placed"}},
+		"a state":         {Result{States: []State{atLimit}}, FalsificationNotChecked, []string{"state"}},
+		"a placed state":  {Result{States: []State{atLimit, placedLimit}}, FalsificationHolds, []string{"state"}},
+	} {
+		if got := NodePressure.Falsify(Context{}, tc.r); got.Status != tc.want || !slices.Equal(got.References, tc.refs) {
+			t.Errorf("%s: %+v", name, got)
+		}
+		if len(tc.r.States) > 0 {
+			if got := NodePressure.FalsifyState(nil, tc.r); got.Status != tc.want {
+				t.Errorf("%s throughout: %+v", name, got)
+			}
 		}
 	}
 }

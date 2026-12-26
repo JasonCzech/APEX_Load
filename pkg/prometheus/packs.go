@@ -388,7 +388,7 @@ func tritonTRTLLMMetricPack() MetricPack {
 				ID:            "trtllm_kv_cache_usage",
 				Name:          "triton.kv_cache_block_utilization_pct",
 				PrimaryMetric: "nv_trt_llm_kv_cache_block_metrics",
-				Expression:    "avg by (model, pod) (nv_trt_llm_kv_cache_block_metrics) * 100",
+				Expression:    "avg by (model, pod) (nv_trt_llm_kv_cache_block_metrics{kv_cache_block_type=\"fraction\"}) * 100",
 				Unit:          "percent",
 				Semantics:     "gauge",
 				AllowedLabels: labels,

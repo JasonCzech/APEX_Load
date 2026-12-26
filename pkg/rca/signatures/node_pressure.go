@@ -13,4 +13,5 @@ var NodePressure = Signature{
 	Falsification: "This is wrong if affected pods ran on other nodes.",
 	Phases:        []PhaseIndicator{{Phase: PhaseConnect}, {Phase: PhaseServer}},
 	InWindow:      true,
+	NeedsPlace:    true,
 }

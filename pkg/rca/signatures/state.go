@@ -56,6 +56,8 @@ func LimitOf(kind string) (Limit, bool) {
 type State struct {
 	ID, Series, Kind, Entity string
 	Connected                bool
+	// Placed is Observation.Placed.
+	Placed bool
 	// Excess is how far past Limit.Saturated it stayed: 0 there, 1 at the
 	// limit itself.
 	Excess float64

@@ -19,6 +19,8 @@ func TestClassifyCorrections(t *testing.T) {
 		"hikaricp_threads_pending_pool":             KindPool,
 		"rabbitmq_messages_queued":                  KindQueueDepth,
 		"gpu_cpu_throttled":                         "",
+		"cpu_thermal_throttle_count":                "",
+		"node_cpu_core_throttles_total":             "",
 		"throttledTime":                             "",
 		"ThrottledRequests":                         KindRateLimit,
 		"jvm_memory_pool_bytes":                     KindMemory,

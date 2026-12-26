@@ -332,7 +332,12 @@ var table = slices.Concat(
 		entry("tgi_queue_size", signatures.KindInferenceQueue, "requests", "TGI requests queued"),
 		entry("tgi_batch_current_size", "", "requests", "TGI batch size"),
 		entry("tgi_request_generated_tokens_sum", signatures.KindThroughput, "tokens", "TGI tokens generated"),
-		entry("nv_trt_llm_kv_cache_block_metrics", signatures.KindKVCache, "ratio", "TensorRT-LLM KV cache in use").of(1),
+		// One series for each kv_cache_block_type: a share in use, and counts of
+		// blocks and of tokens in one. The label's values are NVIDIA's documented
+		// ones, not confirmed against a live exporter.
+		entry(`nv_trt_llm_kv_cache_block_metrics{kv_cache_block_type="fraction"}`, signatures.KindKVCache, "ratio", "TensorRT-LLM KV cache in use").of(1),
+		entry(`nv_trt_llm_kv_cache_block_metrics{kv_cache_block_type="free"}`, signatures.KindKVCache, "blocks", "TensorRT-LLM KV cache blocks free").falling(),
+		entry("nv_trt_llm_kv_cache_block_metrics", "", "", "TensorRT-LLM KV cache blocks"),
 		entry("nv_inference_pending_request_count", signatures.KindInferenceQueue, "requests", "Triton requests pending"),
 		entry("nv_inference_count", signatures.KindThroughput, "inferences", "Triton inferences"),
 		entry("DCGM_FI_DEV_GPU_UTIL", signatures.KindGPUCompute, "percent", "GPU busy").of(100),

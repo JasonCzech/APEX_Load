@@ -227,9 +227,10 @@ func TestAnEventOnlyItsSourceConnectsIsNotCertain(t *testing.T) {
 		nodes      []string
 		mapped     bool
 		confidence string
+		check      string
 	}{
-		"of something else":          {[]string{"workload:shop/ledger"}, false, ConfidenceMedium},
-		"of the mapped dependency's": {[]string{"workload:shop/api"}, true, ConfidenceHigh},
+		"of something else":          {[]string{"workload:shop/ledger"}, false, ConfidenceMedium, signatures.FalsificationNotChecked},
+		"of the mapped dependency's": {[]string{"workload:shop/api"}, true, ConfidenceHigh, signatures.FalsificationHolds},
 	} {
 		anomalies, series, input := placesFixture(7*time.Minute, "http:api.shop.local", 1, c.nodes...)
 		series[1].Kind, series[1].Events, series[1].Measures, series[1].Role = SeriesEvent, EventsRare, signatures.KindEviction, RoleCause
@@ -239,7 +240,7 @@ func TestAnEventOnlyItsSourceConnectsIsNotCertain(t *testing.T) {
 		}
 		graph, _ := BuildGraph(input, nil)
 		hypotheses, _, _ := Hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultDetectParams)
-		if h := hypothesisFor(hypotheses, "node_pressure"); h == nil || h.Confidence != c.confidence {
+		if h := hypothesisFor(hypotheses, "node_pressure"); h == nil || h.Confidence != c.confidence || h.FalsificationResult.Status != c.check {
 			t.Errorf("%s: %+v", name, h)
 		}
 	}

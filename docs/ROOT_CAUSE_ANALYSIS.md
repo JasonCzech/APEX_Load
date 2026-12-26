@@ -1898,7 +1898,9 @@ device's launch and screen times.
   began after the onset is weak support, as a device's crash is, and `low`.
   - `node_pressure`: a node reported memory, disk or process ID pressure or was
     not ready, or pods were evicted. Competes with `resource_pressure` and
-    `cold_start`; wrong if affected pods ran on other nodes.
+    `cold_start`; wrong if affected pods ran on other nodes, which is checked only
+    where the graph leads from the dependency to the node or pod itself, not only
+    to the monitor source bound to it.
   - `autoscaling_lag`: the replicas a workload wanted rose, and over 10% of
     them were not ready as the symptom began (or as they were wanted, if
     later). It needs both counts of the same workload from the same source: an
@@ -1906,7 +1908,8 @@ device's launch and screen times.
     ready then is a reason against it. A symptom that lasted over five minutes
     more once they were ready costs it 0.5 and keeps it from `high`. Competes
     with `cpu_throttling` and `cold_start`; wrong if latency stayed high once
-    replicas were ready. Both counts still are evidence of a `cold_start`.
+    replicas were ready. Ready replicas that rose are evidence of a `cold_start` too;
+    replicas only wanted, or taken away, are not.
   - `deployment_change`: a provider's `deployment` event (Dynatrace, or a
     `kubernetes` source's rollout), or a measured
     Kubernetes rollout, on what the symptom depends on. An event on something
@@ -2023,7 +2026,8 @@ device's launch and screen times.
   of what else was measured, so it does not turn `insufficient_evidence` into
   `no_supported_hypothesis`.
 - **Message queues.** `broker_backlog` explains latency and throughput by a
-  queue whose depth grew. Consumer lag and the arrival rate only add to it: with
+  queue whose depth grew. Consumer lag, the arrival rate and how long the broker's
+  messages waited only add to it: with
   no growing depth they support nothing, though lag alone still supports
   `consumer_lag`. A depth is evidence only when its series names a queue, never
   a disk's or a thread pool's, and one that drained before the symptom began is

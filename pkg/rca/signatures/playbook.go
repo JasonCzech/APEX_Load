@@ -188,7 +188,7 @@ var playbooks = map[string]Playbook{
 			{Text: "read the refused responses for the limit they name and when to retry", Kind: KindRateLimit, Role: RoleDependency},
 		},
 		Fixes: []string{
-			"Ask for a higher quota, or spread calls over more keys, regions or deployments",
+			"Ask for a higher quota, or spread calls over more regions or deployments where the provider allows it",
 			"Slow callers to the quota, and wait as long as the response asks",
 		},
 	},

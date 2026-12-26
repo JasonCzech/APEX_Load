@@ -376,6 +376,15 @@ func (w graphWalker) connected(nodes []string, reached map[string]bool) bool {
 	return false
 }
 
+// placed reports whether one of them other than a monitor source was: the graph
+// leads to what the series is of.
+func (w graphWalker) placed(nodes []string, reached map[string]bool) bool {
+	return slices.ContainsFunc(nodes, func(n string) bool {
+		n = w.graph.Resolve(n)
+		return reached[n] && !isSourceNode(n)
+	})
+}
+
 // entities names what each series measures, for grouping replicas: its
 // graph node, rolled up to the node that contains it when that is a provider
 // entity or infrastructure; a series on no node but its monitor source is named
@@ -841,7 +850,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				if connected {
 					unknown = &noLimit[evidence][1]
 				}
-				level.flat(held[evidence].of(connected), symptomGroup, connected, named.of(s), unknown)
+				level.flat(held[evidence].of(connected), symptomGroup, signatures.State{Connected: connected, Placed: walker.placed(seriesNodes(s), reached), Entity: named.of(s)}, unknown)
 			}
 			state := movementOf(s)
 			state.Any, state.Counted = true, evidence == signatures.KindDBWait && !timed(s)
@@ -1033,7 +1042,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			}
 			ctx.Observations = append(ctx.Observations, signatures.Observation{
 				AnomalyID: a.ID, Series: a.Series, Kind: evidence, Direction: observed(a, s), PeakZ: a.PeakZ,
-				Order: order, SameRequests: shared, LoadCoincident: loadCoincident(a, levels, params.LevelSettle), Connected: connected,
+				Order: order, SameRequests: shared, LoadCoincident: loadCoincident(a, levels, params.LevelSettle), Connected: connected, Placed: walker.placed(seriesNodes(s), reached),
 				Entity: named.of(s), Growth: a.growth(), Minor: fits[a.ID].ceiling == ConfidenceLow, AtBound: atBound,
 			})
 			if s.Kind != SeriesEvent && s.eventRule() == "" && a.Recovered {
@@ -1195,7 +1204,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			if kinds[evidence] == nil {
 				kinds[evidence] = &kindLevels{}
 			}
-			level.levelsFor(symptom, connected, named.of(of), levels, groups, kinds[evidence].of(connected), weak, of)
+			level.levelsFor(symptom, signatures.State{Connected: connected, Placed: walker.placed(seriesNodes(of), reached), Entity: named.of(of)}, levels, groups, kinds[evidence].of(connected), weak, of)
 			loose := ""
 			if connected {
 				loose, _ = walker.looselyConnected(of, evidence, reached, apart)

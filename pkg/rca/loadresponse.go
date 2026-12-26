@@ -555,14 +555,15 @@ type bentResource struct {
 	ranOut    bool
 	before    int
 	connected bool
+	placed    bool
 	// doubt is why it is weak evidence, "" when it is not.
 	doubt string
 }
 
 func (b bentResource) state(entity string) signatures.State {
-	out := signatures.State{ID: b.bend, Series: b.Series, Kind: b.Kind, Entity: entity, Connected: b.connected}
+	out := signatures.State{ID: b.bend, Series: b.Series, Kind: b.Kind, Entity: entity, Connected: b.connected, Placed: b.placed}
 	if b.ranOut {
-		out = b.held.signature(b.connected, entity)
+		out = b.held.signature(out)
 	}
 	return out
 }
@@ -595,7 +596,7 @@ func (l loadResponses) near(symptom Anomaly, byID map[string]Series, walker grap
 		if walk.excludes(s.ID, r.Kind, connected) {
 			continue
 		}
-		b := bentResource{LoadResponse: r, series: s, connected: connected}
+		b := bentResource{LoadResponse: r, series: s, connected: connected, placed: walker.placed(seriesNodes(s), reached)}
 		within := func(place int) bool { b.before = at - place; return place >= 0 && (b.before == 0 || b.before == 1) }
 		b.ranOut = within(r.bound)
 		bends := b.ranOut || r.bend != "" && within(r.bent)

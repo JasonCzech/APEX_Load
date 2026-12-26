@@ -202,6 +202,9 @@ type Observation struct {
 	// Connected means the series was reached through the run's graph from
 	// the symptom's dependencies.
 	Connected bool
+	// Placed says, of a connected one, that the graph leads to what it is of, not
+	// only to the monitor source that measured it.
+	Placed bool
 	// Entity is what the series measures (a graph node rolled up to its
 	// parent, else the series' source and metric). Replicas of one entity
 	// count once, so a score does not grow with the number of series.
@@ -365,6 +368,9 @@ type Signature struct {
 	// says it holds.
 	DisproofNeeds string
 	Disproof      func(ctx Context, r Result, connected []Observation) Falsification
+	// NeedsPlace says the check is about where the symptom's dependencies ran, so
+	// evidence that only its monitor source connects does not make it.
+	NeedsPlace bool
 	// Phases are the request phases whose growth in the symptom
 	// transaction's extra time corroborates the signature.
 	Phases []PhaseIndicator

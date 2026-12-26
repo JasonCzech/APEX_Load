@@ -49,7 +49,12 @@ func TestQueriesAgreeWithTheirMetrics(t *testing.T) {
 			continue
 		}
 		for _, metric := range e.Metrics {
-			if m, ok := Lookup(PrometheusMetric, metric); ok && (m.Kind != e.Kind || m.Polarity != e.Polarity) {
+			var part Part
+			if metric == "nv_trt_llm_kv_cache_block_metrics" {
+				// Only one of its parts is a share, which the query selects.
+				part = Labels(map[string]string{"kv_cache_block_type": "fraction"})
+			}
+			if m, ok := Metric(PrometheusMetric, metric, part); ok && (m.Kind != e.Kind || m.Polarity != e.Polarity) {
 				t.Errorf("%s is %s, its metric %s is %s", e.Key, e.Kind, metric, m.Kind)
 			}
 		}

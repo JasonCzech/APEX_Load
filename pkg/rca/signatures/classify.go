@@ -182,6 +182,7 @@ var (
 	replicationTokens = []string{"replication", "replica", "replicas"}
 	replicaTokens     = []string{"replica", "replicas"}
 	shareTokens       = []string{"ratio", "rate", "percent", "percentage", "pct"}
+	throttleTokens    = []string{"throttled", "throttling", "throttle", "throttles"}
 	durationTokens    = []string{"time", "seconds", "duration"}
 	// inverseTokens mark a measure of what is left, which worsens as it
 	// falls; they apply to the capacity kinds in invertible.
@@ -208,7 +209,10 @@ func preclassify(n tokenized) (string, bool) {
 			return KindInferenceQueue, true
 		}
 		return "", false
-	case n.any([]string{"cpu", "cfs"}) && n.any([]string{"throttled", "throttling", "throttle"}):
+	case n.any(throttleTokens) && (n.set["thermal"] || n.any([]string{"core", "package"}) && n.set["throttles"]):
+		// A hot processor slowed itself; no limit held a container back.
+		return "", true
+	case n.any([]string{"cpu", "cfs"}) && n.any(throttleTokens):
 		return KindCPUThrottle, true
 	case n.any([]string{"memory", "heap", "buffer"}) && n.set["pool"]:
 		return KindMemory, true
@@ -359,12 +363,13 @@ func (w Weights) Fingerprint() string {
 		Principal           string
 		RequiresAll         bool
 		DisproofNeeds       string
+		NeedsPlace          bool
 		// Disproof says the check is judged by more than the indicators.
 		Disproof bool
 	}
 	var set []described
 	for _, s := range All() {
-		set = append(set, described{s.Name, s.Falsification, s.Required, s.Competing, s.LeadsTo, s.Indicators, s.Symptoms, s.Phases, s.ErrorClasses, s.InWindow, s.Ceiling, s.CeilingReason, s.Principal, s.RequiresAll, s.DisproofNeeds, s.Disproof != nil})
+		set = append(set, described{s.Name, s.Falsification, s.Required, s.Competing, s.LeadsTo, s.Indicators, s.Symptoms, s.Phases, s.ErrorClasses, s.InWindow, s.Ceiling, s.CeilingReason, s.Principal, s.RequiresAll, s.DisproofNeeds, s.NeedsPlace, s.Disproof != nil})
 	}
 	// The classifier table's fields are unexported, which JSON would skip.
 	type keywords struct {
@@ -383,7 +388,7 @@ func (w Weights) Fingerprint() string {
 		Rules       [][]string
 		Weights     []float64
 		Limits      map[string]Limit
-	}{Version, set, table, [][]string{gpuTokens, gpuComputeTokens, gpuComputePhrases, gpuQueueTokens, cacheTokens, messagingTokens, replicationTokens, replicaTokens, shareTokens, durationTokens, inverseTokens, waitTokens, invertible}, weights, limits})
+	}{Version, set, table, [][]string{gpuTokens, gpuComputeTokens, gpuComputePhrases, gpuQueueTokens, cacheTokens, messagingTokens, replicationTokens, replicaTokens, shareTokens, throttleTokens, durationTokens, inverseTokens, waitTokens, invertible}, weights, limits})
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:6])
 }
