@@ -1083,6 +1083,49 @@ func TestCrashBetweenIterationsKeepsItsStamp(t *testing.T) {
 // On the step whose re-probe made the log readable again, a failed step
 // still gets the app-state check: a crash while the log was unreadable went
 // with the discarded backlog.
+// An app that the script closed or opened with a mobile command of its own is as
+// closed or open as by the steps for it: on iOS, where only the app's state shows
+// a crash, one the script closed is none.
+func TestExecutedAppControlIsTheScripts(t *testing.T) {
+	const app = "com.google.android.contacts"
+	missing := protocol.Action{Name: "Missing", Type: "appium_tap", Target: "Checkout", Params: map[string]any{"timeout_ms": float64(200)}}
+	execute := func(script string, args map[string]any) protocol.Action {
+		return protocol.Action{Name: script, Type: "appium_execute", Params: map[string]any{"script": script, "args": args}}
+	}
+	for _, key := range []string{"bundleId", "appId"} {
+		fake := &fakeAppium{logBlocked: true, appStates: []float64{appStateNotRunning}}
+		device, err := startAppiumWith(t, fake, contactsCapabilities(false), map[string]any{"appium_timing_hub_correction": false, "appium_evidence_relaunch_after_crash": false})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if device.crash.app != app {
+			t.Fatalf("watching %q", device.crash.app)
+		}
+		run(t, device, execute("mobile: terminateApp", map[string]any{key: app}))
+		if result := run(t, device, missing); strings.HasPrefix(result.ErrorMessage, protocol.AppCrashPrefix) || device.crash.crashes != 0 {
+			t.Fatalf("the script closed it: %q", result.ErrorMessage)
+		}
+		run(t, device, execute("mobile: launchApp", map[string]any{key: app}))
+		if result := run(t, device, missing); !strings.HasPrefix(result.ErrorMessage, protocol.AppCrashPrefix) || device.crash.crashes != 1 {
+			t.Fatalf("gone since the script opened it: %q", result.ErrorMessage)
+		}
+	}
+	for name, c := range map[string]struct {
+		action protocol.Action
+		app    string
+		closes bool
+	}{
+		"another command": {execute("mobile: swipe", map[string]any{"direction": "up"}), "", false},
+		"no app named":    {execute("mobile: terminateApp", nil), "", false},
+		"an activity":     {execute("mobile: startActivity", map[string]any{"component": "com.example.shop/.Main"}), "com.example.shop", false},
+		"a script":        {execute("return 1", map[string]any{"bundleId": app}), "", false},
+	} {
+		if got, closes := executedAppControl(&c.action); got != c.app || closes != c.closes {
+			t.Errorf("%s: %q %v", name, got, closes)
+		}
+	}
+}
+
 func TestRecoveredLogStepChecksTheAppState(t *testing.T) {
 	fake := &fakeAppium{logBlocked: true, appStates: []float64{appStateNotRunning}}
 	device, err := startAppiumWith(t, fake, contactsCapabilities(false), map[string]any{"appium_timing_hub_correction": false, "appium_evidence_relaunch_after_crash": false})
