@@ -225,8 +225,8 @@ type rcaAnalysisPayload struct {
 	BrowserSelection *rca.BrowserBaselineSelection `json:"browser_selection,omitempty"`
 	// BaselineSelection is the receipt of an automatic baseline.
 	BaselineSelection *rca.RunBaselineSelection `json:"baseline_selection,omitempty"`
-	// BaselineNamed says the baseline was asked for, even where an earlier
-	// automatic choice of it gave the receipt.
+	// BaselineNamed says the request that queued the analysis asked for the
+	// baseline, even where an earlier automatic choice of it gave the receipt.
 	BaselineNamed bool               `json:"baseline_named,omitempty"`
 	Request       rcaAnalysisRequest `json:"request"`
 	Inputs        rca.InputDigests   `json:"inputs"`

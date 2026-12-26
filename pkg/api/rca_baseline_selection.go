@@ -207,8 +207,8 @@ func otherEnvironment(a, b *RunArchiveManifest) bool {
 // chosenRCABaseline is the receipt an earlier analysis of the same archive was
 // given, nil when none was. A request that names no baseline, or that one, is
 // about the same comparison, so it is not left without it. A selection that could
-// not complete chose nothing to keep to: tried says there was one, and that it
-// may be made again.
+// not complete, or was made for the archive as it was before, is not kept to:
+// tried says there was one, and that it may be made again.
 func chosenRCABaseline(store storage.RCAStore, project, testID, archiveDigest, requested string) (chosen *rca.RunBaselineSelection, tried bool) {
 	var analyses []*storage.RCAAnalysis
 	if latest, err := store.LatestRCAAnalyses(project, []string{testID}); err == nil && latest[testID].Latest != nil {
@@ -225,10 +225,10 @@ func chosenRCABaseline(store storage.RCAStore, project, testID, archiveDigest, r
 	for _, analysis := range analyses {
 		payload := rcaAnalysisPayloadOf(analysis)
 		selection := payload.BaselineSelection
-		if selection == nil || payload.Inputs.Archive != archiveDigest || selection.Version != rca.BaselineSelectionVersion || validateRCABaselineSelection(payload) != nil {
+		if selection == nil {
 			continue
 		}
-		if selection.Status == rca.BaselineSelectionIncomplete {
+		if selection.Status == rca.BaselineSelectionIncomplete || payload.Inputs.Archive != archiveDigest || selection.Version != rca.BaselineSelectionVersion || validateRCABaselineSelection(payload) != nil {
 			tried = true
 			continue
 		}

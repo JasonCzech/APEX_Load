@@ -286,7 +286,8 @@ func TestRCAMappingLabelsFromBeforeAreTheSameDependency(t *testing.T) {
 	}
 }
 
-// A candidate's runs ask again as they were asked, and one where approval
+// A candidate's runs ask again as they were asked, an automatic baseline not
+// being one that was asked for, and one where approval
 // changes something comes before those where it changes nothing.
 func TestRCAMappingCandidateRunsAskTheSameAgain(t *testing.T) {
 	server := rcaMappingServer(t)
@@ -305,14 +306,14 @@ func TestRCAMappingCandidateRunsAskTheSameAgain(t *testing.T) {
 	}
 	offer := `{"id":"m","dependency":"http:api.shop.local","target":"service:api","label":"api","node_id":"service:api","gain":0`
 	now := time.Now().UTC()
-	complete("rca-run", `{"request":{"enrich":true,"baseline_test_id":"rca-second"},"assessment":{"mapping_opportunities":[`+offer+`,"impact":[{"hypothesis_id":"h","signature":"cpu","before":"low","after":"low","connects":true}]}]}}`, now)
-	complete("rca-second", `{"request":{"enrich":false},"assessment":{"mapping_opportunities":[`+offer+`}]}}`, now.Add(time.Minute))
+	complete("rca-run", `{"request":{"enrich":true,"baseline_test_id":"rca-second"},"baseline_selection":{},"baseline_named":true,"assessment":{"mapping_opportunities":[`+offer+`,"impact":[{"hypothesis_id":"h","signature":"cpu","before":"low","after":"low","connects":true}]}]}}`, now)
+	complete("rca-second", `{"request":{"enrich":false,"baseline_test_id":"rca-run"},"baseline_selection":{},"assessment":{"mapping_opportunities":[`+offer+`}]}}`, now.Add(time.Minute))
 	got := rcaMappingCandidates(t, server)
 	if len(got.Candidates) != 1 || len(got.Candidates[0].Runs) != 2 {
 		t.Fatalf("%+v", got)
 	}
 	runs := got.Candidates[0].Runs
-	if runs[0].TestID != "rca-run" || !runs[0].Enrich || runs[0].BaselineTestID != "rca-second" || len(runs[0].Impact) != 1 || runs[1].Enrich {
+	if runs[0].TestID != "rca-run" || !runs[0].Enrich || runs[0].BaselineTestID != "rca-second" || len(runs[0].Impact) != 1 || runs[1].Enrich || runs[1].BaselineTestID != "" {
 		t.Fatalf("%+v", runs)
 	}
 }

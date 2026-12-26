@@ -771,6 +771,29 @@ describe('RootCausePanel', () => {
     expect(text).toContain('Rejected cand-run-2: Clock unqualified')
   })
 
+  it.each([[undefined, 'run-0'], ['run-0', undefined]])('analyzes an older run again as it was asked (automatic baseline %s)', async (automatic, named) => {
+    const response = rcaTestResponse()
+    const assessment = response.assessment!
+    const offered = rcaTestMappingCandidates()
+    assessment.mapping_opportunities = [{ ...offered.candidates[0], impact: offered.candidates[0].runs[0].impact }]
+    assessment.hypotheses[1].mapping_opportunity_ids = ['mapping-cart']
+    if (automatic) assessment.baseline_selection = { version: 'baseline_selection.v1', status: 'selected', inventory_count: 1, inspected: 1, selected_test_id: automatic }
+    response.request = { enrich: true, baseline_test_id: 'run-0' }
+    mocks.mappings.candidates.mockResolvedValue({ candidates: [], analyses_read: 50 })
+    mocks.mappings.create.mockResolvedValue({})
+    mocks.mappings.analyzeAgain.mockClear()
+    mocks.mappings.analyzeAgain.mockResolvedValue({ analysis_id: 'rca-9', state: 'queued' })
+    await act(async () => { root.render(<RootCausePanel testId="run-1" model={model(response)} report={report} history={[]} canAnalyze route={{}} onRouteChange={onRouteChange} projectId="p1" />) })
+    await act(async () => { button('Review mapping')!.click() })
+    await vi.waitFor(() => expect(button('Approve')).toBeTruthy())
+    await act(async () => { button('Approve')!.click() })
+    await vi.waitFor(() => expect(button('Analyze again')).toBeTruthy())
+    await act(async () => { button('Analyze again')!.click() })
+    const asked = mocks.mappings.analyzeAgain.mock.calls[0][0]
+    expect(asked).toMatchObject({ test_id: 'run-1', enrich: true })
+    expect(asked.baseline_test_id).toBe(named)
+  })
+
   it('leads from a hypothesis to the undecided mapping that would help it', async () => {
     const response = rcaTestResponse()
     const assessment = response.assessment!
@@ -797,18 +820,5 @@ describe('RootCausePanel', () => {
     expect(document.activeElement?.getAttribute('aria-label')).toBe('http:cart.shop.local is cart-service (service, Dynatrace)')
     expect(container.textContent).toContain('Your role in this project can view mappings but not decide them.')
     expect(button('Approve')).toBeUndefined()
-
-    // An older run's mapping is decided from its own analysis.
-    response.request = { enrich: true, baseline_test_id: 'run-0' }
-    mocks.mappings.candidates.mockResolvedValue({ candidates: [], analyses_read: 50 })
-    mocks.mappings.create.mockResolvedValue({})
-    mocks.mappings.analyzeAgain.mockResolvedValue({ analysis_id: 'rca-9', state: 'queued' })
-    await show('p2')
-    await act(async () => { button('Review mapping')!.click() })
-    await vi.waitFor(() => expect(button('Approve')).toBeTruthy())
-    await act(async () => { button('Approve')!.click() })
-    await vi.waitFor(() => expect(button('Analyze again')).toBeTruthy())
-    await act(async () => { button('Analyze again')!.click() })
-    expect(mocks.mappings.analyzeAgain).toHaveBeenCalledWith(expect.objectContaining({ test_id: 'run-1', enrich: true, baseline_test_id: 'run-0' }))
   })
 })

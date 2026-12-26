@@ -87,9 +87,11 @@ type RCAMappingCandidatesResponse struct {
 // rcaMappingOffers is what the candidates take from a completed analysis. A
 // completed analysis never changes, so it is kept by analysis ID.
 type rcaMappingOffers struct {
-	Request    rcaAnalysisRequest `json:"request"`
-	Inputs     rca.InputDigests   `json:"inputs"`
-	Assessment struct {
+	Request           rcaAnalysisRequest `json:"request"`
+	Inputs            rca.InputDigests   `json:"inputs"`
+	BaselineSelection *struct{}          `json:"baseline_selection"`
+	BaselineNamed     bool               `json:"baseline_named"`
+	Assessment        struct {
 		Limitations []rca.Limitation `json:"limitations"`
 		Graph       struct {
 			Aliases map[string]string `json:"aliases"`
@@ -124,6 +126,10 @@ func rcaAnalysisMappingOffers(store storage.RCAStore, analysis *storage.RCAAnaly
 	offers := &rcaMappingOffers{}
 	if err := json.Unmarshal(full.Payload, offers); err != nil {
 		return nil, err
+	}
+	if offers.BaselineSelection != nil && !offers.BaselineNamed {
+		// Nobody asked for this baseline, so asking again does not name it.
+		offers.Request.BaselineTestID = ""
 	}
 	if offers.read, err = rcaMappingsRead(store, analysis, offers.Inputs); err != nil {
 		return nil, err

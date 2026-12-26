@@ -556,6 +556,21 @@ func TestRCAAFailedSelectionIsMadeAgain(t *testing.T) {
 			t.Fatalf("%+v", again.BaselineSelection)
 		}
 	})
+	t.Run("a changed archive has its own", func(t *testing.T) {
+		server, _ := setup(t)
+		before := ask(t, server, false)
+		record := server.runner.archives["rca-run"]
+		writeArchiveSidecar(t, record, "resource_samples.jsonl", generatorSamples(300, nil, ""), func(m *RunArchiveManifest) { m.ResourceSampleCount = 300 })
+		manifest, err := os.ReadFile(record.ManifestPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record.ManifestSHA256 = sha256BytesHex(manifest)
+		again := ask(t, server, false)
+		if again.Inputs.Archive == before.Inputs.Archive || again.Request.BaselineTestID != "good-1" || again.BaselineSelection == nil || again.BaselineNamed {
+			t.Fatalf("%+v %+v", again.Request, again.BaselineSelection)
+		}
+	})
 	t.Run("another run takes the place of one that is gone", func(t *testing.T) {
 		server, store := setup(t)
 		delete(server.runner.archives, "good-1")
@@ -796,5 +811,40 @@ func TestRCANamedAutomaticBaselineIsAskedFor(t *testing.T) {
 		if payload := rcaAnalysisPayloadOf(analysis); payload.BaselineSelection == nil || payload.Request.BaselineTestID != "good" || payload.BaselineNamed != named {
 			t.Fatalf("%q: %+v", baseline, payload)
 		}
+	}
+}
+
+// Naming the baseline of an analysis that is already queued changes nothing in
+// it; once that one lost its comparison, asking again is a new analysis.
+func TestRCANamingAQueuedAnalysisBaseline(t *testing.T) {
+	server, store := baselineTestServer(t)
+	scenarioRun(t, server, store, "rca-run", "scenario", 0, 100, changeFlow)
+	scenarioRun(t, server, store, "good", "scenario", 3, 0, nil)
+	t.Setenv(envRCAV2Projects, storage.DefaultProjectID)
+	ask := func(baseline, origin string) (*storage.RCAAnalysis, bool) {
+		t.Helper()
+		analysis, created, err := server.queueRCAAnalysis(context.Background(), storage.DefaultProjectID, "rca-run", server.runner.archives["rca-run"], rcaAnalysisRequest{BaselineTestID: baseline}, origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return analysis, created
+	}
+	first, _ := ask("", storage.RCAOriginAutomatic)
+	same, created := ask("good", storage.RCAOriginRequested)
+	payload := rcaAnalysisPayloadOf(same)
+	if created || same.ID != first.ID || payload.BaselineNamed || payload.Request.BaselineTestID != "good" {
+		t.Fatalf("%v %+v", created, payload)
+	}
+	now := time.Now()
+	if _, err := store.ClaimRCAAnalysis("w", now, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	payload.Assessment = &rca.Assessment{Limitations: []rca.Limitation{{Code: rca.LimitationStageSkipped}}}
+	body, _ := json.Marshal(payload)
+	if ok, err := store.CompleteRCAAnalysisFenced(first.ID, "w", storage.RCAStateCompleted, body, now, "", "", 0); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if again, created := ask("good", storage.RCAOriginRequested); !created || !rcaAnalysisPayloadOf(again).BaselineNamed {
+		t.Fatalf("%v %+v", created, again)
 	}
 }

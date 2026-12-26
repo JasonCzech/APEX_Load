@@ -2577,13 +2577,17 @@ summary's view lists its own findings the same way, with no hypothesis.
     analysis. A later request for the same archive that names no baseline, or
     that one, keeps it. A selection that failed is no choice to keep to: the
     next request goes by the last one that completed, or makes it again. One that
-    chose none while an earlier run could not be read failed too.
+    chose none while an earlier run could not be read failed too. Once the run's
+    archive has changed, the next request that names none makes the selection again.
   - When the chosen run is gone or its evidence changed, another is selected.
     When it only cannot be read just now, a request fails and can be repeated.
   - The chosen run's archive has half of what the run's own leaves of the
     evidence read time. Past that the analysis goes on without it and says so
-    (`stage_skipped`), and an identical request is analyzed again. A baseline
-    the request named has all of it, and the analysis fails past it.
+    (`stage_skipped`), and an identical request is analyzed again. An analysis
+    queued by a request that named its baseline has all of it, and fails past
+    it. A request that an analysis already queued, running or completed answers
+    changes nothing in that one: naming the baseline it chose does not give it
+    more time. Asked again after a `stage_skipped`, it is a new analysis, which does.
   - A run of the rolling baseline that could not be read whole is left out of it
     (`rolling_baseline_cut`); the analysis goes on. When time, memory or its
     archive's store failed instead, `rolling_baseline_interrupted` says so, and

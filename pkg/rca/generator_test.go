@@ -398,6 +398,23 @@ func TestSeparateTimesOfDoubtAreSaidToBe(t *testing.T) {
 	}
 }
 
+// A run's last interval may be short, which makes the gap before it no longer.
+func TestAShortLastIntervalIsNoOtherTimeOfDoubt(t *testing.T) {
+	at := func(ms int) time.Time { return detectStart.Add(time.Duration(ms) * time.Millisecond) }
+	busy := []ValidityFinding{{Rule: RuleGeneratorCPU}}
+	for gap, times := range map[int]int{3: 1, 1000: 2} {
+		v := &Validity{assessed: true}
+		// The whole time of doubt is no measure: a tenth of it is long.
+		for i := range 20 {
+			v.doubt(at(i*5000), at((i+1)*5000), ValiditySuspect, busy)
+		}
+		v.doubt(at(100000+gap), at(100017+gap), ValiditySuspect, busy)
+		if len(v.doubts) != times || !v.doubts[times-1].End.Equal(at(100017+gap)) {
+			t.Errorf("%d ms: %+v", gap, v.doubts)
+		}
+	}
+}
+
 // Archived intervals start a little after the one before them ended, which is no
 // time the run was trustworthy.
 func TestIntervalsThatNearlyMeetAreOneTimeOfDoubt(t *testing.T) {
