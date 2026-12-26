@@ -394,9 +394,10 @@ EVENT_TEXT = " (event of "
 UNCONNECTED_EVENTS_TEXT = "series of provider events had one near a symptom"
 UNCONNECTED_EVENTS_CODE = "provider_events_unconnected"
 
-# What a kept error answer holds that the target wrote, and how much of each is
-# passed on.
-SNAPSHOT_TEXT = ("response_body", "html", "page_title", "text")
+# The text of a kept error answer that the load generator chose from its own words,
+# or an image. The target can have written any other, whatever field holds it, so
+# all of that is fenced; and how much of each is passed on.
+SNAPSHOT_OWN_TEXT = ("response_body_state", "request_method", "method", "request_body_encoding", "failure_kind", "resource_type", "ready_state", "level", "timestamp", "screenshot_base64")
 SNAPSHOT_TEXT_LIMIT = 64 * 1024
 
 
@@ -406,8 +407,8 @@ def fence_untrusted_rca(data: Any) -> Any:
     on a device can write its log; the text of each observation and error detail,
     which quotes what the target answered; the first failure's message; the titles
     of events; the findings of a run's summary and report, whose words quote the
-    commonest error; and each error pattern with the answer kept for it. The
-    controller fences a bundle only (a dashboard reads the
+    commonest error; and each error pattern with all the text of the answer kept
+    for it, the page's title and visible text among it. The controller fences a bundle only (a dashboard reads the
     same analysis as it is), so text it fenced is taken out of its boundary,
     cleaned and put back."""
 
@@ -442,9 +443,9 @@ def fence_untrusted_rca(data: Any) -> Any:
     def snapshot(value: Any) -> Any:
         if isinstance(value, list):
             return [snapshot(item) for item in value]
-        if not isinstance(value, dict):
-            return value
-        return {key: text(item, SNAPSHOT_TEXT_LIMIT) if key in SNAPSHOT_TEXT and isinstance(item, str) else snapshot(item) for key, item in value.items()}
+        if isinstance(value, dict):
+            return {key: item if key in SNAPSHOT_OWN_TEXT and isinstance(item, str) else snapshot(item) for key, item in value.items()}
+        return text(value, SNAPSHOT_TEXT_LIMIT)
 
     def pattern(item: Any) -> Any:
         item = fields(item, "sample", "signature")

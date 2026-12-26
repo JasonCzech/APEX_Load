@@ -16,7 +16,8 @@ const reportRootCauseDecision = "decision"
 
 // reportRootCauseForProfile is the root cause a profile shows. The decision
 // detail keeps the headline, the decision, whether the run can be relied on and
-// each hypothesis's title, confidence, impact, chart, when its symptom began and
+// each hypothesis's title, confidence, what makes it less than a settled cause,
+// impact, chart, when its symptom began and
 // ended, first next step and owner, and whether its cause is accepted; what the
 // evidence is, where it is stored and how it was judged is the Engineer report's. Every
 // format renders the returned model, so none has to know of it. A v2 analysis's
@@ -27,7 +28,7 @@ func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportPr
 	}
 	out := &ReportRootCause{
 		Summary: view.Summary, Decision: view.Decision, Confidence: view.Confidence, Validity: view.Validity, ValidityReasons: view.ValidityReasons,
-		Acceptance: view.Acceptance, CausesSummary: view.CausesSummary, Notes: view.notesWithoutObservations(), Charts: slices.Clone(view.Charts), Hypotheses: []ReportRootCauseHypothesis{},
+		answered: view.answers(), Acceptance: view.Acceptance, CausesSummary: view.CausesSummary, Notes: view.notesWithoutObservations(), Charts: slices.Clone(view.Charts), Hypotheses: []ReportRootCauseHypothesis{},
 	}
 	if len(view.Hypotheses) > 0 {
 		// The leading cause's chart is the one to decide on.
@@ -35,7 +36,15 @@ func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportPr
 	}
 	for _, h := range view.Hypotheses {
 		kept := ReportRootCauseHypothesis{ID: h.ID, Rank: h.Rank, Title: h.Title, Confidence: h.Confidence, Severity: h.Severity, Impact: h.Impact, Accepted: h.Accepted,
-			OnsetSymptom: h.OnsetSymptom, Onset: h.Onset, OnsetUncertaintyMs: h.OnsetUncertaintyMs, ChangedThroughout: h.ChangedThroughout, Episodes: h.Episodes, Recovery: h.Recovery, EndedAt: h.EndedAt, Owner: h.Owner}
+			OnsetSymptom: h.OnsetSymptom, Onset: h.Onset, OnsetUncertaintyMs: h.OnsetUncertaintyMs, ChangedThroughout: h.ChangedThroughout, Episodes: h.Episodes, Recovery: h.Recovery, EndedAt: h.EndedAt, Owner: h.Owner,
+			PlaceOnly: h.PlaceOnly, DisproofStatus: h.DisproofStatus}
+		// Without these a cause would read as surer than the headline makes it.
+		if h.DisproofStatus == signatures.FalsificationFails {
+			kept.Limitations = append(kept.Limitations, rcaDisprovedText)
+		}
+		if h.PlaceOnly {
+			kept.Limitations = append(kept.Limitations, rcaLocatesOnlyText)
+		}
 		for _, step := range h.NextSteps {
 			if step.Kind != rcaStepLink {
 				kept.NextSteps = []ReportNextStep{{Kind: step.Kind, Text: step.Text}}
@@ -71,21 +80,46 @@ func reportRootCauseForProfile(view *ReportRootCause, profile RunArchiveReportPr
 	return out
 }
 
+// answers reports whether the view is a v2 analysis that found something to say: a
+// cause, or a change without one. The decision detail lists no unexplained change, so
+// it keeps the answer of the view it was made from.
+func (view *ReportRootCause) answers() bool {
+	return view.answered || view.Source == reportRootCauseV2 && view.Summary != "" && len(view.Hypotheses)+len(view.Unexplained) > 0
+}
+
 // reportRootCauseFinding is a v2 analysis's answer as one of a report's risks, for
 // the readers who decide: it is false when nothing changed.
 func reportRootCauseFinding(view *ReportRootCause, profile RunArchiveReportProfile) (ReportFinding, bool) {
-	if view == nil || profile.RootCauseDetail != reportRootCauseDecision || view.Source != reportRootCauseV2 || view.Summary == "" || len(view.Hypotheses)+len(view.Unexplained) == 0 {
+	if view == nil || profile.RootCauseDetail != reportRootCauseDecision || !view.answers() {
 		return ReportFinding{}, false
 	}
-	out := ReportFinding{ID: "RCA", Title: "The run got worse, and no cause is supported", Severity: "minor", Observed: view.Summary}
+	out := ReportFinding{ID: "RCA", Title: rcaUnnamedCauseTitle(view), Severity: "minor", Observed: view.Summary}
 	if len(view.Hypotheses) > 0 {
 		lead := view.Hypotheses[0]
 		out.Title = lead.Title + " (" + lead.Strength() + ")"
-		if lead.Severity == "critical" {
+		if lead.Severity == rca.ImpactCritical || lead.Severity == rca.ImpactMajor {
 			out.Severity = "major"
 		}
 	}
 	return out, true
+}
+
+// rcaDisprovedText is said of a cause whose disproof check was met, to the readers
+// who are not told how it was judged.
+const rcaDisprovedText = "What would disprove it was observed, so it is not settled as the cause."
+
+// rcaUnnamedCauseTitle is what an analysis that names no cause says of the changes
+// it found: none is supported only where causes were judged.
+func rcaUnnamedCauseTitle(view *ReportRootCause) string {
+	switch {
+	case view.Validity == rca.ValidityInvalid:
+		return "The run is invalid, and no cause is named for what changed"
+	case view.Outcome == rca.OutcomeNoSupportedHypothesis:
+		return "The run got worse, and no cause is supported"
+	case view.Outcome == rca.OutcomeSupported:
+		return "The run got worse, and its supported cause is no longer listed"
+	}
+	return "The run got worse, and its causes could not be judged"
 }
 
 // reportRootCauseHypotheses is what a profile shows of the hypotheses.
@@ -119,7 +153,7 @@ func rcaDecision(a *rca.Assessment, hypotheses []ReportRootCauseHypothesis, unex
 			critical, unlinked = hypotheses[i].Severity == rca.ImpactCritical, false
 			switch confidence := hypotheses[i].Confidence; {
 			case hypotheses[i].PlaceOnly && confidence != "" && hypotheses[i].DisproofStatus != signatures.FalsificationFails:
-				until = "while what slowed it there is looked for"
+				until = "while what caused it there is looked for"
 			case hypotheses[i].DisproofStatus == signatures.FalsificationFails:
 				until = "until the cause is settled (what would disprove the likely one was observed)"
 			case confidence == "":

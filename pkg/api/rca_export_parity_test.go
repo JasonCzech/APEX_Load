@@ -86,7 +86,7 @@ var rcaExportFields = map[string]*rcaExportOmission{
 	"hypotheses.contradicting":            nil,
 	"hypotheses.competing":                nil,
 	"hypotheses.falsification":            nil,
-	"hypotheses.disproof_status":          {rcaDocuments, "a code for joins; the disproof check says it"},
+	"hypotheses.disproof_status":          {append([]string{"pptx"}, rcaDocuments...), "a code for joins; the disproof check says it"},
 	"hypotheses.disproof":                 nil,
 	"hypotheses.next_steps.kind":          {rcaExportFormats, "a code for the page; the text says a likely fix is one"},
 	"hypotheses.next_steps.text":          nil,
@@ -375,7 +375,7 @@ func TestRootCauseExportParity(t *testing.T) {
 // charts it draws.
 var rcaExecutiveFields = []string{"summary", "decision", "confidence", "validity", "validity_reasons", "acceptance", "causes_summary", "notes",
 	"hypotheses.rank", "hypotheses.title", "hypotheses.confidence", "hypotheses.severity", "hypotheses.impact", "hypotheses.accepted.text",
-	"hypotheses.onset", "hypotheses.onset_symptom", "hypotheses.recovery", "hypotheses.ended_at", "hypotheses.next_steps.text", "hypotheses.owner"}
+	"hypotheses.onset", "hypotheses.onset_symptom", "hypotheses.recovery", "hypotheses.ended_at", "hypotheses.next_steps.text", "hypotheses.owner", "hypotheses.disproof_status"}
 
 // TestRootCauseExecutiveDetailInEveryFormat: an executive report shows one
 // hypothesis, how many more there are and what has to be decided, and no
@@ -396,7 +396,9 @@ func TestRootCauseExecutiveDetailInEveryFormat(t *testing.T) {
 			if len(texts) == 0 || !strings.HasPrefix(texts[0], "Mark") && path != "hypotheses.onset" && path != "completed_at" {
 				continue
 			}
-			said, kept := slices.ContainsFunc(texts, func(mark string) bool { return strings.Contains(text, mark) }), slices.Contains(rcaExecutiveFields, path)
+			omission := rcaExportFields[path]
+			said := slices.ContainsFunc(texts, func(mark string) bool { return strings.Contains(text, mark) })
+			kept := slices.Contains(rcaExecutiveFields, path) && (omission == nil || !slices.Contains(omission.formats, format))
 			if said != kept && !strings.HasPrefix(path, "Charts.") {
 				t.Errorf("%s: in the executive %s = %t, want %t", path, format, said, kept)
 			}

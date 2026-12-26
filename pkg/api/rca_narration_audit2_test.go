@@ -120,6 +120,26 @@ func TestNarrationClaimsReadAFailureToRecover(t *testing.T) {
 	}...))
 }
 
+// A recovery in the sentence does not make a denied change pass: only the denial that
+// belongs to the recovery is of the recovery.
+func TestNarrationClaimsRefuseADeniedChangeBesideARecovery(t *testing.T) {
+	checkNarrationSentences(t, narrationCorpusBundle(rca.ConfidenceMedium), []narrationSentence{
+		{cited("Checkout p95 latency did not rise by 300 ms before it recovered", narrationSlowed), false},
+		{cited("Checkout p95 latency never rose by 300 ms and ended", narrationSlowed), false},
+		{cited("Checkout p95 latency didn't rise and recovered", narrationSlowed), false},
+		{cited("Checkout p95 latency did not rise by 300 ms and is back to normal", narrationSlowed), false},
+		{cited("Checkout p95 latency did not rise by 300 ms and did not fail to recover", narrationSlowed), false},
+		{cited("Checkout p95 latency rose by 300 ms with no recovery", narrationSlowed), false},
+		{cited("Cart throughput did not fall by 20/s and failed to recover", narrationCart), false},
+		{cited("Cart throughput did not fall by 20/s and had not recovered", narrationCart), false},
+		{cited("Checkout p95 latency rose by 300 ms and recovered", narrationSlowed), true},
+		{cited("Checkout p95 latency rose by 300 ms and did not fail to recover", narrationSlowed), true},
+		{cited("Checkout p95 latency rose by 300 ms and did not once fail to return to its baseline", narrationSlowed), true},
+		{cited("Cart throughput fell by 20/s and had not yet recovered", narrationCart), true},
+		{cited("Cart throughput fell by 20/s and never returned to normal", narrationCart), true},
+	})
+}
+
 func TestNarrationClaimsTellWhatIsSeenFromWhatActs(t *testing.T) {
 	for _, confidence := range []string{rca.ConfidenceLow, rca.ConfidenceMedium} {
 		checkNarrationSentences(t, narrationCorpusBundle(confidence), []narrationSentence{

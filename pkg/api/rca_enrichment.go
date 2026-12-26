@@ -641,7 +641,8 @@ func (s *Server) enrichmentToldNothingNew(store storage.RCAStore, analysis *stor
 		if len(a.Hypotheses) == 0 {
 			return ""
 		}
-		return a.Hypotheses[0].Signature + "\x00" + a.Hypotheses[0].Confidence
+		lead := rcaLeadingFirst(a)[0]
+		return lead.Signature + "\x00" + lead.Confidence
 	}
 	return before != nil && before.Outcome == payload.Assessment.Outcome && leading(before) == leading(payload.Assessment)
 }

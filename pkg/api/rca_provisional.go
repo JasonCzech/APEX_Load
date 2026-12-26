@@ -843,7 +843,7 @@ func rcaProvisionalReading(run rcaProvisionalSnapshot, input rca.ProvisionalInpu
 	for _, h := range result.Hypotheses[:min(len(result.Hypotheses), maxRCAProvisionalExplanations)] {
 		explanation := RCAProvisionalExplanation{Title: rcaSignatureTitle(h.Signature), Confidence: rca.ConfidenceLow, Reasons: []string{}, Evidence: []string{}}
 		for _, reason := range h.ConfidenceReasons {
-			explanation.Reasons = append(explanation.Reasons, words.say(reason, rcaReasonText))
+			explanation.Reasons = append(explanation.Reasons, rcaCapDated(words.say(reason, rcaReasonText), h.ConfidenceCap))
 		}
 		for _, step := range h.Chain {
 			if a, ok := anomalies[step.From]; ok {

@@ -8,8 +8,12 @@ import (
 )
 
 // rcaContractEnums are the fields of root-cause records that hold one of a few
-// known values, by the record's type and the field's JSON name. A field that an
-// older analysis may fill otherwise is none of them, and stays plain text.
+// known values, by the record's type and the field's JSON name. These stay plain text:
+//   - ReportRootCause's outcome, confidence and validity, and the resolved answer's:
+//     the run summary and older analyses fill them otherwise;
+//   - RCAHistoryRun's outcome and validity, empty for an analysis that cannot be read;
+//   - RCAHandoff's validity and acceptance, which are sentences;
+//   - RCAVerdict's author_kind, which is the audit log's kind of actor.
 func rcaContractEnums() map[string]map[string][]string {
 	confidence := []string{rca.ConfidenceHigh, rca.ConfidenceMedium, rca.ConfidenceLow}
 	validity := []string{rca.ValidityValid, rca.ValiditySuspect, rca.ValidityInvalid, rca.ValidityUnknown}
@@ -18,14 +22,18 @@ func rcaContractEnums() map[string]map[string][]string {
 	outcome := []string{rca.OutcomeSupported, rca.OutcomeInsufficientEvidence, rca.OutcomeNoSupportedHypothesis}
 	disproof := []string{signatures.FalsificationHolds, signatures.FalsificationFails, signatures.FalsificationNotChecked}
 	verdict := []string{storage.RCAVerdictConfirmed, storage.RCAVerdictRejected, storage.RCAVerdictActualCause}
+	cause := []string{rcaCauseSupported, rcaCauseRuledOut, rcaCauseNotSupported, rcaCauseNotMeasured}
+	direction := []string{rca.DirectionIncrease, rca.DirectionDecrease}
+	pattern := []string{rca.PatternBursts, rca.PatternDispersion, rca.PatternTail}
 	var kinds []string
 	for _, kind := range metricsemantics.Kinds() {
 		kinds = append(kinds, kind.Name)
 	}
 	return map[string]map[string][]string{
 		"rca.Assessment":          {"outcome": outcome},
-		"rca.Anomaly":             {"scope": {rca.ScopeTime, rca.ScopeLoad, rca.ScopeLevel}, "direction": {rca.DirectionIncrease, rca.DirectionDecrease}},
+		"rca.Anomaly":             {"scope": {rca.ScopeTime, rca.ScopeLoad, rca.ScopeLevel}, "direction": direction, "pattern": pattern},
 		"rca.Hypothesis":          {"confidence": confidence},
+		"rca.GraphEdge":           {"confidence": {rca.ConfidenceExplicit, rca.ConfidenceProvider, rca.ConfidenceInferred}},
 		"rca.HypothesisVariant":   {"confidence": confidence},
 		"rca.FalsificationResult": {"status": disproof},
 		"rca.MappingImpact":       {"before": confidence, "after": confidence},
@@ -47,7 +55,17 @@ func rcaContractEnums() map[string]map[string][]string {
 		"RCACritique":               {"author_kind": {rcaCritiqueByAgent, rcaCritiqueByAnalyst}},
 		"RCAChartSeries":            {"role": {rcaChartSymptom, rcaChartCause, rcaChartContradicting, rcaChartLoad}, "extreme": {rcaChartHighest, rcaChartLowest}},
 		"RCAHistoryFinding":         {"confidence": confidence, "status": {rcaCauseNew, rcaCauseRecurring, rcaCauseResolved, rcaCauseUnknown}},
-		"RCADiffHypothesis":         {"change": {"added", "removed", "changed"}},
+		"RCADiffHypothesis":         {"change": {rcaDiffAdded, rcaDiffRemoved, rcaDiffChanged}, "confidence_before": confidence, "confidence_after": confidence},
+		"RCADiffRevision":           {"outcome": outcome},
+		"RCAHandoff":                {"confidence": confidence},
+		"ReportRootCauseCause":      {"status": cause},
+		"ReportConsideredCause":     {"status": cause},
+		"RunLinkProblem":            {"setting": {linkSettingUIURL, linkSettingTraceTemplate, linkSettingWindowTemplate, linkSettingEntityTemplate}},
+		"RCAProvisionalResponse":    {"reason": {rcaProvisionalDisabled, rcaProvisionalNoneYet, rcaProvisionalNotHeld, rcaProvisionalReplaced, rcaProvisionalEnded}},
+		"RCAProvisionalReading":     {"state": {rcaProvisionalReadingState, rcaProvisionalNothingFound, rcaProvisionalSkipped}},
+		"RCAProvisionalValidity":    {"verdict": validity},
+		"RCAProvisionalChange":      {"direction": direction, "pattern": pattern},
+		"RCAProvisionalExplanation": {"confidence": confidence},
 		"RCAVerdict":                {"verdict": verdict},
 		"rcaVerdictRequest":         {"verdict": verdict},
 		"rcaMappingDefinition":      {"decision": {rca.MappingApproved, rca.MappingRejected}},

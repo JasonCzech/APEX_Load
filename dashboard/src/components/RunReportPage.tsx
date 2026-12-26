@@ -1870,7 +1870,7 @@ export default function RunReportPage({
       return `Added to the ${REPORT_LENS_LABELS[activeLens]} report's findings with ${finding.severity} severity.`
     },
     annotate: async (hypothesis, assessment) => {
-      const note = rcaHypothesisAnnotation(hypothesis, assessment)
+      const note = rcaHypothesisAnnotation(hypothesis, assessment, rcaToldHypothesis(rootCause.response, hypothesis.id))
       if (!note) throw new Error('This hypothesis has no onset to place on the timeline.')
       await createRunAnnotation(testId, note)
       setAnnotationReload(value => value + 1)

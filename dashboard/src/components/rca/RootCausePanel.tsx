@@ -52,6 +52,7 @@ import {
   rcaValidityReasonLabel,
   sameRcaWindow,
   type RcaWindow,
+  rcaHypothesesInOrder,
   rcaImpactLabel,
   rcaObservationText,
   rcaToldHypothesis,
@@ -290,6 +291,9 @@ function RcaCritiques({ testId, analysisId }: { testId: string; analysisId: stri
   )
 }
 
+// LINK_SETTINGS are the links that a connection's link setting makes.
+const LINK_SETTINGS: Readonly<Record<string, string>> = { ui_url: 'Links through Kibana', trace_template: 'Trace links', window_template: 'Time window links', entity_template: 'Entity links' }
+
 // RcaOverview is the run's timeline when no hypothesis is open: its
 // largest changes, its suspect and invalid spans and its load steps, with a
 // focus control for each change. It reads the same whether or not a cause
@@ -448,11 +452,12 @@ export default function RootCausePanel({ testId, model, report, history, history
   // The outcome sits beside the heading. A supported outcome says how many
   // hypotheses and how confident the leading one is, so one low-confidence
   // hypothesis does not read as an established cause.
-  const leading = assessment?.hypotheses[0]
+  const hypotheses = rcaHypothesesInOrder(response)
+  const [leading] = hypotheses
   const outcomeText = assessment?.outcome === 'supported' && leading
     ? assessment.hypotheses.length === 1
       ? `One supported hypothesis · ${rcaConfidenceLabel(leading.confidence).toLowerCase()}`
-      : `${assessment.hypotheses.length.toLocaleString()} supported hypotheses · #1 has ${rcaConfidenceLabel(leading.confidence).toLowerCase()}`
+      : `${assessment.hypotheses.length.toLocaleString()} supported hypotheses · #${leading.rank} has ${rcaConfidenceLabel(leading.confidence).toLowerCase()}`
     : rcaOutcomeLabel(assessment?.outcome || '')
   const outcomeTone = assessment?.outcome === 'supported' && leading ? rcaTone(leading.confidence) : 'warning'
   const judged = detection ? detection.series_evaluated + detection.series_excluded : 0
@@ -515,13 +520,13 @@ export default function RootCausePanel({ testId, model, report, history, history
         {assessment.validity.reasons.length > 0 && <ul className="rca-validity-reasons" aria-label="Validity reasons">{assessment.validity.reasons.map((reason, i) => <li key={i}>{rcaValidityReasonLabel(reason)}</li>)}</ul>}
         {assessment.acceptance.details.length > 0 && <details><summary>Acceptance: {rcaStatusLabel(assessment.acceptance.status)} ({assessment.acceptance.details.length} details)</summary><ul>{assessment.acceptance.details.map((detail, i) => <li key={i}>{detail}</li>)}</ul></details>}
 
-        {response?.link_problems?.map(p => <p key={`${p.provider}/${p.connection_id}`} className="run-report-muted" role="note">No links are shown for {rcaProviderLabel(p.provider)} connection {p.connection_id}: its saved link settings do not work ({p.reason}). Correct them in its settings.</p>)}
+        {response?.link_problems?.map(p => <p key={`${p.provider}/${p.connection_id}/${p.setting}`} className="run-report-muted" role="note">{LINK_SETTINGS[p.setting] || 'Some links'} to {rcaProviderLabel(p.provider)} connection {p.connection_id} are not shown, because that link setting no longer works: {p.reason}. Correct it in the connection&apos;s settings.</p>)}
 
         <h3>Hypotheses</h3>
         {assessment.hypotheses.length > 0 && <p className="run-report-muted rca-ranking">{rcaRankingSentence(assessment.hypotheses.length)}</p>}
         {assessment.hypotheses.length === 0
           ? <p>{assessment.outcome === 'insufficient_evidence' ? 'Too little evidence was measured to judge any cause. See coverage below for what was missing.' : 'No cause the evidence supports was found.'}</p>
-          : <ol className="rca-hypotheses">{assessment.hypotheses.map(h => <HypothesisCard key={h.id} assessment={assessment} hypothesis={h} told={rcaToldHypothesis(response, h.id)} selected={h.id === selected?.id} handoff={() => api.getRootCauseHandoff(testId, response?.analysis_id || assessment.analysis_id, h.id)} actions={hypothesisActions}
+          : <ol className="rca-hypotheses">{hypotheses.map(h => <HypothesisCard key={h.id} assessment={assessment} hypothesis={h} told={rcaToldHypothesis(response, h.id)} selected={h.id === selected?.id} handoff={() => api.getRootCauseHandoff(testId, response?.analysis_id || assessment.analysis_id, h.id)} actions={hypothesisActions}
               verdicts={verdicts.verdicts.filter(v => v.hypothesis_id === h.id)}
               acceptance={(told => told && response?.analysis_id && <RcaAcceptance hypothesis={told} projectId={projectId} testId={testId} analysisId={response.analysis_id} canAccept={canAcceptCauses} onChange={model.reload} />)(rcaToldHypothesis(response, h.id))}
               onReviewMapping={projectId && analysisEnabled ? opportunity => setMappings({ open: true, linked: rcaLinkedCandidate(opportunity, testId, response) }) : undefined}
@@ -627,7 +632,7 @@ export default function RootCausePanel({ testId, model, report, history, history
           <ul>{assessment.capacity!.map((c, i) => <li key={i}>{rcaSeriesLabel(assessment, c.series)}: {c.knee !== undefined ? `latency bends at about ${formatNumber(c.knee, 1)} ${c.load_unit}` : c.reason || 'no knee found'}</li>)}</ul>
         </details>}
         {response?.analysis_id && <RcaHistory testId={testId} analysisId={response.analysis_id} projectId={projectId} scenarioId={scenarioId} />}
-        {response?.analysis_id && <RcaVerdicts testId={testId} analysisId={response.analysis_id} hypotheses={assessment.hypotheses.map(h => ({ id: h.id, label: `#${h.rank} ${rcaSignatureLabel(h.signature)}` }))} model={verdicts} canGive={canAnalyze} />}
+        {response?.analysis_id && <RcaVerdicts testId={testId} analysisId={response.analysis_id} hypotheses={hypotheses.map(h => ({ id: h.id, label: `#${h.rank} ${rcaSignatureLabel(h.signature)}` }))} model={verdicts} canGive={canAnalyze} />}
         {projectId && <RcaAcceptedCauses key={projectId} projectId={projectId} canAccept={canAcceptCauses} accepted={(view?.hypotheses || []).map(h => h.accepted ? `${h.cause_key} ${h.accepted.text}` : '').join('\n')} onChange={model.reload} />}
         {response?.analysis_id && <RcaCritiques testId={testId} analysisId={response.analysis_id} />}
         <p className="rca-provenance run-report-muted">Engine {assessment.inputs.engine} · evidence revision {assessment.inputs.evidence_revision}{assessment.inputs.baseline ? ' · with baseline' : ''}{assessment.inputs.browser_selection ? ` · browser selection receipt …${assessment.inputs.browser_selection.slice(-8)}` : ''}</p>

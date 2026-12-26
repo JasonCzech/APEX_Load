@@ -72,7 +72,12 @@ export default function RcaMetricKinds({ projectId, canEdit }: { projectId: stri
   const [decisions, setDecisions] = useState<RcaMetricKindDecision[] | null>(null)
   const [loadError, setLoadError] = useState<{ off: boolean; message: string } | null>(null)
   const [reload, setReload] = useState(0)
-  const [busy, setBusy] = useState(false)
+  // Nothing is saved while the list on screen is older than the last write, for its
+  // revisions would be too. readRound is the project and round it was read for.
+  const round = JSON.stringify([projectId, reload])
+  const [readRound, setReadRound] = useState('')
+  const [writing, setWriting] = useState(false)
+  const busy = writing || readRound !== round
   const [notice, setNotice] = useState<{ tone: 'success' | 'warning' | 'error'; title: string; text: string } | null>(null)
   const [draft, setDraft] = useState<Draft>(EMPTY)
   const [editing, setEditing] = useState<RcaMetricKindDecision | null>(null)
@@ -93,7 +98,13 @@ export default function RcaMetricKinds({ projectId, canEdit }: { projectId: stri
     const controller = new AbortController()
     Promise.resolve(rcaMetricKindsApi.sources(projectId, controller.signal))
       .then(read => { if (!controller.signal.aborted) setSources(read || []) })
-      .catch(err => { if (!controller.signal.aborted) setSourcesError(getErrorMessage(err, 'the reason is not known')) })
+      .catch(err => {
+        if (controller.signal.aborted) return
+        // The controller answers 409 for a project whose runs are not monitored, as most are not.
+        setSourcesError(err instanceof ApiError && err.status === 409
+          ? 'This project does not collect monitoring during its runs, so what you type is not checked against its monitor sources.'
+          : `The project's monitor sources could not be read, so what you type is not checked against them: ${getErrorMessage(err, 'the reason is not known')}`)
+      })
     return () => controller.abort()
   }, [canEdit, projectId])
 
@@ -102,10 +113,14 @@ export default function RcaMetricKinds({ projectId, canEdit }: { projectId: stri
     const controller = new AbortController()
     setLoadError(null)
     rcaMetricKindsApi.list(projectId, controller.signal)
-      .then(read => { if (!controller.signal.aborted) setDecisions(read) })
+      .then(read => {
+        if (controller.signal.aborted) return
+        setDecisions(read)
+        setReadRound(round)
+      })
       .catch(err => { if (!controller.signal.aborted) setLoadError({ off: err instanceof ApiError && err.status === 409, message: getErrorMessage(err, 'Unable to load the decisions') }) })
     return () => controller.abort()
-  }, [projectId, reload])
+  }, [projectId, round])
 
   const finish = () => {
     setEditing(null)
@@ -118,7 +133,7 @@ export default function RcaMetricKinds({ projectId, canEdit }: { projectId: stri
   // of it from the controller's other refusals by what the metric's decision is
   // now.
   const write = async (about: RcaMetricKindDefinition, read: RcaMetricKindDecision | undefined, done: string, run: () => Promise<unknown>, text = 'An analysis uses it once its run is analyzed again.') => {
-    setBusy(true)
+    setWriting(true)
     setNotice(null)
     try {
       await run()
@@ -139,9 +154,11 @@ export default function RcaMetricKinds({ projectId, canEdit }: { projectId: stri
           }
         } catch { /* the refusal below still says what happened */ }
       }
+      // Nothing left the list, so no reading of it moves the focus.
+      focusNext(null)
       setNotice({ tone: 'error', title: 'The decision was not saved', text: getErrorMessage(err, 'Unable to save the decision') })
     } finally {
-      setBusy(false)
+      setWriting(false)
     }
   }
 
@@ -235,7 +252,7 @@ export default function RcaMetricKinds({ projectId, canEdit }: { projectId: stri
       <label className="settings-field">Source ID <input className="settings-input" required maxLength={256} readOnly={Boolean(editing)} list={`${listId}-sources`} {...field('source')} {...noted('source-note', sourceNote)} /></label>
       <datalist id={`${listId}-sources`}>{(sources || []).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</datalist>
       {sourceNote && <p className="analysis-policy-note" role="note" id={`${listId}-source-note`}>{sourceNote}</p>}
-      {sourcesError && <p className="analysis-policy-note" role="note">The project&apos;s monitor sources could not be read, so what you type is not checked against them: {sourcesError}</p>}
+      {sourcesError && <p className="analysis-policy-note" role="note">{sourcesError}</p>}
       <label className="settings-field">Metric (for Prometheus, the query&apos;s metric name) <input className="settings-input" required maxLength={512} readOnly={Boolean(editing)} list={`${listId}-metrics`} {...field('metric')} {...noted('metric-note', metricNote)} /></label>
       <datalist id={`${listId}-metrics`}>{metrics.names.map(name => <option key={name} value={name}>{name}</option>)}</datalist>
       {metricNote && <p className="analysis-policy-note" role="note" id={`${listId}-metric-note`}>{metricNote}</p>}

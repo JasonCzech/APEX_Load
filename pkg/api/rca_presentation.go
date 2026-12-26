@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
 
 // The generated root cause as labelled text. HTML (and Word, which is made from
@@ -99,6 +100,9 @@ func (h ReportRootCauseHypothesis) Strength() string {
 	var parts []string
 	if h.Confidence != "" {
 		parts = append(parts, h.Confidence+" confidence")
+	}
+	if h.DisproofStatus == signatures.FalsificationFails {
+		parts = append(parts, "disproof check met")
 	}
 	switch {
 	case h.Severity != "" && h.Confidence != "":
@@ -409,7 +413,7 @@ func (d *runArchiveHTMLReportData) RootCauseGroups() []reportRootCauseGroup {
 // MainFinding is what the root cause says happened, for the start of a report whose
 // readers decide; "" when it found nothing or the profile has none.
 func (d *runArchiveHTMLReportData) MainFinding() string {
-	if d.RootCause == nil || d.RootCause.Source == reportRootCauseV1 || len(d.RootCause.Hypotheses) == 0 && !slices.ContainsFunc(d.Findings, func(f ReportFinding) bool { return f.ID == "RCA" }) {
+	if d.RootCause == nil || !d.RootCause.answers() {
 		return ""
 	}
 	return d.RootCause.Summary
@@ -429,7 +433,7 @@ var rcaSlideLabels = map[string]string{
 
 // rcaSlideCells are a hypothesis's measures that its onset and recovery say in words,
 // or that only join it to something.
-var rcaSlideCells = []string{"onset_uncertainty_ms", "onset_symptom", "changed_throughout", "episodes", "window_end", "ended_at"}
+var rcaSlideCells = []string{"onset_uncertainty_ms", "onset_symptom", "changed_throughout", "episodes", "window_end", "ended_at", "disproof_status"}
 
 // rcaSlideRows are the root cause's CSV rows as a slide tells them: what the analysis
 // says first, what it is and which engine made it last, no machine keys, and every

@@ -12,6 +12,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/analysis"
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
 
 // One symptom of two breached its limit: the impact is of both, and the sentence
@@ -253,6 +254,117 @@ func TestExecutiveReportLeadsWithTheRootCause(t *testing.T) {
 	}
 }
 
+// disproofTieAssessment has two hypotheses of one confidence and score, of which
+// what would disprove the first was observed.
+func disproofTieAssessment() *rca.Assessment {
+	a := narrativeTestAssessment(rca.ConfidenceHigh)
+	a.Hypotheses[1].Confidence, a.Hypotheses[1].Score, a.Hypotheses[1].SecondaryTo = rca.ConfidenceHigh, 3, ""
+	a.Hypotheses[0].FalsificationResult = &rca.FalsificationResult{Status: signatures.FalsificationFails, Reason: "CPU stayed below saturation"}
+	return a
+}
+
+// The headline, the Executive finding and list, the CI record's line and its top
+// hypothesis, the announcement and the ticket name one leading cause.
+func TestEverySurfaceLeadsWithTheSameCause(t *testing.T) {
+	executive, _ := lookupRunArchiveReportProfile("executive")
+	single := narrativeTestAssessment(rca.ConfidenceHigh)
+	single.Hypotheses[0].FalsificationResult = &rca.FalsificationResult{Status: signatures.FalsificationFails}
+	for name, tc := range map[string]struct {
+		a           *rca.Assessment
+		id, inTitle string
+	}{
+		"a tie with one disproved": {disproofTieAssessment(), "h2", "Slow query (high confidence"},
+		"one, disproved":           {single, "h1", "Resource pressure (high confidence, disproof check met"},
+		"ranked":                   {narrativeTestAssessment(rca.ConfidenceMedium), "h1", "Resource pressure (medium confidence"},
+	} {
+		view := reportRootCauseFromV2(tc.a, nil)
+		if (&rcaNarrator{a: tc.a}).leads()[0].ID != tc.id || view.Hypotheses[0].ID != tc.id {
+			t.Errorf("%s: the view leads with %s", name, view.Hypotheses[0].ID)
+		}
+		title := view.Hypotheses[0].Title
+		finding, ok := reportRootCauseFinding(&view, executive)
+		if !ok || !strings.HasPrefix(finding.Title, tc.inTitle) {
+			t.Errorf("%s: finding %q", name, finding.Title)
+		}
+		shown := reportRootCauseHypotheses(reportRootCauseForProfile(&view, executive), executive)
+		if len(shown) != 1 || shown[0].ID != tc.id {
+			t.Errorf("%s: the Executive report lists %+v", name, shown)
+		} else if disproved := tc.id == "h1" && name != "ranked"; slices.Contains(shown[0].Limitations, rcaDisprovedText) != disproved {
+			t.Errorf("%s: limitations %v", name, shown[0].Limitations)
+		}
+		if line := rcaAnswerLine(tc.a, nil); !strings.Contains(line, ": "+title) {
+			t.Errorf("%s: CI line %q", name, line)
+		}
+		_, brief := rcaBriefAnswer(&view)
+		if top, _ := (&rcaVerdict{Hypotheses: brief}).leading(nil); top == nil || top.ID != tc.id {
+			t.Errorf("%s: CI top hypothesis %+v", name, top)
+		}
+		if got := (rootCauseAnswer{View: &view}).resolved().TopHypothesis; got != title {
+			t.Errorf("%s: resolved %q", name, got)
+		}
+		if announced := rcaAnnouncementOf(tc.a, nil, nil); announced.hypotheses[0].ID != tc.id {
+			t.Errorf("%s: announced %s", name, announced.hypotheses[0].ID)
+		}
+		if steps := view.Hypotheses[0].NextSteps; len(steps) > 0 && view.NextActions[0] != steps[0].Text {
+			t.Errorf("%s: next actions %v", name, view.NextActions)
+		}
+		for i, h := range view.Hypotheses {
+			if cause, ok := view.facts.of(h.ID); !ok || cause.CauseKey != h.CauseKey || cause.Rank != h.Rank {
+				t.Errorf("%s: hypothesis %d has another's cause", name, i)
+			}
+		}
+	}
+}
+
+// What the finding is called follows from what the analysis could judge, and its
+// severity from the impact its title names.
+func TestExecutiveFindingSaysWhatTheAnalysisSays(t *testing.T) {
+	executive, _ := lookupRunArchiveReportProfile("executive")
+	finding := func(a *rca.Assessment) ReportFinding {
+		view := reportRootCauseFromV2(a, nil)
+		out, ok := reportRootCauseFinding(&view, executive)
+		if !ok {
+			t.Fatal("no finding")
+		}
+		return out
+	}
+	for severity, want := range map[string]string{rca.ImpactCritical: "major", rca.ImpactMajor: "major", rca.ImpactMinor: "minor", rca.ImpactInfo: "minor"} {
+		a := narrativeTestAssessment(rca.ConfidenceHigh)
+		a.Hypotheses[0].Impact = &rca.Impact{Severity: severity, Symptom: "slow"}
+		if got := finding(a); got.Severity != want {
+			t.Errorf("%s: %q is %s", severity, got.Title, got.Severity)
+		}
+	}
+	invalid := unsupportedNarrativeAssessment(rca.OutcomeInsufficientEvidence)
+	invalid.Validity.Verdict = rca.ValidityInvalid
+	for want, a := range map[string]*rca.Assessment{
+		"no cause is supported":          unsupportedNarrativeAssessment(rca.OutcomeNoSupportedHypothesis),
+		"its causes could not be judged": unsupportedNarrativeAssessment(rca.OutcomeInsufficientEvidence),
+		"The run is invalid":             invalid,
+	} {
+		if got := finding(a); !strings.Contains(got.Title, want) {
+			t.Errorf("want %q: %q", want, got.Title)
+		}
+	}
+}
+
+// An analyst's findings do not take the analysis's answer from the summary.
+func TestExecutiveMainFindingStandsBesideAnAnalystsFindings(t *testing.T) {
+	view := reportRootCauseFromV2(unsupportedNarrativeAssessment(rca.OutcomeNoSupportedHypothesis), nil)
+	report := consistencyMatrixReport()
+	report.RootCauseView = &view
+	annotations := &ReportAnnotations{Findings: []ReportFinding{{ID: "F-01", Title: "Cache was cold", Severity: "minor"}}}
+	page, err := renderRunArchiveHTMLReportWithAnnotations(report, "executive", annotations, consistencyMatrixManifest())
+	if text := string(page); err != nil || !strings.Contains(text, "Main finding:") || !strings.Contains(text, "Cache was cold") {
+		t.Errorf("no main finding: %v", err)
+	}
+	quiet := reportRootCauseFromV2(noSymptomNarrativeAssessment(), nil)
+	report.RootCauseView = &quiet
+	if page, _ := renderRunArchiveHTMLReportWithAnnotations(report, "executive", annotations, consistencyMatrixManifest()); strings.Contains(string(page), "Main finding:") {
+		t.Error("a run where nothing changed has a main finding")
+	}
+}
+
 // Samplers drift by milliseconds, which leaves no gap in a chart.
 func TestRCAChartHasNoGapFromJitter(t *testing.T) {
 	start := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
@@ -292,20 +404,24 @@ func TestReportPDFBandsOnlyTheRunsVerdict(t *testing.T) {
 
 // A check waits for a slot, and one whose request ended does not run.
 func TestRCANarrationChecksAreBounded(t *testing.T) {
-	bundle := narrationTestBundle()
+	reads := 0
+	read := func() (RCABundle, bool) { reads++; return narrationTestBundle(), true }
 	for range cap(narrationCheckSlots) {
 		narrationCheckSlots <- struct{}{}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, ok := checkRCANarrationFor(ctx, bundle, "p95 rose 300ms", 0); ok {
-		t.Error("a check ran beyond the slots")
+	if _, ok := checkRCANarrationFor(ctx, read, "p95 rose 300ms", 0); ok || reads != 0 {
+		t.Error("a check ran, or read its bundle, beyond the slots")
 	}
 	for range cap(narrationCheckSlots) {
 		<-narrationCheckSlots
 	}
-	if check, ok := checkRCANarrationFor(context.Background(), bundle, "p95 rose 300ms", 0); !ok || !check.OK {
+	if check, ok := checkRCANarrationFor(context.Background(), read, "p95 rose 300ms", 0); !ok || !check.OK {
 		t.Errorf("%v %+v", ok, check)
+	}
+	if _, ok := checkRCANarrationFor(context.Background(), func() (RCABundle, bool) { return RCABundle{}, false }, "p95 rose 300ms", 0); ok {
+		t.Error("a check without its bundle passed")
 	}
 	if len(narrationCheckSlots) != 0 {
 		t.Error("a slot is not given back")
@@ -385,7 +501,7 @@ func TestRootCauseMomentsReadOneWay(t *testing.T) {
 	}
 	for text, want := range map[string]string{
 		"p95 latency from 2026-10-05 13:04:40 UTC":       "p95 latency from Oct 5, 2026, 8:04:40 AM CDT",
-		"accepted until 2026-10-05 13:04 UTC by A":       "accepted until Oct 5, 2026, 8:04:00 AM CDT by A",
+		"accepted until 2026-10-05 13:04 UTC by A":       "accepted until Oct 5, 2026, 8:04 AM CDT by A",
 		"suspect from 13:04:40 to 13:05:00 UTC (slow)":   "suspect from 1:04:40 PM to 1:05:00 PM UTC (slow)",
 		"transactions.jsonl?from=2026-10-05T13:04:00Z":   "transactions.jsonl?from=2026-10-05T13:04:00Z",
 		"nothing at 2026-10-45 13:04:40 UTC is a moment": "nothing at 2026-10-45 13:04:40 UTC is a moment",

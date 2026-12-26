@@ -491,7 +491,7 @@ func renderRCAHandoffMarkdown(h *RCAHandoff) string {
 	list := func(items []string) func() {
 		return func() {
 			for _, item := range items {
-				if item = text(item); item != "" {
+				if item = text(rcaTimesIn(item, time.UTC)); item != "" {
 					b.WriteString("- " + item + "\n")
 				}
 			}
@@ -520,8 +520,8 @@ func renderRCAHandoffMarkdown(h *RCAHandoff) string {
 		line(began, when.onsetText(time.UTC))
 	}
 	line("Recovery", when.recoveryText(time.UTC))
-	line("Run validity", h.Validity)
-	line("Acceptance criteria", h.Acceptance)
+	line("Run validity", rcaTimesIn(h.Validity, time.UTC))
+	line("Acceptance criteria", rcaTimesIn(h.Acceptance, time.UTC))
 	if target := rcaHandoffURL(h.ReportURL); target != "" {
 		fmt.Fprintf(&b, "- **Report:** <%s>\n", target)
 	} else {
@@ -542,9 +542,9 @@ func renderRCAHandoffMarkdown(h *RCAHandoff) string {
 	section("Impact", list(h.Impact))
 	section("Evidence", func() {
 		list(h.Evidence)()
-		line("Contradicting evidence", reportListOr(h.Contradicting, "none found"))
-		line("Would disprove it", h.Falsification)
-		line("Disproof check", h.Disproof)
+		line("Contradicting evidence", rcaTimesIn(reportListOr(h.Contradicting, "none found"), time.UTC))
+		line("Would disprove it", rcaTimesIn(h.Falsification, time.UTC))
+		line("Disproof check", rcaTimesIn(h.Disproof, time.UTC))
 	})
 	section("Next steps", func() {
 		list(h.NextSteps)()

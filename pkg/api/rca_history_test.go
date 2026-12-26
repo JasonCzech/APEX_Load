@@ -614,12 +614,13 @@ func TestARevisionThatWasCutLosesNoCause(t *testing.T) {
 	both := []string{"orders", "cart"}
 	whole := rcaHistoryPayload(t, "e", nil, both, [2]string{"retries", "orders"}, [2]string{"retries", "cart"})
 	cut := rcaHistoryPayload(t, "e", nil, both, [2]string{"retries", "orders"})
+	whole.Assessment.Revision, cut.Assessment.Revision = 1, 3
 	if diff := newRCARevisionDiff(whole, cut); !strings.Contains(diff.Summary, "1 removed") {
 		t.Fatalf("%+v", diff)
 	}
 	cut.Assessment.HypothesesCut = 1
 	for _, diff := range []RCARevisionDiff{newRCARevisionDiff(whole, cut), newRCARevisionDiff(cut, whole)} {
-		if len(diff.Hypotheses) != 1 || !strings.Contains(diff.Hypotheses[0].Text, "does not list all it found") || !strings.Contains(diff.Summary, "0 hypotheses added, 0 removed") {
+		if len(diff.Hypotheses) != 1 || !strings.Contains(diff.Hypotheses[0].Text, "revision 3 does not list all it found") || !strings.Contains(diff.Summary, "0 hypotheses added, 0 removed") {
 			t.Errorf("%+v", diff)
 		}
 	}

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { useApi } from '../../hooks/useApi'
 import type { RcaAnalysisResponse, ReportAcceptedCause, ReportRootCauseSummary } from '../../types/rca'
-import { rcaChangeCount, rcaSignatureLabel, rcaUnexplainedTargetCount } from './rcaModel'
+import { rcaChangeCount, rcaHypothesesInOrder, rcaSignatureLabel, rcaUnexplainedTargetCount } from './rcaModel'
 
 // A queued or running analysis is polled from every 3 s, backing off to
 // every 15 s.
@@ -12,9 +12,9 @@ const POLL_MAX_MS = 15000
 const pendingState = (state?: string) => state === 'queued' || state === 'running'
 
 // attention is what of a response's hypotheses the project accepts: whether the
-// top one is, and then the best ranked one that is not.
+// top one is, and then the first of the others that is not.
 function attention(response: RcaAnalysisResponse, topID?: string): Pick<ReportRootCauseSummary, 'attention_hypothesis'> & { accepted?: ReportAcceptedCause } {
-  const told = (response.view?.hypotheses || []).slice().sort((a, b) => a.rank - b.rank)
+  const told = response.view?.hypotheses || []
   const accepted = told.find(h => h.id === topID)?.accepted
   return { accepted, attention_hypothesis: accepted ? told.find(h => !h.accepted) : undefined }
 }
@@ -26,7 +26,7 @@ function attention(response: RcaAnalysisResponse, topID?: string): Pick<ReportRo
 export function rcaSummaryWithResponse(summary: ReportRootCauseSummary, response: RcaAnalysisResponse): ReportRootCauseSummary {
   if (response.state === 'completed' && response.assessment) {
     const a = response.assessment
-    const top = a.hypotheses[0]
+    const [top] = rcaHypothesesInOrder(response)
     const { accepted, attention_hypothesis } = attention(response, top?.id)
     return {
       ...summary,

@@ -80,20 +80,25 @@ func checkRCANarrationAs(bundle RCABundle, narrative string, version int) RCANar
 	return first
 }
 
-// narrationCheckSlots bound how many narratives are checked at once: a check reads its
-// whole bundle, and anyone who may view a run may ask for one.
+// narrationCheckSlots bound how many narratives are checked at once, and so how many
+// bundles are held for it: a check reads its whole bundle, and anyone who may view a
+// run may ask for one.
 var narrationCheckSlots = make(chan struct{}, 4)
 
-// checkRCANarrationFor is checkRCANarrationAs once a slot is free, and false when the
-// request ended first.
-func checkRCANarrationFor(ctx context.Context, bundle RCABundle, narrative string, version int) (RCANarrationCheck, bool) {
+// checkRCANarrationFor is checkRCANarrationAs of what read returns once a slot is
+// free, and false when the request ended first or read could not.
+func checkRCANarrationFor(ctx context.Context, read func() (RCABundle, bool), narrative string, version int) (RCANarrationCheck, bool) {
 	select {
 	case narrationCheckSlots <- struct{}{}:
 		defer func() { <-narrationCheckSlots }()
-		return checkRCANarrationAs(bundle, narrative, version), true
 	case <-ctx.Done():
 		return RCANarrationCheck{}, false
 	}
+	bundle, ok := read()
+	if !ok {
+		return RCANarrationCheck{}, false
+	}
+	return checkRCANarrationAs(bundle, narrative, version), true
 }
 
 // validNarrationCheckVersion refuses a version a request may not ask for.
@@ -374,10 +379,6 @@ type rcaNarrationRequest struct {
 // handleCheckRCANarration checks a narrative against a completed analysis's
 // bundle.
 func (s *Server) handleCheckRCANarration(w http.ResponseWriter, r *http.Request) {
-	bundle, _, ok := s.rcaBundleForRequest(w, r)
-	if !ok {
-		return
-	}
 	var request rcaNarrationRequest
 	r.Body = http.MaxBytesReader(w, r.Body, maxRCANarrativeBytes+1024)
 	if !decodeJSONBody(w, r, &request) {
@@ -390,7 +391,11 @@ func (s *Server) handleCheckRCANarration(w http.ResponseWriter, r *http.Request)
 	if !validNarrationCheckVersion(w, request.CheckVersion) {
 		return
 	}
-	if check, ok := checkRCANarrationFor(r.Context(), bundle, request.Narrative, request.CheckVersion); ok {
+	read := func() (RCABundle, bool) {
+		bundle, _, ok := s.rcaBundleForRequest(w, r)
+		return bundle, ok
+	}
+	if check, ok := checkRCANarrationFor(r.Context(), read, request.Narrative, request.CheckVersion); ok {
 		writeJSON(w, http.StatusOK, check)
 	}
 }
@@ -444,10 +449,6 @@ func rcaCritiqueView(c storage.RCACritique) (RCACritique, bool) {
 // handleCreateRCACritique stores a critique of a completed analysis. Its
 // narrative must pass the narration check; the analysis is not changed.
 func (s *Server) handleCreateRCACritique(w http.ResponseWriter, r *http.Request) {
-	bundle, analysis, ok := s.rcaBundleForRequest(w, r)
-	if !ok {
-		return
-	}
 	store, ok := s.store.(storage.RCACritiqueStore)
 	if !ok {
 		writeError(w, http.StatusServiceUnavailable, "root-cause critiques unavailable")
@@ -476,7 +477,11 @@ func (s *Server) handleCreateRCACritique(w http.ResponseWriter, r *http.Request)
 	if !validNarrationCheckVersion(w, request.CheckVersion) {
 		return
 	}
-	check, ok := checkRCANarrationFor(r.Context(), bundle, request.Narrative, request.CheckVersion)
+	var analysis *storage.RCAAnalysis
+	check, ok := checkRCANarrationFor(r.Context(), func() (bundle RCABundle, ok bool) {
+		bundle, analysis, ok = s.rcaBundleForRequest(w, r)
+		return bundle, ok
+	}, request.Narrative, request.CheckVersion)
 	if !ok {
 		return
 	}

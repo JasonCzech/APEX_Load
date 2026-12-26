@@ -135,7 +135,21 @@ func TestRCACourse(t *testing.T) {
 		"recovered":       {func(_ string, x *rca.Anomaly) { x.Recovered = true }, "e1", 4, "recovered each time"},
 		"gave way":        {func(id string, x *rca.Anomaly) { x.Superseded = id == "e4" }, "e1", 4, "not recovered the last time when a larger change took over"},
 		"never recovered": {func(_ string, x *rca.Anomaly) { x.Recovered = false }, "e1", 0, "not recovered when its load level ended"},
-		"no known end":    {func(id string, x *rca.Anomaly) { x.End = time.Time{} }, "e1", 0, ""},
+		"quiet after a level": {func(id string, x *rca.Anomaly) {
+			// The second was still there when its level ended; the next began long after.
+			x.Recovered = id != "e2"
+			if id == "e3" || id == "e4" {
+				x.Onset, x.End = x.Onset.Add(10*time.Minute), x.End.Add(10*time.Minute)
+			}
+		}, "e1", 4, "recovered the last time"},
+		"quiet after giving way": {func(id string, x *rca.Anomaly) {
+			// What took over may be no change of this symptom, so nothing says that it was quiet.
+			x.Recovered, x.Superseded = false, true
+			if id == "e4" {
+				x.Onset, x.End = x.Onset.Add(10*time.Minute), x.End.Add(10*time.Minute)
+			}
+		}, "e1", 0, "not recovered when a larger change took over"},
+		"no known end": {func(id string, x *rca.Anomaly) { x.End = time.Time{} }, "e1", 0, ""},
 		"of other series": {func(id string, x *rca.Anomaly) {
 			if id != "e3" {
 				x.Series = "transaction/Login/error_rate"
@@ -163,6 +177,46 @@ func TestRCACourse(t *testing.T) {
 	}
 	if _, ok := rcaCourseOf(a.Anomalies, among, "gone"); ok {
 		t.Error("a change that is not listed has a course")
+	}
+}
+
+// A symptom left changed when its level ended is told of, although another that this
+// explains ended later and recovered.
+func TestRCAImpactTellsOfEverySymptomLeftChanged(t *testing.T) {
+	a := episodesTestAssessment()
+	h := a.Hypotheses[0]
+	for i := range a.Anomalies {
+		if a.Anomalies[i].ID == "e1" {
+			a.Anomalies[i].Series, a.Anomalies[i].Recovered = "transaction/Login/error_rate", false
+		} else {
+			a.Anomalies[i].Recovered = true
+		}
+	}
+	text := rcaLastedLine(a, h, &rca.Impact{})
+	if !strings.HasSuffix(text, "Something else it explains had not.") {
+		t.Error(text)
+	}
+	for i := range a.Anomalies {
+		a.Anomalies[i].Recovered = true
+	}
+	if text = rcaLastedLine(a, h, &rca.Impact{}); strings.Contains(text, "had not") {
+		t.Error(text)
+	}
+}
+
+// The narrative does not call a symptom recovered each time that was once left
+// changed when its level ended.
+func TestRCANarrativeOfASymptomLeftChangedOnce(t *testing.T) {
+	a := episodesTestAssessment()
+	for i, x := range a.Anomalies {
+		a.Anomalies[i].Recovered = x.ID != "e2"
+		if x.ID == "e3" || x.ID == "e4" {
+			a.Anomalies[i].Onset, a.Anomalies[i].End = x.Onset.Add(10*time.Minute), x.End.Add(10*time.Minute)
+		}
+	}
+	text := strings.Join(narrativeLines(newRCANarrative(a, newRCASeriesWords(a))), "\n")
+	if !strings.Contains(text, "It came in 4 episodes and had recovered the last time by ") || strings.Contains(text, "each time") {
+		t.Error(text)
 	}
 }
 

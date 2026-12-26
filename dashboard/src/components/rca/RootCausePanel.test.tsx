@@ -280,7 +280,7 @@ describe('RootCausePanel', () => {
   })
 
   it('tells each symptom\'s causes in the server\'s words, and when its change began in the page\'s zone', async () => {
-    const cause = (title: string, status: string, reason: string) => ({ title, verdict: 'contradicted', status, reasons: [reason] })
+    const cause = (title: string, status: 'ruled_out' | 'not_supported', reason: string) => ({ title, verdict: 'contradicted', status, reasons: [reason] })
     const change = (began: string) => `Checkout · p95 latency (+300 ms, against earlier intervals at the same load) from ${began}`
     const view = rcaTestReportView({ considered: [
       { symptom: change('2026-10-05 12:03:20 UTC'), causes: [cause('Pool exhaustion', 'ruled_out', '60% headroom'), cause('Retries', 'not_supported', 'Retries stayed flat')] },
@@ -746,7 +746,7 @@ describe('RootCausePanel', () => {
     const view = rcaTestResponse().view!
     const told = { ...view.hypotheses[0], onset: '2026-10-05T12:03:20Z', onset_uncertainty_ms: 10_000, onset_symptom: 'Checkout · p95 latency', episodes: 3, recovery: 'not recovered when its load level ended', ended_at: '2026-10-05T12:06:00Z', place_only: true }
     const show = async (hypothesis: typeof told & { changed_throughout?: boolean }) => {
-      await render(model(rcaTestResponse({ view: { ...view, hypotheses: [hypothesis, view.hypotheses[1]] }, link_problems: [{ provider: 'dynatrace', connection_id: 'dt', reason: "entity_template: link must point at its connection's own host" }] })))
+      await render(model(rcaTestResponse({ view: { ...view, hypotheses: [hypothesis, view.hypotheses[1]] }, link_problems: [{ provider: 'dynatrace', connection_id: 'dt', setting: 'entity_template', reason: "link must point at its connection's own host" }] })))
       return Array.from(container.querySelectorAll('.rca-hypothesis')).map(card => card.textContent || '')
     }
     const [first, second] = await show(told)
@@ -754,8 +754,16 @@ describe('RootCausePanel', () => {
     expect(first).toContain(`Recovery: Not recovered when its load level ended, at ${formatRcaTime(told.ended_at)}`)
     expect(first).toContain('Where, not why')
     expect(second).not.toMatch(/Onset:|Recovery:|Where, not why/)
-    expect(container.textContent).toContain("No links are shown for Dynatrace connection dt: its saved link settings do not work (entity_template: link must point at its connection's own host).")
+    expect(container.textContent).toContain("Entity links to Dynatrace connection dt are not shown, because that link setting no longer works: link must point at its connection's own host. Correct it in the connection's settings.")
     expect((await show({ ...told, changed_throughout: true }))[0]).toContain('Onset: Already differed from the baseline run when first judged, at')
+  })
+
+  it('leads with the hypothesis the server leads with, whatever its rank', async () => {
+    const response = rcaTestResponse()
+    const view = response.view!
+    await render(model({ ...response, view: { ...view, hypotheses: [view.hypotheses[1], view.hypotheses[0]] } }))
+    expect(Array.from(container.querySelectorAll('.rca-hypothesis .rca-rank')).map(rank => rank.textContent)).toEqual(['#2', '#1'])
+    expect(container.textContent).toContain('2 supported hypotheses · #2 has')
   })
 
   it('hands a hypothesis to the report\'s other tools for editors', async () => {

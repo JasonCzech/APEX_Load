@@ -90,7 +90,20 @@ func rcaLastedLine(a *rca.Assessment, h rca.Hypothesis, i *rca.Impact) string {
 	case course.last().recovered:
 		text = fmt.Sprintf("%s had recovered %s after it began.", what, rcaLastedText(course.end().Sub(course.spans[0].start)))
 	}
-	if all := rcaSpansOf(explained); len(all) > 0 && course.last().recovered && !all[len(all)-1].recovered && !all[len(all)-1].end.IsZero() {
+	// Another that ended earlier may have been left changed, too.
+	bySeries := map[string][]rca.Anomaly{}
+	for _, x := range explained {
+		bySeries[x.Series] = append(bySeries[x.Series], x)
+	}
+	delete(bySeries, course.first.Series)
+	left := false
+	for _, changes := range bySeries {
+		if all := rcaSpansOf(changes); len(all) > 0 {
+			last := all[len(all)-1]
+			left = left || !last.recovered && !last.end.IsZero()
+		}
+	}
+	if left && course.last().recovered {
 		text += " Something else it explains had not."
 	}
 	return text

@@ -233,7 +233,7 @@ func TestRCANextStepLinks(t *testing.T) {
 	}
 	moved := of()
 	server.attachRCANextStepLinks("step-run", moved)
-	if want := []RunLinkProblem{{Provider: "dynatrace", ConnectionID: "dt-links", Reason: "entity_template: link must point at its connection's own host"}}; !slices.Equal(moved.LinkProblems, want) || stepKinds(moved.View.Hypotheses[0].NextSteps) != "check check link fix fix" {
+	if want := []RunLinkProblem{{Provider: "dynatrace", ConnectionID: "dt-links", Setting: linkSettingEntityTemplate, Reason: "link must point at its connection's own host"}}; !slices.Equal(moved.LinkProblems, want) || stepKinds(moved.View.Hypotheses[0].NextSteps) != "check check link fix fix" {
 		t.Errorf("%+v %s", moved.LinkProblems, stepKinds(moved.View.Hypotheses[0].NextSteps))
 	}
 	// Neither an unknown run nor one without an onset fails.

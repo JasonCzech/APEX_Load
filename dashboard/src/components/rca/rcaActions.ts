@@ -22,10 +22,20 @@ export function rcaFindingSeverity(impact: string | undefined): ReportFinding['s
   return impact === 'info' ? 'info' : 'minor'
 }
 
+// rcaCaveats are what stands beside a cause that is only a place, or that explains
+// what was there all along, as the server's agent findings say it (Go
+// agentRCAFindings).
+function rcaCaveats(told: ReportRootCauseHypothesis | undefined): string[] {
+  return [
+    ...(told?.place_only ? ['This is where it happened; what caused it there is not known.'] : []),
+    ...(told?.changed_throughout ? ['What it explains already differed from the baseline run when first judged.'] : []),
+  ]
+}
+
 // rcaHypothesisFinding turns a generated hypothesis into an analyst finding
 // for the report's Findings section: generated evidence an analyst adopts,
-// with where it came from, never edited into the generated section itself. told
-// is the hypothesis as the server words it.
+// with where it came from and what the analysis does not claim of it, never edited
+// into the generated section itself. told is the hypothesis as the server words it.
 export function rcaHypothesisFinding(h: RcaHypothesis, assessment: RcaAssessment, analysisId: string, revision?: number, told?: ReportRootCauseHypothesis): ReportFinding {
   const byId = new Map(assessment.anomalies.map(a => [a.id, a]))
   const label = (id: string) => rcaSymptomLabel(assessment, id)
@@ -40,7 +50,7 @@ export function rcaHypothesisFinding(h: RcaHypothesis, assessment: RcaAssessment
     severity: rcaFindingSeverity(told?.severity || h.impact?.severity),
     observed: rcaHypothesisSentence(h, assessment),
     evidence: [...chain, ...rcaStateLines(h, assessment), ...locators].join('\n') || undefined,
-    root_cause: `Generated hypothesis #${h.rank} of root-cause analysis ${analysisId}${revision ? ` (revision ${revision})` : ''}. Would disprove it: ${h.falsification || 'no check defined'}${told?.disproof ? `\nDisproof check: ${told.disproof}` : ''}`,
+    root_cause: `Generated hypothesis #${h.rank} of root-cause analysis ${analysisId}${revision ? ` (revision ${revision})` : ''}. Would disprove it: ${h.falsification || 'no check defined'}${told?.disproof ? `\nDisproof check: ${told.disproof}` : ''}${rcaCaveats(told).map(text => `\n${text}`).join('')}`,
     impact: told?.impact?.join('\n') || h.symptoms.map(label).join('; ') || undefined,
   }
 }
@@ -129,22 +139,31 @@ export async function appendReportFinding(testId: string, lens: string, finding:
   }
 }
 
-// rcaHypothesisAnnotation is the run-timeline note for a hypothesis, placed
-// at its earliest symptom onset (its earliest anomaly when no symptom is
-// recorded), or null when that is not known.
-export function rcaHypothesisAnnotation(h: RcaHypothesis, assessment: RcaAssessment): { timestamp: string; label: string; text: string } | null {
+// rcaHypothesisStart is when a hypothesis began, what that is of and whether that
+// was there all along: as the server states it on every surface (told). Only an
+// answer without the server's view has the client's own rule, its earliest symptom's
+// onset, or its earliest anomaly's when no symptom is recorded.
+function rcaHypothesisStart(h: RcaHypothesis, assessment: RcaAssessment, told?: ReportRootCauseHypothesis): { onset: string; of?: string; throughout?: boolean } | null {
+  if (told) return told.onset ? { onset: told.onset, of: told.onset_symptom, throughout: told.changed_throughout } : null
   const involved = rcaHypothesisAnomalies(h, assessment.anomalies)
   const symptoms = involved.filter(item => item.role === 'symptom')
   // A breached target without a change has no onset, and its cause's does not
   // stand in for it (Go setSpan).
   if (!symptoms.length && rcaHypothesisTargets(h, assessment).length) return null
   const [first] = (symptoms.length ? symptoms : involved).map(item => item.anomaly).filter(a => Number.isFinite(Date.parse(a.onset))).sort((a, b) => Date.parse(a.onset) - Date.parse(b.onset))
-  if (!first) return null
+  return first ? { onset: first.onset, of: rcaSeriesLabel(assessment, first.series), throughout: rcaChangedThroughout(assessment, first) } : null
+}
+
+// rcaHypothesisAnnotation is the run-timeline note for a hypothesis, placed at its
+// onset, or null when that is not known.
+export function rcaHypothesisAnnotation(h: RcaHypothesis, assessment: RcaAssessment, told?: ReportRootCauseHypothesis): { timestamp: string; label: string; text: string } | null {
+  const start = rcaHypothesisStart(h, assessment, told)
+  if (!start || !Number.isFinite(Date.parse(start.onset))) return null
   return {
-    timestamp: new Date(first.onset).toISOString(),
+    timestamp: new Date(start.onset).toISOString(),
     label: `Root cause #${h.rank}: ${rcaSignatureLabel(h.signature)}`.slice(0, 256),
     // The note stands at one moment, at which nothing need have happened.
-    text: `${rcaHypothesisSentence(h, assessment)}${rcaChangedThroughout(assessment, first) ? ` It did not begin here: ${rcaSeriesLabel(assessment, first.series)} already differed from the baseline run when first judged.` : ''}`.slice(0, 2048),
+    text: `${rcaHypothesisSentence(h, assessment)}${start.throughout ? ` It did not begin here: ${start.of || 'what it rests on'} already differed from the baseline run when first judged.` : ''}`.slice(0, 2048),
   }
 }
 

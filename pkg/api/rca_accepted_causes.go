@@ -262,7 +262,8 @@ func (s *Server) handleRemoveRCAAcceptedCause(w http.ResponseWriter, r *http.Req
 }
 
 // rcaAnnounced is what an announcement says of an assessment: the hypotheses
-// whose cause the project does not accept, and the summary of them.
+// whose cause the project does not accept, the leading one first, and the summary
+// of them.
 type rcaAnnounced struct {
 	hypotheses []rca.Hypothesis
 	summary    string
@@ -277,21 +278,22 @@ type rcaAnnounced struct {
 func rcaAnnouncementOf(a *rca.Assessment, completedAt *time.Time, accepted map[string]*ReportAcceptedCause) rcaAnnounced {
 	view := reportRootCauseFromV2(a, completedAt)
 	out := rcaAnnounced{}
-	for i, h := range a.Hypotheses {
-		if accepted[view.Hypotheses[i].CauseKey] != nil {
+	rest := *a
+	rest.Hypotheses = nil
+	for _, h := range a.Hypotheses {
+		if cause, _ := view.facts.of(h.ID); accepted[cause.CauseKey] != nil {
 			out.accepted++
 		} else {
-			out.hypotheses = append(out.hypotheses, h)
+			rest.Hypotheses = append(rest.Hypotheses, h)
 		}
 	}
+	out.hypotheses = rcaLeadingFirst(&rest)
 	if out.accepted == 0 {
 		out.summary = strings.TrimSpace(view.Summary)
 		return out
 	}
 	var said []string
 	if len(out.hypotheses) > 0 {
-		rest := *a
-		rest.Hypotheses = out.hypotheses
 		said = append(said, reportRootCauseFromV2(&rest, completedAt).Summary, reportCountNoun(int64(out.accepted), "accepted cause is", "accepted causes are")+" left out.")
 	} else {
 		switch a.Validity.Verdict {

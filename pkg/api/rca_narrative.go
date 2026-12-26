@@ -454,6 +454,20 @@ func (n *rcaNarrator) leads() []rca.Hypothesis {
 	return leads
 }
 
+// rcaLeadingFirst are an assessment's hypotheses with the one its headline leads
+// with first and the others by rank. The first is the leading hypothesis on every
+// surface: the view, and so each report, the CI record, the tickets and the
+// dashboard, has them in this order. The rank of one whose disproof was observed
+// stays, though an equal one leads before it.
+func rcaLeadingFirst(a *rca.Assessment) []rca.Hypothesis {
+	if len(a.Hypotheses) < 2 {
+		return a.Hypotheses
+	}
+	lead := (&rcaNarrator{a: a}).leads()[0]
+	at := slices.IndexFunc(a.Hypotheses, func(h rca.Hypothesis) bool { return h.ID == lead.ID })
+	return append([]rca.Hypothesis{lead}, slices.Delete(slices.Clone(a.Hypotheses), at, at+1)...)
+}
+
 // supported tells an assessment with a supported hypothesis.
 func (n *rcaNarrator) supported() string {
 	leads := n.leads()
@@ -715,6 +729,9 @@ func (n *rcaNarrator) when(hypothesis, id string, among []string) {
 			if count := course.episodes(); count > 0 {
 				text += fmt.Sprintf(". It came in %d episodes", count)
 				each, the, by = " each time", " the last time", ", the last time by "
+				if !course.eachRecovered() {
+					each, by = " the last time", " by "
+				}
 			}
 			switch {
 			case last.recovered:
@@ -872,7 +889,7 @@ func (n *rcaNarrator) devices(symptoms, nodes []string) []string {
 func (n *rcaNarrator) confidence(h rca.Hypothesis, several bool) {
 	var reasons []string
 	for _, reason := range rcaConfidenceReasons(n.a, h) {
-		reasons = append(reasons, n.words.say(reason, func(text string) string { return rcaLowerFirst(rcaReasonText(text)) }))
+		reasons = append(reasons, rcaCapDated(n.words.say(reason, func(text string) string { return rcaLowerFirst(rcaReasonText(text)) }), h.ConfidenceCap))
 	}
 	text := firstNonEmpty(capitalizeFirst(h.Confidence), "Unrecorded") + " confidence"
 	if several {

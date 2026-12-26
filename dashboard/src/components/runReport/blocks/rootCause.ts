@@ -33,6 +33,7 @@ import {
   rcaSentence,
   rcaServerText,
   rcaStepTexts,
+  rcaHypothesesInOrder,
   rcaToldHypothesis,
   rcaToldOnset,
   rcaToldRecovery,
@@ -111,11 +112,12 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   if (!assessment) throw new Error('no root-cause analysis is presented for this run')
   const response = ctx.rootCause?.response
   const rcaTime = rcaTimeIn(ctx.timeZone)
-  const leading = assessment.hypotheses[0]
+  const ordered = rcaHypothesesInOrder(response)
+  const [leading] = ordered
   const outcome = assessment.outcome === 'supported' && leading
     ? assessment.hypotheses.length === 1
       ? `One supported hypothesis · ${rcaConfidenceLabel(leading.confidence).toLowerCase()}`
-      : `${assessment.hypotheses.length.toLocaleString('en-US')} supported hypotheses · #1 has ${rcaConfidenceLabel(leading.confidence).toLowerCase()}`
+      : `${assessment.hypotheses.length.toLocaleString('en-US')} supported hypotheses · #${leading.rank} has ${rcaConfidenceLabel(leading.confidence).toLowerCase()}`
     : rcaOutcomeLabel(assessment.outcome || '')
   const detection = assessment.detection
   const judged = detection ? detection.series_evaluated + detection.series_excluded : 0
@@ -156,7 +158,7 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   if (unexplained.length) notes.push(`Not explained: ${unexplained.join('; ')}.`)
   const hypotheses = snapshotTable(
     [{ label: 'Rank' }, { label: 'Hypothesis' }, { label: 'Confidence' }, { label: 'Explains' }, { label: 'Impact' }, { label: 'Added time' }, { label: 'Path' }, { label: 'Would disprove it' }, { label: 'Contradicting evidence' }, { label: 'Onset' }, { label: 'Confidence reasons' }, { label: 'Disproof check' }, { label: 'Next steps' }, { label: 'Likely owner' }],
-    assessment.hypotheses.map(hypothesis => hypothesisCells(assessment, hypothesis, rcaToldHypothesis(response, hypothesis.id), rcaTime)),
+    ordered.map(hypothesis => hypothesisCells(assessment, hypothesis, rcaToldHypothesis(response, hypothesis.id), rcaTime)),
     { caption: 'Hypotheses' },
   )
   if (!assessment.hypotheses.length) {
