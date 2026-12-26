@@ -1680,8 +1680,11 @@ device's launch and screen times.
 - **Coverage guidance.** `coverage_guidance` names what to connect for the
   signatures that lacked their evidence for every symptom they can explain.
   Those competing with a hypothesis come first, the best ranked's before the
-  others'; then the rest, with messaging signatures last in a run that used no
-  broker, as are those only the run's own requests or generators can feed. At
+  others'; then the device signatures that a symptom measured on a device lacked
+  (the device that ran the step is the nearest place to look, and on iOS the
+  entry says what cannot be read there); then the rest, with messaging
+  signatures last in a run that used no broker, as are those only the run's own
+  requests, generators or devices can feed. At
   most 8 are listed (`coverage_guidance_truncated`). Inference signatures are
   left out unless something measured inference, and the device signatures unless
   the run drove devices. A kind some series measured is not missing, even when

@@ -90,3 +90,26 @@ func TestInferenceGuidanceNeedsInference(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A step that slowed on a device is first to be explained by the device: what
+// it could not report is said before the sources that might be connected.
+func TestDeviceGuidanceComesFirstForASymptomOnADevice(t *testing.T) {
+	onDevice := lackingVerdicts(signatures.KindLatency)
+	onDevice[0].Series = "device/iPad/ui_ms"
+	ui := Series{ID: "device/iPad/ui_ms", Kind: SeriesDevice}
+	got := guidedSignatures(unmeasuredSignatures(onDevice, nil, []Series{ui}))
+	first := slices.IndexFunc(got, func(name string) bool { return !signatures.AboutDevice(name) })
+	if first <= 0 || !slices.Contains(got[:first], "device_resource_pressure") || slices.ContainsFunc(got[first:], signatures.AboutDevice) {
+		t.Fatalf("%v", got)
+	}
+	// A transaction's symptom in the same run leaves them where they were.
+	got = guidedSignatures(unmeasuredSignatures(lackingVerdicts(signatures.KindLatency), nil, []Series{ui}))
+	if at := slices.Index(got, "device_resource_pressure"); at < slices.Index(got, "resource_pressure") || at < slices.Index(got, "node_pressure") {
+		t.Fatalf("%v", got)
+	}
+	// A hypothesis's competitors still come before them.
+	got = guidedSignatures(unmeasuredSignatures(onDevice, []Hypothesis{{Signature: "slow_query"}}, []Series{ui}))
+	if slices.Index(got, "database_wait") > slices.Index(got, "device_resource_pressure") {
+		t.Fatalf("%v", got)
+	}
+}

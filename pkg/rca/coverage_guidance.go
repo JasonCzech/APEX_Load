@@ -81,8 +81,9 @@ func RunMeasuredKind(kind string) bool {
 
 // unmeasuredSignatures lists the signatures that lacked their evidence for
 // every symptom they can explain: those competing with a hypothesis first, the
-// best ranked's before the others', then the rest, with those the run gives
-// little reason to look for last. A kind some series measured is not missing,
+// best ranked's before the others', then the device signatures a symptom
+// measured on a device lacked, then the rest, with those the run gives little
+// reason to look for last. A kind some series measured is not missing,
 // even when that series could not be judged. It suggests nothing: what is
 // connected is the caller's to know.
 func unmeasuredSignatures(verdicts []SymptomVerdicts, hypotheses []Hypothesis, series []Series) []CoverageGuidance {
@@ -105,11 +106,13 @@ func unmeasuredSignatures(verdicts []SymptomVerdicts, hypotheses []Hypothesis, s
 			have[evidence] = true
 		}
 	}
-	lacking, judged := map[string]int{}, map[string]bool{}
+	lacking, judged, onDevice := map[string]int{}, map[string]bool{}, map[string]bool{}
 	for _, symptom := range verdicts {
+		device := strings.HasPrefix(symptom.Series, NodeDevice+"/")
 		for _, v := range symptom.Signatures {
 			if v.Verdict == signatures.MissingEvidence {
 				lacking[v.Signature]++
+				onDevice[v.Signature] = onDevice[v.Signature] || device
 			} else {
 				judged[v.Signature] = true
 			}
@@ -123,7 +126,10 @@ func unmeasuredSignatures(verdicts []SymptomVerdicts, hypotheses []Hypothesis, s
 	type ranked struct {
 		CoverageGuidance
 		competes int
-		unlikely bool
+		// near is a device signature that a symptom measured on a device lacked:
+		// the device that ran the step is the nearest place to look, and what it
+		// cannot report is to be known before looking further.
+		near, unlikely bool
 	}
 	var found []ranked
 	for _, sig := range all {
@@ -142,6 +148,7 @@ func unmeasuredSignatures(verdicts []SymptomVerdicts, hypotheses []Hypothesis, s
 		if len(missing) == 0 || !sig.RequiresAll && slices.ContainsFunc(sig.Required, func(kind string) bool { return have[kind] }) {
 			continue
 		}
+		near := signatures.AboutDevice(sig.Name) && onDevice[sig.Name]
 		competes := slices.IndexFunc(hypotheses, func(h Hypothesis) bool {
 			return slices.Contains(sig.Competing, h.Signature) || slices.Contains(byName[h.Signature].Competing, sig.Name)
 		})
@@ -151,17 +158,22 @@ func unmeasuredSignatures(verdicts []SymptomVerdicts, hypotheses []Hypothesis, s
 		found = append(found, ranked{
 			CoverageGuidance: CoverageGuidance{Signature: sig.Name, MissingKinds: missing, Suggestions: []CoverageSuggestion{}},
 			competes:         competes,
-			unlikely:         signatures.AboutMessaging(sig.Name) && !messaging || !slices.ContainsFunc(missing, func(kind string) bool { return !RunMeasuredKind(kind) }),
+			near:             near,
+			unlikely:         !near && (signatures.AboutMessaging(sig.Name) && !messaging || !slices.ContainsFunc(missing, func(kind string) bool { return !RunMeasuredKind(kind) })),
 		})
 	}
+	// Competitors of a hypothesis, then what is near, then the rest, then the unlikely.
+	order := func(r ranked) int {
+		switch {
+		case r.near:
+			return 0
+		case r.unlikely:
+			return 2
+		}
+		return 1
+	}
 	slices.SortStableFunc(found, func(a, b ranked) int {
-		if c := cmp.Compare(a.competes, b.competes); c != 0 || a.unlikely == b.unlikely {
-			return c
-		}
-		if a.unlikely {
-			return 1
-		}
-		return -1
+		return cmp.Or(cmp.Compare(a.competes, b.competes), cmp.Compare(order(a), order(b)))
 	})
 	out := make([]CoverageGuidance, 0, len(found))
 	for _, f := range found {
