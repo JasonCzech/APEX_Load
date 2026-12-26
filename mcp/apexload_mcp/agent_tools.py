@@ -389,20 +389,37 @@ UNTRUSTED_OPEN, UNTRUSTED_CLOSE = "<untrusted_sut_data>", "</untrusted_sut_data>
 
 
 def fence_device_lines(data: Any) -> Any:
-    """A root-cause analysis with each device log line, and the text of each
-    observation, inside the untrusted boundary. Any app on a device can write its
-    log, and an observation quotes error samples and why a device failed. The
+    """A root-cause analysis with what the system under test or a monitoring
+    provider wrote inside the untrusted boundary: each device log line, the text of
+    each observation (it quotes error samples and why a device failed), the first
+    failures' error texts and what the view says of them, and the titles of
+    provider events. The
     controller fences the lines of a bundle only (a dashboard reads the same
     analysis as it is), so a line it fenced is taken out of its boundary, cleaned
     and put back."""
     if not isinstance(data, dict):
         return data
 
+    def fence(value: Any) -> str:
+        text = str(value or "").removeprefix(UNTRUSTED_OPEN).removesuffix(UNTRUSTED_CLOSE)
+        return UNTRUSTED_OPEN + sanitize_untrusted_text(text, 2048) + UNTRUSTED_CLOSE
+
     def line(item: Any) -> Any:
-        if not isinstance(item, dict) or "text" not in item:
+        return {**item, "text": fence(item["text"])} if isinstance(item, dict) and "text" in item else item
+
+    def quoted(value: Any, parent: str = "") -> Any:
+        """The assessment, with error texts and the titles of cited events fenced."""
+        if isinstance(value, list):
+            return [quoted(item, parent) for item in value]
+        if not isinstance(value, dict):
+            return value
+        own = "signature" if parent == "first_failure" else "title" if "locator" in value else ""
+        return {key: fence(item) if key == own and item else quoted(item, key) for key, item in value.items()}
+
+    def told(item: Any, keys: tuple[str, ...], untrusted: Any) -> Any:
+        if not isinstance(item, dict):
             return item
-        text = str(item["text"] or "").removeprefix(UNTRUSTED_OPEN).removesuffix(UNTRUSTED_CLOSE)
-        return {**item, "text": UNTRUSTED_OPEN + sanitize_untrusted_text(text, 2048) + UNTRUSTED_CLOSE}
+        return {**item, **{key: [fence(text) if untrusted(text) else text for text in item[key]] for key in keys if isinstance(item.get(key), list)}}
 
     def excerpt(item: Any) -> Any:
         if not isinstance(item, dict) or not isinstance(item.get("lines"), list):
@@ -412,9 +429,16 @@ def fence_device_lines(data: Any) -> Any:
     out = dict(data)
     if isinstance(data.get("device_excerpts"), list):
         out["device_excerpts"] = [excerpt(item) for item in data["device_excerpts"]]
+    if "assessment" in data:
+        out["assessment"] = quoted(data["assessment"])
     view = data.get("view")
-    if isinstance(view, dict) and isinstance(view.get("observations"), list):
-        out["view"] = {**view, "observations": [line(item) for item in view["observations"]]}
+    if isinstance(view, dict):
+        parts = {
+            "observations": line,
+            "errors": lambda item: told(item, ("details",), lambda _: True),
+            "hypotheses": lambda item: told(item, ("evidence", "contradicting"), lambda text: " (event of " in str(text)),
+        }
+        out["view"] = {**view, **{key: [part(item) for item in view[key]] for key, part in parts.items() if isinstance(view.get(key), list)}}
     return out
 
 
