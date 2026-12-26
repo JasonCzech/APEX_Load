@@ -45,7 +45,8 @@ func SummarizeRun(testID string, levels []LoadLevel, series []Series, params Det
 			if len(used) < params.minBaseline(at) {
 				continue
 			}
-			ref := o.reference(used, at)
+			// As the baseline run's own is taken, or their scales would not be of one kind.
+			ref := o.reference(used[:o.beforeChange(used, at)], at)
 			at.Points, at.Records = nil, nil
 			out.series[s.ID] = append(out.series[s.ID], levelReference{load: levels[group[0]], reference: ref, of: at})
 		}

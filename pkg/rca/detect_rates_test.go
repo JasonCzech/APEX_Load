@@ -145,6 +145,27 @@ func TestAChangeInTheFirstBucketsIsFound(t *testing.T) {
 	}
 }
 
+// A load held twice shares its baseline, but a change that began in the first hold,
+// too short to be judged, is dated in the second, whose detector found it.
+func TestAChangeInAnEarlierHoldIsDatedInItsOwn(t *testing.T) {
+	at := func(bucket int) time.Time { return detectStart.Add(time.Duration(bucket) * detectBucket) }
+	levels := []LoadLevel{{Start: at(0), End: at(7), VUsers: 50}, {Start: at(8), End: at(60), VUsers: 50}}
+	for seed := range int64(20) {
+		s := detectSeries("transaction/checkout/p95_ms", stepped(rand.New(rand.NewSource(seed)), 60, 5, 200, 1200, 5))
+		s.Kind, s.Role = SeriesLatency, RoleSymptom
+		found := 0
+		anomalies, _, _ := Detect(DetectionInput{Levels: levels, Series: []Series{s}}, DefaultDetectParams, nil)
+		for _, a := range anomalies {
+			if found++; a.Onset.Before(levels[1].Start) {
+				t.Errorf("seed %d: %s to %s", seed, a.Onset, a.End)
+			}
+		}
+		if found == 0 {
+			t.Errorf("seed %d: not found", seed)
+		}
+	}
+}
+
 func TestShortBaselineErrorRates(t *testing.T) {
 	const hours, steps = 2000, 1000
 	for _, shape := range healthyShapes {

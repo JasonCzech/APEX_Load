@@ -153,13 +153,15 @@ func unmeasuredSignatures(verdicts []SymptomVerdicts, hypotheses []Hypothesis, s
 		if len(missing) == 0 || !sig.RequiresAll && slices.ContainsFunc(sig.Required, func(kind string) bool { return have[kind] }) {
 			continue
 		}
-		near := signatures.AboutDevice(sig.Name) && onDevice[sig.Name] && (!elsewhere || nearby < maxNearGuidance)
-		if near {
-			nearby++
-		}
 		competes := slices.IndexFunc(hypotheses, func(h Hypothesis) bool {
 			return slices.Contains(sig.Competing, h.Signature) || slices.Contains(byName[h.Signature].Competing, sig.Name)
 		})
+		// A competitor of a hypothesis comes first anyway, and takes no place of those near.
+		near := signatures.AboutDevice(sig.Name) && onDevice[sig.Name]
+		if near && elsewhere && competes < 0 {
+			near = nearby < maxNearGuidance
+			nearby++
+		}
 		if competes < 0 {
 			competes = len(hypotheses)
 		}

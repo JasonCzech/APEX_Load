@@ -113,6 +113,23 @@ func TestDeviceGuidanceComesFirstForASymptomOnADevice(t *testing.T) {
 	if !signatures.AboutDevice(got[0]) || signatures.AboutDevice(got[maxNearGuidance]) || !slices.Contains(got, "resource_pressure") || !slices.Contains(got, "pool_exhaustion") {
 		t.Fatalf("%v", got)
 	}
+	// The hypothesis's competitors among them take none of those places.
+	rivals := []Hypothesis{{Signature: "network_phase"}}
+	got = guidedSignatures(unmeasuredSignatures(mixed, rivals, []Series{ui}))
+	if crash := slices.Index(got, "device_app_crash"); crash < 0 {
+		t.Fatalf("%v", got)
+	}
+	competing := func(name string) bool {
+		return slices.ContainsFunc(signatures.All(), func(sig signatures.Signature) bool {
+			return sig.Name == name && slices.Contains(sig.Competing, "network_phase") || sig.Name == "network_phase" && slices.Contains(sig.Competing, name)
+		})
+	}
+	rest := slices.DeleteFunc(slices.Clone(got), competing)
+	for i, name := range rest[:maxNearGuidance+1] {
+		if signatures.AboutDevice(name) != (i < maxNearGuidance) {
+			t.Fatalf("%v", rest)
+		}
+	}
 	// A hypothesis's competitors still come before them.
 	got = guidedSignatures(unmeasuredSignatures(onDevice, []Hypothesis{{Signature: "slow_query"}}, []Series{ui}))
 	if at := slices.Index(got, "database_wait"); at < 0 || at > slices.Index(got, "device_resource_pressure") {

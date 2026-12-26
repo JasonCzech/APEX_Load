@@ -2,6 +2,7 @@ package rca
 
 import (
 	"fmt"
+	"math"
 	"math/rand"
 	"slices"
 	"strings"
@@ -188,6 +189,12 @@ func TestRollingReference(t *testing.T) {
 		if got, runs := o.rolling(tc.refs); got.median != tc.median || runs != tc.runs || got.scale != tc.scale || !tc.apart(got.apart) {
 			t.Errorf("%s: %+v over %d", name, got, runs)
 		}
+	}
+	// What changed in an earlier run's last buckets is left out of its spread, as it
+	// is of the baseline run's own.
+	short := detectSeries(checkoutP95, stepped(rand.New(rand.NewSource(1)), 12, 8, 200, 900, 5))
+	if got, ok := SummarizeRun("earlier", oneLevel(12), []Series{short}, DefaultDetectParams).at(short, oneLevel(12)[0], .05); !ok || got.scale > 20 || math.Abs(got.median-200) > 20 {
+		t.Errorf("%+v %v", got, ok)
 	}
 	// A run measured on other buckets, or never at that load, is not one more.
 	s := detectSeries(checkoutP95, noisy(rand.New(rand.NewSource(1)), 60, 200, 5))

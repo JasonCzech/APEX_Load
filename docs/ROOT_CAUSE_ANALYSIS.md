@@ -1012,6 +1012,11 @@ five before it, as in the last three of five to seven, a change is not found: ab
 half of such a baseline is the change. A step of 3σ after five buckets is found in about
 three of five.
 
+A level that starts slow is measured from that start: when its first five or more
+buckets are slow and even, as while a service warms up, they become its baseline.
+What follows is one improvement, and a later slowdown that stays below the start is not
+found within the run. A baseline run shows it.
+
 A spread four times the baseline's for 30 buckets after 60 is
 found in 95% of trials. One result in a hundred taking four times as long is found in 14 of 20
 runs of 180 buckets of 100 within the run, whose first 1,000 results are few
