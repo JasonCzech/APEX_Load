@@ -218,3 +218,21 @@ func TestPartsHaveNoLimitOfTheirOwn(t *testing.T) {
 		}
 	}
 }
+
+// Memory used lately less the page cache is what programs hold.
+func TestCountsPageCacheOfWhatIsLeftWithoutIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reads []string
+		want  bool
+	}{
+		"used lately":                     {[]string{"node_memory_Active_bytes", "node_memory_MemTotal_bytes"}, true},
+		"used lately, less the cache":     {[]string{"node_memory_Active_bytes", "node_memory_Cached_bytes", "node_memory_MemTotal_bytes"}, false},
+		"the cache":                       {[]string{"node_memory_Cached_bytes", "node_memory_MemTotal_bytes"}, true},
+		"the cache over a limit":          {[]string{"container_memory_cache", "kube_pod_container_resource_limits_memory_bytes"}, true},
+		"the cache beside unlisted usage": {[]string{"container_memory_cache", "container_memory_max_usage_bytes"}, false},
+	} {
+		if got := CountsPageCache(tc.reads); got != tc.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
