@@ -12,15 +12,10 @@ import {
   RCA_OUTCOME_TITLES,
   RCA_PATTERN_TEXTS,
   RCA_PHASE_LABELS,
-  RCA_PHASE_TITLES,
   RCA_PROVIDER_TITLES,
   RCA_REASON_CAUSE_BEHIND,
   RCA_RELATION_TEXTS,
-  RCA_ROLLING_MIN_RUNS,
-  RCA_SHAPE_TEXTS,
   RCA_SIGNATURE_TITLES,
-  RCA_STATE_TEXTS,
-  RCA_SUCCESS_SHIFT_TEXTS,
   RCA_UNCONNECTED_REASONS,
   RCA_VALIDITY_REASON_TEXTS,
   RCA_VALIDITY_TITLES,
@@ -32,15 +27,11 @@ import type {
   RcaAnomaly,
   RcaAssessment,
   RcaChainStep,
-  RcaAttribution,
-  RcaContribution,
   RcaConfidence,
   RcaEvidenceRef,
   RcaHypothesis,
   RcaLoadLevel,
   RcaNarrativeClaim,
-  RcaBaselineSelection,
-  RcaLoadResponse,
   RcaOrigin,
   RcaValidityWindow,
   ReportRootCause,
@@ -525,40 +516,6 @@ export function rcaGraphNodeLabel(assessment: RcaAssessment, id: string): string
   return assessment.graph?.nodes.find(node => node.id === id)?.label || id
 }
 
-// rcaContributionText states one step's part of a transaction's change (Go
-// rcaContributionText).
-export function rcaContributionText(anomaly: Pick<RcaAnomaly, 'series'>, c: RcaContribution): string {
-  const failures = anomaly.series.endsWith('/error_rate')
-  let name = c.action
-  if (!c.node) {
-    if (failures) name = 'Other steps, and failures no step reported'
-    else name = c.share_pct < 0 ? 'Other steps and overlap between parallel steps' : 'Other steps and time outside requests'
-  }
-  const errors = Math.round(c.delta_errors ?? 0)
-  const amount = failures
-    ? `${errors < 0 ? '−' : '+'}${Math.abs(errors).toLocaleString()} failures`
-    : `${formatRcaEffect({ effect: c.delta_ms ?? 0, unit: 'ms' })} mean`
-  return `${name}: ${amount}, ${Math.round(c.share_pct)}% of the change`
-}
-
-// rcaAttributionLines states where a transaction's added time went: how much it
-// is, then each phase, each call and what is left (Go rcaAttributionLines).
-export function rcaAttributionLines(x: RcaAttribution, time: (value: string) => string): string[] {
-  const effect = (ms: number) => formatRcaEffect({ effect: ms, unit: 'ms' })
-  const lines = [`The mean${x.basis === 'tail_band_mean' ? ' of the slowest 5%' : ''} changed by ${effect(x.change_ms)} over ${x.instances} instances against ${x.reference_instances}`]
-  const add = (name: string, ms: number, more = '') => {
-    const share = ms / x.change_ms * 100
-    if (Math.abs(share) >= 0.5) lines.push(`${name}: ${effect(ms)}, ${Math.round(share)}% of the added time${more}`)
-  }
-  for (const p of x.phases) add(RCA_PHASE_TITLES[p.phase] || humanize(p.phase), p.delta_ms, p.onset ? `, rising from ${time(p.onset)}` : '')
-  for (const c of x.components) {
-    const calls = Math.abs(c.count_ms) >= 0.005 * Math.abs(x.change_ms) ? `; ${effect(c.count_ms)} of it from ${c.calls.toFixed(1)} calls each instead of ${c.reference_calls.toFixed(1)}` : ''
-    add(c.dependency ? `${c.action} (${c.dependency})` : c.action, c.delta_ms, calls)
-  }
-  add('Other calls, time outside requests and overlap', x.residual_ms)
-  return lines
-}
-
 // rcaAddedTimeText says how much of the time added to a hypothesis's symptom was
 // spent where it says the cause is, or is empty (Go rcaAddedTimeText).
 export function rcaAddedTimeText(h: Pick<RcaHypothesis, 'explains_pct' | 'explains_basis' | 'explains_where' | 'explains_phases'>): string {
@@ -619,23 +576,6 @@ export function rcaHypothesisRelations(h: RcaHypothesis, assessment: RcaAssessme
   ]
 }
 
-// rcaFaultLines lists each fault with what follows from it, or nothing when
-// nothing does (Go rcaFaultLines).
-export function rcaFaultLines(assessment: RcaAssessment): string[] {
-  const faults = assessment.faults ?? []
-  if (!faults.some(f => f.members.length > 1)) return []
-  const names = new Map(assessment.hypotheses.map(h => [h.id, rankedName(h)]))
-  return faults.map(f => {
-    const [root, ...others] = f.members.map(id => names.get(id) ?? id)
-    return others.length ? `${root}, with ${others.join(', ')}` : root
-  })
-}
-
-// rcaUnexplainedLabels names the symptoms no hypothesis explains.
-export function rcaUnexplainedLabels(assessment: RcaAssessment): string[] {
-  return rcaCollapseLabels((assessment.unexplained_symptoms ?? []).map(id => rcaSymptomLabel(assessment, id)))
-}
-
 // rcaRelationText says how a cause began beside its symptom (Go
 // rcaRelationText).
 export function rcaRelationText(relation: string): string {
@@ -651,38 +591,6 @@ export function rcaTemporalText(t: RcaChainStep['temporal']): string {
     ...(t.co_recovered ? ['ended together'] : []),
   ]
   return parts.length ? ` (${parts.join('; ')})` : ''
-}
-
-// rcaShapeText says which part of the results a latency change moved, or is
-// empty when no percentile is known (Go rcaShapeText).
-export function rcaShapeText(shape: RcaAnomaly['shape']): string {
-  if (!shape) return ''
-  const changes = ([['p50', shape.p50_change], ['p95', shape.p95_change], ['p99', shape.p99_change]] as const).flatMap(([name, change]) => {
-    if (change === undefined) return []
-    const pct = Math.round(change * 100)
-    return [`${name} ${pct < 0 ? '' : '+'}${pct || 0}%`]
-  })
-  return changes.length ? `${RCA_SHAPE_TEXTS[shape.kind] || humanize(shape.kind)}: ${changes.join(', ')} (${shape.samples} results)` : ''
-}
-
-// rcaErrorDetails states which results are behind an anomaly, and what failed,
-// one line each (Go rcaErrorDetails); formatTime names the first failure's time.
-export function rcaErrorDetails(anomaly: Pick<RcaAnomaly, 'errors' | 'first_failure' | 'success_shift' | 'shape'>, formatTime: (iso: string) => string): string[] {
-  const label = (name: string) => {
-    const text = RCA_ERROR_CLASS_TITLES[name] || humanize(name)
-    return text[0].toUpperCase() + text.slice(1)
-  }
-  const shape = rcaShapeText(anomaly.shape)
-  const lines = shape ? [shape] : []
-  for (const e of anomaly.errors || []) {
-    lines.push(`${label(e.class)}${e.status_code ? ` (mostly ${e.status_code})` : ''}: ${Math.round(e.share_pct)}% of the failures, ${formatRcaEffect({ effect: e.delta_pts, unit: '%' })}`)
-  }
-  const first = anomaly.first_failure
-  if (first) {
-    lines.push(`First at ${formatTime(first.at)}${first.action ? ` in ${first.action}` : ''}${first.status_code ? `, HTTP ${first.status_code}` : ''}${first.signature ? `: ${first.signature}` : ''}`)
-  }
-  if (anomaly.success_shift) lines.push(RCA_SUCCESS_SHIFT_TEXTS[anomaly.success_shift] || humanize(anomaly.success_shift))
-  return lines
 }
 
 // rcaTargetAmounts writes a limit and what was observed to six digits, or as
@@ -709,74 +617,10 @@ export function rcaTargetText(t: RcaTarget): string {
   return `${t.name}: ${measure} ${RCA_COMPARATOR_TEXTS[t.comparator] || t.comparator} ${limit}${unit}${t.observed === undefined ? '' : `, observed ${observed}${unit}`}`
 }
 
-// rcaTargetDevicesText names the devices that missed a target most (Go
-// rcaTargetDevicesText).
-function rcaTargetDevicesText(t: RcaTarget): string {
-  if (!t.devices?.length) return ''
-  const elsewhere = t.missed_elsewhere ? `; ${t.missed_elsewhere} more misses on other devices, or on ones not known` : ''
-  return `Missed most on ${t.devices.map(d => `${d.label} (${d.missed} of ${d.judged})`).join(', ')}${elsewhere}`
-}
-
-// rcaAgainst says what a change is measured against (Go rcaChangeText).
-export function rcaAgainst(a: Pick<RcaAnomaly, 'scope'>): string {
-  if (a.scope === 'load') return 'the baseline run'
-  return a.scope === 'level' ? 'what the lower loads predict' : 'earlier intervals at the same load'
-}
-
 // rcaScopeText names what an anomaly was found by, for a table.
 export function rcaScopeText(a: Pick<RcaAnomaly, 'scope' | 'level'>): string {
   if (a.scope === 'load') return `Against baseline${a.level ? ` (${a.level})` : ''}`
   return a.scope === 'level' ? `As the load grew${a.level ? ` (from ${a.level})` : ''}` : 'Over time'
-}
-
-// rcaBaselineSelectionText says which run was chosen as the baseline, or why
-// none was (Go rcaBaselineSelectionText).
-export function rcaBaselineSelectionText(s?: RcaBaselineSelection): string {
-  if (!s) return ''
-  if (s.status === 'selected') {
-    const runs = s.rolling?.length ?? 0
-    return `Run ${s.selected_test_id} was chosen as the baseline: the newest valid earlier run of the scenario at this load${s.acceptance === 'not_configured' ? ', none of which passed an SLA' : ' that passed its SLA'}.${runs >= RCA_ROLLING_MIN_RUNS ? ` Its levels are judged by how ${runs} such runs differ.` : ''}`
-  }
-  if (s.status === 'scenario_unrecorded') return 'No baseline was chosen: the run is of no saved scenario.'
-  if (s.status === 'selection_unavailable') return 'No baseline was chosen: the scenario\'s earlier runs could not be judged.'
-  return `No baseline was chosen: none of the scenario's earlier runs qualified (${s.inventory_count} listed, ${s.inspected} opened).`
-}
-
-// rcaLoadResponseText says where a series ran out or bends as the load grew,
-// or is empty when it did neither (Go rcaLoadResponseText).
-export function rcaLoadResponseText(assessment: Pick<RcaAssessment, 'series_titles'>, r: RcaLoadResponse): string {
-  const unit = r.load_unit === 'rate' ? 'per second' : 'VUsers'
-  if (r.class === 'reaches_bound' && r.bound_at_load !== undefined) return `${rcaSeriesLabel(assessment, r.series)} reached its limit at ${rcaTargetAmounts(r.bound_at_load)[0]} ${unit}`
-  if (r.last_good_load === undefined || r.first_degraded_load === undefined) return ''
-  const [good, degraded] = rcaTargetAmounts(r.last_good_load, r.first_degraded_load)
-  return `${rcaSeriesLabel(assessment, r.series)} bends between ${good} and ${degraded} ${unit} (${r.quality} fit)`
-}
-
-export interface RcaBreachedTarget {
-  id: string
-  text: string
-  status: string
-  findings: string[]
-}
-
-// rcaBreachedTargets gathers a run's breached targets, failures first, each
-// with the devices that missed it most and the changes that breached it, or that
-// there was none (Go
-// reportBreachedTargets).
-export function rcaBreachedTargets(assessment: Pick<RcaAssessment, 'anomalies' | 'state_symptoms' | 'series_titles'>, formatTime: (iso: string) => string): RcaBreachedTarget[] {
-  const found = new Map<string, RcaBreachedTarget>()
-  const add = (t: RcaTarget, finding: string) => {
-    const known = found.get(t.id)
-    if (known) known.findings.push(finding)
-    else found.set(t.id, { id: t.id, text: rcaTargetText(t), status: t.status, findings: [rcaTargetDevicesText(t), finding].filter(Boolean) })
-  }
-  for (const a of assessment.anomalies || []) {
-    for (const t of a.targets || []) {
-      add(t, `${rcaSeriesLabel(assessment, a.series)} (${formatRcaEffect(a)}, against ${rcaAgainst(a)}) from ${formatTime(a.onset)}${t.ambiguous ? ', counted over every group that ran it' : ''}`)
-    }
-  }
-  for (const s of assessment.state_symptoms || []) add(s.target, RCA_STATE_TEXTS[s.state] || humanize(s.state))
-  return [...found.values()].sort((a, b) => Number(a.status !== 'fail') - Number(b.status !== 'fail'))
 }
 
 // rcaUnexplainedTargetCount counts the targets the run failed that neither a
@@ -832,9 +676,20 @@ export function rcaCollapseLabels(labels: string[]): string[] {
 // held at least 70%") in words too. Stored analyses keep the engine's wording, so
 // this covers old ones too. Go's rcaValidityPhrasePattern and
 // rcaMetricPhrasePattern match the same phrases.
-export const rcaReasonCodesInWords = (text: string) => text.replace(/\b([a-z0-9]+(?:_[a-z0-9]+)+) of /g, (match, code: string) => RCA_METRIC_TITLES[code] ? `${RCA_METRIC_TITLES[code]} of ` : match).replace(/(the run is [a-z]+|the run's validity is unknown|the run was [a-z]+ from [0-9:]+ to [0-9:]+) \(([a-z0-9_]+(?:, [a-z0-9_]+)*)\)/g, (_match, phrase: string, codes: string) =>
+export const rcaReasonCodesInWords = (text: string) => text.replace(/\b([a-z0-9]+(?:_[a-z0-9]+)+) of /g, (match, code: string) => RCA_METRIC_TITLES[code] ? `${RCA_METRIC_TITLES[code]} of ` : match).replace(/(the run is [a-z]+|the run's validity is unknown|the run was [a-z]+ (?:at [0-9]+ separate times )?from [0-9:]+ to [0-9:]+) \(([a-z0-9_]+(?:, [a-z0-9_]+)*)\)/g, (_match, phrase: string, codes: string) =>
   // The engine writes the times of a doubt in UTC.
   `${phrase}${phrase.startsWith('the run was ') ? ' UTC' : ''} (${codes.split(', ').map(rcaValidityReasonLabel).map(label => label[0].toLowerCase() + label.slice(1)).join('; ')})`)
+
+// rcaDoubtTimes writes the times of the doubt that caps a confidence, which the
+// engine and the server give as UTC times of day, by the whole times the cap has.
+export function rcaDoubtTimes(text: string, cap: RcaHypothesis['confidence_cap'], formatTime: (iso: string) => string): string {
+  if (!cap?.window) return text
+  const { start, end } = cap.window
+  const clock = (value: string) => Number.isFinite(Date.parse(value)) ? new Date(value).toISOString().slice(11, 19) : ''
+  if (!clock(start) || !clock(end)) return text
+  return text.replace(/\bfrom (\d\d:\d\d:\d\d) to (\d\d:\d\d:\d\d)( UTC)?/g, (said, from: string, to: string) =>
+    from === clock(start) && to === clock(end) ? `from ${formatTime(start)} to ${formatTime(end)}` : said)
+}
 
 // rcaSentence capitalizes the first letter of an engine phrase, with its
 // validity reason codes in words.

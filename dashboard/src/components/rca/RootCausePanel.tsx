@@ -36,6 +36,7 @@ import {
   rcaMappingImpactText, rcaMappingTargetText,
   rcaOriginLabel,
   rcaOutcomeLabel,
+  rcaDoubtTimes,
   rcaReasonText,
   rcaRankingSentence,
   rcaSeriesInWords,
@@ -196,7 +197,7 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
     <li ref={itemRef} tabIndex={selected ? -1 : undefined} className={`rca-hypothesis${selected ? ' rca-hypothesis-selected' : ''}`} aria-label={`Hypothesis ${hypothesis.rank}: ${title}`}>
       <div className="rca-hypothesis-heading">
         <h4><span className="rca-rank">#{hypothesis.rank}</span> {title}</h4>
-        <span title={told?.reasons?.[0]}><RcaBadge tone={rcaTone(hypothesis.confidence)}>{rcaConfidenceLabel(hypothesis.confidence)}</RcaBadge></span>
+        <span title={told?.reasons?.[0] && rcaDoubtTimes(told.reasons[0], hypothesis.confidence_cap, formatRcaTime)}><RcaBadge tone={rcaTone(hypothesis.confidence)}>{rcaConfidenceLabel(hypothesis.confidence)}</RcaBadge></span>
         {told?.severity && <span title={told.impact?.[0]}><RcaBadge tone={rcaTone(told.severity)}>{rcaImpactLabel(told.severity)}</RcaBadge></span>}
         {told?.accepted && <span title={rcaServerText(told.accepted.text, formatRcaTime)}><RcaBadge tone="info">Accepted</RcaBadge></span>}
         {selected
@@ -211,10 +212,10 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
       {told?.added_time && <p><strong>Added time:</strong> {told.added_time}</p>}
       {(told?.path?.length ?? 0) > 0 && <p><strong>Path:</strong> {told!.path!.join(' → ')}</p>}
       {(told?.chain?.length ?? 0) > 0 && <ul className="rca-chain" aria-label="Evidence chain">{told!.chain!.map(line => <li key={line}>{line}</li>)}</ul>}
-      {hypothesis.confidence_cap && <p><strong>Confidence limited:</strong> {rcaSeriesInWords(assessment, hypothesis.confidence_cap.reason, rcaReasonText)}</p>}
+      {hypothesis.confidence_cap && <p><strong>Confidence limited:</strong> {rcaDoubtTimes(rcaSeriesInWords(assessment, hypothesis.confidence_cap.reason, rcaReasonText), hypothesis.confidence_cap, formatRcaTime)}</p>}
       <details>
         <summary>Why {rcaConfidenceLabel(hypothesis.confidence).toLowerCase()}</summary>
-        <ul>{told?.reasons?.map((reason, i) => <li key={i}>{reason}</li>)}</ul>
+        <ul>{told?.reasons?.map((reason, i) => <li key={i}>{rcaDoubtTimes(reason, hypothesis.confidence_cap, formatRcaTime)}</li>)}</ul>
       </details>
       {told?.probability_text && <p><strong>Probability:</strong> {told.probability_text}</p>}
       <RcaUndecidedMappings assessment={assessment} hypothesis={hypothesis} onReviewMapping={onReviewMapping} />
