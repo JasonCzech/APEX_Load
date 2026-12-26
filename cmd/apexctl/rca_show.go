@@ -41,10 +41,13 @@ type rcaShown struct {
 		ValidityReasons []string        `json:"validity_reasons"`
 		Acceptance      string          `json:"acceptance"`
 		Hypotheses      []rcaShownCause `json:"hypotheses"`
-		Unexplained     []string        `json:"unexplained"`
-		ConfidenceModel []string        `json:"confidence_model"`
-		ChangeTests     []string        `json:"change_tests"`
-		Limitations     []string        `json:"limitations"`
+		// Faults say which causes follow from which.
+		Faults          []string `json:"faults"`
+		Unexplained     []string `json:"unexplained"`
+		LoadResponse    []string `json:"load_response"`
+		ConfidenceModel []string `json:"confidence_model"`
+		ChangeTests     []string `json:"change_tests"`
+		Limitations     []string `json:"limitations"`
 		// Notes are about the analysis as a whole: that the archive changed since, say.
 		Notes             []string `json:"notes"`
 		BaselineSelection string   `json:"baseline_selection"`
@@ -88,6 +91,13 @@ type rcaShownCause struct {
 	Accepted   *struct {
 		Text string `json:"text"`
 	} `json:"accepted"`
+	// PlaceOnly says that it is where the symptom's own requests changed, and not
+	// why; Consequence that it follows from another of the causes.
+	PlaceOnly     bool     `json:"place_only"`
+	Consequence   bool     `json:"consequence"`
+	Relation      []string `json:"relation"`
+	Limitations   []string `json:"limitations"`
+	AddedTime     string   `json:"added_time"`
 	Explains      []string `json:"explains"`
 	Impact        []string `json:"impact"`
 	Chain         []string `json:"chain"`
@@ -346,21 +356,37 @@ func (p *rcaPage) view(shown *rcaShown) {
 					since = "throughout, from " + since
 				}
 			}
-			rows = append(rows, []string{strconv.Itoa(h.Rank), h.Title, orDash(h.Confidence), orDash(h.Severity), since})
+			title := h.Title
+			if h.PlaceOnly {
+				title += " (where, not why)"
+			}
+			if h.Consequence {
+				title += " (follows from another)"
+			}
+			rows = append(rows, []string{strconv.Itoa(h.Rank), title, orDash(h.Confidence), orDash(h.Severity), since})
 		}
 		p.table([]string{"Rank", "Cause", "Confidence", "Severity", "Since"}, rows)
+		if len(view.Faults) > 0 {
+			p.WriteString("\n")
+			p.list("Faults and what follows from them", view.Faults)
+		}
 	}
 	for _, h := range view.Hypotheses {
 		p.heading(3, strconv.Itoa(h.Rank)+". "+h.Title)
 		if h.Accepted != nil {
 			p.line(h.Accepted.Text)
 		}
+		p.list("Related causes", h.Relation)
 		p.list("Explains", h.Explains)
 		p.list("Impact", h.Impact)
+		if h.AddedTime != "" {
+			p.line("Added time: " + h.AddedTime)
+		}
 		p.list("Evidence for it", h.Chain)
 		p.list("Evidence against it", h.Contradicting)
 		// What raised the confidence, and the doubts that lowered it.
 		p.list("Confidence", h.Reasons)
+		p.list("Limits of this finding", h.Limitations)
 		if h.Falsification != "" {
 			p.line("Would disprove it: " + h.Falsification)
 		}
@@ -382,6 +408,10 @@ func (p *rcaPage) view(shown *rcaShown) {
 	if len(view.Unexplained) > 0 {
 		p.heading(3, "Unexplained")
 		p.list("No cause explains", view.Unexplained)
+	}
+	if len(view.LoadResponse) > 0 {
+		p.heading(3, "As the load grew")
+		p.list("What ran out or bent", view.LoadResponse)
 	}
 	p.fates(view.CausesSummary, view.Causes)
 	if len(view.ConfidenceModel)+len(view.ChangeTests) > 0 {
