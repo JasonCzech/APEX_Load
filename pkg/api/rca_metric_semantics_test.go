@@ -62,9 +62,29 @@ func TestRCAMetricSemanticsOfQueries(t *testing.T) {
 		"scaled": {query: prometheus.Query{ID: "cache", Expression: `max(vllm:kv_cache_usage_perc) * 100`},
 			want: signatures.Semantics{Kind: signatures.KindKVCache, Polarity: signatures.HigherIsWorse, Bound: declared(100), Source: typed}},
 		"the share of KV cache blocks in use": {query: prometheus.Query{ID: "trtllm_kv_cache_usage", Unit: "percent", Expression: `avg by (model, pod) (nv_trt_llm_kv_cache_block_metrics{kv_cache_block_type="fraction"}) * 100`}, dimensions: map[string]string{"pod": "a"},
-			want: signatures.Semantics{Kind: signatures.KindKVCache, Polarity: signatures.HigherIsWorse, Bound: declared(100), Unit: "percent", Source: typed}},
+			want: signatures.Semantics{Kind: signatures.KindKVCache, Polarity: signatures.HigherIsWorse, Bound: declared(100), Unit: "percent", Source: typed, Blended: true}},
+		"one engine's share of KV cache": {query: prometheus.Query{ID: "cache", Unit: "ratio", Expression: `avg by (engine, pod) (vllm:kv_cache_usage_perc)`}, dimensions: map[string]string{"pod": "a", "engine": "0"},
+			want: signatures.Semantics{Kind: signatures.KindKVCache, Polarity: signatures.HigherIsWorse, Bound: declared(1), Unit: "ratio", Source: typed}},
+		"a pod's containers throttled, as it was shipped": {query: prometheus.Query{ID: "pod_cpu_throttled_percent", Unit: "%", Expression: `100 * sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total[2m])) / sum by (namespace, pod) (rate(container_cpu_cfs_periods_total[2m]))`}, dimensions: map[string]string{"pod": "a"},
+			want: signatures.Semantics{Kind: signatures.KindCPUThrottle, Polarity: signatures.HigherIsWorse, Bound: declared(100), Unit: "%", Source: typed, Blended: true}},
+		"a pod's most throttled container": {query: prometheus.Query{ID: "pod_cpu_throttled_percent", Unit: "%", Expression: `100 * max by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total[2m]) / rate(container_cpu_cfs_periods_total[2m]))`}, dimensions: map[string]string{"pod": "a"},
+			want: signatures.Semantics{Kind: signatures.KindCPUThrottle, Polarity: signatures.HigherIsWorse, Bound: declared(100), Unit: "%", Source: typed}},
+		"one container throttled": {query: prometheus.Query{ID: "pod_cpu_throttled_percent", Unit: "%", Expression: `100 * sum by (pod, container) (rate(container_cpu_cfs_throttled_periods_total[2m])) / sum by (pod, container) (rate(container_cpu_cfs_periods_total[2m]))`}, dimensions: map[string]string{"pod": "a", "container": "app"},
+			want: signatures.Semantics{Kind: signatures.KindCPUThrottle, Polarity: signatures.HigherIsWorse, Bound: declared(100), Unit: "%", Source: typed}},
+		"a pod's containers' memory averaged": {query: prometheus.Query{ID: "memory", Unit: "bytes", Expression: `avg by (pod) (container_memory_working_set_bytes)`}, dimensions: map[string]string{"pod": "a"},
+			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.HigherIsWorse, Unit: "bytes", Source: typed, LimitedBy: "prometheus_metric/container_spec_memory_limit_bytes", Blended: true}},
+		"a container's memory averaged": {query: prometheus.Query{ID: "memory", Unit: "bytes", Expression: `avg by (pod, container) (container_memory_working_set_bytes)`}, dimensions: map[string]string{"pod": "a", "container": "app"},
+			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.HigherIsWorse, Unit: "bytes", Source: typed, LimitedBy: "prometheus_metric/container_spec_memory_limit_bytes"}},
+		"the busiest host": {query: prometheus.Query{ID: "host_cpu_percent", Unit: "%", Expression: `max(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[2m]))))`},
+			want: signatures.Semantics{Kind: signatures.KindCPU, Polarity: signatures.HigherIsWorse, Bound: declared(100), Unit: "%", Source: typed}},
+		"the idlest host": {query: prometheus.Query{ID: "host_cpu_percent", Unit: "%", Expression: `min(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[2m]))))`},
+			want: signatures.Semantics{Kind: signatures.KindCPU, Polarity: signatures.HigherIsWorse, Bound: declared(100), Unit: "%", Source: typed, Blended: true}},
+		"the host whose disks are busiest": {query: prometheus.Query{ID: "host_disk_busy_percent", Unit: "%", Expression: `100 * max(avg by (instance) (rate(node_disk_io_time_seconds_total[2m])))`},
+			want: signatures.Semantics{Kind: signatures.KindDiskBusy, Polarity: signatures.HigherIsWorse, Bound: declared(100), Unit: "%", Source: typed, Blended: true}},
+		"the fullest host": {query: prometheus.Query{ID: "host_memory_percent", Unit: "%", Expression: `100 * max(1 - sum by (instance) (node_memory_MemAvailable_bytes) / sum by (instance) (node_memory_MemTotal_bytes))`},
+			want: signatures.Semantics{Kind: signatures.KindMemory, Polarity: signatures.HigherIsWorse, Bound: declared(100), Unit: "%", Source: typed}},
 		"KV cache blocks free": {query: prometheus.Query{ID: "trtllm_kv_cache_usage", Unit: "blocks", Expression: `max by (pod) (nv_trt_llm_kv_cache_block_metrics{kv_cache_block_type="free"})`}, dimensions: map[string]string{"pod": "a"},
-			want: signatures.Semantics{Kind: signatures.KindKVCache, Polarity: signatures.LowerIsWorse, Bound: declared(0), Unit: "blocks", Source: typed}},
+			want: signatures.Semantics{Kind: signatures.KindKVCache, Polarity: signatures.LowerIsWorse, Bound: declared(0), Unit: "blocks", Source: typed, Blended: true}},
 		"KV cache shares and counts together": {query: prometheus.Query{ID: "trtllm_kv_cache_usage", Unit: "percent", Expression: `avg by (model, pod) (nv_trt_llm_kv_cache_block_metrics) * 100`}, dimensions: map[string]string{"pod": "a"},
 			want: signatures.Semantics{Polarity: signatures.Neutral, Unit: "percent", Source: typed}, role: rca.RoleContext},
 		"summed": {query: prometheus.Query{ID: "cache", Expression: `sum(vllm:kv_cache_usage_perc)`},
@@ -233,6 +253,9 @@ func TestRCAImportedAveragesMayStandForSeveral(t *testing.T) {
 		"Azure":                    {"Percentage CPU", "percent", nil, true, false},
 		"every host of Dynatrace":  {"builtin:host.cpu.usage", "percent", nil, true, false},
 		"one host of Dynatrace":    {"builtin:host.cpu.usage", "percent", map[string]string{"dt.entity.host": "HOST-1"}, false, false},
+		"one host's ten disks":     {"builtin:host.disk.utilTime", "percent", map[string]string{"dt.entity.host": "HOST-1"}, true, false},
+		"one disk":                 {"builtin:host.disk.utilTime", "percent", map[string]string{"dt.entity.host": "HOST-1", "dt.entity.disk": "DISK-1"}, false, false},
+		"a group of hosts":         {"builtin:host.cpu.usage", "percent", map[string]string{"dt.entity.host_group": "HOST_GROUP-1"}, true, false},
 		"a scraped metric, itself": {"DCGM_FI_DEV_GPU_UTIL", "percent", nil, false, false},
 	} {
 		s, _ := m.imported("prod", tc.metric, tc.unit, tc.dimensions)
@@ -244,7 +267,11 @@ func TestRCAImportedAveragesMayStandForSeveral(t *testing.T) {
 		if tc.metric == "FreeableMemory" {
 			polarity = signatures.LowerIsWorse
 		}
-		decided := newRCAMetricSemantics(&RunArchiveManifest{}, []rcaMetricKind{{ID: "a", rcaMetricKindDefinition: rcaMetricKindDefinition{SourceID: "prod", Metric: tc.metric, Kind: signatures.KindCPU, Polarity: polarity}}})
+		kind := signatures.KindCPU
+		if strings.Contains(tc.metric, "disk") {
+			kind = signatures.KindDiskBusy
+		}
+		decided := newRCAMetricSemantics(&RunArchiveManifest{}, []rcaMetricKind{{ID: "a", rcaMetricKindDefinition: rcaMetricKindDefinition{SourceID: "prod", Metric: tc.metric, Kind: kind, Polarity: polarity}}})
 		if s, _ := decided.imported("prod", tc.metric, tc.unit, tc.dimensions); s.Source != signatures.SourceOverride || s.Blended != tc.blended || s.Summed != tc.summed || tc.summed && s.Bound.Source != "" {
 			t.Errorf("a decision on %s: %+v", name, s)
 		}

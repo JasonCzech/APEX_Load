@@ -130,6 +130,34 @@ func TestLeadingMetricSaysWhatAddsUp(t *testing.T) {
 	}
 }
 
+// An average within one host is that host's own value, also where the busiest host is
+// then picked; one over hosts is no host's.
+func TestBaseMetricSaysWhatAnAverageIsOf(t *testing.T) {
+	for expr, want := range map[string]bool{
+		`avg by (host) (busy)`:                                   true,
+		`max(avg by (host) (busy))`:                              true,
+		`max(100 * (1 - avg by (host) (busy)))`:                  true,
+		`max(sum by (host) (busy) / sum by (host) (total))`:      true,
+		`max(avg by (host) (busy) + avg by (host, mode) (busy))`: true,
+		`avg(busy)`:                                                  false,
+		`avg(avg by (host) (busy))`:                                  false,
+		`avg(max by (host) (busy))`:                                  false,
+		`avg without (cpu) (busy)`:                                   false,
+		`max(avg by (host) (busy) + avg by (rack) (busy))`:           false,
+		`sum(avg by (host) (busy)) / sum(total)`:                     false,
+		`max by (host) (busy)`:                                       false,
+		`max by (rack) (sum by (rack) (busy) / sum by (rack) (all))`: false,
+	} {
+		base, _ := LeadingMetric(Query{Expression: expr}, []string{"busy"})
+		if got := base.AveragedBy("host"); got != want {
+			t.Errorf("%s: %t in %+v", expr, got, base)
+		}
+		if followed, ok, _ := ExpressionMetrics(Query{Expression: expr}); ok && followed.AveragedBy("host") != want {
+			t.Errorf("%s, followed: %+v", expr, followed)
+		}
+	}
+}
+
 func TestBaseMetricNever(t *testing.T) {
 	for expr, never := range map[string]bool{`c{status!="true"}`: true, `c{status=~"false|unknown"}`: true, `c{status="true"}`: false, `c{status=~"true|false"}`: false, `c`: false} {
 		if got, _, _ := ExpressionMetrics(Query{Expression: expr}); got.Never("status", "true") != never {

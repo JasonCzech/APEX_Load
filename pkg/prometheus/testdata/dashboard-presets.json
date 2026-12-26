@@ -336,7 +336,7 @@
   {
     "id": "pod_cpu_throttled_percent",
     "name": "pod_cpu_throttled_percent",
-    "expression": "100 * sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{job=\"kube-state-metrics\",namespace=\"checkout\",container!=\"\",container!=\"POD\"}[2m])) / sum by (namespace, pod) (rate(container_cpu_cfs_periods_total{job=\"kube-state-metrics\",namespace=\"checkout\",container!=\"\",container!=\"POD\"}[2m]))",
+    "expression": "100 * max by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{job=\"kube-state-metrics\",namespace=\"checkout\",container!=\"\",container!=\"POD\"}[2m]) / rate(container_cpu_cfs_periods_total{job=\"kube-state-metrics\",namespace=\"checkout\",container!=\"\",container!=\"POD\"}[2m]))",
     "unit": "%",
     "semantics": "gauge",
     "allowed_labels": [

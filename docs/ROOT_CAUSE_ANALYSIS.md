@@ -1929,8 +1929,13 @@ device's launch and screen times.
     remained.
 
   CPU, memory, a pool, a GPU or a KV cache that rose but was still below 70% of a
-  known limit as the symptom began is `low` evidence, and `medium` where the value
-  is an average of several, one of which may have run out. A busy time or throttling
+  known limit as the symptom began is `low` evidence. Where a value is an average of
+  several, one of which may have run out, its room is `medium` evidence for each cause
+  here (a disk's idle time, a replica's lag and idle threads too) and rules none out.
+  A host has several disks, a pod several containers with their own CPU and memory
+  limits, and a model server several engines, so their average on one host or pod is
+  still of several unless a label names the disk, the container or the engine. A busy
+  time or throttling
   whose bound is not known is `medium` at most: how
   near it came is not known either. The Prometheus presets that measure them are `pod_cpu_throttled_percent`,
   `host_disk_busy_percent`, `host_disk_queue`, `host_tcp_retransmits`,
