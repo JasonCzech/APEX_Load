@@ -26,6 +26,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/capacity_operation_owner.go` | `executionLeaseName`, `holdsExecutionLeadership` | `slot` | Capacity operation owner claim fenced by holding slot. |
 | `pkg/api/capacity_operations.go` | `executionLeaseName`, `holdsExecutionLeadership` | `slot` | Capacity operation worker scoped and fenced by held slot. |
 | `pkg/api/ci_checks.go` | `isPrimaryExecutionLeader` | `primary` | Global GitHub CI check synchronization loop. |
+| `pkg/api/ci_check_summaries.go` | `isPrimaryExecutionLeader` | `primary` | Summary-only refresh of completed GitHub Checks once a run's root-cause analysis finishes; runs beside the global CI check loop on slot 0. |
 | `pkg/api/ci_recovery.go` | `holdsExecutionLeadership` | `slot` | Queued CI recovery scoped to own slot in `WP3.1`. |
 | `pkg/api/ci_runs.go` | `requireExecutionLeader`, `requirePrimaryExecutionLeader` | `primary` / `slot` | `POST /api/v1/ci/runs` is `primary`; `POST /api/v1/ci/runs/{id}/abort` is `run` (`slot` via test). |
 | `pkg/api/deployment_lease_fence.go` | `executionLeaseName` | `slot` | Fenced deployment/test writes carry held slot lease name. |
@@ -100,6 +101,7 @@ Every non-test call site in `pkg/api` and `pkg/storage` referencing `ExecutionLe
 | `pkg/api/provider_monitor_data.go` | `executionLeaseName` | `slot` | Per-run provider monitor persistence fenced by owning slot. |
 | `pkg/api/provider_monitor_scheduler.go` | `isExecutionLeader`, `isPrimaryExecutionLeader` | `slot-local` / `primary` | Per-slot direct run-monitor polling per admitted slot leader; global provider inspection recovery and AppDynamics retirement on primary slot 0. |
 | `pkg/api/rca_auto_admission.go` | `isPrimaryExecutionLeader` | `primary` | Automatic RCA job admission on slot 0. |
+| `pkg/api/rca_provisional.go` | `isExecutionLeader` | `slot` | Provisional in-run root-cause readings of an ended run are served only by the controller that holds the run's execution slot (`isExecutionLeader` plus `runnerExecutionSlot() == test.executionSlot`). |
 | `pkg/api/recordbridge_conversion.go` | `requireExecutionLeader` | `session` | Recorder conversion port gated by active slot leadership. |
 | `pkg/api/refkeys.go` | `holdsExecutionLeadership` | `primary` / `slot` | `backfillTestRefKeys` requires `holdsExecutionLeadership()` and checks `ownsExecutionSlot(0)` when scale-out is enabled (`WP3.1`). |
 | `pkg/api/replay_artifact_cleanup.go` | `isPrimaryExecutionLeader` | `primary` | Global replay artifact storage sweep on slot 0. |
