@@ -42,9 +42,27 @@ describe('ConnectionLinkTemplates', () => {
   })
   const button = (name: string) => Array.from(container.querySelectorAll('button')).find(b => b.textContent === name)!
 
-  it('reads the templates only once opened, and shows a default as what is used', async () => {
+  it('says on the closed section that the saved templates no longer fit, until they do', async () => {
+    const saved = { revision: 3, settings: { entity_template: ENTITY } }
+    mocks.request.mockResolvedValue({ ...saved, problem: "entity_template: link must point at its connection's own host" })
+    await act(async () => { root.render(<ConnectionLinkTemplates projectId="p" kind="dynatrace" connectionId="dt" name="Tenant" revision={1} />) })
+    expect(container.querySelector('summary')!.textContent).toBe('Link templates of Tenant: no longer fit the connection')
+    expect(container.textContent).toContain('Reports have no such links until these templates are fixed.')
+    await toggle(true)
+    mocks.request.mockResolvedValue({ ...saved, revision: 4 })
+    await type('Entity link', 'https://new.example.test/{entity_id}')
+    await act(async () => button('Save link templates').click())
+    expect(container.querySelector('summary')!.textContent).toBe('Link templates of Tenant')
+    await toggle(false)
+    // The connection's hosts changed under them.
+    mocks.request.mockResolvedValue({ ...saved, revision: 4, problem: 'entity_template: no such host' })
+    await act(async () => { root.render(<ConnectionLinkTemplates projectId="p" kind="dynatrace" connectionId="dt" name="Tenant" revision={2} />) })
+    expect(container.querySelector('summary')!.textContent).toContain('no longer fit the connection')
+  })
+
+  it('shows a default as what is used a default as what is used', async () => {
     await act(async () => { root.render(<ConnectionLinkTemplates projectId="p" kind="dynatrace" connectionId="dt" name="Tenant" />) })
-    expect(mocks.request).not.toHaveBeenCalled()
+    expect(container.querySelector('input')).toBeNull()
     await open()
     expect(mocks.request).toHaveBeenCalledWith(PATH, expect.anything())
     expect(input('Time window link')!.value).toBe(WINDOW)
@@ -118,14 +136,16 @@ describe('ConnectionLinkTemplates', () => {
     await toggle(false)
     await toggle(true)
     expect(input('Entity link')!.value).toBe(ENTITY)
-    expect(mocks.request).toHaveBeenCalledTimes(1)
+    // Once for the card, and once opened.
+    expect(mocks.request).toHaveBeenCalledTimes(2)
   })
 
   it('reads the templates again when it is reopened with nothing typed', async () => {
     await open()
     mocks.request.mockResolvedValue({ revision: 5, settings: { entity_template: ENTITY }, effective_trace_template: 'https://moved.example.test/trace/{trace_id}' })
     await toggle(false)
-    expect(mocks.request).toHaveBeenCalledTimes(1)
+    // Once for the card, and once opened.
+    expect(mocks.request).toHaveBeenCalledTimes(2)
     await toggle(true)
     expect(input('Trace link')!.placeholder).toBe('https://moved.example.test/trace/{trace_id}')
     expect(input('Entity link')!.value).toBe(ENTITY)
@@ -185,6 +205,7 @@ describe('ConnectionLinkTemplates', () => {
   })
 
   it('offers to load again what could not be loaded', async () => {
+    mocks.request.mockRejectedValueOnce(new Error('link settings unavailable'))
     mocks.request.mockRejectedValueOnce(new Error('link settings unavailable'))
     await open()
     expect(container.querySelector('[role="alert"]')!.textContent).toBe('link settings unavailable')

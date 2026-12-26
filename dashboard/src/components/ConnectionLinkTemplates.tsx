@@ -33,6 +33,8 @@ function blamed(message: string): { field?: keyof Templates; text: string } {
   return name ? { field: name as keyof Templates, text: `${LABELS[name as keyof Templates]}: ${rest}` } : { text: message }
 }
 
+const linksPath = (projectId: string, kind: string, connectionId: string) => `/projects/${encodeURIComponent(projectId)}/monitoring/connection-links/${kind}/${encodeURIComponent(connectionId)}`
+
 // ConnectionLinkTemplates edits how reports open a connection's product: a
 // trace, a time window and a monitored entity. The controller checks each
 // template against the connection's hosts and refuses a save over another
@@ -41,19 +43,34 @@ export default function ConnectionLinkTemplates({ projectId, kind, connectionId,
   const [open, setOpen] = useState(false)
   // Closing hides the form and keeps what was typed in it.
   const [opened, setOpened] = useState(false)
+  // faulty says that a saved template no longer fits the connection, so that its card
+  // tells it without being opened. The form says so once it has read them.
+  const [faulty, setFaulty] = useState(false)
+  const path = linksPath(projectId, kind, connectionId)
+  const openNow = useRef(open)
+  openNow.current = open
+  useEffect(() => {
+    if (openNow.current) return
+    const controller = new AbortController()
+    request<ConnectionLinks>(path, { signal: controller.signal })
+      .then(read => { if (!controller.signal.aborted && !openNow.current) setFaulty(Boolean(read.problem)) })
+      .catch(() => { /* opening the form reads them again, and says why it cannot */ })
+    return () => controller.abort()
+  }, [path, revision])
   return <details open={open} onToggle={event => {
     setOpen(event.currentTarget.open)
     if (event.currentTarget.open) setOpened(true)
   }}>
-    <summary>Link templates<span className="sr-only"> of {name}</span></summary>
-    {opened && <LinkTemplatesForm key={`${projectId}/${kind}/${connectionId}`} projectId={projectId} kind={kind} connectionId={connectionId} name={name} open={open} revision={revision} />}
+    <summary>Link templates<span className="sr-only"> of {name}</span>{faulty && <>: <strong>no longer fit the connection</strong></>}</summary>
+    {faulty && !open && <p className="form-error" role="note">Reports have no such links until these templates are fixed.</p>}
+    {opened && <LinkTemplatesForm key={`${projectId}/${kind}/${connectionId}`} projectId={projectId} kind={kind} connectionId={connectionId} name={name} open={open} revision={revision} onRead={read => setFaulty(Boolean(read.problem))} />}
   </details>
 }
 
 // LinkTemplatesForm reads the templates each time it is opened, and when the
 // connection's revision changes, whose hosts the default templates are of.
-function LinkTemplatesForm({ projectId, kind, connectionId, name, open, revision }: { projectId: string; kind: 'dynatrace' | 'elk'; connectionId: string; name: string; open: boolean; revision?: number }) {
-  const path = `/projects/${encodeURIComponent(projectId)}/monitoring/connection-links/${kind}/${encodeURIComponent(connectionId)}`
+function LinkTemplatesForm({ projectId, kind, connectionId, name, open, revision, onRead }: { projectId: string; kind: 'dynatrace' | 'elk'; connectionId: string; name: string; open: boolean; revision?: number; onRead: (read: ConnectionLinks) => void }) {
+  const path = linksPath(projectId, kind, connectionId)
   const [links, setLinks] = useState<ConnectionLinks | null>(null)
   const [draft, setDraft] = useState<Templates>(EMPTY)
   const [busy, setBusy] = useState(false)
@@ -72,8 +89,11 @@ function LinkTemplatesForm({ projectId, kind, connectionId, name, open, revision
   // a new revision interrupted is made again.
   const loaded = useRef(0)
 
+  const tell = useRef(onRead)
+  tell.current = onRead
   const show = (read: ConnectionLinks) => {
     setLinks(read)
+    tell.current(read)
     setDraft({ ...EMPTY, ...read.settings })
   }
   useEffect(() => {
