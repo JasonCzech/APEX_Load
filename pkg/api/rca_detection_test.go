@@ -589,7 +589,7 @@ func TestRCADetectionLLMSeriesAndGPUReadinessProfile(t *testing.T) {
 			},
 		},
 	}
-	addSummaryLLMSeries(reader, rcaIdentityScope{project: "default", scenario: "sc-1"}, summaries)
+	newLLMCollector(summaries, nil).addTo(reader, rcaIdentityScope{project: "default", scenario: "sc-1"})
 	for _, suffix := range []string{"ttft_p95_ms", "tpot_p95_ms", "output_tokens_per_s", "throttle_rate"} {
 		id := "transaction/llm/" + suffix
 		s := reader.series[id]
@@ -601,7 +601,7 @@ func TestRCADetectionLLMSeriesAndGPUReadinessProfile(t *testing.T) {
 	// series still does not describe it.
 	filed := newRCASeriesReader(-1, 100)
 	filed.series["transaction/Checkout/p95_ms"] = &rca.Series{ID: "transaction/Checkout/p95_ms"}
-	addSummaryLLMSeries(filed, rcaIdentityScope{project: "default", scenario: "sc-1"}, summaries)
+	newLLMCollector(summaries, nil).addTo(filed, rcaIdentityScope{project: "default", scenario: "sc-1"})
 	if s := filed.series["transaction/Checkout/ttft_p95_ms"]; s == nil || !s.RunLevel {
 		t.Fatalf("fallback series on Checkout: %+v", s)
 	}

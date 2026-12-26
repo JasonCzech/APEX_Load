@@ -64,7 +64,7 @@ func (s *Server) pullKubernetesDiagnostics(ctx context.Context, job storage.RunM
 	}
 	// Only a cluster that was read to the end can be said to hold nothing older.
 	unread := err != nil || listing.err != nil || listing.missing != ""
-	if held := !listing.oldest.IsZero() && !listing.oldest.After(pull.From); !unread && !held && time.Since(pull.From) > kubernetesEventRetention {
+	if held := !listing.oldest.IsZero() && !listing.oldest.After(pull.Window); !unread && !held && time.Since(pull.Window) > kubernetesEventRetention {
 		answer.Missing = "clusters keep events for about an hour, and this one holds none as old as some of these times"
 	}
 	return answer, cmp.Or(err, listing.err)

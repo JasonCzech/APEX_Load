@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -178,6 +179,27 @@ func TestExemplarsPickDistinctErrorClassesAndSkipUntracedRows(t *testing.T) {
 	if len(classes) != 2 || classes["http_5xx"] != fmt.Sprintf("%032x", 1) {
 		t.Fatalf("error exemplars by class = %v", classes)
 	}
+}
+
+// Only HTTP answers with an HTTP status: another adapter records 500 whatever
+// failed.
+func TestExemplarsClassifyByTheProtocol(t *testing.T) {
+	server, store := baselineTestServer(t)
+	record := exemplarArchiveFixture(t, server, store, "kafka", func(i int, tx *TransactionEvent) {
+		if i == 0 {
+			tx.DependencyType, tx.Success, tx.StatusCode, tx.ErrorMessage = "kafka_topic", false, 500, "produce: request timed out"
+		}
+	})
+	exemplars, _, _ := selectFixtureExemplars(t, record)
+	for _, e := range exemplars {
+		if e.Reason == exemplarReasonError {
+			if e.ErrorClass != engine.ErrorClassTimeout || e.StatusCode != 0 {
+				t.Fatalf("%+v", e)
+			}
+			return
+		}
+	}
+	t.Fatal("no failure was kept")
 }
 
 func TestExemplarsNearTheIntervalMedian(t *testing.T) {

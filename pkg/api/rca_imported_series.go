@@ -226,7 +226,7 @@ func (s *Server) rcaImportedSeries(ctx context.Context, project, testID string, 
 		}
 		return in, true
 	}
-	longest, queries, unread := 0, 0, 0
+	longest, queries, unread, late := 0, 0, 0, 0
 	drop := func(dataset string, key rcaImportedSeriesKey) {
 		leftOut = append(leftOut, rca.Series{ID: "imported/" + dataset + "/" + key.sortKey(), Kind: rca.SeriesImported,
 			Role: semantics.importedRole(key.identity.Source, key.metric, key.identity.Dimensions)})
@@ -257,6 +257,11 @@ datasets:
 				continue
 			}
 			if limit >= 0 && len(series)+len(datasetSeries) >= limit || queries >= rcaMaxImportedQueries || outOfBudget() {
+				if budgeter.Exhausted() || !outOfBudget() {
+					drop(want.DatasetID, key)
+					continue
+				}
+				late++
 				drop(want.DatasetID, key)
 				continue
 			}
@@ -287,11 +292,12 @@ datasets:
 				// A slot still busy at the read budget before any imported
 				// series was read fails the analysis, which can be retried.
 				// A busy slot after some were read, or a read still running
-				// at the budget, is a budget cut: retrying cannot make a slow
-				// read faster.
+				// at the budget, costs those series, and says that an
+				// identical request may read them.
 				if len(series) == 0 && len(datasetSeries) == 0 && errors.Is(err, errRCAImportedEvidenceBusy) {
 					return nil, nil, nil, errRCAImportedEvidenceBusy
 				}
+				late++
 				drop(want.DatasetID, key)
 				continue
 			}
@@ -327,6 +333,11 @@ datasets:
 	}
 	if len(leftOut) > 0 {
 		note(limitationDetectionEvidenceCut, fmt.Sprintf("the series budget, the analysis budget or the imported read budget left out %d imported series", len(leftOut)))
+	}
+	if late > 0 {
+		// How busy the controller was decided this, not the evidence, so as a
+		// stage the budget skipped it does not answer an identical request.
+		note(rca.LimitationStageSkipped, fmt.Sprintf("associated datasets: the time to read them ended before %d of their series were read", late))
 	}
 	return series, leftOut, limitations, nil
 }
@@ -452,8 +463,8 @@ func importedSeriesNodes(point analysis.MetricPoint) []string {
 	}
 	slices.Sort(nodes)
 	nodes = slices.Compact(nodes)
-	if len(nodes) > maxProviderSeriesNodes {
-		nodes = nodes[:maxProviderSeriesNodes]
+	if len(nodes) > maxProviderSeriesNodes+1 {
+		nodes = nodes[:maxProviderSeriesNodes+1]
 	}
 	return nodes
 }

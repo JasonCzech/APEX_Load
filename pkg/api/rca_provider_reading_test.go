@@ -78,9 +78,10 @@ func TestRCAEventsNotReadAreSaidToBeSampled(t *testing.T) {
 	}
 }
 
-// What a source did not collect is asked about from long enough before the
-// window to tell a routine event from a new one.
-func TestRCAEnrichmentAsksForTheHabitOfWhatWasNotCollected(t *testing.T) {
+// A source is asked about from long enough before the window to tell a routine
+// event from a new one, also where the run collected its events: one that live
+// polling missed is new to the analysis.
+func TestRCAEnrichmentAsksForTheHabitOfAWindow(t *testing.T) {
 	asked := map[string]string{}
 	server, _, job := enrichmentServer(t, dynatraceRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		asked[r.URL.Path] = r.URL.Query().Get("from")
@@ -91,7 +92,7 @@ func TestRCAEnrichmentAsksForTheHabitOfWhatWasNotCollected(t *testing.T) {
 		selection dynatrace.Selection
 		from      float64
 	}{
-		"collected":    {*job.Source.Dynatrace, 1200},
+		"collected":    {*job.Source.Dynatrace, 300},
 		"metrics only": {dynatrace.Selection{ProjectID: job.ProjectID, EntitySelector: `type("SERVICE")`}, 300},
 	} {
 		job.Source.Dynatrace = &c.selection

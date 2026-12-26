@@ -63,13 +63,13 @@ func TestRCAPercentilesOfSecondWindows(t *testing.T) {
 		}
 	}
 	// The p95 keeps its intervals, which wider ones confirm.
-	if judged[0].Thin || len(judged[0].Points) != 1800 || limitationCodes(limitations) != rca.LimitationThinBuckets || !strings.Contains(limitations[0].Detail, "1 p95 series held fewer than 20 results in most intervals") {
+	if judged[0].Thin || len(judged[0].Points) != 1800 || limitationCodes(limitations) != rca.LimitationThinBuckets || !strings.Contains(limitations[0].Detail, "1 p95 series held fewer than 20 results in most intervals and were judged as they are") || strings.Contains(limitations[0].Detail, "medium") {
 		t.Fatalf("%+v %+v", judged[0].Thin, limitations)
 	}
 	// One checkout every ten seconds gives no p95 on any window.
 	c, p95 = checkoutRun(1, 1800, .1, usualCheckout)
 	judged = []rca.Series{p95}
-	if _, limitations = c.percentileSeries(judged, nil, c.rows.levels, rca.MaxSeriesPoints); !judged[0].Thin || !strings.Contains(limitations[0].Detail, "at most medium") {
+	if _, limitations = c.percentileSeries(judged, nil, c.rows.levels, rca.MaxSeriesPoints); !judged[0].Thin || !strings.Contains(limitations[0].Detail, "1 of those would on wider windows too, or their results are not all in the archive's rows, so the confidence in what explains them is at most medium") {
 		t.Fatalf("%+v", limitations)
 	}
 	// Rows that do not hold every result say nothing of its percentiles.

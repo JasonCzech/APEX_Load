@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -269,6 +270,26 @@ func TestIntervalDistributionsReconstructionBounds(t *testing.T) {
 			t.Fatal("key truncation not flagged")
 		}
 	})
+}
+
+// A name too long to keep leaves the record short of what the run did.
+func TestIntervalDistributionsTellOfNamesTheyLeaveOut(t *testing.T) {
+	server, store := baselineTestServer(t)
+	comparisonArchiveFixture(t, server, store, "named", 100, 100)
+	record := server.runner.archives["named"]
+	truncated, err := reconstructIntervalDistributions(context.Background(), record, func(IntervalDistributionRecord) error { return nil })
+	if err != nil || truncated {
+		t.Fatal(truncated, err)
+	}
+	var rows []TransactionEvent
+	if err := forEachArchiveTransactionContext(context.Background(), record, func(tx *TransactionEvent) error { rows = append(rows, *tx); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	rows[0].ActionName = strings.Repeat("x", 257)
+	writeArchiveSidecar(t, record, "transactions.jsonl", rows, func(*RunArchiveManifest) {})
+	if truncated, err = reconstructIntervalDistributions(context.Background(), record, func(IntervalDistributionRecord) error { return nil }); err != nil || !truncated {
+		t.Fatal(truncated, err)
+	}
 }
 
 func TestIntervalDistributionsStopAtTheirOwnBudget(t *testing.T) {

@@ -394,7 +394,7 @@ func rcaProvisionalInput(ctx context.Context, run rcaProvisionalSnapshot, summar
 		missing = append(missing, "Response times and errors of each transaction: this run's intervals hold none")
 	}
 	reader, _, _ := transactions.finish()
-	addSummaryLLMSeries(reader, archiveIdentityScope(manifest), summaries)
+	newLLMCollector(summaries, levels).addTo(reader, archiveIdentityScope(manifest))
 	series := reader.list()
 	room := func(r *rcaSeriesReader) {
 		cut += len(r.left)

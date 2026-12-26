@@ -474,14 +474,29 @@ func (e brokerEntity) names() []string {
 	return []string{e.name, "queue:///" + e.name, "queue://" + e.scope + "/" + e.name}
 }
 
+// targetsOf are the labels of the dependencies reached under a name an entity
+// has. Service Bus does not tell names apart by case, nor by a slash at an end.
+func (c *messagingCollector) targetsOf(e brokerEntity, target messagingTarget) []string {
+	if e.kind != analysis.ManagementKindServiceBus {
+		return c.targets[target]
+	}
+	var out []string
+	for known, labels := range c.targets {
+		if known.family == target.family && strings.EqualFold(strings.Trim(known.source, "/"), target.source) {
+			out = append(out, labels...)
+		}
+	}
+	return out // dependencies sorts them.
+}
+
 // dependencies are the labels of the dependencies the run reached under the
-// entity's exact name. A subscription's consumer comes before what its topic's
+// entity's name. A subscription's consumer comes before what its topic's
 // name alone matches.
 func (c *messagingCollector) dependencies(e brokerEntity) []string {
 	var out []string
 	if path := e.subscriptionPath(); path != "" {
 		for _, family := range []string{"jms", ""} {
-			out = append(out, c.targets[messagingTarget{family, path}]...)
+			out = append(out, c.targetsOf(e, messagingTarget{family, path})...)
 		}
 		if len(out) > 0 {
 			slices.Sort(out)
@@ -490,7 +505,7 @@ func (c *messagingCollector) dependencies(e brokerEntity) []string {
 	}
 	for _, family := range []string{"kafka", "jms", ""} {
 		for _, name := range e.names() {
-			for _, label := range c.targets[messagingTarget{family, name}] {
+			for _, label := range c.targetsOf(e, messagingTarget{family, name}) {
 				if e.takes(label) {
 					out = append(out, label)
 				}

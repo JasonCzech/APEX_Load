@@ -28,6 +28,8 @@ type ibmMQFixture struct {
 	status int
 	calls  []string
 	answer func(qualifier, queue string) (string, int)
+	// refuse is the HTTP status one request gets instead of an answer, 0 for none.
+	refuse func(manager, qualifier, queue string) int
 }
 
 func newIBMMQFixture(t *testing.T) *ibmMQFixture {
@@ -45,16 +47,21 @@ func newIBMMQFixture(t *testing.T) *ibmMQFixture {
 			ResponseParameters             []string
 		}
 		body, _ := io.ReadAll(r.Body)
-		if r.Method != http.MethodPost || r.URL.Path != "/ibmmq/rest/v2/admin/action/qmgr/QM1/mqsc" || user != "reader" || password != "fixture-only" || r.Header.Get("ibm-mq-rest-csrf-token") == "" ||
+		manager := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/ibmmq/rest/v2/admin/action/qmgr/"), "/mqsc")
+		if r.Method != http.MethodPost || r.URL.Path != "/ibmmq/rest/v2/admin/action/qmgr/"+manager+"/mqsc" || manager != "QM1" && manager != "QM2" || user != "reader" || password != "fixture-only" || r.Header.Get("ibm-mq-rest-csrf-token") == "" ||
 			json.Unmarshal(body, &command) != nil || command.Type != "runCommandJSON" || command.Command != "display" {
 			t.Errorf("unexpected request %s %s %s", r.Method, r.URL.Path, body)
 			w.WriteHeader(400)
 			return
 		}
 		f.calls = append(f.calls, command.Qualifier+" "+command.Name)
-		if f.status != 0 {
+		status := f.status
+		if status == 0 && f.refuse != nil {
+			status = f.refuse(manager, command.Qualifier, command.Name)
+		}
+		if status != 0 {
 			w.Header().Set("Location", "https://elsewhere.example.test/")
-			w.WriteHeader(f.status)
+			w.WriteHeader(status)
 			_, _ = io.WriteString(w, `{"error":[{"message":"host-secret"}]}`)
 			return
 		}
@@ -85,7 +92,11 @@ func (f *ibmMQFixture) target(queues ...string) ManagementTarget {
 	target := ManagementTarget{Scope: analysis.ManagementScope{Version: 1, Kind: analysis.ManagementKindIBMMQ, Provider: "mq.example.com"}, Identity: analysis.ManagementIdentity{Mode: "basic", Principal: "reader", PolicyRevision: "policy-v1", CredentialRef: "mq-reader", CredentialVersion: "v1"},
 		Endpoints: []string{"https://mq.example.com:" + port}, TLSCAFile: f.ca, IBMMQ: &IBMMQManagementSettings{Profile: "mqweb_v2", DialAddress: address}}
 	for _, queue := range queues {
-		target.Scope.Entities = append(target.Scope.Entities, analysis.ManagementEntity{IBMMQ: &analysis.IBMMQManagementEntity{QueueManager: "QM1", Queue: queue}})
+		manager, name, named := strings.Cut(queue, "|")
+		if !named {
+			manager, name = "QM1", queue
+		}
+		target.Scope.Entities = append(target.Scope.Entities, analysis.ManagementEntity{IBMMQ: &analysis.IBMMQManagementEntity{QueueManager: manager, Queue: name}})
 	}
 	return target
 }
@@ -190,6 +201,53 @@ func TestIBMMQManagementStopsAtServerFailures(t *testing.T) {
 	cancel()
 	if s, _, err := f.poll(t, cancelled, "1", "A"); err == nil {
 		t.Errorf("a cancelled poll published %+v", s)
+	}
+}
+
+// A queue manager that is down says nothing of another one, and a queue whose
+// status could not be read keeps the depth that was.
+func TestIBMMQManagementKeepsWhatWasRead(t *testing.T) {
+	states := func(s *analysis.MessagingManagementSnapshot) string {
+		var out []string
+		for _, row := range s.Rows {
+			out = append(out, strings.Join([]string{row.Entity.IBMMQ.QueueManager, row.State, integerText(row.IBMMQQueue.Depth), integerText(row.IBMMQQueue.OldestMessageAgeSeconds)}, " "))
+		}
+		return strings.Join(out, "|")
+	}
+	for _, status := range []int{503, 404} {
+		f := newIBMMQFixture(t)
+		f.refuse = func(manager, _, _ string) int {
+			if manager == "QM1" {
+				return status
+			}
+			return 0
+		}
+		s, _, err := f.poll(t, context.Background(), "4", "QM1|A", "QM1|B", "QM2|C", "QM2|D")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := states(s); got != "QM1 missing missing missing|QM1 missing missing missing|QM2 observed 42 12|QM2 observed 42 12" || !s.Incomplete || len(f.calls) != 5 {
+			t.Errorf("%d: %s after %v", status, got, f.calls)
+		}
+	}
+	f := newIBMMQFixture(t)
+	for status, state := range map[int]string{403: analysis.ManagementStatePermission, 503: analysis.ManagementStateMissing, 500: analysis.ManagementStateInvalid} {
+		f.refuse = func(_, qualifier, _ string) int {
+			if qualifier == "qstatus" {
+				return status
+			}
+			return 0
+		}
+		s, _, err := f.poll(t, context.Background(), "2", "A", "B")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := states(s); !strings.Contains(got, "QM1 observed 42 "+state) || !strings.Contains(got, "QM1 "+state+" "+state) || !s.Incomplete || len(f.calls) != 2 {
+			t.Errorf("%d: %s after %v", status, got, f.calls)
+		}
+		if body, err := analysis.EncodeMessagingManagement(s); err != nil {
+			t.Errorf("%d: %s %v", status, body, err)
+		}
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -87,5 +88,20 @@ func TestArchiveAnalysisStreamsGraphAndRetainsOnlyRequestedPage(t *testing.T) {
 	node := findArchiveAnalysisNode(response.Graph.Nodes, "action", "checkout")
 	if node == nil || len(node.Runs) != 1 || node.Runs[0].Transactions != transactionCount {
 		t.Fatalf("streamed graph action node = %#v", node)
+	}
+}
+
+// A dependency has the name that root-cause analysis gives it, however a script
+// wrote its host.
+func TestArchiveAnalysisNamesDependenciesAsRootCauseDoes(t *testing.T) {
+	row := TransactionEvent{ActionName: "GET /cart", DependencyType: "http", DependencyTarget: "Api.Shop.test:443"}
+	want := archiveAnalysisNodeID("dependency", rca.DependencyLabel("http", "api.shop.test"))
+	nodes, edges := archiveAnalysisNodesForTransaction(row), archiveAnalysisEdgesForTransaction(row)
+	if len(nodes) != 2 || nodes[1].ID != want || nodes[1].Label != "http:api.shop.test" || len(edges) != 1 || edges[0].To != want {
+		t.Fatalf("%+v %+v", nodes, edges)
+	}
+	row.DependencyType, row.DependencyTarget = "", "Bare Target"
+	if nodes := archiveAnalysisNodesForTransaction(row); nodes[1].Label != "Bare Target" {
+		t.Fatalf("%+v", nodes)
 	}
 }

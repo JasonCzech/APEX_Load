@@ -1,6 +1,8 @@
 package api
 
 import (
+	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -151,6 +153,31 @@ func TestRCADeviceScreensAgainstABaseline(t *testing.T) {
 }
 
 // What a step's time holds of the way to its device follows from how it was timed.
+// The same archives give the same series to the last bit, however many steps
+// they share.
+func TestRCADeviceScreensRepeatExactly(t *testing.T) {
+	run := func(slower float64) *rcaRowCollectors {
+		c, summaries := deviceScreenRun(func(i int) *TransactionEvent {
+			return stepTimed(deviceRow(1+i%3, "", fmt.Sprintf("Open %d", i%11), "Pixel 8"), 100/float64(3+i%13)+slower, 5, 110)
+		})
+		rows := newRCARowCollectors(&RunArchiveManifest{}, summaries, "")
+		rows.devices = c
+		return rows
+	}
+	rows := run(1.0 / 3)
+	rows.compareWith(run(0))
+	now := rows.devices
+	first, _, _ := now.screenCells()
+	if len(first) == 0 {
+		t.Fatal("no screens")
+	}
+	for range 200 {
+		if again, _, _ := now.screenCells(); !reflect.DeepEqual(again, first) {
+			t.Fatalf("%v, then %v", first, again)
+		}
+	}
+}
+
 func TestRCADeviceHubTimeApart(t *testing.T) {
 	c, _ := deviceScreenRun(func(i int) *TransactionEvent {
 		switch i % 4 {

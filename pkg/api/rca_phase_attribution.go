@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/url"
 	"slices"
 
@@ -188,8 +189,9 @@ func actionDownloads(tx *RunArchiveTransactionAnatomy) map[string]float64 {
 func tailDownloads(tx *RunArchiveTransactionAnatomy) map[string]float64 {
 	out := actionDownloads(tx)
 	total := 0.0
-	for _, ms := range out {
-		total += ms
+	// In one order, for a sum of the same values taken in another differs.
+	for _, action := range slices.Sorted(maps.Keys(out)) {
+		total += out[action]
 	}
 	if total <= 0 {
 		return nil

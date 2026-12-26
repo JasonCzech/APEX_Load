@@ -332,7 +332,11 @@ func reconstructIntervalDistributions(ctx context.Context, record *storage.RunAr
 		if dimension != "transaction" && dimension != "action" {
 			return nil
 		}
-		if tx.ActionName == "" || len(tx.ActionName) > 256 || math.IsNaN(tx.DurationMs) || math.IsInf(tx.DurationMs, 0) || tx.DurationMs < 0 {
+		if len(tx.ActionName) > 256 {
+			truncated = true
+			return nil
+		}
+		if tx.ActionName == "" || math.IsNaN(tx.DurationMs) || math.IsInf(tx.DurationMs, 0) || tx.DurationMs < 0 {
 			return nil
 		}
 		if observations >= intervalDistributionMaxObservations {

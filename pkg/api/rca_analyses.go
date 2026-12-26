@@ -39,8 +39,11 @@ const (
 	// budget starts: materializing it, its manifest, summaries and resources
 	// and one pass over its rows. It is the archive's size that sets this,
 	// not the analysis, so it is kept apart from the engine's wall time.
-	rcaMaxEvidenceReadTime = 10 * time.Minute
+	defaultRCAEvidenceReadTime = 10 * time.Minute
 )
+
+// rcaMaxEvidenceReadTime is defaultRCAEvidenceReadTime but in tests.
+var rcaMaxEvidenceReadTime = defaultRCAEvidenceReadTime
 
 // rcaArchiveAdapterVersion names how this package reads an archive into the
 // engine's inputs: which series, load levels and evidence it offers. It
@@ -805,8 +808,9 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 		}
 		// An identical request answered by an assessment the budget cut
 		// short is analyzed again: that assessment describes the controller's
-		// load when it ran, not the run.
-		if err != nil || created || !rcaAnalysisCutByBudget(analysis) || attempt >= storage.MaxRCARevisionsPerRun {
+		// load when it ran, not the run. So is one that did not wait for its
+		// automatic baseline, once a request names that baseline.
+		if err != nil || created || !rcaAnalysisCutByBudget(analysis) && !(named && rcaBaselineGivenUp(analysis)) || attempt >= storage.MaxRCARevisionsPerRun {
 			break
 		}
 	}
@@ -877,6 +881,61 @@ func (s *Server) handleCreateRCAAnalysis(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, status, out)
 }
 
+// maxRCAReadAttempts is how many analyses of the same evidence may each find that
+// some of it could not be read in time, or just then, before the next request is
+// answered with what they had: what fails so often is too slow for its share,
+// and every further analysis would read the whole run again to say the same.
+const maxRCAReadAttempts = 3
+
+// settleRCAReads makes the limitations of evidence that could not be read just
+// then ones that stand, once the attempts at it are used up.
+func settleRCAReads(limitations []rca.Limitation, attempt int) []rca.Limitation {
+	if attempt < maxRCAReadAttempts-1 {
+		return limitations
+	}
+	out := slices.Clone(limitations)
+	for i := range out {
+		switch out[i].Code {
+		case rca.LimitationStageSkipped:
+			out[i].Code = limitationDetectionEvidenceCut
+		case rca.LimitationRollingInterrupted:
+			out[i].Code = limitationRollingBaselineCut
+		case limitationPhaseAttributionInterrupted:
+			out[i].Code = limitationPhaseAttributionUnavailable
+		default:
+			continue
+		}
+		out[i].Detail += fmt.Sprintf(". It was so in %d analyses, so an identical request does not try again", attempt+1)
+	}
+	return out
+}
+
+// rcaBaselineGivenUp reports whether a completed analysis has an automatic
+// baseline it was not compared with, because reading it took too long.
+func rcaBaselineGivenUp(analysis *storage.RCAAnalysis) bool {
+	if analysis == nil || analysis.State != storage.RCAStateCompleted {
+		return false
+	}
+	payload := rcaAnalysisPayloadOf(analysis)
+	return payload.BaselineSelection != nil && !payload.BaselineNamed && payload.Assessment != nil &&
+		slices.ContainsFunc(payload.Assessment.Coverage, func(c rca.Coverage) bool {
+			return c.Evidence == "baseline" && c.Status == rca.CoverageMissing && strings.HasPrefix(c.Detail, detailBaselineNotRead)
+		})
+}
+
+// lookupRunArchive is a run's archive record, false without one. An error says
+// that it could not be looked up just now, not that there is none.
+func (s *Server) lookupRunArchive(ctx context.Context, id string) (*storage.RunArchiveRecord, bool, error) {
+	archives := s.archiveDomainService()
+	if reader, ok := archives.(interface {
+		LookupRunArchiveContext(context.Context, string) (*storage.RunArchiveRecord, bool, error)
+	}); ok {
+		return reader.LookupRunArchiveContext(ctx, id)
+	}
+	record, ok := archives.GetRunArchiveContext(ctx, id)
+	return record, ok, nil
+}
+
 type rcaBaselineInput struct {
 	TestID string
 	Digest string
@@ -890,7 +949,15 @@ func (s *Server) rcaBaselineArchive(ctx context.Context, currentID, project, bas
 	}
 	archives := s.archiveDomainService()
 	baseline, ok := archives.GetTestSummary(baselineID)
-	if !ok || baseline == nil || normalizeProjectID(baseline.ProjectID) != project {
+	if !ok || baseline == nil {
+		if reader, reads := s.store.(rcaRunBaselineStore); reads {
+			if _, err := reader.GetTestContext(ctx, baselineID); err != nil && !storedRecordUnreadable(err) {
+				return rcaBaselineInput{}, http.StatusServiceUnavailable, "baseline run could not be read just now; retry the analysis"
+			}
+		}
+		return rcaBaselineInput{}, http.StatusNotFound, "baseline run not found in project"
+	}
+	if normalizeProjectID(baseline.ProjectID) != project {
 		return rcaBaselineInput{}, http.StatusNotFound, "baseline run not found in project"
 	}
 	if baseline.ID == currentID {
@@ -899,18 +966,29 @@ func (s *Server) rcaBaselineArchive(ctx context.Context, currentID, project, bas
 	if s.rcaArchiveFinalizing(baseline.ID) {
 		return rcaBaselineInput{}, http.StatusConflict, "baseline archive is being finalized; retry the analysis after finalization"
 	}
-	record, ok := archives.GetRunArchiveContext(ctx, baseline.ID)
+	// What fails for good is a run that cannot be a baseline; what may pass is
+	// worth another request.
+	unavailable := func(err error) (rcaBaselineInput, int, string) {
+		if isTransientArchiveError(err) {
+			return rcaBaselineInput{}, http.StatusServiceUnavailable, "baseline archive unavailable"
+		}
+		return rcaBaselineInput{}, http.StatusNotFound, "baseline run has no readable archive"
+	}
+	record, ok, err := s.lookupRunArchive(ctx, baseline.ID)
+	if err != nil {
+		return rcaBaselineInput{}, http.StatusServiceUnavailable, "baseline archive could not be looked up just now; retry the analysis"
+	}
 	if !ok {
 		return rcaBaselineInput{}, http.StatusNotFound, "baseline run has no archive"
 	}
 	lease, err := acquireArchiveMaterialized(ctx, record)
 	if err != nil {
-		return rcaBaselineInput{}, http.StatusServiceUnavailable, "baseline archive unavailable"
+		return unavailable(err)
 	}
 	defer lease.Release()
 	manifest, err := loadRunArchiveManifestFromRecord(record)
 	if err != nil {
-		return rcaBaselineInput{}, http.StatusServiceUnavailable, "baseline archive unavailable"
+		return unavailable(err)
 	}
 	digest, err := rcaEvidenceDigest(manifest)
 	if err != nil {
@@ -1319,7 +1397,7 @@ func (s *Server) runRCAAnalysis(ctx context.Context, store storage.RCAStore, ana
 			return nil, err
 		}
 		detection := evidence.input.Detection
-		record = &rcaCauseRecord{Measured: rca.MeasureCauses(assessment, evidence.input), Workload: evidence.workload}
+		record = &rcaCauseRecord{Measured: rca.MeasureCauses(assessment, evidence.input), Workload: evidence.workload, Environment: evidence.environment}
 		record.Measured.Run = analysis.TestID
 		excerpts = rcaEvidenceExcerpts(assessment, detection.Series)
 		charts = rcaHypothesisCharts(assessment, detection.Series, detection.Levels, func(h rca.Hypothesis) []string {
@@ -1402,6 +1480,8 @@ type rcaAnalysisEvidence struct {
 	budgeter *rca.Budgeter
 	// workload is the load the run offered.
 	workload rca.WorkloadKey
+	// environment is the CI environment it says it ran against.
+	environment string
 	// deviceFiles says that the run kept devices' logs, video or screenshots.
 	deviceFiles bool
 	// complete adds to an assessment what is known apart from the engine.
@@ -1522,6 +1602,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 		if err != nil {
 			return nil, readErr(err)
 		}
+		baselineLimitations = settleRCAReads(baselineLimitations, payload.Attempt)
 		defer baselineArchive.release()
 		if baselineArchive.comparable() && baselineArchive.rowsErr == nil && baselineArchive.rows != nil {
 			rows.compareWith(baselineArchive.rows)
@@ -1536,6 +1617,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 		historyCtx, cancel := rcaReadShare(readCtx)
 		history, historyLimitations = s.readRCABaselineHistory(historyCtx, payload.BaselineSelection, rca.DefaultBudget)
 		cancel()
+		historyLimitations = settleRCAReads(historyLimitations, payload.Attempt)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -1550,6 +1632,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	if err != nil {
 		return nil, err
 	}
+	phaseLimitations = settleRCAReads(phaseLimitations, payload.Attempt)
 	// The engine's budget starts here, with the evidence in hand; the
 	// detection reads below check it, as the stages do.
 	budget := rca.DefaultBudget
@@ -1622,7 +1705,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 		}
 		input.Detection.Series = append(input.Detection.Series, imported...)
 		input.Detection.LeaveOut(leftOut...)
-		input.Detection.Limitations = append(input.Detection.Limitations, limitations...)
+		input.Detection.Limitations = append(input.Detection.Limitations, settleRCAReads(limitations, payload.Attempt)...)
 	}
 	input.Detection.Limitations = append(input.Detection.Limitations, semantics.limitations()...)
 	// Browser document metrics join as their measurement tuples' final
@@ -1693,8 +1776,12 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	}
 	var targetLimitations []rca.Limitation
 	input.Targets, targetLimitations = archiveTargets(manifest, rows.names, rows.devices, input.Detection.Series)
+	input.Detection.Limitations = append(input.Detection.Limitations, boundSeriesNodes(input.Detection.Series)...)
+	if input.Detection.Baseline != nil {
+		boundSeriesNodes(input.Detection.Baseline.Series)
+	}
 	attachBoundSources(input.Detection.Series, bindings)
-	return &rcaAnalysisEvidence{input: input, budgeter: budgeter, workload: comparisonWorkloadKey(&baselineComparisonRun{manifest: manifest}, nil, ""), deviceFiles: manifest.DeviceEvidenceFile != "", complete: func(assessment *rca.Assessment) {
+	return &rcaAnalysisEvidence{input: input, budgeter: budgeter, workload: comparisonWorkloadKey(&baselineComparisonRun{manifest: manifest}, nil, ""), environment: recordedEnvironment(manifest), deviceFiles: manifest.DeviceEvidenceFile != "", complete: func(assessment *rca.Assessment) {
 		var limitations []rca.Limitation
 		assessment.CoverageGuidance, limitations = guideRCACoverage(assessment.CoverageGuidance, manifest, input.Detection.Series, semantics, rows.devices)
 		assessment.Limitations = append(assessment.Limitations, limitations...)
@@ -1927,8 +2014,11 @@ type rcaBaselineArchive struct {
 	rows            *rcaRowCollectors
 	rowsErr         error
 	// resources are its generators' samples, and runGenerators the run's own.
-	resources     []ResourceSample
-	resourcesErr  error
+	resources    []ResourceSample
+	resourcesErr error
+	// interrupted is why something of it could not be read just now, though it
+	// may be there: nothing may be concluded from its absence.
+	interrupted   error
 	runGenerators generatorEvidence
 }
 
@@ -1968,18 +2058,25 @@ func (s *Server) readRCAComparedArchive(ctx, readCtx context.Context, manifest *
 	defer cancel()
 	b := s.readRCABaselineArchive(baselineCtx, manifest, payload.Request.BaselineTestID, payload.Inputs.Baseline)
 	err := baselineCtx.Err()
+	detail := detailBaselineNotRead + " within its share of the evidence read time"
 	if err == nil {
-		return b, nil, nil
+		if b.interrupted == nil {
+			return b, nil, nil
+		}
+		slog.Warn("a baseline archive could not be read for a root-cause analysis", "baseline_test_id", b.testID, "error", b.interrupted)
+		err, detail = fmt.Errorf("the baseline's archive could not be read just now; request the analysis again: %w", b.interrupted), detailBaselineNotRead+", for it did not answer just then"
 	}
 	b.release()
 	if !automatic || ctx.Err() != nil {
 		return nil, nil, err
 	}
-	const late = "the automatic baseline's archive was not read within its share of the evidence read time"
 	// As a stage the budget skipped, it does not answer an identical request.
-	return &rcaBaselineArchive{testID: b.testID, coverage: rca.Coverage{Evidence: "baseline", Status: rca.CoverageMissing, Detail: late}},
-		[]rca.Limitation{{Code: rca.LimitationStageSkipped, Detail: "baseline comparison: " + late}}, nil
+	return &rcaBaselineArchive{testID: b.testID, coverage: rca.Coverage{Evidence: "baseline", Status: rca.CoverageMissing, Detail: detail}},
+		[]rca.Limitation{{Code: rca.LimitationStageSkipped, Detail: "baseline comparison: " + detail}}, nil
 }
+
+// detailBaselineNotRead begins why an automatic baseline was given up.
+const detailBaselineNotRead = "the automatic baseline's archive was not read"
 
 // readRCABaselineArchive reads the baseline run's archive: materializing it,
 // its manifest and digest check, the workload qualification against the run
@@ -1989,17 +2086,23 @@ func (s *Server) readRCAComparedArchive(ctx, readCtx context.Context, manifest *
 // budget starts.
 func (s *Server) readRCABaselineArchive(ctx context.Context, manifest *RunArchiveManifest, baselineID, digest string) *rcaBaselineArchive {
 	b := &rcaBaselineArchive{testID: baselineID, coverage: rca.Coverage{Evidence: "baseline", Status: rca.CoverageMissing, Detail: "baseline archive unavailable"}}
-	record, ok := s.archiveDomainService().GetRunArchiveContext(ctx, baselineID)
-	if !ok {
+	// passing notes a failure that may be gone by the next request.
+	passing := func(err error) {
+		if b.interrupted == nil && isTransientArchiveError(err) {
+			b.interrupted = err
+		}
+	}
+	record, ok, err := s.lookupRunArchive(ctx, baselineID)
+	if passing(err); err != nil || !ok {
 		return b
 	}
 	lease, err := acquireArchiveMaterialized(ctx, record)
-	if err != nil {
+	if passing(err); err != nil {
 		return b
 	}
 	b.record, b.lease = record, lease
 	baselineManifest, err := loadRunArchiveManifestFromRecord(record)
-	if err != nil {
+	if passing(err); err != nil {
 		return b
 	}
 	if current, err := rcaEvidenceDigest(baselineManifest); err != nil || current != digest {
@@ -2024,6 +2127,7 @@ func (s *Server) readRCABaselineArchive(ctx context.Context, manifest *RunArchiv
 		return b
 	}
 	if b.summaries, b.summariesErr = readAllArchiveSummariesContext(ctx, record); b.summariesErr != nil {
+		passing(b.summariesErr)
 		return b
 	}
 	b.resources, b.resourcesErr = readAllArchiveRecordsContext[ResourceSample](ctx, record, func(m *RunArchiveManifest) string { return m.ResourceSamplesFile })
@@ -2037,6 +2141,8 @@ func (s *Server) readRCABaselineArchive(ctx context.Context, manifest *RunArchiv
 	if b.rowsErr == nil {
 		b.rowsErr = b.rows.percentiles.fillFromIntervals(ctx, record, baselineManifest)
 	}
+	passing(b.resourcesErr)
+	passing(b.rowsErr)
 	b.rows.instances.finish()
 	return b
 }

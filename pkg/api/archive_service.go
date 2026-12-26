@@ -70,6 +70,15 @@ func (service *testRunnerArchiveService) GetRunArchiveContext(ctx context.Contex
 	return service.runner.GetRunArchiveContext(ctx, id)
 }
 
+// LookupRunArchiveContext is GetRunArchiveContext that also says when the lookup
+// itself failed (TestRunner.LookupRunArchiveContext).
+func (service *testRunnerArchiveService) LookupRunArchiveContext(ctx context.Context, id string) (*storage.RunArchiveRecord, bool, error) {
+	if service == nil || service.runner == nil {
+		return nil, false, nil
+	}
+	return service.runner.LookupRunArchiveContext(ctx, id)
+}
+
 func (service *testRunnerArchiveService) GetRunArchiveManifest(id string) (*RunArchiveManifest, error) {
 	if service == nil || service.runner == nil {
 		return nil, fmt.Errorf("test runner is unavailable")

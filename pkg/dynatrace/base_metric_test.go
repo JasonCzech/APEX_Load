@@ -3,15 +3,15 @@ package dynatrace
 import "testing"
 
 func TestMerged(t *testing.T) {
-	for selector, want := range map[string]bool{
-		"builtin:host.cpu.usage":                                                         false,
-		"builtin:host.cpu.usage:splitBy():avg":                                           true,
-		`builtin:host.disk.utilTime:merge("dt.entity.disk"):max`:                         true,
-		`builtin:host.cpu.usage:filter(eq("dt.entity.host","HOST-1")):splitBy():avg`:     false,
-		`builtin:host.cpu.usage:filter(eq("dt.entity.host_group","HG-1")):splitBy():avg`: true,
+	for selector, want := range map[string][2]bool{
+		"builtin:host.cpu.usage":                                                         {},
+		"builtin:host.cpu.usage:splitBy():avg":                                           {true, false},
+		`builtin:host.disk.utilTime:merge("dt.entity.disk"):max`:                         {true, false},
+		`builtin:host.cpu.usage:filter(eq("dt.entity.host","HOST-1")):splitBy():avg`:     {true, true},
+		`builtin:host.cpu.usage:filter(eq("dt.entity.host_group","HG-1")):splitBy():avg`: {true, false},
 	} {
-		if got := Merged(selector); got != want {
-			t.Errorf("%s: %v", selector, got)
+		if merged, onePlace := Merged(selector); [2]bool{merged, onePlace} != want {
+			t.Errorf("%s: %v %v", selector, merged, onePlace)
 		}
 	}
 }

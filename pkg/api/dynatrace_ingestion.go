@@ -13,7 +13,6 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/deeplink"
 	"github.com/jasonczech/apexload/pkg/dynatrace"
-	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -270,7 +269,7 @@ type dynatraceCancellationStore interface {
 
 func (s *Server) cancelAbandonedDirectDynatrace(parent context.Context, store dynatraceCancellationStore, job storage.RunMonitorJob) {
 	term, err := s.runner.captureExecutionLeaseTerm()
-	if err != nil || job.DynatraceSnapshot == nil || job.ProviderCursor == "" {
+	if err != nil || job.DynatraceSnapshot == nil {
 		return
 	}
 	ctx, cancel := s.runner.executionOperationContext(parent)
@@ -278,14 +277,19 @@ func (s *Server) cancelAbandonedDirectDynatrace(parent context.Context, store dy
 	ctx, stop := context.WithTimeout(ctx, 5*time.Second)
 	defer stop()
 	client, err := s.nativeDynatraceClient(ctx, job.DynatraceSnapshot, "direct:"+s.controllerID, job.Source.Dynatrace)
-	if err != nil || client.Cancel(ctx, job.ProviderCursor) != nil || !s.runner.executionLeaseTermCurrent(term) {
+	if err != nil {
 		return
 	}
 	name, owner, generation := "", "", uint64(0)
 	if s.runner.durableExecutionFence {
 		name, owner, generation = s.runner.executionLeaseName(), term.ownerID, term.generation
 	}
-	_, _ = store.ClearDynatraceCancellationCursorFenced(job.ProjectID, job.ID, job.ProviderCursor, name, owner, generation)
+	for _, cursor := range []string{job.AbandonedCursor, job.ProviderCursor} {
+		if cursor == "" || client.Cancel(ctx, cursor) != nil || !s.runner.executionLeaseTermCurrent(term) {
+			continue
+		}
+		_, _ = store.ClearDynatraceCancellationCursorFenced(job.ProjectID, job.ID, cursor, name, owner, generation)
+	}
 }
 
 // pullDynatraceDiagnostics asks for the problems, events and entities of one
@@ -323,13 +327,6 @@ func (s *Server) pullDynatraceDiagnostics(ctx context.Context, job storage.RunMo
 	}
 	if !selection.Problems && !selection.Events && selection.TopologyMode == "" {
 		return answer, errors.New("it collects neither problems, events nor topology")
-	}
-	// What the run did not collect was never seen before the window, so the time
-	// that says whether it is usual is asked about too.
-	if selection.Problems && !source.Problems || selection.Events && !source.Events {
-		if pull.From = pull.From.Add(-rca.EventHabitSpan); pull.From.Before(job.StartedAt) {
-			pull.From = job.StartedAt.UTC()
-		}
 	}
 	client, err := s.nativeDynatraceClient(ctx, snapshot, "direct:"+s.controllerID, &selection)
 	if err != nil {

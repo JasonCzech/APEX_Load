@@ -17,6 +17,13 @@ import (
 // sketches says whether its intervals kept distributions.
 func lostGeneratorRun(t *testing.T, sketches bool, change func(*RunArchiveManifest)) (*percentileCollector, rca.Series) {
 	t.Helper()
+	return lostGeneratorRunOf(t, "transaction", "Checkout", sketches, change)
+}
+
+// lostGeneratorRunOf is lostGeneratorRun of a transaction or action whose series
+// has another name than its rows' Checkout.
+func lostGeneratorRunOf(t *testing.T, node, stored string, sketches bool, change func(*RunArchiveManifest)) (*percentileCollector, rca.Series) {
+	t.Helper()
 	const seconds, bucket = 1200, 10
 	server, store := baselineTestServer(t)
 	record := exemplarArchiveFixture(t, server, store, "rca-lost", nil)
@@ -24,7 +31,7 @@ func lostGeneratorRun(t *testing.T, sketches bool, change func(*RunArchiveManife
 	var summaries []IntervalSummaryRecord
 	var distributions []IntervalDistributionRecord
 	var rows []TransactionEvent
-	p95 := rca.Series{ID: "transaction/Checkout/p95_ms", Kind: rca.SeriesLatency, Unit: "ms", Observation: rca.ObservationInterval, Bucket: bucket * time.Second}
+	p95 := rca.Series{ID: node + "/" + stored + "/p95_ms", Kind: rca.SeriesLatency, Unit: "ms", Observation: rca.ObservationInterval, Bucket: bucket * time.Second}
 	for i := range seconds / bucket {
 		start := exemplarFixtureStart.Add(time.Duration(i) * bucket * time.Second)
 		end := start.Add(bucket * time.Second)
@@ -36,7 +43,7 @@ func lostGeneratorRun(t *testing.T, sketches bool, change func(*RunArchiveManife
 			}
 			sketch.Add(ms * 1e6)
 			if n%2 == 0 {
-				rows = append(rows, TransactionEvent{Timestamp: end.Add(-time.Duration((ms + 1) * float64(time.Millisecond))), Population: "transaction", BusinessTransaction: true, ActionName: "Checkout", DurationMs: ms, Success: true})
+				rows = append(rows, TransactionEvent{Timestamp: end.Add(-time.Duration((ms + 1) * float64(time.Millisecond))), Population: node, BusinessTransaction: node == "transaction", ActionName: "Checkout", DurationMs: ms, Success: true})
 			}
 		}
 		metric := IntervalDistributionMetric{Count: sketch.Count(), P95: sketch.Quantile(.95) / 1e6, PercentileQuality: intervalPercentileNativeScalar}
@@ -45,7 +52,7 @@ func lostGeneratorRun(t *testing.T, sketches bool, change func(*RunArchiveManife
 		}
 		summaries = append(summaries, IntervalSummaryRecord{Timestamp: end, SampleWindowSeconds: bucket})
 		distributions = append(distributions, IntervalDistributionRecord{Schema: intervalDistributionSchema, Timestamp: end, WindowSeconds: bucket, Source: intervalDistributionSourceNative,
-			Dimensions: map[string]map[string]IntervalDistributionMetric{"transaction": {"Checkout": metric}}})
+			Dimensions: map[string]map[string]IntervalDistributionMetric{node: {stored: metric}}})
 		p95.Points = append(p95.Points, rca.SeriesPoint{At: start, Value: sketch.Quantile(.95) / 1e6, Valid: true, Count: int32(sketch.Count())})
 	}
 	writeArchiveSidecar(t, record, intervalDistributionsArchiveFileName, distributions, func(m *RunArchiveManifest) {
@@ -73,13 +80,19 @@ func lostGeneratorRun(t *testing.T, sketches bool, change func(*RunArchiveManife
 // The rows of a lost generator are gone, but its intervals were stored: the
 // p50, p99 and shape come from those.
 func TestRCAPercentilesOfALostGenerator(t *testing.T) {
-	c, p95 := lostGeneratorRun(t, true, nil)
+	for _, of := range [][2]string{{"transaction", "Checkout"}, {"action", "Checkout"}, {"action", "child:Checkout"}, {"transaction", "aggregate:Checkout"}} {
+		t.Run(of[0]+" "+of[1], func(t *testing.T) { percentilesOfALostGenerator(t, of[0], of[1]) })
+	}
+}
+
+func percentilesOfALostGenerator(t *testing.T, node, stored string) {
+	c, p95 := lostGeneratorRunOf(t, node, stored, true, nil)
 	series, limitations := c.percentileSeries([]rca.Series{p95}, nil, c.rows.levels, rca.MaxSeriesPoints)
 	if strings.Contains(limitationCodes(limitations), rca.LimitationPercentilesUnavailable) || len(series) != 2 {
 		t.Fatalf("%d series, %+v", len(series), limitations)
 	}
 	// The log-normal's own p50 and p99, before and after.
-	for id, want := range map[string]float64{"transaction/Checkout/p50_ms": 200, "transaction/Checkout/p99_ms": 200 * math.Exp(.2*2.326)} {
+	for id, want := range map[string]float64{node + "/" + stored + "/p50_ms": 200, node + "/" + stored + "/p99_ms": 200 * math.Exp(.2*2.326)} {
 		s := seriesByID(series)[id]
 		if s.Evidence.Kind != "interval" || len(s.Points) == 0 {
 			t.Fatalf("%s: %+v", id, s.Evidence)

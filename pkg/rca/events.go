@@ -137,11 +137,13 @@ func (o *detectOutput) events(s Series, levels []LoadLevel) {
 	// the symptoms are known.
 	var had []time.Time
 	if s.Kind == SeriesEvent {
+		had = slices.Clone(s.Earlier)
 		for _, p := range s.Points {
 			if usable(p) && p.Value > 0 {
 				had = append(had, p.At)
 			}
 		}
+		slices.SortFunc(had, time.Time.Compare)
 	}
 	for index, span := range segments(s, s.eventLevels(levels)) {
 		label := levels[index].Label()

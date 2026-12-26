@@ -120,6 +120,7 @@ type protocolTarget struct {
 	label, target string
 	page          bool
 	rows          int
+	canceled      int
 	// timed says requests recorded the server's time, which then judges the
 	// dependency instead of a time around the whole call.
 	timed  bool
@@ -152,6 +153,8 @@ type protocolCollector struct {
 	// cutRows had more entries than are read, bareRows none, and censored
 	// entries were still loading when their action ended.
 	pageRows, cutRows, bareRows, censored int
+	// canceled entries were given up by the page, or with it.
+	canceled int
 	// untiedRows are of actions past the bound on those page metrics are tied to.
 	untiedRows int
 	unresolved map[string]bool
@@ -335,8 +338,8 @@ func (c *protocolCollector) addPage(tx *TransactionEvent, window int) {
 		entries = entries[:rca.MaxBrowserRowEntries]
 	}
 	type load struct {
-		requests, failed, timed int
-		ms                      float64
+		requests, failed, timed, canceled int
+		ms                                float64
 	}
 	loads := map[string]*load{}
 	for i := range entries {
@@ -349,15 +352,17 @@ func (c *protocolCollector) addPage(tx *TransactionEvent, window int) {
 			c.censored++
 			continue
 		}
-		// A navigation that left the page cancels what it was loading.
-		if entry.FailureKind == "canceled" {
-			continue
-		}
 		l := loads[host]
 		if l == nil {
 			l = &load{}
 			loads[host] = l
 			c.pageHosts = append(c.pageHosts, host)
+		}
+		// A navigation that left the page cancels what it was loading: that
+		// is no error, and how long it would have taken is not known.
+		if entry.FailureKind == "canceled" {
+			l.canceled++
+			continue
 		}
 		l.requests++
 		cached := entry.BrowserEvidence != nil && entry.BrowserEvidence.Cache != nil && *entry.BrowserEvidence.Cache
@@ -374,7 +379,12 @@ func (c *protocolCollector) addPage(tx *TransactionEvent, window int) {
 		if t == nil {
 			return true
 		}
-		if l := loads[host]; window >= 0 {
+		l := loads[host]
+		if l.canceled > 0 {
+			c.canceled += l.canceled
+			t.canceled += l.canceled
+		}
+		if window >= 0 && l.requests > 0 {
 			t.rows++
 			c.count(t, measurePageErrorRate, window, float64(l.failed)*100, l.requests)
 			if l.timed > 0 {
@@ -591,6 +601,20 @@ func (c *protocolCollector) consoleSeries() (rca.Series, bool) {
 	return s, true
 }
 
+// mostCanceled names the hosts most of the canceled resources were of.
+func (c *protocolCollector) mostCanceled() string {
+	hosts := slices.DeleteFunc(c.busiest(true), func(t *protocolTarget) bool { return t.canceled == 0 })
+	slices.SortStableFunc(hosts, func(a, b *protocolTarget) int { return cmp.Compare(b.canceled, a.canceled) })
+	var names []string
+	for _, t := range hosts[:min(len(hosts), 3)] {
+		names = append(names, fmt.Sprintf("%d of %s", t.canceled, t.target))
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(names, ", ") + ")"
+}
+
 func (c *protocolCollector) limitations(sparse int) []rca.Limitation {
 	var out []rca.Limitation
 	droppedHosts := 0
@@ -618,6 +642,9 @@ func (c *protocolCollector) limitations(sparse int) []rca.Limitation {
 	}
 	if c.censored > 0 {
 		partial = append(partial, fmt.Sprintf("%d resources were still loading when their action ended", c.censored))
+	}
+	if c.canceled > 0 {
+		partial = append(partial, fmt.Sprintf("%d resources were given up when the page was left%s, for which no time or error is known", c.canceled, c.mostCanceled()))
 	}
 	if len(partial) > 0 {
 		out = append(out, rca.Limitation{Code: limitationBrowserPartial, Detail: fmt.Sprintf("of %d browser actions, %s; so what is counted of their hosts is a lower bound", c.pageRows, strings.Join(partial, ", "))})

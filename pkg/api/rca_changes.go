@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -92,7 +93,7 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 		if a.Commit != b.Commit {
 			add(rca.ChangeBuild, run, "", shortCommit(a.Commit), shortCommit(b.Commit))
 		}
-		if a.Environment != b.Environment {
+		if !strings.EqualFold(a.Environment, b.Environment) {
 			add(rca.ChangeEnvironment, run, "", archiveFirstNonEmpty(a.Environment, noneRecorded), archiveFirstNonEmpty(b.Environment, noneRecorded))
 		}
 	}
@@ -176,7 +177,16 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 		if before.Inputs != nil && after.Inputs != nil {
 			data = append(data, changedInputs(inputsBefore[name], inputsAfter[name])...)
 		}
-		slices.SortFunc(data, func(x, y rca.RunChange) int { return strings.Compare(x.Subject, y.Subject) })
+		// Of two about one dataset, what certainly changed is the one to name.
+		doubt := func(c rca.RunChange) int {
+			if c.Uncertain {
+				return 1
+			}
+			return 0
+		}
+		slices.SortStableFunc(data, func(x, y rca.RunChange) int {
+			return cmp.Or(strings.Compare(x.Subject, y.Subject), cmp.Compare(doubt(x), doubt(y)))
+		})
 		data = slices.CompactFunc(data, func(x, y rca.RunChange) bool { return x.Subject == y.Subject })
 		for _, c := range data {
 			explained[name] = true

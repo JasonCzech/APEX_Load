@@ -98,6 +98,42 @@ func TestDynatraceSingleControllerCancellationClearsOnlyTerminalCursor(t *testin
 	}
 }
 
+// A request whose window reaches past the load's end is given up when the run
+// ends, and cancelled once the monitor has ended too.
+func TestDynatraceRequestGivenUpAtTheRunsEndIsCancelled(t *testing.T) {
+	s, source, start := dynatraceMonitorFixture(t)
+	jobs, err := s.StartRunMonitors(source.ProjectID, "monitor-run", "monitor-scenario", start, start.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	until := start.Add(2 * time.Minute)
+	const cursor = "private-given-up-cursor"
+	acceptDynatraceFixture(t, s, source, 0, ProviderMonitorBatch{QueryFromUTC: start, QueryUntilUTC: until, Progress: &analysis.ProviderQueryProgress{NextQuery: 0, TotalQueries: 1, Cursor: cursor}}, until)
+	run, _ := s.GetTest("monitor-run")
+	end := until.Add(-time.Minute)
+	run.Status, run.EndTime = "COMPLETE", &end
+	if _, err := s.SaveTestWithRunMonitors(run, "", "", true); err != nil {
+		t.Fatal(err)
+	}
+	job, err := s.GetRunMonitorJob(source.ProjectID, jobs[0].ID)
+	if err != nil || job.State != "reconciling" || job.ProviderCursor != "" || job.AbandonedCursor != cursor {
+		t.Fatalf("%+v %v", job, err)
+	}
+	expired := pastDrain(t, s, source.ProjectID, job.ID)
+	if err := s.CloseExpiredProviderMonitors(source.ProjectID, "monitor-run", expired); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := s.PollDynatraceCancellationJobs(expired, 2); err != nil || len(pending) != 1 || pending[0].AbandonedCursor != cursor {
+		t.Fatalf("%+v %v", pending, err)
+	}
+	if ok, err := s.ClearDynatraceCancellationCursorFenced(source.ProjectID, job.ID, cursor, "", "", 0); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if pending, err := s.PollDynatraceCancellationJobs(expired, 2); err != nil || len(pending) != 0 {
+		t.Fatalf("%+v %v", pending, err)
+	}
+}
+
 func TestARunEndedByItsStatusAloneReconcilesItsMonitors(t *testing.T) {
 	s, source, start := dynatraceMonitorFixture(t)
 	checkRunEndedByItsStatusAlone(t, s, source, start)

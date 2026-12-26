@@ -182,8 +182,15 @@ func TestRCAMarkedTransactionFailsAsItsRequestDid(t *testing.T) {
 }
 
 func TestRCAErrorSignatureNamesNobody(t *testing.T) {
-	if got := rcaErrorSignature("session_lost: observer 1 (Jo.Perf+1@acme.test) was sent to sign in"); got != "session_lost: observer # (<email>) was sent to sign in" {
-		t.Fatal(got)
+	for message, want := range map[string]string{
+		"session_lost: observer 1 (Jo.Perf+1@acme.test) was sent to sign in":                "session_lost: observer # (<user>) was sent to sign in",
+		"session_lost: observer 3 (jsmith) had its Aura session rejected (invalid_session)": "session_lost: observer # (<user>) had its aura session rejected (invalid_session)",
+		"observer 3 (jsmith): its storage state is unavailable":                             "observer # (<user>): its storage state is unavailable",
+		"GET https://shop.test/u/jo%40acme.test failed":                                     "get https://shop.test/u/<email> failed",
+	} {
+		if got := rcaErrorSignature(message); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
 	}
 }
 
@@ -212,6 +219,110 @@ func TestRCAErrorStatusIsOnlyHTTPs(t *testing.T) {
 		if got := c.evidence().Series[0].Cells[0]; !slices.Equal(got.Errors, []rca.ErrorCount{tc.want}) || got.First[0].StatusCode != tc.want.Status {
 			t.Errorf("%s %q: %+v", tc.dependency, tc.message, got)
 		}
+	}
+}
+
+// A 400 the HTTP adapter records of a request it could not build is no answer.
+func TestRCAErrorOfARequestNeverSent(t *testing.T) {
+	for _, tc := range []struct {
+		message string
+		ttfb    float64
+		want    rca.ErrorCount
+	}{
+		{"http header occurrence 2 (X-Token): value holds a line break", 0, rca.ErrorCount{Class: engine.ErrorClassOther, Count: 1}},
+		{"http header occurrence 2 (X-Token): value holds a line break", 3, rca.ErrorCount{Class: engine.ErrorClassHTTP4xx, Status: 400, Count: 1}},
+		{"expected status 200, got 400", 0, rca.ErrorCount{Class: engine.ErrorClassHTTP4xx, Status: 400, Count: 1}},
+		{"", 0, rca.ErrorCount{Class: engine.ErrorClassHTTP4xx, Status: 400, Count: 1}},
+	} {
+		c := newErrorCollector(&RunArchiveManifest{}, dependencyTestWindows(2))
+		tx := errorRow("step", "action", 400, tc.message)
+		tx.DependencyType, tx.TTFBMs = "http", tc.ttfb
+		c.add(tx)
+		if got := c.evidence().Series[0].Cells[0]; !slices.Equal(got.Errors, []rca.ErrorCount{tc.want}) {
+			t.Errorf("%q: %+v", tc.message, got)
+		}
+	}
+}
+
+// failingTransactions adds rows and gives what each transaction failed by.
+func failingTransactions(t *testing.T, rows func(add func(name, population string, from, ms float64, status int, message string))) map[string]rca.FirstFailure {
+	t.Helper()
+	c := newErrorCollector(&RunArchiveManifest{}, dependencyTestWindows(6))
+	rows(func(name, population string, from, ms float64, status int, message string) {
+		tx := errorRow(name, population, status, message)
+		tx.Timestamp, tx.DurationMs, tx.VUserID, tx.EventID = exemplarFixtureStart.Add(time.Duration(from*float64(time.Second))), ms, 1, name
+		c.add(tx)
+	})
+	out := map[string]rca.FirstFailure{}
+	for _, s := range c.evidence().Series {
+		for _, cell := range s.Cells {
+			for _, f := range cell.First {
+				if kept, ok := out[s.ID]; !ok || kept.Action == "" {
+					out[s.ID] = f
+				}
+			}
+		}
+	}
+	return out
+}
+
+// lr_set_transaction records a transaction of any length the script likes, which
+// enclosed nothing: what failed before it began says nothing of it, and what an
+// open transaction failed by stays.
+func TestRCAErrorsBesideASetTransaction(t *testing.T) {
+	got := failingTransactions(t, func(add func(name, population string, from, ms float64, status int, message string)) {
+		add("GET /login", "action", 1, 10, 404, "")
+		add("POST /order", "action", 4, 10, 503, "")
+		add("Timer", "transaction", 0.5, 5000, 0, "")
+		add("Judged", "transaction", 0.5, 5000, 0, engine.SetTransactionFailure)
+		add("Order", "transaction", 3, 3000, 0, "transaction failed")
+	})
+	if order := got["transaction/Order"]; order.Action != "POST /order" || order.StatusCode != 503 {
+		t.Errorf("%+v", order)
+	}
+	if judged := got["transaction/Judged"]; judged.Action != "" || judged.Class != engine.ErrorClassOther {
+		t.Errorf("%+v", judged)
+	}
+}
+
+// However many requests failed before a transaction, it failed by its own first.
+func TestRCAErrorsBeforeATransactionLeaveItsOwn(t *testing.T) {
+	got := failingTransactions(t, func(add func(name, population string, from, ms float64, status int, message string)) {
+		for i := range 2 * maxFailingOfVUser {
+			add(fmt.Sprintf("GET /%d", i), "action", 1+float64(i)*.05, 10, 404, "")
+		}
+		add("GET /a", "action", 5, 10, 503, "")
+		add("GET /b", "action", 5.02, 10, 0, "request timed out")
+		add("Late", "transaction", 4.9, 500, 0, "transaction failed")
+		add("Whole", "transaction", 0.5, 9000, 0, "transaction failed")
+	})
+	if late := got["transaction/Late"]; late.Action != "GET /a" {
+		t.Errorf("%+v", late)
+	}
+	if whole := got["transaction/Whole"]; whole.Action != "GET /0" {
+		t.Errorf("%+v", whole)
+	}
+}
+
+func TestRCAErrorsRememberedStayWithinTheirBound(t *testing.T) {
+	previous := maxErrorCollectorBytes
+	maxErrorCollectorBytes = 1 << 20
+	defer func() { maxErrorCollectorBytes = previous }()
+	c := newErrorCollector(&RunArchiveManifest{}, dependencyTestWindows(2))
+	for i := range 4000 {
+		tx := errorRow("GET /a", "action", 503, strings.Repeat("x", 400))
+		tx.VUserID, tx.Timestamp = i%1000, exemplarFixtureStart.Add(time.Duration(i)*time.Millisecond)
+		c.add(tx)
+		held := 0
+		for _, kept := range c.failing {
+			held += failuresBytes(kept)
+		}
+		if held != c.failingBytes || held > maxErrorCollectorBytes/8 || c.bytes+held > maxErrorCollectorBytes {
+			t.Fatalf("row %d: %d held, %d counted, %d in all", i, held, c.failingBytes, c.bytes)
+		}
+	}
+	if len(c.failing) == 0 {
+		t.Fatal("nothing is remembered")
 	}
 }
 

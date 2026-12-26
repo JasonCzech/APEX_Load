@@ -157,7 +157,7 @@ func TestRCALLMSeriesShowAStall(t *testing.T) {
 		summaries = append(summaries, IntervalSummaryRecord{Timestamp: exemplarFixtureStart.Add(time.Duration(i+1) * 10 * time.Second), SampleWindowSeconds: 10, LLM: m})
 	}
 	reader := newRCASeriesReader(-1, 100)
-	addSummaryLLMSeries(reader, rcaIdentityScope{}, summaries)
+	newLLMCollector(summaries, nil).addTo(reader, rcaIdentityScope{})
 	ttft, tokens, throttled := reader.series["transaction/llm/ttft_p95_ms"].Points, reader.series["transaction/llm/output_tokens_per_s"].Points, reader.series["transaction/llm/throttle_rate"].Points
 	if len(ttft) != 4 || !ttft[0].Valid || ttft[1].Valid || ttft[2].Valid || !ttft[3].Valid {
 		t.Errorf("%+v", ttft)

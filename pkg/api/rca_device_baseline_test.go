@@ -82,6 +82,9 @@ func TestRCADeviceAppChanges(t *testing.T) {
 		"another build":                   {appBuildManifest("bs://a", old), appBuildManifest("bs://b", shopApp("4.3.0", "131", device)), "app_build phones com.example.shop 4.2.0 (120)>4.3.0 (131)", ""},
 		"one more build":                  {of(old), of(old, shopApp("4.2.0", "121", device)), "app_build phones com.example.shop 4.2.0 (120)>4.2.0 (120), 4.2.0 (121)", ""},
 		"only declared":                   {of(shopApp("4.2.0", "", declared)), of(shopApp("4.3.0", "", declared)), "app_build phones com.example.shop 4.2.0>4.3.0 ?", ""},
+		"one declared build":              {of(shopApp("4.2.0", "120", declared)), of(shopApp("4.2.0", "120", declared)), "", unknown},
+		"as one of them declared":         {of(old), of(shopApp("4.2.0", "120", declared)), "", unknown},
+		"one declared build, one file":    {of(file(shopApp("4.2.0", "120", declared), "aa")), of(file(shopApp("4.2.0", "120", declared), "aa")), "", ""},
 		"declared in one of them":         {of(old), of(shopApp("4.3.0", "", declared)), "app_build phones com.example.shop 4.2.0 (120)>4.3.0 ?", ""},
 		"less said of it":                 {of(shopApp("4.2.0", "", declared)), of(old), "app_build phones com.example.shop unrecorded>unrecorded", unknown},
 		"one version, builds unsaid":      {of(shopApp("4.2.0", "", declared)), of(shopApp("4.2.0", "", declared)), "app_build phones com.example.shop unrecorded>unrecorded", unknown},
@@ -172,6 +175,10 @@ func TestRCADeviceMixChanges(t *testing.T) {
 	}
 	pixel, sibling := sessionEvidence("Pixel 8", "Android", "14", "aaaaaa"), sessionEvidence("Pixel 8", "Android", "14.1", "bbbbbb")
 	newer, unnamed := sessionEvidence("Pixel 8", "Android", "15", "aaaaaa"), sessionEvidence("", "Android", "14", "cccccc")
+	// A local server names no model of an iPad.
+	ipad, updated := sessionEvidence("", "iOS", "18.1", "dddddd"), sessionEvidence("", "iOS", "18.2", "dddddd")
+	upgraded, second := sessionEvidence("", "iOS", "19.0", "dddddd"), sessionEvidence("", "iOS", "18.1", "eeeeee")
+	named := sessionEvidence("iPad14,3", "iOS", "18.2", "dddddd")
 	for name, tc := range map[string]struct {
 		before, after *deviceKinds
 		want          string
@@ -182,6 +189,10 @@ func TestRCADeviceMixChanges(t *testing.T) {
 		"the same phone, not known":  {kinds(unnamed), kinds(unnamed), ""},
 		"none recorded":              {kinds(), kinds(pixel), "workload phones devices unrecorded>Pixel 8 · Android 14"},
 		"no devices":                 {kinds(), kinds(), ""},
+		"the same iPad, updated":     {kinds(ipad), kinds(updated), ""},
+		"its model known only now":   {kinds(ipad), kinds(named), ""},
+		"the same iPad, upgraded":    {kinds(ipad), kinds(upgraded), "workload phones devices iOS 18.1 · dddddd>iOS 19.0 · dddddd ?"},
+		"another iPad":               {kinds(ipad), kinds(second), "workload phones devices iOS 18.1 · dddddd>iOS 18.1 · eeeeee ?"},
 	} {
 		if got := changeLines(deviceMixChanges(tc.after, tc.before, []string{"phones"})); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
@@ -203,7 +214,7 @@ func TestRCADeviceMixChanges(t *testing.T) {
 	// A record flushed at a session's end is in no row.
 	raw, _ := json.Marshal(pixel)
 	k := newDeviceKinds([]IntervalSummaryRecord{{Device: &protocol.DeviceSummary{Sessions: []protocol.DeviceSessionRecord{{Group: "phones", Record: raw}}}}})
-	if got, known := k.ofGroup("phones"); !known || !slices.Equal(got, []string{"Pixel 8 · Android 14"}) {
+	if got := k.ofGroup("phones"); len(got) != 1 || got[0].name != "Pixel 8 · Android 14" || got[0].cohort == "" {
 		t.Fatalf("%q", got)
 	}
 }
@@ -256,6 +267,10 @@ func TestRCAAppBuildFromTheArchive(t *testing.T) {
 			unmatched := strings.Contains(limitationCodes(assessment.Limitations), rca.LimitationDeviceCohortUnmatched)
 			if slower != tc.compared || unmatched == tc.compared {
 				t.Fatalf("%+v\n%+v\n%+v", assessment.Anomalies, assessment.Limitations, assessment.Coverage)
+			}
+			// How large a change beside one device of its kind must be is said.
+			if row := rcaCoverageRow(assessment, "baseline"); row == nil || strings.Contains(row.Detail, "the launch or screen times of 1 devices") != tc.compared || strings.Contains(row.Detail, "a change below about 42% is not seen") != tc.compared {
+				t.Fatalf("%+v", row)
 			}
 			h := rcaHypothesis(assessment, "change_introduced")
 			if (h != nil) != tc.candidate {

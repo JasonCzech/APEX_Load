@@ -148,6 +148,8 @@ type readExpression struct {
 	base    prometheus.BaseMetric
 	follows bool
 	names   []string
+	// whole is how the expression combines what it reads, when it follows none.
+	whole prometheus.BaseMetric
 	// lead is the shipped metric the value still moves with (1) or against
 	// (-1), for a query that kept a preset's ID; direction 0 says neither.
 	lead      prometheus.BaseMetric
@@ -180,10 +182,10 @@ func newRCAMetricSemantics(manifest *RunArchiveManifest, decisions []rcaMetricKi
 
 // decided is the operator's decision about a metric, over what that is declared
 // to be. It says what the metric measures and leaves what it does not speak of:
-// that the metric is the limit of another and, where the two agree on the kind
-// and which way it worsens, the limit it has. A limit decided in another unit
-// than the metric's is none, and is said to be.
-func (m *rcaMetricSemantics) decided(key sourceMetric, unit string, declared signatures.Semantics) (signatures.Semantics, string, bool) {
+// that the metric is the limit of another, what its value stands for and, where
+// the two agree on the kind and which way it worsens, the limit it has. A limit
+// decided in another unit than the metric's is none, and is said to be.
+func (m *rcaMetricSemantics) decided(key sourceMetric, unit string, declared signatures.Semantics, over combined) (signatures.Semantics, string, bool) {
 	decision, ok := m.overrides[key]
 	if !ok {
 		return signatures.Semantics{}, "", false
@@ -196,13 +198,10 @@ func (m *rcaMetricSemantics) decided(key sourceMetric, unit string, declared sig
 	}
 	out := decision.semantics(unit)
 	out.Metric = declared.Metric
-	if out.Kind == declared.Kind && out.Polarity == declared.Polarity {
-		out.Summed, out.Blended = declared.Summed, declared.Blended
-		if !decision.bounds(unit) {
-			out.Bound, out.LimitedBy = declared.Bound, declared.LimitedBy
-		}
+	if out.Kind == declared.Kind && out.Polarity == declared.Polarity && !decision.bounds(unit) {
+		out.Bound, out.LimitedBy = declared.Bound, declared.LimitedBy
 	}
-	return out, seriesRole(metricsemantics.RoleOf(decision.Kind)), true
+	return over.of(out), seriesRole(metricsemantics.RoleOf(decision.Kind)), true
 }
 
 // named is what a metric's name alone says, with words added for the
@@ -219,29 +218,33 @@ func (m *rcaMetricSemantics) named(key sourceMetric, words string) (signatures.S
 // one that takes its kind's default.
 func (m *rcaMetricSemantics) provider(point analysis.MetricPoint) (signatures.Semantics, string) {
 	key := sourceMetric{point.Source, point.MetricName}
-	semantics, role, words := m.providerDeclares(point)
-	if decision, as, ok := m.decided(key, point.Unit, semantics); ok {
+	semantics, role, words, over := m.providerDeclares(point)
+	if decision, as, ok := m.decided(key, point.Unit, semantics, over); ok {
 		return decision, as
 	}
 	if words != "" {
 		return m.named(key, words)
 	}
-	return semantics, role
+	return over.of(semantics), role
 }
 
 // providerDeclares is what a monitor point's metric is declared to be, or the
-// words to read it by when it is not.
-func (m *rcaMetricSemantics) providerDeclares(point analysis.MetricPoint) (semantics signatures.Semantics, role, words string) {
+// words to read it by when it is not, and how its value combines several.
+func (m *rcaMetricSemantics) providerDeclares(point analysis.MetricPoint) (semantics signatures.Semantics, role, words string, over combined) {
 	// The keywords also read the metric a query or selector follows: its own
 	// name may say nothing.
 	words = point.MetricName + " " + point.Provider.MetricID
 	entry, follows, ok := m.queried(point)
+	if read, frozen := m.read[sourceMetric{point.Source, point.Provider.QueryID}]; frozen {
+		whole := read.whole
+		if read.follows {
+			whole = read.base
+		}
+		over = byExpression(whole, point.Dimensions)
+	}
 	if ok {
 		semantics, role = typedSemantics(entry, point.Unit)
-		if base := m.read[sourceMetric{point.Source, point.Provider.QueryID}]; base.follows {
-			semantics.Summed, semantics.Blended = base.base.Summed, blends(base.base, semantics.Polarity, point.Dimensions)
-		}
-		return semantics, role, ""
+		return semantics, role, "", over
 	}
 	words += " " + follows
 	for _, selector := range []string{point.Provider.CatalogPath, point.Provider.MetricID} {
@@ -249,68 +252,114 @@ func (m *rcaMetricSemantics) providerDeclares(point analysis.MetricPoint) (seman
 		if !ok {
 			continue
 		}
+		if over.names == nil {
+			merged, onePlace := dynatrace.Merged(selector)
+			over = byStatistic(point.Provider.Statistic, point.Dimensions)
+			over.single, over.place = !merged, onePlace
+		}
 		if entry, ok := metricsemantics.Lookup(metricsemantics.DynatraceSelector, name); ok {
 			semantics, role = typedSemantics(boundThrough(entry, 1, !own || point.Provider.Statistic == "sum"), point.Unit)
-			semantics.Summed = point.Provider.Statistic == "sum"
-			semantics.Blended = !semantics.Summed && dynatrace.Merged(selector) && standsForSeveral(point.Provider.Statistic, semantics.Polarity) && !ofOnePlace(point.Dimensions)
-			return semantics, role, ""
+			return semantics, role, "", over
 		}
 		words += " " + name
 	}
 	if entry, ok := metricsemantics.Lookup(metricsemantics.Canonical, point.MetricName); ok {
 		semantics, role = typedSemantics(entry, point.Unit)
-		return semantics, role, ""
+		return semantics, role, "", over
 	}
-	return signatures.Semantics{}, "", words
+	return signatures.Semantics{}, "", words, over
 }
 
-// standsForSeveral reports whether a statistic taken over several things hides the
-// one that is worst off.
-func standsForSeveral(statistic, polarity string) bool {
+// combined is how one value stands for several things, whatever they are said to
+// measure.
+type combined struct {
+	summed, averaged, lowest, highest bool
+	// single says it is of one thing after all.
+	single bool
+	// names reports whether the series' labels, or what was selected, name one
+	// value of a label.
+	names func(label string) bool
+	// place says one host, process or pod was selected in another way.
+	place bool
+}
+
+// byStatistic is how a statistic taken over several things combines them.
+func byStatistic(statistic string, dimensions map[string]string) combined {
+	c := combined{names: func(label string) bool { return dimensions[label] != "" }}
 	switch strings.ToLower(statistic) {
+	case "sum":
+		c.summed = true
 	case "max", "maximum":
-		return polarity == signatures.LowerIsWorse
+		c.highest = true
 	case "min", "minimum":
-		return polarity != signatures.LowerIsWorse
+		c.lowest = true
+	default:
+		c.averaged = true
 	}
-	return true
+	return c
+}
+
+func byExpression(base prometheus.BaseMetric, dimensions map[string]string) combined {
+	return combined{summed: base.Summed, averaged: base.Averaged, lowest: base.Lowest, highest: base.Highest,
+		names: func(label string) bool { return dimensions[label] != "" || base.Selects(label) }}
+}
+
+// of is what a metric measures, with what its value stands for: several added
+// up, or several that may each run out behind their average or the best of them.
+func (c combined) of(s signatures.Semantics) signatures.Semantics {
+	if s.Kind == "" || s.Source == signatures.SourceKeyword {
+		return s
+	}
+	best := c.lowest
+	if s.Polarity == signatures.LowerIsWorse {
+		best = c.highest
+	}
+	s.Summed = c.summed
+	s.Blended = (c.averaged || best) && !c.ofOne(s.Kind)
+	return s
+}
+
+// ofOne reports whether the value is of one thing of its kind. A host, a process
+// or a pod has one processor time and one memory to run out of, so the average
+// over a host's processors is the host's. It has several disks, pools and
+// devices, of which one may be full, so those need a name of their own.
+func (c combined) ofOne(kind string) bool {
+	if c.single {
+		return true
+	}
+	if c.names == nil {
+		return false
+	}
+	if kind == signatures.KindQueueDepth {
+		for label, of := range rca.PlaceDimensions {
+			if of == rca.InfraQueue && c.names(label) {
+				return true
+			}
+		}
+	}
+	place := c.place || slices.ContainsFunc(onePlaceEntities, c.names)
+	for label, of := range rca.PlaceDimensions {
+		place = place || (of == rca.InfraPod || of == rca.InfraHost || of == rca.InfraNode) && c.names(label)
+	}
+	return place && (!severalInOnePlace[kind] || slices.ContainsFunc(thingLabels, c.names))
+}
+
+// severalInOnePlace are the kinds a host, process or pod may have several of.
+var severalInOnePlace = map[string]bool{
+	signatures.KindDiskBusy: true, signatures.KindDiskQueue: true, signatures.KindPool: true, signatures.KindThreads: true, signatures.KindThreadQueue: true,
+	signatures.KindGPUCompute: true, signatures.KindGPUThermal: true, signatures.KindQueueDepth: true, signatures.KindRateLimit: true, signatures.KindBreakerOpen: true,
+}
+
+// thingLabels name one disk, pool, device or breaker of a host, process or pod.
+var thingLabels = []string{
+	"device", "disk", "disk.device", "disk_name", "mountpoint", "dt.entity.disk",
+	"pool", "pool_name", "pool.name", "db.client.connection.pool.name", "db.client.connections.pool.name", "db_client_connection_pool_name", "db_client_connections_pool_name", "datasource", "jvm.thread.pool.name",
+	"name", "id", "gpu", "gpu_id", "uuid", "UUID", "minor_number", "index", "hw.id",
 }
 
 // onePlaceEntities are the Dynatrace entities that are one host, process or pod.
-var onePlaceEntities = map[string]bool{
-	"dt.entity.host": true, "dt.entity.process_group_instance": true, "dt.entity.container_group_instance": true, "dt.entity.kubernetes_node": true, "dt.entity.cloud_application_instance": true,
-}
-
-// ofOnePlace reports whether a series' labels name the one host, process or pod
-// it is of.
-func ofOnePlace(dimensions map[string]string) bool {
-	for label, value := range dimensions {
-		kind := rca.PlaceDimensions[label]
-		if value != "" && (onePlaceEntities[label] || kind == rca.InfraPod || kind == rca.InfraHost || kind == rca.InfraNode) {
-			return true
-		}
-	}
-	return false
-}
-
-// blends reports whether a query's value stands for several things that may each
-// run out, by their average or by the best of them. What names the one pod or
-// host it is of, or the query's choice of it, says it does not: the average over
-// a host's processors is the host's.
-func blends(base prometheus.BaseMetric, polarity string, dimensions map[string]string) bool {
-	best := base.Lowest
-	if polarity == signatures.LowerIsWorse {
-		best = base.Highest
-	}
-	if !base.Averaged && !best {
-		return false
-	}
-	for label, kind := range rca.PlaceDimensions {
-		if (kind == rca.InfraPod || kind == rca.InfraHost || kind == rca.InfraNode) && (dimensions[label] != "" || base.Selects(label)) {
-			return false
-		}
-	}
-	return true
+var onePlaceEntities = []string{
+	"dt.entity.host", "dt.entity.process_group_instance", "dt.entity.container_group_instance", "dt.entity.kubernetes_node", "dt.entity.cloud_application_instance",
 }
 
 // window is how long before its time what a query returns may describe: the
@@ -336,6 +385,9 @@ func (m *rcaMetricSemantics) queried(point analysis.MetricPoint) (metricsemantic
 	expression, seen := m.read[key]
 	if !seen {
 		expression.base, expression.follows, expression.names = prometheus.ExpressionMetrics(query)
+		if !expression.follows {
+			expression.whole, _ = prometheus.LeadingMetric(query, expression.names)
+		}
 		if entry, ok := metricsemantics.Lookup(metricsemantics.PrometheusQuery, query.ID); ok {
 			expression.lead, expression.direction = prometheus.LeadingMetric(query, entry.Metrics)
 		}
@@ -408,7 +460,7 @@ func selectedPart(base prometheus.BaseMetric, dimensions map[string]string) metr
 func (m *rcaMetricSemantics) imported(source, metric, unit string, dimensions map[string]string) (signatures.Semantics, string) {
 	key := sourceMetric{source, metric}
 	semantics, role, declared := importedDeclares(metric, unit, dimensions)
-	if decision, as, ok := m.decided(key, unit, semantics); ok {
+	if decision, as, ok := m.decided(key, unit, semantics, combined{}); ok {
 		return decision, as
 	}
 	if !declared {

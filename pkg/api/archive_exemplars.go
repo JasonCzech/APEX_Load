@@ -10,7 +10,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/jasonczech/apexload/pkg/engine"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
@@ -73,6 +72,8 @@ type exemplarRow struct {
 	Success             bool      `json:"success"`
 	StatusCode          int       `json:"status_code"`
 	ErrorMessage        string    `json:"error_message"`
+	TTFBMs              float64   `json:"ttfb_ms"`
+	BytesReceived       int64     `json:"bytes_received"`
 	TraceSent           *bool     `json:"trace_sent"`
 	SentTraceID         string    `json:"sent_trace_id"`
 	SentSpanID          string    `json:"sent_span_id"`
@@ -258,7 +259,8 @@ func selectArchiveExemplars(ctx context.Context, record *storage.RunArchiveRecor
 		}
 		if !row.Success {
 			candidate.Reason = exemplarReasonError
-			candidate.ErrorClass = engine.ClassifyError(row.StatusCode, row.ErrorMessage, false)
+			// Only HTTP answers with an HTTP status.
+			candidate.ErrorClass, candidate.StatusCode = rowFailure(false, row.DependencyType, row.StatusCode, row.ErrorMessage, row.TTFBMs > 0 || row.BytesReceived > 0)
 			slot.errors = keepEarliestClasses(slot.errors, candidate)
 			return nil
 		}

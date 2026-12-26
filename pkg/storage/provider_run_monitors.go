@@ -141,9 +141,13 @@ func finishRunMonitorLoadTx(tx *storeTx, project, run string, at, now time.Time)
 			// sequence. Finish its frozen window before querying the terminal one,
 			// unless it reaches past the load's end: no batch of such a window is
 			// accepted any more, and its request is about the wrong time. What that
-			// request may scan stays reserved.
+			// request may scan stays reserved, and the controller cancels it once the job
+			// has ended (PollDynatraceCancellationJobs).
 			if j.Source.Pack != monitorprovider.PackDynatrace || j.QueryUntilUTC.IsZero() || j.QueryUntilUTC.After(end) {
 				if j.Source.Pack == monitorprovider.PackDynatrace {
+					if j.Source.ExecutorMode == "direct" {
+						j.AbandonedCursor = firstNonEmptyStorage(j.ProviderCursor, j.AbandonedCursor)
+					}
 					j.ProviderCursor = ""
 				}
 				j.QueryOffset = 0

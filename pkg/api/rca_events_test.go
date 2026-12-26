@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/dynatrace"
+	"github.com/jasonczech/apexload/pkg/elastic"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
@@ -122,6 +123,92 @@ func TestRCAEventsOfTwoEnvironmentsAreTwo(t *testing.T) {
 		if events != c.events || bound != c.bound || e.cutRare != 0 {
 			t.Errorf("%s: %v events, bound %v, %d cut", name, events, bound, e.cutRare)
 		}
+	}
+}
+
+// One event read by a Grail query, by another one and by the events API is one.
+func TestRCAEventReadByTwoQueriesCountsOnce(t *testing.T) {
+	event := func(id, backend string) monitorprovider.Diagnostic {
+		d := problemAt(id, 900, "SERVICE-1")
+		d.Kind, d.Backend = "event", backend
+		d.Properties = map[string]string{"event_type": "RESOURCE_CONTENTION_EVENT", "display_id": "ev-1"}
+		return d
+	}
+	e := eventCollector()
+	e.add("dt", event("first query's", "grail"))
+	e.add("dt", event("second query's", "grail"))
+	classic := event("ev-1", "")
+	delete(classic.Properties, "display_id")
+	e.add("dt", classic)
+	other := event("third", "grail")
+	other.Properties["display_id"] = "ev-2"
+	e.add("dt", other)
+	series, _ := e.series(-1)
+	total := 0.
+	for _, s := range series {
+		total += eventTotal(s)
+	}
+	if total != 2 {
+		t.Fatalf("%v events: %+v", total, series)
+	}
+}
+
+// Events that a source was asked for and did not read are not said to be all
+// there were.
+func TestRCAEventsOfARefusedReadAreNotComplete(t *testing.T) {
+	type rows = map[string]monitorprovider.Coverage
+	both := &dynatrace.Selection{Problems: true, Events: true, Grail: []dynatrace.GrailQuery{{Name: "errors", Kind: "log"}, {Name: "cpu", Kind: "metric"}}}
+	logs := &ElasticMonitoringMetadata{Signals: []string{"error"}}
+	for name, c := range map[string]struct {
+		source RunMonitorCoverage
+		want   string
+	}{
+		"read":                 {RunMonitorCoverage{Pack: "dynatrace", Dynatrace: both, ProviderCoverage: rows{"problems": {Status: "complete"}, "events": {Status: "empty"}, "topology": {Status: "permission_denied"}}}, ""},
+		"problems refused":     {RunMonitorCoverage{Pack: "dynatrace", Dynatrace: both, ProviderCoverage: rows{"problems": {Status: "permission_denied"}, "events": {Status: "complete"}}}, "src (not read in full: problems)"},
+		"never polled":         {RunMonitorCoverage{Pack: "dynatrace", Dynatrace: both, ProviderCoverage: rows{"executor": {Status: "unavailable"}}}, "src (not read in full: the last polls)"},
+		"error logs forbidden": {RunMonitorCoverage{Pack: "elastic", Elastic: logs, ProviderCoverage: rows{elasticErrorQuery(t): {Status: "forbidden"}}}, "src (not read in full: a log query)"},
+		"another is forbidden": {RunMonitorCoverage{Pack: "elastic", Elastic: logs, ProviderCoverage: rows{elasticErrorQuery(t): {Status: "complete"}, "a07c": {Status: "forbidden"}}}, ""},
+		"only metrics":         {RunMonitorCoverage{Pack: "dynatrace", Dynatrace: &dynatrace.Selection{}, ProviderCoverage: rows{"executor": {Status: "unavailable"}}}, ""},
+	} {
+		c.source.SourceID = "src"
+		if got := strings.Join(eventCollector(c.source).sampled, "; "); got != c.want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+func elasticErrorQuery(t *testing.T) string {
+	t.Helper()
+	definitions := elastic.QuerySignalDefinitions(elastic.Selection{Errors: true})
+	if len(definitions) == 0 {
+		t.Fatal("no error query")
+	}
+	return definitions[0].QueryID
+}
+
+// What an enrichment read of the time before its windows is no news, except for
+// a problem that was still open in one.
+func TestRCAEnrichmentReadsTheHabitOfAWindow(t *testing.T) {
+	row := func(d monitorprovider.Diagnostic) RunMonitorDiagnostic {
+		return RunMonitorDiagnostic{SourceID: "k8s", Diagnostic: d}
+	}
+	restart := func(second float64) RunMonitorDiagnostic {
+		return row(monitorprovider.Diagnostic{ID: fmt.Sprint("r", second), Provider: monitorprovider.ProviderKubernetes, Kind: "event", Status: "Warning", TimestampUTC: eventAt(second), Summary: "BackOff",
+			EntityIDs: map[string]string{"namespace": "shop", "pod": "web-1"}, Properties: map[string]string{"event_type": "BackOff", "reason": "BackOff"}})
+	}
+	open := problemAt("open", 700, "SERVICE-1")
+	closed := problemAt("closed", 700, "SERVICE-2")
+	closed.Status, closed.Properties = "CLOSED", map[string]string{"end_time": eventAt(800).Format(time.RFC3339Nano)}
+	e := eventCollector()
+	e.addEnrichment(&rcaEnrichment{Windows: []rcaEnrichmentWindow{{From: eventAt(1500), To: eventAt(1800)}}, Diagnostics: []RunMonitorDiagnostic{restart(900), restart(1150), restart(1390), restart(1640), row(open), row(closed)}})
+	series, _ := e.series(-1)
+	var got []string
+	for _, s := range series {
+		got = append(got, fmt.Sprintf("%s %v %d", s.ID, eventTotal(s), len(s.Earlier)))
+	}
+	slices.Sort(got)
+	if len(got) != 2 || !strings.HasPrefix(got[0], "event/k8s/SERVICE-1/problem 1 0") || !strings.HasSuffix(got[1], " 1 3") {
+		t.Fatalf("%q", got)
 	}
 }
 

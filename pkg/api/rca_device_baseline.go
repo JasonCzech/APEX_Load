@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"math"
@@ -102,7 +103,7 @@ func deviceAppChanges(current, baseline *RunArchiveManifest) ([]rca.RunChange, [
 		return named, opened
 	}
 	var changes []rca.RunChange
-	var unknown []string
+	var unknown, declared []string
 	for _, group := range commonGroups(current, baseline) {
 		oldNamed, old := ofGroup(baseline.Provenance.DeviceApps, group)
 		nowNamed, now := ofGroup(current.Provenance.DeviceApps, group)
@@ -126,6 +127,9 @@ func deviceAppChanges(current, baseline *RunArchiveManifest) ([]rca.RunChange, [
 			case len(pair.after) == 0:
 				c.Before, c.After = openedAppText(pair.before), noneRecorded
 			case relation == appBuildSame:
+				if onlyDeclaredSame(pair.before, pair.after) {
+					declared = append(declared, group)
+				}
 				continue
 			case relation == appBuildUnknown:
 				unknown = append(unknown, group)
@@ -141,10 +145,30 @@ func deviceAppChanges(current, baseline *RunArchiveManifest) ([]rca.RunChange, [
 	if len(unknown) > 0 {
 		limitations = append(limitations, rca.Limitation{Code: rca.LimitationAppBuildUnknown, Detail: "what app build the devices ran is not known for both the run and its baseline, so it is not known whether it changed (" + namedSome(slices.Compact(unknown)) + ")"})
 	}
+	if len(declared) > 0 {
+		limitations = append(limitations, rca.Limitation{Code: rca.LimitationAppBuildUnknown, Detail: "the app's build is the same in the run and its baseline only by what the script declares, and no device or file confirmed it: an app updated without changing the script is not seen (" + namedSome(slices.Compact(declared)) + ")"})
+	}
 	if incomplete {
 		limitations = append(limitations, rca.Limitation{Code: rca.LimitationDeviceAppsIncomplete, Detail: "the app builds the devices ran may not all be listed for the run or its baseline, so a build only one of them lists may have been in both"})
 	}
 	return changes, limitations
+}
+
+// onlyDeclaredSame reports whether builds found to be the same are so only by
+// what a script says of one of them, which stays as it is when the installed app
+// is updated: no file, upload or device says it too.
+func onlyDeclaredSame(before, after []RunArchiveDeviceApp) bool {
+	proved := func(a, b RunArchiveDeviceApp) bool {
+		return relateAppBuilds(a, b) == appBuildSame && (a.reportedByDevice() && b.reportedByDevice() || a.SHA256 != "" && a.SHA256 == b.SHA256 || a.Ref == b.Ref && deviceprovider.IsProviderAppRef(a.Ref))
+	}
+	for _, side := range [][2][]RunArchiveDeviceApp{{before, after}, {after, before}} {
+		for _, app := range side[0] {
+			if !slices.ContainsFunc(side[1], func(other RunArchiveDeviceApp) bool { return proved(app, other) }) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // commonGroups lists the groups two runs both have.
@@ -423,19 +447,36 @@ func (k *deviceKinds) cohorts() map[string]string {
 	return out
 }
 
-// ofGroup lists the kinds of device a group drove, and those of no known kind by
-// their label; known is false when there are any.
-func (k *deviceKinds) ofGroup(group string) (kinds []string, known bool) {
-	known = true
+// groupDevice is a kind of device a group drove: a cohort, or a device of no
+// known one by its label and by the unit that label is of.
+type groupDevice struct{ name, cohort, unit string }
+
+// alike reports whether two are of one kind, which one device is, whatever minor
+// version of its system it runs.
+func (d groupDevice) alike(other groupDevice) bool {
+	if d.cohort != "" && other.cohort != "" {
+		return d.cohort == other.cohort
+	}
+	return d.name == other.name || d.unit != "" && d.unit == other.unit
+}
+
+// ofGroup lists the kinds of device a group drove, by name.
+func (k *deviceKinds) ofGroup(group string) []groupDevice {
+	var kinds []groupDevice
 	for key, kind := range k.sessions {
 		if key.group != group {
 			continue
 		}
-		known = known && kind.cohort != ""
-		kinds = append(kinds, firstNonEmpty(kind.cohort, kind.labels[len(kind.labels)-1]))
+		label := kind.labels[len(kind.labels)-1]
+		device := groupDevice{name: firstNonEmpty(kind.cohort, label), cohort: kind.cohort, unit: k.units[label]}
+		if !slices.Contains(kinds, device) {
+			kinds = append(kinds, device)
+		}
 	}
-	slices.Sort(kinds)
-	return slices.Compact(kinds), known
+	slices.SortFunc(kinds, func(a, b groupDevice) int {
+		return cmp.Or(cmp.Compare(a.name, b.name), cmp.Compare(a.unit, b.unit))
+	})
+	return kinds
 }
 
 // deviceMixChanges is where a group ran on other kinds of device than in the
@@ -443,23 +484,31 @@ func (k *deviceKinds) ofGroup(group string) (kinds []string, known bool) {
 // known kind may still be alike, so of them it is uncertain. groups are those
 // of both runs.
 func deviceMixChanges(current, baseline *deviceKinds, groups []string) []rca.RunChange {
-	text := func(kinds []string) string {
-		if len(kinds) == 0 {
+	text := func(devices []groupDevice) string {
+		if len(devices) == 0 {
 			return rca.ChangeUnrecorded
 		}
+		var kinds []string
+		for _, d := range devices {
+			kinds = append(kinds, d.name)
+		}
+		kinds = slices.Compact(kinds)
 		if more := len(kinds) - maxDeviceModelsNamed; more > 0 {
 			return fmt.Sprintf("%s and %d more", strings.Join(kinds[:maxDeviceModelsNamed], ", "), more)
 		}
 		return strings.Join(kinds, ", ")
 	}
+	among := func(devices, others []groupDevice) bool {
+		return !slices.ContainsFunc(devices, func(d groupDevice) bool { return !slices.ContainsFunc(others, d.alike) })
+	}
 	var out []rca.RunChange
 	for _, group := range groups {
-		before, knownBefore := baseline.ofGroup(group)
-		after, knownAfter := current.ofGroup(group)
-		if slices.Equal(before, after) {
+		before, after := baseline.ofGroup(group), current.ofGroup(group)
+		if among(before, after) && among(after, before) {
 			continue
 		}
-		c := rca.RunChange{Kind: rca.ChangeWorkload, Scope: group, Subject: rca.ChangeSubjectDevices, Before: text(before), After: text(after), Uncertain: !knownBefore || !knownAfter}
+		unknown := slices.ContainsFunc(slices.Concat(before, after), func(d groupDevice) bool { return d.cohort == "" })
+		c := rca.RunChange{Kind: rca.ChangeWorkload, Scope: group, Subject: rca.ChangeSubjectDevices, Before: text(before), After: text(after), Uncertain: unknown}
 		if c.Before == c.After {
 			c.Before, c.After = "", ""
 		}

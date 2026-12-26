@@ -29,6 +29,8 @@ type BaseMetric struct {
 	Window time.Duration
 
 	matchers []*labels.Matcher
+	// pooled says a plain sum was read and no ratio of it yet.
+	pooled bool
 }
 
 // Only reports whether the expression selects one value of a label alone.
@@ -172,7 +174,9 @@ func positiveConstant(expr parser.Expr) (float64, bool) {
 // wanted metrics it reads: 1 as the metric does, -1 against it, and 0 when the
 // expression does not say. The numerator of a ratio leads it, also when the
 // metric is part of the denominator. It says nothing of the value's scale, but
-// Summed says several ratios were added up.
+// Summed says several ratios were added up, and Averaged, Lowest and Highest
+// that the value, not the metric, stands for several: 1 less the least that is
+// free is the most in use, and one sum over another is an average.
 func LeadingMetric(q Query, wanted []string) (BaseMetric, int) {
 	rendered, err := materializeQuery(q)
 	if err != nil {
@@ -197,6 +201,7 @@ type leading struct {
 
 func (l leading) turned() leading {
 	l.sign = -l.sign
+	l.base.Lowest, l.base.Highest = l.base.Highest, l.base.Lowest
 	return l
 }
 
@@ -210,6 +215,10 @@ func (l leading) with(other leading) leading {
 	case l.sign != other.sign:
 		l.sign = 0
 	}
+	l.base.Averaged = l.base.Averaged || other.base.Averaged
+	l.base.Lowest = l.base.Lowest || other.base.Lowest
+	l.base.Highest = l.base.Highest || other.base.Highest
+	l.base.pooled = l.base.pooled || other.base.pooled
 	return l
 }
 
@@ -240,6 +249,10 @@ func leadIn(expr parser.Expr, wanted []string) leading {
 	case *parser.AggregateExpr:
 		lead := leadIn(v.Expr, wanted)
 		lead.base.Summed = lead.base.Summed || v.Op == parser.SUM && hasRatio(v.Expr)
+		lead.base.pooled = lead.base.pooled || v.Op == parser.SUM && !hasRatio(v.Expr)
+		lead.base.Averaged = lead.base.Averaged || v.Op == parser.AVG || v.Op == parser.QUANTILE
+		lead.base.Lowest = lead.base.Lowest || v.Op == parser.MIN
+		lead.base.Highest = lead.base.Highest || v.Op == parser.MAX
 		switch v.Op {
 		case parser.SUM, parser.AVG, parser.MIN, parser.MAX, parser.QUANTILE, parser.TOPK, parser.BOTTOMK:
 			return lead
@@ -277,6 +290,9 @@ func leadIn(expr parser.Expr, wanted []string) leading {
 			lead := left
 			if left.none {
 				lead = right.turned()
+			}
+			if lead.base.pooled && !isConstant(v.LHS) && !isConstant(v.RHS) {
+				lead.base.Averaged, lead.base.pooled = true, false
 			}
 			if negativeConstant(v.LHS) != negativeConstant(v.RHS) {
 				return lead.turned()

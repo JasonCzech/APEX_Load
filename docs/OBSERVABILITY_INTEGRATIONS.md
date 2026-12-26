@@ -724,7 +724,9 @@ A source is created through the API; the dashboard has no form for it:
   queue.
 - **Failure.** An unknown or forbidden queue is unavailable by itself. A refused
   sign-in or an unreachable server ends the poll, so a wrong password is tried
-  once per poll and not once per queue.
+  once per poll and not once per queue. A queue manager that is unknown or
+  stopped costs only its own queues. A queue whose status could not be read keeps
+  its depth, without an age, and the poll counts as incomplete.
 - **Root cause.** `depth` with `max_depth` as its declared bound, and
   `oldest_age_ms`. Where a depth supports `broker_backlog` and was at 90% of the
   bound or more, the hypothesis says so: a full queue refuses more messages.

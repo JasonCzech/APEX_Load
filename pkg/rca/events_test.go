@@ -99,6 +99,28 @@ func TestRareProviderEvents(t *testing.T) {
 
 // eventHypotheses judges the checkout fixture, whose latency rises at 10
 // minutes, beside provider events.
+// What was read of the time before only tells whether an event is usual, and is
+// no event of the run's own.
+func TestEarlierEventsOnlyTellTheHabit(t *testing.T) {
+	judge := func(minutesBefore ...int) []Anomaly {
+		s := rareEvents("SERVICE-1", 600, 400)
+		for _, m := range minutesBefore {
+			s.Earlier = append(s.Earlier, detectStart.Add(400*detectBucket-time.Duration(m)*time.Minute))
+		}
+		found, _, _ := detect(t, DetectionInput{Levels: oneLevel(600), Series: []Series{s}})
+		return fresh(found)
+	}
+	if found := judge(); len(found) != 1 {
+		t.Fatalf("one event: %+v", found)
+	}
+	if found := judge(3); len(found) != 1 {
+		t.Fatalf("one more just before is no habit: %+v", found)
+	}
+	if found := judge(4, 8, 12); len(found) != 0 {
+		t.Fatalf("one every four minutes: %+v", found)
+	}
+}
+
 func eventHypotheses(t *testing.T, withCPU bool, events ...Series) ([]Hypothesis, []SymptomVerdicts, string, []Limitation) {
 	t.Helper()
 	anomalies, series, graph := hypothesisFixture(7*time.Minute, 10*time.Second, true)

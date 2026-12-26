@@ -653,6 +653,10 @@ func (c *Client) normalizeGrail(q GrailQuery, response grailResponse, project st
 			}
 			if q.Kind == "event" && text(record["event.id"]) != "" {
 				id = hashIdentity(q.Name, text(record["event.id"]))
+				// Its own ID, which the classic API and other queries know it by.
+				if event := text(record["event.id"]); len(event) <= 256 {
+					properties["display_id"] = event
+				}
 			}
 			evidence = append(evidence, Diagnostic{Provider: "dynatrace", Backend: "grail", ID: id, Kind: q.Kind, TimestampUTC: at.UTC(), Status: boundedText(status, 128), Severity: boundedText(text(record["event.severity"]), 128), Summary: boundedText(summary, 4096), EntityIDs: entities, Properties: properties})
 			continue

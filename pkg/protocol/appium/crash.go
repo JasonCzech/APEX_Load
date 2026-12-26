@@ -804,8 +804,8 @@ func (a *Appium) checkCrashes(ctx context.Context, action *protocol.Action, resu
 }
 
 // noteScriptAppControl follows the script's own opening and closing of
-// apps. An app whose start command succeeded (a launch's, or an activate
-// command that returned OK), even if the step then failed, becomes the most
+// apps, also by a mobile command that appium_execute runs. An app whose start
+// command succeeded (a launch's, or an activate command that returned OK), even if the step then failed, becomes the most
 // recent watched app; closing a watched app is no crash. A system app is
 // never watched. It returns the app the step brought forward, watched or
 // not ("" when it brought none).
@@ -813,7 +813,13 @@ func (a *Appium) noteScriptAppControl(action *protocol.Action, commandErr error,
 	w := a.crash
 	kind := strings.ToLower(strings.TrimSpace(action.Type))
 	var bundle string
+	closes := kind == "appium_terminate_app"
 	switch kind {
+	case "appium_execute":
+		if commandErr != nil {
+			return ""
+		}
+		bundle, closes = executedAppControl(action)
 	case launchStep:
 		if launch == nil || !launch.startedOK {
 			return ""
@@ -830,7 +836,7 @@ func (a *Appium) noteScriptAppControl(action *protocol.Action, commandErr error,
 	if bundle == "" {
 		return ""
 	}
-	if kind == "appium_terminate_app" {
+	if closes {
 		if w.watching(bundle) {
 			w.closed[bundle], w.down[bundle] = true, false
 		}
@@ -845,6 +851,35 @@ func (a *Appium) noteScriptAppControl(action *protocol.Action, commandErr error,
 		a.noteCrashRecord()
 	}
 	return bundle
+}
+
+// executedAppControl reads which app a mobile command that appium_execute ran
+// opened, or closed: "" for any other command, and for one that names no app.
+func executedAppControl(action *protocol.Action) (bundle string, closes bool) {
+	command, mobile := strings.CutPrefix(strings.TrimSpace(stringParam(action, "script")), "mobile:")
+	args, _ := action.Params["args"].(map[string]any)
+	if !mobile || args == nil {
+		return "", false
+	}
+	named := func(keys ...string) string {
+		for _, key := range keys {
+			if value, _ := args[key].(string); strings.TrimSpace(value) != "" {
+				return strings.TrimSpace(value)
+			}
+		}
+		return ""
+	}
+	switch strings.ToLower(strings.TrimSpace(command)) {
+	case "terminateapp", "removeapp", "clearapp":
+		return named("bundleId", "appId"), true
+	case "launchapp", "activateapp":
+		return named("bundleId", "appId"), false
+	case "startactivity":
+		// component is <package>/<activity>, as older drivers take it in intent.
+		bundle, _, _ = strings.Cut(named("appPackage", "package", "component", "intent"), "/")
+		return bundle, false
+	}
+	return "", false
 }
 
 // crashMessage is a step's error for an event.
@@ -967,6 +1002,10 @@ func (a *Appium) relaunchAfterCrash(ctx context.Context, action *protocol.Action
 	switch strings.ToLower(strings.TrimSpace(action.Type)) {
 	case launchStep, "appium_activate_app", "appium_terminate_app":
 		return 0, nil
+	case "appium_execute":
+		if app, _ := executedAppControl(action); app != "" {
+			return 0, nil
+		}
 	}
 	app := w.relaunchApp
 	if !w.cfg.relaunchAfterCrash || app == "" || app != w.app {

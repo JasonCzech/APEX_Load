@@ -159,6 +159,25 @@ func TestRCAPlacesOfLabels(t *testing.T) {
 	}
 }
 
+// A series of more entities than one names says so.
+func TestRCASeriesNodesAreBoundedAndSaid(t *testing.T) {
+	of := func(n int) rca.Series {
+		var nodes []string
+		for i := range n {
+			nodes = addSeriesNodes(nodes, pointNodes(analysis.MetricPoint{Dimensions: map[string]string{"namespace": "shop", "pod": fmt.Sprintf("pay-%d", i)}}))
+		}
+		return rca.Series{Nodes: nodes}
+	}
+	whole := []rca.Series{of(1), of(maxProviderSeriesNodes)}
+	if limitations := boundSeriesNodes(whole); limitations != nil || len(whole[1].Nodes) != maxProviderSeriesNodes {
+		t.Fatalf("%+v", limitations)
+	}
+	cut := []rca.Series{of(3), of(5 * maxProviderSeriesNodes)}
+	if limitations := boundSeriesNodes(cut); limitationCodes(limitations) != rca.LimitationGraphTruncated || !strings.HasPrefix(limitations[0].Detail, "1 provider series") || len(cut[1].Nodes) != maxProviderSeriesNodes {
+		t.Fatalf("%+v, %d nodes", limitations, len(cut[1].Nodes))
+	}
+}
+
 func TestRCASourceCoverageCountsWorkloadsNotReplicas(t *testing.T) {
 	collector := newGraphObservationCollector()
 	observe := func(source string, labels map[string]string) {

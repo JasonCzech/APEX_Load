@@ -106,7 +106,7 @@ func TestRCAEnrichmentReadsKubernetesEvents(t *testing.T) {
 }
 
 // A cluster is listed once for every window, each of which takes the events of
-// its own time, and what the archive has counts once.
+// its own time and of the time before it, and what the archive has counts once.
 func TestRCAEnrichmentListsAClusterOnce(t *testing.T) {
 	fake := newFakeKubernetes(t)
 	now := time.Now().UTC().Truncate(time.Second)
@@ -121,8 +121,9 @@ func TestRCAEnrichmentListsAClusterOnce(t *testing.T) {
 	for _, d := range got.Diagnostics {
 		ids = append(ids, strings.Split(d.Diagnostic.ID, "@")[0])
 	}
-	// Two pages, and the forbidden namespace, which is asked twice.
-	if !slices.Equal(ids, []string{"u1", "u3"}) || len(fake.paths) != 4 || got.Calls != len(fake.paths) || got.Stopped != "" {
+	// Two pages, and the forbidden namespace, which is asked twice. u2 is between
+	// the windows, and tells only what is usual before the second.
+	if !slices.Equal(ids, []string{"u1", "u3", "u2"}) || len(fake.paths) != 4 || got.Calls != len(fake.paths) || got.Stopped != "" {
 		t.Fatalf("%v after %d requests, %d counted: %+v", ids, len(fake.paths), got.Calls, got.Sources)
 	}
 	if source := got.Sources[0]; source.State != enrichmentPartial || source.Reason != "namespace private: the token may not list events in this namespace" {

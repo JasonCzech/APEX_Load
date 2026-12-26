@@ -136,6 +136,32 @@ func TestRCAProtocolSeries(t *testing.T) {
 	}
 }
 
+// What a page gave up is no error and took no known time, but is told of, and
+// its host is one the page used.
+func TestRCAPageResourcesGivenUp(t *testing.T) {
+	c := newTestProtocolCollector(60)
+	given := func(address string) protocol.NetworkEntry {
+		entry := resource(address, 900)
+		entry.StatusCode, entry.FailureKind = 0, "canceled"
+		return entry
+	}
+	for i := range 40 {
+		c.add(pageRow(float64(i), "Open", resource("https://shop.local/", 10), given("https://tags.partner.local/t.js"), given("https://tags.partner.local/u.js"), given("https://shop.local/beacon")))
+	}
+	if !slices.Contains(c.pageHosts, "tags.partner.local") {
+		t.Fatalf("%v", c.pageHosts)
+	}
+	causes, _, limitations := c.series()
+	for _, s := range causes {
+		if strings.Contains(s.ID, "tags.partner.local") || slices.ContainsFunc(s.Points, func(p rca.SeriesPoint) bool { return strings.Contains(s.ID, "error") && p.Value != 0 || p.Value > 100 }) {
+			t.Errorf("%s: %+v", s.ID, s.Points)
+		}
+	}
+	if len(limitations) == 0 || limitations[0].Code != limitationBrowserPartial || !strings.Contains(limitations[0].Detail, "120 resources were given up when the page was left (80 of tags.partner.local, 40 of shop.local)") {
+		t.Fatalf("%+v", limitations)
+	}
+}
+
 func TestRCAProtocolBounds(t *testing.T) {
 	c := newTestProtocolCollector(600)
 	for i := range 3000 {

@@ -2,7 +2,9 @@ package api
 
 import (
 	"cmp"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -110,8 +112,10 @@ type rcaMappingOffers struct {
 	// ids are the offers' IDs by rcaMappingPair, more than one where the analysis
 	// wrote a dependency in several ways.
 	ids map[string][]string
-	// read are the decisions the analysis was made with.
-	read []rca.GraphMapping
+	// read are the decisions the analysis was made with. unread says they are not
+	// known, as of an imported analysis, whose evidence stays where it was made.
+	read   []rca.GraphMapping
+	unread bool
 }
 
 var (
@@ -138,8 +142,11 @@ func rcaAnalysisMappingOffers(store storage.RCAStore, analysis *storage.RCAAnaly
 		offers.Request.BaselineTestID = ""
 	}
 	offers.BrowserSelection, offers.BaselineSelection = nil, nil
-	if offers.read, err = rcaMappingsRead(store, analysis, offers.Inputs); err != nil {
-		return nil, err
+	offers.read, err = rcaMappingsRead(store, analysis, offers.Inputs)
+	offers.unread = err != nil
+	lasting := err == nil || errors.Is(err, sql.ErrNoRows)
+	if !lasting {
+		slog.Warn("root-cause mapping candidates: the decisions of an analysis are unavailable", "analysis", analysis.ID, "err", err)
 	}
 	// Labels are compared with those of decisions and of other analyses, so ones
 	// from before are read as they are given now. Two that are one then keep the
@@ -166,6 +173,9 @@ func rcaAnalysisMappingOffers(store storage.RCAStore, analysis *storage.RCAAnaly
 		offers.Assessment.Graph.Aliases = nil
 	}
 	offers.Assessment.Limitations = slices.DeleteFunc(offers.Assessment.Limitations, func(l rca.Limitation) bool { return l.Code != rca.LimitationGraphUnapproved })
+	if !lasting {
+		return offers, nil
+	}
 	rcaMappingOffersMu.Lock()
 	defer rcaMappingOffersMu.Unlock()
 	if len(rcaMappingOffersCache) >= rcaMappingOffersCacheLimit {
@@ -240,9 +250,15 @@ func rcaMappingsRead(store storage.RCAStore, analysis *storage.RCAAnalysis, inpu
 	}
 	var evidence struct {
 		Mappings []rca.GraphMapping `json:"mappings"`
+		Digest   string             `json:"mapping_digest"`
 	}
 	if err := json.Unmarshal(revision.Payload, &evidence); err != nil {
 		return nil, err
+	}
+	if evidence.Digest != inputs.Mapping {
+		// The revision is another analysis's: an imported one keeps the number
+		// its own had where it was made.
+		return nil, sql.ErrNoRows
 	}
 	for i := range evidence.Mappings {
 		evidence.Mappings[i].Dependency = rca.CanonicalDependency(evidence.Mappings[i].Dependency)
@@ -345,18 +361,21 @@ func (s *Server) handleRCAMappingCandidates(w http.ResponseWriter, r *http.Reque
 		}
 		again := RCAMappingCandidateRun{TestID: analysis.TestID, AnalysisID: analysis.ID, CompletedAt: analysis.CompletedAt,
 			BaselineTestID: offers.Request.BaselineTestID, BrowserSymptoms: offers.Request.BrowserSymptoms, Enrich: offers.Request.Enrich}
-		read := offers.read
+		read, unread := offers.read, offers.unread
 		if newest := latest[analysis.TestID].Latest; newest != nil && (newest.State == storage.RCAStateQueued || newest.State == storage.RCAStateRunning) {
 			// What is still to complete will replace this one.
-			if read, err = rcaPendingMappings(store, newest); err != nil {
+			if pending, err := rcaPendingMappings(store, newest); err != nil {
 				slog.Warn("root-cause mapping candidates: pending analysis unavailable", "analysis", newest.ID, "err", err)
-				read = offers.read
+			} else {
+				read, unread = pending, false
 			}
 		}
-		if changed := offers.changed(read, mappings); len(changed) > 0 {
-			outdated := again
-			outdated.Dependencies = changed
-			response.Outdated = append(response.Outdated, outdated)
+		if !unread {
+			if changed := offers.changed(read, mappings); len(changed) > 0 {
+				outdated := again
+				outdated.Dependencies = changed
+				response.Outdated = append(response.Outdated, outdated)
+			}
 		}
 		for _, offer := range offers.Assessment.MappingOpportunities {
 			if offers.decided(offer, mappings) {

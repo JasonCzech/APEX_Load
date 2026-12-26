@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -278,5 +279,16 @@ func TestRCAPhaseAttributionsDivideTheDownload(t *testing.T) {
 	anatomy.OtherRequests = &other
 	if d := tailDownloads(&anatomy); d["GET /price"] >= 1.6 {
 		t.Fatalf("%v", d)
+	}
+	// The same archive gives the same bytes, whatever order its actions come in.
+	anatomy.Requests = nil
+	for i := range 12 {
+		anatomy.Requests = append(anatomy.Requests, row(fmt.Sprintf("GET /%d", i), 1, 1/float64(3+7*i)))
+	}
+	first := tailDownloads(&anatomy)
+	for range 200 {
+		if again := tailDownloads(&anatomy); !maps.Equal(again, first) {
+			t.Fatalf("%v, then %v", first, again)
+		}
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -508,5 +510,18 @@ func TestRCAAcceptedCausesAloneAreNotAnnounced(t *testing.T) {
 	server.notifyRCAAnalysisCompleted(done, a)
 	if text := fmt.Sprint(expectNotification(t, received)); !strings.Contains(text, "The run breached its acceptance criteria.") {
 		t.Fatal(text)
+	}
+}
+
+// The dashboard's browser test answers for the server, so it must say a verdict
+// as the server does.
+func TestRCAVerdictTextOfTheBrowserTest(t *testing.T) {
+	spec, err := os.ReadFile(filepath.Join("..", "..", "dashboard", "e2e", "workflow-rca-investigation.spec.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := rcaVerdictView(storage.RCAVerdict{Hypothesis: "h", Signature: "garbage_collection", Place: "shop/cart", Verdict: storage.RCAVerdictRejected}, 1).Text
+	if !strings.Contains(string(spec), "text: '"+text+"'") {
+		t.Fatalf("workflow-rca-investigation.spec.ts does not answer with %q", text)
 	}
 }

@@ -188,9 +188,13 @@ func ibmMQUnavailableRow(entity analysis.ManagementEntity, reason string) analys
 	return analysis.MessagingManagementRow{Entity: entity.Clone(), State: missing.State, Reason: reason, IBMMQQueue: &analysis.IBMMQQueue{Depth: missing.Clone(), MaxDepth: missing.Clone(), OldestMessageAgeSeconds: missing.Clone()}}
 }
 
-// ibmMQQueueError is what MQ answered of one queue; every other error is of the
+// ibmMQQueueError is what was answered of one queue, or with manager set of its
+// queue manager, and so of all that one's queues; every other error is of the
 // server or the way to it, and so of all queues.
-type ibmMQQueueError struct{ reason string }
+type ibmMQQueueError struct {
+	reason  string
+	manager bool
+}
 
 func (*ibmMQQueueError) Error() string { return "IBM MQ did not display the queue" }
 
@@ -212,6 +216,8 @@ func (o ibmMQManagementObserver) observe(ctx context.Context, poll *managementOb
 	sequence, _ := strconv.ParseInt(poll.grant.PollSequence, 10, 64)
 	first := ibmMQFirstQueue(sequence, len(rows))
 	stopped := ""
+	// down are the queue managers that do not answer, and why.
+	down := map[string]string{}
 	for n := range rows {
 		i := (first + n) % len(rows)
 		if deadline, ok := ctx.Deadline(); stopped == "" && ok && time.Until(deadline) < 2*time.Second {
@@ -221,19 +227,29 @@ func (o ibmMQManagementObserver) observe(ctx context.Context, poll *managementOb
 			rows[i] = ibmMQUnavailableRow(entities[i], stopped)
 			continue
 		}
+		manager := entities[i].IBMMQ.QueueManager
+		if reason := down[manager]; reason != "" {
+			rows[i] = ibmMQUnavailableRow(entities[i], reason)
+			continue
+		}
 		queue, at, err := readIBMMQQueue(ctx, client, poll, *entities[i].IBMMQ)
 		var own *ibmMQQueueError
+		if errors.As(err, &own) && own.manager {
+			down[manager] = own.reason
+		}
+		if err != nil && own == nil {
+			// Asking again would repeat a failed sign-in or wait out the poll.
+			stopped = kafkaManagementErrorReason(err)
+		}
 		switch {
-		case err == nil:
+		case queue.Depth.State == analysis.ManagementStateObserved:
 			observed := at.UTC()
 			rows[i].State, rows[i].Reason, rows[i].ObservedAt, rows[i].IBMMQQueue = analysis.ManagementStateObserved, "", &observed, &queue
 			captured[i] = at
-			incomplete = incomplete || queue.MaxDepth.State != analysis.ManagementStateObserved || queue.OldestMessageAgeSeconds.State == analysis.ManagementStateMissing
-		case errors.As(err, &own):
+			incomplete = incomplete || err != nil || queue.MaxDepth.State != analysis.ManagementStateObserved || queue.OldestMessageAgeSeconds.State == analysis.ManagementStateMissing
+		case own != nil:
 			rows[i] = ibmMQUnavailableRow(entities[i], own.reason)
 		default:
-			// Asking again would repeat a failed sign-in or wait out the poll.
-			stopped = kafkaManagementErrorReason(err)
 			rows[i] = ibmMQUnavailableRow(entities[i], stopped)
 		}
 	}
@@ -276,7 +292,8 @@ func ibmMQFirstQueue(sequence int64, n int) int {
 }
 
 // readIBMMQQueue displays one queue and its status. The time is that of the
-// depth.
+// depth, which stands when only its status could not be read: the error then
+// says what the next queue would meet too.
 func readIBMMQQueue(ctx context.Context, client *http.Client, poll *managementObservation, entity analysis.IBMMQManagementEntity) (analysis.IBMMQQueue, time.Time, error) {
 	var out analysis.IBMMQQueue
 	definition, err := displayIBMMQ(ctx, client, poll, entity, "qlocal", "curdepth", "maxdepth")
@@ -296,9 +313,10 @@ func readIBMMQQueue(ctx context.Context, client *http.Client, poll *managementOb
 	var own *ibmMQQueueError
 	if errors.As(err, &own) {
 		out.OldestMessageAgeSeconds = ibmMQMissing(own.reason)
-		return out, at, nil
+		return out, at, err
 	}
 	if err != nil {
+		out.OldestMessageAgeSeconds = ibmMQMissing(kafkaManagementErrorReason(err))
 		return out, at, err
 	}
 	if age, has := ibmMQInteger(status["msgage"]); has {
@@ -349,7 +367,10 @@ func displayIBMMQ(ctx context.Context, client *http.Client, poll *managementObse
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode == http.StatusNotFound {
-			return &ibmMQQueueError{reason: "not_observed"} // no such queue manager
+			return &ibmMQQueueError{reason: "not_observed", manager: true} // no such queue manager
+		}
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			return &ibmMQQueueError{reason: "not_observed", manager: true} // it is not running
 		}
 		if err := serviceBusManagementStatusError(resp.StatusCode); err != nil {
 			return err

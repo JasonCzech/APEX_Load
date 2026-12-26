@@ -128,9 +128,9 @@ func TestRCAHistoryTellsChangesApart(t *testing.T) {
 		current     rcaCauseFacts
 		found, gone string
 	}{
-		"the same commit":                     {facts("night-2", "good", "commit-a"), "build recurring", ""},
-		"another commit":                      {facts("night-2", "good", "commit-b"), "build unknown", "build unknown"},
-		"another commit since the run before": {facts("night-2", "night-1", "commit-b"), "build new", "build unknown"},
+		"the same commit":                     {facts("night-2", "good", "commit-a"), "build from x to commit-a recurring", ""},
+		"another commit":                      {facts("night-2", "good", "commit-b"), "build from x to commit-b unknown", "build from x to commit-a unknown"},
+		"another commit since the run before": {facts("night-2", "night-1", "commit-b"), "build from x to commit-b new", "build from x to commit-a unknown"},
 	} {
 		found, gone := rcaCompareRuns(c.current, &before)
 		if rcaStatuses(found) != c.found || rcaStatuses(gone) != c.gone {
@@ -171,6 +171,10 @@ func TestRCAHistorySaysWhenItStoppedLooking(t *testing.T) {
 	}
 	entries := []rcaHistoryEntry{entry("night-2", 2, 5), entry("night-1", 1, 50)}
 	for cut, want := range map[bool]string{false: "No earlier analyzed run offered a comparable load.", true: "None of the earlier analyzed runs that were looked at offered a comparable load; older ones were not looked at."} {
+		all := newRCAHistory(entries, 2, cut, func(string) string { return "" })
+		if all.Truncated != cut {
+			t.Errorf("every run read is told of, and older ones may be left: %v, truncated %v", cut, all.Truncated)
+		}
 		run := newRCAHistory(entries, 1, cut, func(string) string { return "" }).Runs[0]
 		if run.Comparison != want || len(run.Found) != 1 || strings.Contains(run.Found[0].StatusText, "There is no earlier") == cut {
 			t.Errorf("cut %v: %+v", cut, run)
@@ -189,8 +193,77 @@ func TestRCAHistoryPlaces(t *testing.T) {
 		"series:monitor/prometheus/http/total": "http/total · Prometheus",
 		"series:event/pod_restart":             "pod restart",
 	} {
-		if got := rcaCausePlace(a, locus); got != want {
+		if got := rcaCausePlace(a, rca.Hypothesis{CauseLocus: locus}); got != want {
 			t.Errorf("%s: %q, want %q", locus, got, want)
+		}
+	}
+}
+
+// What changed is named so that no two causes read alike, however much changed.
+func TestRCAHistoryNamesWhatChanged(t *testing.T) {
+	place := func(changes ...rca.RunChange) string {
+		ordered := rca.OrderRunChanges(changes)
+		a := &rca.Assessment{Changes: ordered, Hypotheses: []rca.Hypothesis{{Signature: signatures.ChangeIntroduced.Name, Supporting: ordered[0].Evidence}}}
+		a.KeyCauses()
+		return rcaCausePlace(a, a.Hypotheses[0])
+	}
+	setting := func(path, scope string) rca.RunChange {
+		return rca.RunChange{Kind: rca.ChangeRuntimeSetting, Scope: scope, Subject: path}
+	}
+	build := rca.RunChange{Kind: rca.ChangeBuild, Scope: rca.ChangeScopeRun, Before: "1f2e3d", After: "a1b2c3"}
+	if got := place(build, rca.RunChange{Kind: rca.ChangeGenerators, Scope: rca.ChangeScopeRun, Before: "2", After: "4", Context: true}); got != "build from 1f2e3d to a1b2c3" {
+		t.Errorf("%q", got)
+	}
+	// A setting's values are not kept, so a part of the key stands for them.
+	if got := place(setting("http.timeout", "buyers")); !strings.HasPrefix(got, "runtime setting http.timeout of buyers (") {
+		t.Errorf("%q", got)
+	}
+	many := []rca.RunChange{build, setting("a", "run"), setting("b", "run"), setting("c", "run")}
+	one, other := place(append(many, setting("d", "run"))...), place(append(many, setting("e", "run"))...)
+	if one == other || !strings.Contains(one, " and 2 more (") {
+		t.Errorf("%q, %q", one, other)
+	}
+	long := func(end string) rca.RunChange {
+		return rca.RunChange{Kind: rca.ChangeRelease, Scope: rca.ChangeScopeRun, Before: "1", After: strings.Repeat("release-", 10) + end}
+	}
+	if one, other := place(long("a")), place(long("b")); one == other || len(one) > 200 {
+		t.Errorf("%q, %q", one, other)
+	}
+}
+
+// Runs against staging and production alternate at one load, and each is
+// compared with the last one of its own environment.
+func TestRCAHistoryKeepsEnvironmentsApart(t *testing.T) {
+	orders, cart, load := [2]string{"retries", "orders"}, [2]string{"retries", "cart"}, []float64{10}
+	in := func(environment string, causes ...[2]string) rcaAnalysisPayload {
+		payload := rcaHistoryPayload(t, "e", load, []string{"orders", "cart"}, causes...)
+		payload.Record.Environment = environment
+		return payload
+	}
+	server, _, _ := rcaHistoryServer(t, true, in("Production", orders), in("staging"), in("production", orders), in("staging", cart), in("qa"), in(""))
+	got := rcaHistoryOf(t, server, "")
+	want := []string{"night-5", "", "night-2", "night-1", "", ""}
+	for i, run := range got.Runs {
+		previous := ""
+		if run.Previous != nil {
+			previous = run.Previous.TestID
+		}
+		if previous != want[i] {
+			t.Errorf("%s: compared with %q, want %q: %s", run.TestID, previous, want[i], run.Comparison)
+		}
+	}
+	if status := rcaStatuses(got.Runs[3].Found); status != "orders recurring" || !strings.HasSuffix(got.Runs[1].Comparison, "in the environment qa.") {
+		t.Errorf("%s; %s", status, got.Runs[1].Comparison)
+	}
+	// The last good run is of the environment too.
+	for run, want := range map[string]string{"night-4": "night-2", "night-5": "", "night-3": "night-1", "night-6": "night-5"} {
+		got := rcaHistoryOf(t, server, "?run="+run)
+		good := ""
+		if got.LastGood != nil {
+			good = got.LastGood.TestID
+		}
+		if good != want || good == "" && !strings.Contains(got.LastGoodText, "environment qa") {
+			t.Errorf("%s: last good %q, want %q: %s", run, good, want, got.LastGoodText)
 		}
 	}
 }
