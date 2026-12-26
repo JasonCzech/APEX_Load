@@ -15,6 +15,7 @@ import (
 	"github.com/jasonczech/apexload/pkg/analysis"
 
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
+	"github.com/jasonczech/apexload/pkg/runcontract"
 )
 
 // ResolveRunMonitorBindings preserves the distinction between inheritance and
@@ -60,7 +61,49 @@ func resolveRunMonitorBindingsTx(tx *storeTx, project, run, scenario string) (*M
 	return b, nil
 }
 
-func finishRunMonitorLoadTx(tx *storeTx, project, run string, at time.Time) error {
+// lateDataSettleSeconds is how long after load a source's rows may still
+// change, for one that says so itself: 0 for every other.
+func lateDataSettleSeconds(source MonitorSource) int {
+	switch {
+	case source.ElasticQuery != nil:
+		return source.ElasticQuery.Defaults().OverlapSeconds
+	case source.LogAnalytics != nil:
+		return source.LogAnalytics.Defaults().OverlapSeconds
+	}
+	return 0
+}
+
+// providerDrain is how long a source has to be reconciled in, at least.
+const providerDrain = 5 * time.Minute
+
+func latestTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+// providerDrainDeadline is when a source must have been reconciled: five
+// minutes after load, or once its late rows are in and two passes had time to
+// agree on them.
+func providerDrainDeadline(source MonitorSource, end time.Time) time.Time {
+	deadline := end.Add(providerDrain)
+	if settle := lateDataSettleSeconds(source); settle > 0 {
+		// A pass may begin just before the rows count as settled, and its two
+		// successors each take most of a minute.
+		if settled := end.Add(time.Duration(settle+60)*time.Second + 3*time.Minute); settled.After(deadline) {
+			deadline = settled
+		}
+	}
+	return deadline
+}
+
+// finishRunMonitorLoadTx ends the collection of a run whose load ended at at. now
+// is when it is found or saved as over: a source has its whole time to reconcile
+// from then, for many a run is found over only once its archives have been
+// collected.
+func finishRunMonitorLoadTx(tx *storeTx, project, run string, at, now time.Time) error {
+	drainFrom := latestTime(at, now).UTC()
 	rows, err := tx.Query(`SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE test_id=? AND project_id=? AND state='collecting'`, run, project)
 	if err != nil {
 		return err
@@ -78,7 +121,7 @@ func finishRunMonitorLoadTx(tx *storeTx, project, run string, at time.Time) erro
 			if err = finalizePrometheusDiagnosticCoverageTx(tx, &j, end); err != nil {
 				return err
 			}
-			deadline := end.Add(5 * time.Minute)
+			deadline := latestTime(providerDrainDeadline(j.Source, end), drainFrom.Add(providerDrain))
 			if j.Source.Pack == monitorprovider.PackElastic {
 				if j.ElasticContinuation != nil {
 					cursor := j.ElasticContinuation
@@ -95,8 +138,18 @@ func finishRunMonitorLoadTx(tx *storeTx, project, run string, at time.Time) erro
 			j.ExpiresAt = deadline
 			j.State = "reconciling"
 			// Dynatrace may have an async request or a partially committed chunk
-			// sequence. Finish its frozen window before querying the terminal one.
-			if j.Source.Pack != monitorprovider.PackDynatrace || j.QueryUntilUTC.IsZero() {
+			// sequence. Finish its frozen window before querying the terminal one,
+			// unless it reaches past the load's end: no batch of such a window is
+			// accepted any more, and its request is about the wrong time. What that
+			// request may scan stays reserved, and the controller cancels it once the job
+			// has ended (PollDynatraceCancellationJobs).
+			if j.Source.Pack != monitorprovider.PackDynatrace || j.QueryUntilUTC.IsZero() || j.QueryUntilUTC.After(end) {
+				if j.Source.Pack == monitorprovider.PackDynatrace {
+					if j.Source.ExecutorMode == "direct" {
+						j.AbandonedCursor = firstNonEmptyStorage(j.ProviderCursor, j.AbandonedCursor)
+					}
+					j.ProviderCursor = ""
+				}
 				j.QueryOffset = 0
 				j.QueryTime = nil
 				j.QueryFromUTC = time.Time{}
@@ -114,7 +167,7 @@ func finishRunMonitorLoadTx(tx *storeTx, project, run string, at time.Time) erro
 			var packs []string
 			_ = json.Unmarshal([]byte(readinessJSON), &packs)
 			if slices.Contains(packs, "prometheus-scrape.v2") {
-				deadline := end.Add(30 * time.Second)
+				deadline := drainFrom.Add(30 * time.Second)
 				j.DrainDeadline = &deadline
 				j.ExpiresAt = deadline
 				j.FlushOnly = true
@@ -423,6 +476,8 @@ func (s *SQLiteStore) AcceptProviderMonitorBatch(project, collector string, b Mo
 		return providerHeadWithinLimits(tx, job, p, d)
 	}
 	limited := false
+	// limitedEvents says some evidence had no room, in this batch or before.
+	limitedEvents := job.Coverage["retention"].Reason == RetentionReasonEvidence
 	truncationReasons := map[string]string{}
 	for _, coverage := range job.Coverage {
 		if coverage.Truncated && coverage.QueryID != "" && coverage.Reason != "" {
@@ -483,6 +538,7 @@ func (s *SQLiteStore) AcceptProviderMonitorBatch(project, collector string, b Mo
 		}
 		if !allowed {
 			limited = true
+			limitedEvents = limitedEvents || d.Kind != "span" && d.Kind != "trace"
 			markTruncated(d.QueryID, "retention_quota")
 			continue
 		}
@@ -553,6 +609,9 @@ func (s *SQLiteStore) AcceptProviderMonitorBatch(project, collector string, b Mo
 		job.QueryCoverage = map[string]monitorprovider.Coverage{}
 	}
 	for k, c := range payload.Coverage {
+		if k == "retention" && limitedEvents && job.Source.Pack != "elastic" {
+			c.Reason = RetentionReasonEvidence
+		}
 		if job.Source.Prometheus != nil && job.QueryTime != nil && job.QueryOffset < len(job.Source.Prometheus.Queries) && k == job.Source.Prometheus.Queries[job.QueryOffset].ID {
 			if prior, exists := job.QueryCoverage[k]; exists && prior.From.Equal(c.From) && prior.To.Equal(c.To) {
 				c = mergePrometheusChunkCoverage(prior, c)
@@ -676,8 +735,8 @@ func (s *SQLiteStore) AcceptProviderMonitorBatch(project, collector string, b Mo
 	if job.Source.Dynatrace != nil && job.Source.Dynatrace.SettleSeconds > 0 {
 		settle = job.Source.Dynatrace.SettleSeconds
 	}
-	if job.Source.ElasticQuery != nil {
-		settle = job.Source.ElasticQuery.Defaults().OverlapSeconds
+	if late := lateDataSettleSeconds(job.Source); late > 0 {
+		settle = late
 	}
 	stableDelay := 50 * time.Second
 	if job.Source.Pack == monitorprovider.PackDynatrace {
@@ -831,6 +890,55 @@ func VerifyProviderHeadContent(head ObservationHead, value any) error {
 	}
 	return nil
 }
+
+// finishEndedRunMonitorLoadTx ends the collection of a run that is over. Only a
+// full save of the run does that with its terminal status: one that ended through
+// a status write alone, as every run the controller executes itself does, still
+// has its monitors collecting, while their batches are refused. Its archive waits
+// for them, so finalizing it is where that is put right.
+func finishEndedRunMonitorLoadTx(tx *storeTx, project, run string, now time.Time) error {
+	var status string
+	var ended sql.NullTime
+	err := tx.QueryRow(`SELECT status,end_time FROM tests WHERE id=? AND project_id=?`, run, project).Scan(&status, &ended)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !runcontract.IsTerminalTestStatus(status) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	at := now
+	if ended.Valid {
+		at = ended.Time
+	}
+	return finishRunMonitorLoadTx(tx, project, run, at, now)
+}
+
+// EndedRun is a run that is over.
+type EndedRun struct{ ProjectID, RunID string }
+
+// ListEndedRunsCollecting are runs that are over and whose monitors still
+// collect, for CloseExpiredProviderMonitors to end: the first ones after a run, in
+// the order of their IDs, or of all with none. One that cannot be ended stays listed.
+func (s *SQLiteStore) ListEndedRunsCollecting(after EndedRun, limit int) ([]EndedRun, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT j.project_id,j.test_id FROM run_monitor_jobs j JOIN tests t ON t.id=j.test_id AND t.project_id=j.project_id WHERE j.state='collecting' AND t.status IN `+terminalRunStatusIn+` AND (j.project_id>? OR j.project_id=? AND j.test_id>?) ORDER BY j.project_id,j.test_id LIMIT ?`,
+		joinArgs(terminalRunStatusArgs, []any{after.ProjectID, after.ProjectID, after.RunID, limit})...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []EndedRun
+	for rows.Next() {
+		var run EndedRun
+		if err := rows.Scan(&run.ProjectID, &run.RunID); err != nil {
+			return nil, err
+		}
+		out = append(out, run)
+	}
+	return out, rows.Err()
+}
+
+// CloseExpiredProviderMonitors ends what a run's monitors were still doing: the
+// collection of a run that is over, and a reconciliation past its deadline.
 func (s *SQLiteStore) CloseExpiredProviderMonitors(project, run string, now time.Time) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -838,6 +946,9 @@ func (s *SQLiteStore) CloseExpiredProviderMonitors(project, run string, now time
 	}
 	defer tx.Rollback()
 	if _, err = lockProjectForOwnedMutation(tx, project); err != nil {
+		return err
+	}
+	if err = finishEndedRunMonitorLoadTx(tx, project, run, now); err != nil {
 		return err
 	}
 	rows, err := tx.Query(`SELECT payload,state,next_sequence FROM run_monitor_jobs WHERE project_id=? AND test_id=? AND state='flushing' AND expires_at<=?`, project, run, now.UTC())
@@ -891,6 +1002,11 @@ func providerSeriesKey(p analysis.MetricPoint) string {
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
 }
+
+// RetentionReasonEvidence is the reason of a retention row that says problems,
+// events, alerts, targets or logs were dropped, and not only series.
+const RetentionReasonEvidence = "evidence_retention_quota"
+
 func providerHeadWithinLimits(tx *storeTx, job RunMonitorJob, p analysis.MetricPoint, d *monitorprovider.Diagnostic) (bool, error) {
 	if job.Source.Pack == "elastic" {
 		q, err := newElasticQuotaTracker(tx, job)
@@ -912,6 +1028,12 @@ func providerHeadWithinLimits(tx *storeTx, job RunMonitorJob, p analysis.MetricP
 		limit, ok := limits[d.Kind]
 		if !ok {
 			return false, errors.New("invalid evidence kind")
+		}
+		if job.Source.Pack == monitorprovider.PackKubernetes {
+			limit = KubernetesMaxEventsPerRun
+			if d.Properties[KubernetesRepeatedProperty] != "" {
+				limit = KubernetesMaxRepeatsPerRun
+			}
 		}
 		err := tx.QueryRow(`SELECT COUNT(*) FROM run_monitor_observation_heads WHERE job_id=? AND diagnostic_kind=?`, job.ID, d.Kind).Scan(&count)
 		return count < limit, err

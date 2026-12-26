@@ -36,7 +36,7 @@ func TestRegistryDescribesEveryGovernedProvider(t *testing.T) {
 // Provider dispatch goes through the registry: no other Go source may compare
 // a value against a governed provider's literal pack or provider name.
 func TestNoProviderNameComparisonsOutsideRegistry(t *testing.T) {
-	names := `(appdynamics|dynatrace|prometheus-query|elastic-query)`
+	names := `(appdynamics|dynatrace|prometheus-query|elastic-query|azure-log-analytics)`
 	patterns := []*regexp.Regexp{
 		regexp.MustCompile(`(==|!=)\s*"` + names + `"`),
 		regexp.MustCompile(`"` + names + `"\s*(==|!=)`),

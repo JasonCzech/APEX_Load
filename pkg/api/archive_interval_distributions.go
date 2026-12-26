@@ -206,20 +206,26 @@ func copyNativeIntervalDistributions(ctx context.Context, reader storage.NativeI
 			return nil
 		}
 		previous = timestamp
-		out := IntervalDistributionRecord{Schema: intervalDistributionSchema, Timestamp: timestamp, WindowSeconds: evidence.WindowSeconds, Source: intervalDistributionSourceNative, EvidenceVersion: evidence.Version, DigestUnit: intervalDistributionDigestUnit, Incomplete: evidence.Incomplete, Dimensions: map[string]map[string]IntervalDistributionMetric{}}
-		for dimension, values := range evidence.Dimensions {
-			if dimension == storage.NativeJointDimension {
-				continue // joint tuples have their own sidecar (joint_intervals_v4)
-			}
-			keys := make(map[string]IntervalDistributionMetric, len(values))
-			for key, metric := range values {
-				keys[key] = intervalDistributionFromNative(metric)
-			}
-			out.Dimensions[dimension] = keys
-		}
-		return emit(out)
+		return emit(intervalDistributionRecordFromNative(timestamp, evidence))
 	})
 	return skipped, err
+}
+
+// intervalDistributionRecordFromNative is an interval's native evidence as a run
+// archives it.
+func intervalDistributionRecordFromNative(timestamp time.Time, evidence *storage.NativeIntervalEvidence) IntervalDistributionRecord {
+	out := IntervalDistributionRecord{Schema: intervalDistributionSchema, Timestamp: timestamp, WindowSeconds: evidence.WindowSeconds, Source: intervalDistributionSourceNative, EvidenceVersion: evidence.Version, DigestUnit: intervalDistributionDigestUnit, Incomplete: evidence.Incomplete, Dimensions: map[string]map[string]IntervalDistributionMetric{}}
+	for dimension, values := range evidence.Dimensions {
+		if dimension == storage.NativeJointDimension {
+			continue // joint tuples have their own sidecar (joint_intervals_v4)
+		}
+		keys := make(map[string]IntervalDistributionMetric, len(values))
+		for key, metric := range values {
+			keys[key] = intervalDistributionFromNative(metric)
+		}
+		out.Dimensions[dimension] = keys
+	}
+	return out
 }
 
 func intervalDistributionFromNative(m storage.NativeIntervalMetric) IntervalDistributionMetric {
@@ -326,7 +332,11 @@ func reconstructIntervalDistributions(ctx context.Context, record *storage.RunAr
 		if dimension != "transaction" && dimension != "action" {
 			return nil
 		}
-		if tx.ActionName == "" || len(tx.ActionName) > 256 || math.IsNaN(tx.DurationMs) || math.IsInf(tx.DurationMs, 0) || tx.DurationMs < 0 {
+		if len(tx.ActionName) > 256 {
+			truncated = true
+			return nil
+		}
+		if tx.ActionName == "" || math.IsNaN(tx.DurationMs) || math.IsInf(tx.DurationMs, 0) || tx.DurationMs < 0 {
 			return nil
 		}
 		if observations >= intervalDistributionMaxObservations {

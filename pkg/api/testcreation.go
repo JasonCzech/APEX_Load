@@ -324,6 +324,8 @@ func cloneManagedTestCapacitySnapshotLocked(test *ManagedTest) *ManagedTest {
 			requiredRuntimeFeatureKnown:     true,
 			BrowserDocumentCaptureRequested: groupRequestsBrowserDocumentCapture(group),
 			browserHARCaptureRequested:      groupRequestsBrowserHARCapture(group),
+			retainsRunEvidence:              groupRetainsRunEvidence(group),
+			NoDeviceTransitionTransactions:  groupCannotEmitDeviceTransitionTransaction(group),
 		}
 	}
 	return &ManagedTest{
@@ -2020,7 +2022,8 @@ func applyTransactionResponseTimeSLAThresholds(goals *GoalConfig, groups []TestG
 					groupSLA = groups[index].RuntimeSettings.TransactionSLA
 					groupFields = groups[index].RuntimeSettings.OverrideFields
 				}
-				policy := dsl.ResolveTransactionSLAPolicy(
+				policy := dsl.ResolveScriptTransactionSLAPolicy(
+					groups[index].script,
 					scriptSLA,
 					dsl.TransactionSLALayer{Config: rootSLA, OverrideFields: rootFields},
 					dsl.TransactionSLALayer{Config: groupSLA, OverrideFields: groupFields},
@@ -2032,7 +2035,9 @@ func applyTransactionResponseTimeSLAThresholds(goals *GoalConfig, groups []TestG
 				}
 			}
 			if groups[index].ResolvedTransactionSLA != nil {
-				if groups[index].ResolvedTransactionSLA.DefaultThresholdMs != nil && *groups[index].ResolvedTransactionSLA.DefaultThresholdMs > 0 {
+				// The Appium built-in ships as no scalar: the engine derives it
+				// from the script, judging device transitions only.
+				if !groups[index].ResolvedTransactionSLA.TransitionsOnly && groups[index].ResolvedTransactionSLA.DefaultThresholdMs != nil && *groups[index].ResolvedTransactionSLA.DefaultThresholdMs > 0 {
 					specs[index].TransactionResponseTimeSLAMs = *groups[index].ResolvedTransactionSLA.DefaultThresholdMs
 				} else {
 					specs[index].TransactionResponseTimeSLAMs = 0
@@ -2058,7 +2063,8 @@ func resolveAndFoldGroupTransactionSLA(
 	script *dsl.Script,
 	runtimeAlreadyApplied bool,
 ) (*dsl.ResolvedTransactionSLAPolicy, error) {
-	resolved := dsl.ResolveTransactionSLAPolicy(
+	resolved := dsl.ResolveScriptTransactionSLAPolicy(
+		script,
 		authored,
 		dsl.TransactionSLALayer{Config: rootCfg, OverrideFields: rootFields},
 		dsl.TransactionSLALayer{Config: groupCfg, OverrideFields: groupFields},
@@ -2092,7 +2098,7 @@ func resolveAndFoldGroupTransactionSLA(
 	if script != nil && (!runtimeAlreadyApplied || !reflect.DeepEqual(script.Config.TransactionSLA, folded)) {
 		script.Config.TransactionSLA = folded
 	}
-	if folded == nil {
+	if folded == nil && !resolved.TransitionsOnly {
 		return nil, nil
 	}
 	return &resolved, nil
@@ -4035,6 +4041,7 @@ func (tr *TestRunner) compileManagedTestGroupForModeWithRevisionLocked(index int
 	}
 	testGroup.browserAuthoredDefinition = authoredDefinition
 	testGroup.script = &scriptCopy
+	testGroup.NoDeviceTransitionTransactions = appiumScriptEmitsNoDeviceTransitions(&scriptCopy)
 	// Shard validation and the archive report read the goals the group will
 	// execute, so snapshot them after runtime overrides and schedule authority.
 	testGroup.RunLogicGoals = runLogicGoalSnapshot(&scriptCopy)

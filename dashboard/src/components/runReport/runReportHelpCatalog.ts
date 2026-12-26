@@ -8,6 +8,7 @@ export type RunReportAreaKey =
   | 'infrastructure'
   | 'comparison'
   | 'browser'
+  | 'device'
   | 'setup'
 
 const RESULTS_GUIDE = '#/docs?guide=user-guide&article=results'
@@ -135,6 +136,22 @@ const AREA_DEFAULT_TOPICS: Record<RunReportAreaKey, WorkspaceHelpTopic> = {
     ],
     docsHref: RESULTS_GUIDE,
     docsLabel: 'Open browser diagnostics guide',
+  },
+  device: {
+    id: 'area-device',
+    eyebrow: 'Run report · Device',
+    title: 'What each device experienced, step by step, under the load',
+    summary:
+      'Read each device observer\u2019s steps on the same time axis as the load curves, then open a slow or failed step to see its timings, screenshot, crash excerpt and screen video from that moment.',
+    points: [
+      'Each lane is one device session: a bar per step, as long as its UI time and coloured by outcome, with launch and crash markers and CPU and memory sparklines (battery and frames from Lane metrics). A UI-timed step or a launch starts when its command was sent (older archives: at the step\u2019s start); other steps start at the step\u2019s start.',
+      'A VUser with no device session record, no passed step and no step that reached the device gets a lane with its first error; a session that did not open records one failed Device session step. A lane is one VUser, so parallel branches that drive devices of their own share it.',
+      'Step times are on the load generator\u2019s clock, the clock the load metrics use, so one cursor crosses the load graphs and every lane. Times in a crash excerpt come from the device log, on the device\u2019s own clock.',
+      'A session with many steps shows one block per iteration; select a block to show its steps.',
+      'Play from here opens the session\u2019s screen video at the step. Video and screenshots need editor access; a viewer sees the lanes and timings.',
+    ],
+    docsHref: RESULTS_GUIDE,
+    docsLabel: 'Open device experience guide',
   },
   setup: {
     id: 'area-setup-evidence',
@@ -380,7 +397,7 @@ const FOCUSED_HELP_TOPICS: Record<string, WorkspaceHelpTopic> = {
     eyebrow: 'Performance',
     title: 'Scalability curve',
     summary:
-      'Throughput and P95 per load stage against VUsers, with the knee (where added VUsers stop adding throughput) and the stage where P95 crossed its limit.',
+      'Throughput and P95 per load stage against VUsers, with the knee (the stages between which added VUsers stop adding throughput) and the stage where P95 crossed its limit.',
     points: ['Hollow markers are partial stages and do not count toward the knee. View as table opens the Load impact heatmap tab.'],
   },
   'time-anatomy-stack': {

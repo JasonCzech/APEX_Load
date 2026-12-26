@@ -1,14 +1,18 @@
 package api
 
 import (
+	"cmp"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/jasonczech/apexload/pkg/rca"
 )
 
 // How the deck shapes a server section's CSV rows (EX6 restyle, part 2).
@@ -39,6 +43,9 @@ type pptxFinding struct {
 	Severity string
 	Tone     string
 	Body     string
+	// Notes repeat a hypothesis whole in the speaker notes: its card shows
+	// what fits.
+	Notes []string
 }
 
 // pptxSectionFamilies group server sections under eyebrows.
@@ -47,7 +54,7 @@ var pptxSectionFamilies = map[string]string{}
 func init() {
 	for family, ids := range map[string][]string{
 		"VERDICT":          {"verdict", "official_outcome", "executive_overview", "technical_overview", "baseline_comparison", "risk_summary", "rca", "root_cause", "recommendations", "signoff", "release_trend", reportSectionInsights, reportSectionTargets},
-		"PERFORMANCE":      {"sla_rollup", "sla_detail", reportSectionGoalAttainment, "graphs", "actions", "network_phases", "time_anatomy", "llm_performance", "summary_timeline", "browser", "soap", reportSectionLatencyDistribution, reportSectionPhasesTimeline, reportSectionLoadImpact, reportSectionScalability},
+		"PERFORMANCE":      {"sla_rollup", "sla_detail", reportSectionGoalAttainment, "graphs", "actions", "network_phases", "time_anatomy", "llm_performance", "summary_timeline", "browser", reportSectionDeviceExperience, "soap", reportSectionLatencyDistribution, reportSectionPhasesTimeline, reportSectionLoadImpact, reportSectionScalability},
 		"RELIABILITY":      {"errors", "resources", "telemetry_acceptance", "completeness", "controller_failover", "dashboard_panels", reportSectionInfrastructure},
 		"SETUP & EVIDENCE": {"run_context", "change_attribution", "schema_compatibility", "test_setup", "raw_exports", "generator_manifest", "audit_identity", "authorization", "governance", "provenance", "evidence_tiers", "artifact_integrity", "report_authorship"},
 	} {
@@ -328,6 +335,11 @@ func pptxGroupRows(rows []pptxCSVRow) []*pptxRowGroup {
 				}
 				item.Metrics = append(item.Metrics, row.Metric)
 				item.Values[row.Metric] = row.Value
+			}
+		}
+		for _, item := range group.Items {
+			if pptxHypothesisItem(item) {
+				item.Metrics = pptxHypothesisMetricOrder(item.Metrics)
 			}
 		}
 	}
@@ -1327,15 +1339,16 @@ func pptxGroupMetrics(group *pptxRowGroup) []string {
 	return metrics
 }
 
-// pptxGroupFindings reads a group of items with titles and severities as
-// finding cards, returning the keys of its items without a title. A
+// pptxGroupFindings reads a group of items with titles and severities, or
+// root-cause hypotheses, as finding cards, returning the keys of its items without a title. A
 // finding's other fields are formatted as a table cell would be.
 func pptxGroupFindings(group *pptxRowGroup, location *time.Location) ([]pptxFinding, []string, bool) {
 	metrics := map[string]bool{}
 	for _, metric := range pptxGroupMetrics(group) {
 		metrics[metric] = true
 	}
-	if !metrics["title"] || !metrics["severity"] {
+	hypotheses := slices.ContainsFunc(group.Keys, func(key string) bool { return pptxHypothesisItem(group.Items[key]) })
+	if !metrics["title"] || !metrics["severity"] && !hypotheses {
 		return nil, nil, false
 	}
 	var findings []pptxFinding
@@ -1348,6 +1361,13 @@ func pptxGroupFindings(group *pptxRowGroup, location *time.Location) ([]pptxFind
 		}
 		finding := pptxFinding{Key: item.Key + pptxOccurrenceSuffix(item), Title: strings.TrimSpace(item.Values["title"]), Severity: strings.TrimSpace(item.Values["severity"])}
 		finding.Tone = pptxSeverityTone(finding.Severity)
+		hypothesis := pptxHypothesisItem(item)
+		if hypothesis && finding.Severity == "" {
+			finding.Severity = "Hypothesis"
+		}
+		if hypothesis && finding.Severity == rca.ImpactMinor {
+			finding.Tone = "neutral" // A minor impact is no warning.
+		}
 		var body []string
 		for _, metric := range item.Metrics {
 			if metric == "title" || metric == "severity" || pptxNoiseMetrics[metric] {
@@ -1365,9 +1385,46 @@ func pptxGroupFindings(group *pptxRowGroup, location *time.Location) ([]pptxFind
 			}
 		}
 		finding.Body = strings.Join(body, "\n")
+		if hypothesis {
+			finding.Notes = append([]string{finding.Key + " · " + finding.Title + ":"}, body...)
+		}
 		findings = append(findings, finding)
 	}
 	return findings, others, true
+}
+
+// pptxHypothesisLead are a root-cause hypothesis's measures that follow its
+// title and confidence on a slide, in this order: what a full slide would
+// otherwise cut is when it began, what it cost, what to do about it and what would
+// disprove it. Why the confidence is what it is can take the most room.
+var pptxHypothesisLead = []string{"onset", rcaThroughoutTitle, "recovery", rcaSlideLabels["duration_note"], "impact", "next_steps", rcaSlideLabels["falsification"], "confidence_reasons"}
+
+// pptxHypothesisItem says an item is a root-cause hypothesis: by the key
+// rcaSlideRows gives it, for one may have no reasons for its confidence.
+func pptxHypothesisItem(item *pptxRowItem) bool {
+	return strings.HasPrefix(item.Key, rcaSlideHypothesisKey)
+}
+
+// pptxHypothesisMetricOrder is a hypothesis's measures in slide order, which is
+// not the CSV's.
+func pptxHypothesisMetricOrder(metrics []string) []string {
+	var first, lead, rest, last []string
+	for _, metric := range metrics {
+		switch {
+		case metric == "title" || metric == "confidence":
+			first = append(first, metric)
+		case metric == rcaSlideLabels["evidence"]:
+			last = append(last, metric) // Long, and of use only beside the archive.
+		case slices.Contains(pptxHypothesisLead, metric):
+			lead = append(lead, metric)
+		default:
+			rest = append(rest, metric)
+		}
+	}
+	slices.SortStableFunc(lead, func(x, y string) int {
+		return cmp.Compare(slices.Index(pptxHypothesisLead, x), slices.Index(pptxHypothesisLead, y))
+	})
+	return slices.Concat(first, lead, rest, last)
 }
 
 // pptxRowNoun is what a table's rows are, by its item column's header, for

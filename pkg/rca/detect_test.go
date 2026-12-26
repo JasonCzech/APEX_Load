@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"math/rand"
+	"slices"
 	"testing"
 	"time"
 )
@@ -287,10 +288,8 @@ func TestDetectionIsDeterministic(t *testing.T) {
 	}
 }
 
-// TestDetectFalseOnsetRate pins the uncalibrated parameters' behaviour on
-// healthy series: k = 0.5 and h = 5 alarm about once per 465 buckets even
-// with a perfect baseline, and WP3.9 calibrates them. This guards against
-// regressions that make it worse.
+// TestDetectFalseOnsetRate holds 200 healthy series-hours to 0.05 changes each,
+// before those that chance explains are set aside.
 func TestDetectFalseOnsetRate(t *testing.T) {
 	onsets := 0
 	for seed := int64(1); seed <= 200; seed++ {
@@ -298,7 +297,7 @@ func TestDetectFalseOnsetRate(t *testing.T) {
 		anomalies, _, _ := detect(t, DetectionInput{Levels: oneLevel(len(values)), Series: []Series{detectSeries("healthy", values)}})
 		onsets += len(anomalies)
 	}
-	if rate := float64(onsets) / 200; rate > 0.35 {
+	if rate := float64(onsets) / 200; rate > 0.05 {
 		t.Fatalf("%.2f false onsets per series-hour", rate)
 	}
 }
@@ -366,7 +365,7 @@ func TestAnomalyCapKeepsCausesBeforeJointSlices(t *testing.T) {
 		{ID: "cpu", Series: "monitor/prometheus/cpu", PeakZ: 15},
 		{ID: "tx", Series: "transaction/checkout", PeakZ: 20},
 	}
-	kept, cut := keepAnomalies(anomalies, 3)
+	kept, cut, _ := keepAnomalies(anomalies, 3, nil, nil, LeadMargin)
 	ids := map[string]bool{}
 	for _, anomaly := range kept {
 		ids[anomaly.ID] = true
@@ -374,7 +373,96 @@ func TestAnomalyCapKeepsCausesBeforeJointSlices(t *testing.T) {
 	if cut != 1 || len(kept) != 3 || !ids["cpu"] || !ids["tx"] || !ids["j1"] || ids["j2"] {
 		t.Fatalf("kept %+v cut %d", kept, cut)
 	}
-	if kept, cut := keepAnomalies(anomalies, 10); cut != 0 || len(kept) != 4 {
+	if kept, cut, _ := keepAnomalies(anomalies, 10, nil, nil, LeadMargin); cut != 0 || len(kept) != 4 {
 		t.Fatal("cut within the cap")
+	}
+}
+
+// Noise that opened an onset and has not settled when a change arrives keeps
+// its own, and so does the change. A gradual change is not cut in two.
+func TestDetectAChangeAfterNoiseKeepsItsOnset(t *testing.T) {
+	const changeAt = 130
+	superseded := 0
+	for seed := int64(1); seed <= 20; seed++ {
+		rng := rand.New(rand.NewSource(seed))
+		values := noisy(rng, 200, 300, 20)
+		for i := 110; i < changeAt; i++ {
+			values[i] += 40 // two deviations: beyond the allowance, no fault
+		}
+		for i := changeAt; i < len(values); i++ {
+			values[i] += 500
+		}
+		s := detectSeries("transaction/checkout/p95_ms", values)
+		anomalies, _, _ := detect(t, DetectionInput{Series: []Series{s}, Levels: oneLevel(200)})
+		var strong []Anomaly
+		for _, a := range anomalies {
+			if a.Direction == DirectionIncrease && a.PeakZ > 10 {
+				strong = append(strong, a)
+			}
+		}
+		if want := detectStart.Add(changeAt * detectBucket); len(strong) != 1 || strong[0].Onset.Sub(want).Abs() > detectBucket || strong[0].Effect < 400 {
+			t.Errorf("seed %d: %+v", seed, anomalies)
+		}
+		for _, a := range anomalies {
+			// The noise's own part ends where the change began, not with its level.
+			ended := a.End.Equal(detectStart.Add(200 * detectBucket))
+			if cut := len(strong) == 1 && a.End.Equal(strong[0].Onset); a.Superseded != (cut && !a.Recovered) || a.Superseded && ended {
+				t.Errorf("seed %d: superseded %t: %+v", seed, a.Superseded, a)
+			}
+			if a.Superseded {
+				superseded++
+			}
+		}
+
+		ramp := noisy(rng, 200, 300, 20)
+		for i := 110; i < len(ramp); i++ {
+			ramp[i] += float64(i-110) * 10
+		}
+		anomalies, _, _ = detect(t, DetectionInput{Series: []Series{detectSeries("transaction/checkout/p95_ms", ramp)}, Levels: oneLevel(200)})
+		anomalies = slices.DeleteFunc(anomalies, func(a Anomaly) bool { return a.Direction != DirectionIncrease })
+		if len(anomalies) != 1 {
+			t.Errorf("seed %d: a gradual change gave %+v", seed, anomalies)
+		}
+	}
+	if superseded == 0 {
+		t.Error("no seed cut an anomaly")
+	}
+}
+
+// A bucket of a few results raises the alarm by less, and dates it by as much less.
+func TestDetectAFewResultsDoNotDateAnOnset(t *testing.T) {
+	values := stepped(rand.New(rand.NewSource(4)), 90, 43, 200, 240, 3)
+	values[40] = 400
+	s := detectSeries("transaction/a/p95_ms", values)
+	for i := range s.Points {
+		s.Points[i].Count = 100
+	}
+	s.Points[40].Count = 2
+	anomalies, _, _ := detect(t, DetectionInput{Levels: oneLevel(90), Series: []Series{s}})
+	if len(anomalies) != 1 || bucketOf(anomalies[0].Onset) != 43 {
+		t.Fatalf("%+v", anomalies)
+	}
+}
+
+// Detection judges the levels of one load together. What it judged is in order all
+// the same, so a level between two others was judged.
+func TestJudgedThroughALevelBetweenTwoOfAnotherLoad(t *testing.T) {
+	levels := make([]LoadLevel, 3)
+	for i, vusers := range []float64{10, 50, 10} {
+		levels[i] = LoadLevel{Start: detectStart.Add(time.Duration(i*60) * detectBucket), End: detectStart.Add(time.Duration(i*60+60) * detectBucket), VUsers: vusers}
+	}
+	s := detectSeries("monitor/cpu", noisy(rand.New(rand.NewSource(6)), 180, 200, 5))
+	_, detection, _ := detect(t, DetectionInput{Levels: levels, Series: []Series{s}})
+	for i, l := range levels {
+		from := l.Start
+		if i < 2 {
+			from = from.Add(10 * detectBucket) // its baseline
+		}
+		if !detection.Judged.JudgedThrough(ScopeTime, s.ID, from, l.End, levels, 1) {
+			t.Errorf("level %d was not judged through", i)
+		}
+	}
+	if spans := detection.Judged.spans[ScopeTime][s.ID]; len(spans) > 3 {
+		t.Errorf("%v", spans)
 	}
 }

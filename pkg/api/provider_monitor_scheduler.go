@@ -4,13 +4,78 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-
+	"maps"
 	"sync"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
+
+// endedMonitorsInterval is how often runs that are over are looked for whose
+// monitors still collect, and endedMonitorsLimit how many are put right at once. One
+// that cannot be is tried again after longer and longer, up to endedMonitorsMaxWait.
+const (
+	endedMonitorsInterval = 10 * time.Second
+	endedMonitorsLimit    = 64
+	endedMonitorsMaxWait  = 10 * time.Minute
+)
+
+// endedMonitorRetry is when a run whose monitors could not be ended is tried again,
+// and how long that was after the last time.
+type endedMonitorRetry struct {
+	at   time.Time
+	wait time.Duration
+}
+
+// endMonitorsOfEndedRuns has the monitors of runs that ended by a status write
+// alone reconcile. Finalizing the run's archive does so too, but that may be much
+// later, or never: a run may leave no archive, and its sources would be asked for
+// good. Runs that keep failing do not hold up those listed after them.
+func (s *Server) endMonitorsOfEndedRuns(now time.Time) {
+	store, ok := s.store.(interface {
+		ListEndedRunsCollecting(storage.EndedRun, int) ([]storage.EndedRun, error)
+		CloseExpiredProviderMonitors(string, string, time.Time) error
+	})
+	if !ok {
+		return
+	}
+	if s.endedMonitorRetries == nil {
+		s.endedMonitorRetries = map[storage.EndedRun]endedMonitorRetry{}
+	}
+	listed := map[storage.EndedRun]bool{}
+	var last storage.EndedRun
+	for tried := 0; ; {
+		runs, err := store.ListEndedRunsCollecting(last, endedMonitorsLimit)
+		if err != nil {
+			slog.Warn("could not look for ended runs whose monitors still collect", "error", err)
+			return
+		}
+		for _, run := range runs {
+			last, listed[run] = run, true
+			retry := s.endedMonitorRetries[run]
+			if now.Before(retry.at) {
+				continue
+			}
+			if tried == endedMonitorsLimit {
+				// The rest have their turn next time: those tried now are ended, or wait.
+				return
+			}
+			tried++
+			if err := store.CloseExpiredProviderMonitors(run.ProjectID, run.RunID, now); err != nil {
+				retry.wait = min(max(2*retry.wait, 2*endedMonitorsInterval), endedMonitorsMaxWait)
+				retry.at = now.Add(retry.wait)
+				s.endedMonitorRetries[run] = retry
+				slog.Warn("could not end the monitors of an ended run", "run", run.RunID, "retry_in", retry.wait, "error", err)
+			}
+		}
+		if len(runs) < endedMonitorsLimit {
+			// Those no longer listed were ended, or are gone.
+			maps.DeleteFunc(s.endedMonitorRetries, func(run storage.EndedRun, _ endedMonitorRetry) bool { return !listed[run] })
+			return
+		}
+	}
+}
 
 func (s *Server) startProviderMonitoring() {
 	if s == nil || s.runner == nil || s.store == nil || s.providerMonitoringCancel != nil {
@@ -25,6 +90,7 @@ func (s *Server) startProviderMonitoring() {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 		retiredEpoch := ""
+		var endedChecked time.Time
 		var mu sync.Mutex
 		busy := map[string]bool{}
 		next := map[string]time.Time{}
@@ -50,6 +116,10 @@ func (s *Server) startProviderMonitoring() {
 						continue
 					}
 					retiredEpoch = epoch
+				}
+				if time.Since(endedChecked) >= endedMonitorsInterval {
+					endedChecked = time.Now()
+					s.endMonitorsOfEndedRuns(endedChecked.UTC())
 				}
 				s.resumePrometheusInspections(ctx)
 				s.resumeDynatraceOperations(ctx)

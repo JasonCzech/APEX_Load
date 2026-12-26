@@ -84,6 +84,23 @@ func TestPrometheusExactWindowRuleRequiresMatchingTerminalCoverage(t *testing.T)
 	}
 }
 
+// closeDrainedMonitor closes a run's monitor as at its deadline, which counts from
+// when the run was saved as over.
+func closeDrainedMonitor(t *testing.T, store any, project, id string) {
+	t.Helper()
+	monitors := store.(interface {
+		GetRunMonitorJob(string, string) (*storage.RunMonitorJob, error)
+		CloseExpiredProviderMonitors(string, string, time.Time) error
+	})
+	job, err := monitors.GetRunMonitorJob(project, id)
+	if err != nil || job == nil || job.DrainDeadline == nil {
+		t.Fatalf("monitor %s has no deadline: %+v, %v", id, job, err)
+	}
+	if err := monitors.CloseExpiredProviderMonitors(project, job.RunID, *job.DrainDeadline); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPrometheusOptionalPartialTerminalQueryMakesAcceptanceInconclusive(t *testing.T) {
 	t.Setenv("APEXLOAD_ARCHIVE_BACKEND", "filesystem")
 	t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
@@ -122,9 +139,7 @@ func TestPrometheusOptionalPartialTerminalQueryMakesAcceptanceInconclusive(t *te
 	}
 	// Advance the storage lifecycle clock after receipt acceptance, so archive
 	// closure exercises the expired partial job without waiting five minutes.
-	if err := store.CloseExpiredProviderMonitors(record.ProjectID, record.ID, end.Add(5*time.Minute)); err != nil {
-		t.Fatal(err)
-	}
+	closeDrainedMonitor(t, s.store, record.ProjectID, job.ID)
 	root := filepath.Join(resolveArchiveRoot(), "optional-partial-prometheus")
 	if err := os.MkdirAll(root, 0700); err != nil {
 		t.Fatal(err)

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { rcaTestResponse } from './rcaTestFixture'
 import { useRootCauseAnalysis, type RootCauseAnalysisModel } from './useRootCauseAnalysis'
 
-const mocks = vi.hoisted(() => ({ api: { getRootCauseAssessment: vi.fn(), getRootCauseAnalysis: vi.fn(), requestRootCauseAnalysis: vi.fn() } }))
+const mocks = vi.hoisted(() => ({ api: { getRootCauseAssessment: vi.fn(), getRootCauseAnalysis: vi.fn(), requestRootCauseAnalysis: vi.fn(), cancelRootCauseAnalysis: vi.fn() } }))
 vi.mock('../../hooks/useApi', () => ({ useApi: () => mocks.api }))
 
 describe('useRootCauseAnalysis', () => {
@@ -98,6 +98,37 @@ describe('useRootCauseAnalysis', () => {
     expect(current.response?.analysis_id).toBe('rca-2')
   })
 
+  it('keeps the analysis shown when the route comes to name it', async () => {
+    mocks.api.getRootCauseAssessment.mockResolvedValue(rcaTestResponse())
+    await act(async () => root.render(<Probe testId="run-1" enabled />))
+    const before = current.response
+    let release!: (value: unknown) => void
+    mocks.api.getRootCauseAnalysis.mockReturnValueOnce(new Promise(resolve => { release = resolve }))
+    await act(async () => root.render(<Probe testId="run-1" analysisId="rca-1" enabled />))
+    expect(current.response).toBe(before)
+    await act(async () => release(rcaTestResponse()))
+    expect(current.response?.analysis_id).toBe('rca-1')
+    // The same ID on another run is another analysis.
+    mocks.api.getRootCauseAnalysis.mockReturnValueOnce(new Promise(() => undefined))
+    await act(async () => root.render(<Probe testId="run-2" analysisId="rca-1" enabled />))
+    expect(current.response).toBeNull()
+  })
+
+  it('says a request or a cancel is under way only for the run it is of', async () => {
+    mocks.api.getRootCauseAssessment.mockResolvedValue(rcaTestResponse())
+    const answers: Array<(value: unknown) => void> = []
+    mocks.api.requestRootCauseAnalysis.mockImplementation(() => new Promise(resolve => { answers.push(resolve) }))
+    mocks.api.cancelRootCauseAnalysis.mockImplementation(() => new Promise(resolve => { answers.push(resolve) }))
+    await act(async () => root.render(<Probe testId="run-1" enabled />))
+    await act(async () => { void current.request(); void current.cancel('rca-2') })
+    expect([current.requesting, current.cancelling]).toEqual([true, true])
+    await act(async () => root.render(<Probe testId="run-2" enabled />))
+    expect([current.requesting, current.cancelling]).toEqual([false, false])
+    await act(async () => { void current.request() })
+    await act(async () => answers[0]({ analysis_id: 'rca-9', state: 'queued', presented: true }))
+    expect(current.requesting).toBe(true)
+  })
+
   it('reports load and request failures', async () => {
     mocks.api.getRootCauseAssessment.mockRejectedValue(new Error('archive unavailable'))
     mocks.api.requestRootCauseAnalysis.mockRejectedValue(new Error('root-cause v2 is not enabled for this project'))
@@ -108,5 +139,69 @@ describe('useRootCauseAnalysis', () => {
     expect(result).toBeNull()
     expect(mocks.api.requestRootCauseAnalysis).toHaveBeenCalledWith('run-1', { enrich: true })
     expect(current.requestError).toBe('root-cause v2 is not enabled for this project')
+  })
+
+  it('cancels an analysis and reads it again, also when it had already ended', async () => {
+    const running = { analysis_id: 'rca-2', revision: 3, state: 'running', presented: true }
+    mocks.api.getRootCauseAnalysis.mockResolvedValueOnce(running).mockResolvedValueOnce({ ...running, state: 'cancelled' })
+    mocks.api.cancelRootCauseAnalysis.mockResolvedValueOnce({ ...running, state: 'cancelled' })
+    await act(async () => root.render(<Probe testId="run-1" analysisId="rca-2" enabled />))
+    let ended: unknown
+    await act(async () => { ended = await current.cancel('rca-2') })
+    expect(mocks.api.cancelRootCauseAnalysis).toHaveBeenCalledWith('run-1', 'rca-2')
+    expect(ended).toMatchObject({ state: 'cancelled' })
+    expect(current.ended.map(item => item.analysis_id)).toEqual(['rca-2'])
+    expect(current.cancelling).toBe(false)
+    expect(current.response?.state).toBe('cancelled')
+
+    mocks.api.cancelRootCauseAnalysis.mockRejectedValueOnce(Object.assign(new Error('root-cause analysis has already ended'), { status: 409 }))
+    mocks.api.getRootCauseAnalysis.mockResolvedValue(rcaTestResponse({ analysis_id: 'rca-2', revision: 3 }))
+    await act(async () => { ended = await current.cancel('rca-2') })
+    expect(ended).toMatchObject({ state: 'completed' })
+    expect(current.response?.state).toBe('completed')
+    expect(current.requestError).toBe('')
+
+    // Another run has none of them.
+    await act(async () => root.render(<Probe testId="run-2" analysisId="rca-2" enabled />))
+    expect(current.ended).toEqual([])
+  })
+
+  it('shows a cancelled analysis as cancelled even when reading it again fails', async () => {
+    const running = { analysis_id: 'rca-2', revision: 3, state: 'running', presented: true }
+    mocks.api.getRootCauseAnalysis.mockResolvedValueOnce(running).mockRejectedValue(new Error('controller restarting'))
+    mocks.api.cancelRootCauseAnalysis.mockResolvedValueOnce({ ...running, state: 'cancelled' })
+    await act(async () => root.render(<Probe testId="run-1" analysisId="rca-2" enabled />))
+    await act(async () => { await current.cancel('rca-2') })
+    expect(current.response?.state).toBe('cancelled')
+    expect(current.error).toBe('controller restarting')
+  })
+
+  it('is not made pending again by a poll that was under way when it was cancelled', async () => {
+    const running = { analysis_id: 'rca-2', revision: 3, state: 'running', presented: true }
+    let late!: (value: unknown) => void
+    mocks.api.getRootCauseAnalysis.mockResolvedValueOnce(running).mockReturnValueOnce(new Promise(resolve => { late = resolve })).mockResolvedValue({ ...running, state: 'cancelled' })
+    mocks.api.cancelRootCauseAnalysis.mockResolvedValueOnce({ ...running, state: 'cancelled' })
+    await act(async () => root.render(<Probe testId="run-1" analysisId="rca-2" enabled />))
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    await act(async () => { await current.cancel('rca-2') })
+    await act(async () => late(running))
+    expect(current.response?.state).toBe('cancelled')
+  })
+
+  it('reports a cancel that failed and keeps the analysis shown', async () => {
+    mocks.api.getRootCauseAnalysis.mockResolvedValue({ analysis_id: 'rca-2', revision: 3, state: 'running', presented: true })
+    mocks.api.cancelRootCauseAnalysis.mockRejectedValue(Object.assign(new Error('failed to cancel root-cause analysis'), { status: 503 }))
+    await act(async () => root.render(<Probe testId="run-1" analysisId="rca-2" enabled />))
+    let ended: unknown
+    await act(async () => { ended = await current.cancel('rca-2') })
+    expect(ended).toBeNull()
+    expect(current.cancelError).toEqual({ analysisId: 'rca-2', text: 'failed to cancel root-cause analysis' })
+    expect(current.response?.state).toBe('running')
+    // It is polled on, even through an outage, until it ends.
+    mocks.api.getRootCauseAnalysis.mockRejectedValueOnce(new Error('controller restarting'))
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    mocks.api.getRootCauseAnalysis.mockResolvedValue(rcaTestResponse({ analysis_id: 'rca-2', revision: 3 }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+    expect(current.response?.state).toBe('completed')
   })
 })

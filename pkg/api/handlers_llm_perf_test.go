@@ -203,7 +203,7 @@ func TestCapacitySweepExpandAndReportKneeFit(t *testing.T) {
 	if len(report.Levels) != 7 {
 		t.Fatalf("expected 7 non-warmup levels, got %d", len(report.Levels))
 	}
-	if report.Knee == nil || report.Knee.Load != 16 {
+	if report.Knee == nil || report.Knee.Load != 16 || report.Knee.LastGoodLoad != 16 || report.Knee.FirstDegradedLoad != 32 || report.Knee.Quality == "" {
 		t.Fatalf("expected knee at load 16, got %+v (note=%s)", report.Knee, report.KneeNote)
 	}
 	if report.MaxSustainableRate == nil || report.MaxSustainableRate.OfferedLoad != 16 {

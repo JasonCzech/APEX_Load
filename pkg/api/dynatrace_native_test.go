@@ -330,6 +330,7 @@ func TestDynatraceNativeArchiveUsesCanonicalBucketsAndTerminalRules(t *testing.T
 	if saved, err := terminal.SaveTestWithRunMonitors(record, "", "", true); err != nil || !saved {
 		t.Fatalf("terminal persistence: %v %v", saved, err)
 	}
+	closeDrainedMonitor(t, server.store, job.ProjectID, job.ID)
 	root := filepath.Join(resolveArchiveRoot(), "fixture")
 	if err := os.MkdirAll(root, 0700); err != nil {
 		t.Fatal(err)

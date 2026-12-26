@@ -2,8 +2,11 @@ package api
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/rca"
 )
 
 // Throughput bases of a scalability curve.
@@ -16,12 +19,6 @@ const (
 	// when the script rows cannot be told apart per group.
 	scalabilityBasisTransactions = "transactions"
 
-	// scalabilityMinKneeStages is the fewest ramp-up stages the knee rule
-	// reads.
-	scalabilityMinKneeStages = 4
-	// scalabilityKneeFraction: the knee is where marginal throughput falls
-	// below this share of the earlier stages' median.
-	scalabilityKneeFraction = 0.5
 	// scalabilityMinCrossingStages is the fewest complete ramp-up stages an
 	// SLA crossing needs: one under the limit and one over it.
 	scalabilityMinCrossingStages = 2
@@ -38,12 +35,17 @@ type RunArchiveScalability struct {
 	// SLAMs is the P95 limit the crossing is judged against, when one was
 	// configured.
 	SLAMs float64 `json:"sla_ms,omitempty"`
-	// KneeAtVUsers is the first ramp-up stage whose marginal throughput per
-	// added VUser fell below half the median of the earlier stages' and
-	// stayed below it at the next stage. Partial stages are left out.
-	KneeAtVUsers *int `json:"knee_at_vusers,omitempty"`
-	// KneeMarginalThroughput is the knee stage's throughput gained per added
-	// VUser; MedianMarginalThroughput is the earlier stages' median.
+	// KneeAtVUsers is the first ramp-up stage past the knee, where throughput
+	// gains at most a third per added VUser of what it did (rca.FitLoadResponse).
+	// KneeLastGoodVUsers is the stage before it: the knee is between them.
+	// Partial stages are left out. KneeQuality is strong when leaving out any
+	// one stage moves it by at most one, and adequate otherwise.
+	KneeAtVUsers       *int   `json:"knee_at_vusers,omitempty"`
+	KneeLastGoodVUsers *int   `json:"knee_last_good_vusers,omitempty"`
+	KneeQuality        string `json:"knee_quality,omitempty"`
+	// KneeMarginalThroughput is the throughput gained per added VUser past the
+	// knee; MedianMarginalThroughput is that before it. Archives made before
+	// the fit hold the knee stage's own and the earlier stages' median.
 	KneeMarginalThroughput   *float64 `json:"knee_marginal_throughput,omitempty"`
 	MedianMarginalThroughput *float64 `json:"median_marginal_throughput,omitempty"`
 	// SLACrossedAtVUsers is the first ramp-up stage whose P95 exceeded the
@@ -68,6 +70,10 @@ type RunArchiveScalabilityPoint struct {
 	// RampDown marks a stage after the peak load; it does not feed the knee
 	// or the SLA crossing.
 	RampDown bool `json:"ramp_down,omitempty"`
+
+	// seconds is how long the stage was observed: what it counted, and so how
+	// sure its throughput is, follows from it.
+	seconds float64
 }
 
 // archiveLoadLevelKey identifies one group's load level the same way
@@ -363,6 +369,7 @@ func buildRunArchiveScalability(levels []RunArchiveLoadLevelSummary, scriptThrou
 				byStage[level.StageIndex] = point
 			}
 			point.VUsers += level.TargetVUsers
+			point.seconds = max(point.seconds, level.ObservedDurationSeconds)
 			if basis == scalabilityBasisScript {
 				point.Throughput = scriptThroughput[level.StageIndex]
 			} else {
@@ -382,7 +389,7 @@ func buildRunArchiveScalability(levels []RunArchiveLoadLevelSummary, scriptThrou
 		// so they are ordered by VUsers.
 		basis = scalabilityBasisTransactions
 		for _, level := range totalLevels {
-			point := RunArchiveScalabilityPoint{StageIndex: level.StageIndex, VUsers: level.TargetVUsers, Throughput: level.Throughput, Partial: archiveLoadLevelPartial(level, spans)}
+			point := RunArchiveScalabilityPoint{StageIndex: level.StageIndex, VUsers: level.TargetVUsers, Throughput: level.Throughput, Partial: archiveLoadLevelPartial(level, spans), seconds: level.ObservedDurationSeconds}
 			if level.PercentileQuality != "" {
 				point.P95Ms = level.P95Ms
 			}
@@ -397,24 +404,17 @@ func buildRunArchiveScalability(levels []RunArchiveLoadLevelSummary, scriptThrou
 	if slaMs > 0 {
 		out.SLAMs = slaMs
 	}
-	// Only the ramp-up half feeds the rules: stages up to the first one at
-	// peak load.
-	// A plateau at peak load is still ramp-up: the peak is the last stage of
-	// the first run at the highest load.
-	peak := 0
+	// Only the ramp-up half feeds the rules.
+	loads := make([]float64, len(points))
 	for i, point := range points {
-		if point.VUsers > points[peak].VUsers {
-			peak = i
-		}
+		loads[i] = float64(point.VUsers)
 	}
-	for peak+1 < len(points) && points[peak+1].VUsers == points[peak].VUsers {
-		peak++
-	}
-	for i := peak + 1; i < len(points); i++ {
+	peak := rca.RampUp(loads, 0)
+	for i := peak; i < len(points); i++ {
 		out.Points[i].RampDown = true
 	}
-	rampUp := out.Points[:peak+1]
-	applyScalabilityKnee(out, rampUp)
+	rampUp := out.Points[:peak]
+	applyScalabilityKnee(out)
 	if slaMs > 0 {
 		applyScalabilitySLACrossing(out, rampUp, slaMs)
 	}
@@ -436,39 +436,36 @@ func archiveLoadLevelPartial(level RunArchiveLoadLevelSummary, spans map[string]
 	return !ok || span+0.001 < configured.Seconds()
 }
 
-// applyScalabilityKnee applies the knee rule to the ramp-up stages, partial
-// stages and repeated loads left out.
-func applyScalabilityKnee(out *RunArchiveScalability, rampUp []RunArchiveScalabilityPoint) {
+// scalabilityKneeStages are the stages the knee is fitted on: ramp-up, complete
+// and each at a higher load than the one before.
+func scalabilityKneeStages(points []RunArchiveScalabilityPoint) []RunArchiveScalabilityPoint {
 	var stages []RunArchiveScalabilityPoint
-	for _, point := range rampUp {
-		if point.Partial {
-			continue
-		}
-		if len(stages) > 0 && point.VUsers <= stages[len(stages)-1].VUsers {
+	for _, point := range points {
+		if point.RampDown || point.Partial || len(stages) > 0 && point.VUsers <= stages[len(stages)-1].VUsers {
 			continue
 		}
 		stages = append(stages, point)
 	}
-	if len(stages) < scalabilityMinKneeStages {
+	return stages
+}
+
+// applyScalabilityKnee finds where throughput stops scaling, with the same fit
+// root-cause analysis uses.
+func applyScalabilityKnee(out *RunArchiveScalability) {
+	stages := scalabilityKneeStages(out.Points)
+	levels := make([]rca.ResponseLevel, len(stages))
+	for i, stage := range stages {
+		// A count of n strays by √n: the rate by itself over √n, written as
+		// the scale of a median.
+		levels[i] = rca.ResponseLevel{Load: float64(stage.VUsers), Value: stage.Throughput, Samples: int(math.Round(stage.Throughput * stage.seconds)), Scale: stage.Throughput / 1.2533}
+	}
+	fit := rca.FitLoadResponse(levels, true, rca.DefaultDetectParams.ThroughputFloor)
+	if fit.LastGoodLoad == nil {
 		return
 	}
-	marginal := make([]float64, len(stages))
-	for i := 1; i < len(stages); i++ {
-		marginal[i] = (stages[i].Throughput - stages[i-1].Throughput) / float64(stages[i].VUsers-stages[i-1].VUsers)
-	}
-	// Stage i needs at least one earlier marginal and a next stage.
-	for i := 2; i+1 < len(stages); i++ {
-		median := medianFloat(marginal[1:i])
-		if median <= 0 {
-			continue
-		}
-		limit := scalabilityKneeFraction * median
-		if marginal[i] < limit && marginal[i+1] < limit {
-			knee, kneeMarginal := stages[i].VUsers, marginal[i]
-			out.KneeAtVUsers, out.KneeMarginalThroughput, out.MedianMarginalThroughput = &knee, &kneeMarginal, &median
-			return
-		}
-	}
+	good, knee := int(*fit.LastGoodLoad), int(*fit.FirstDegradedLoad)
+	out.KneeLastGoodVUsers, out.KneeAtVUsers, out.KneeQuality = &good, &knee, fit.Quality
+	out.KneeMarginalThroughput, out.MedianMarginalThroughput = &fit.SlopeAfter, &fit.SlopeBefore
 }
 
 // applyScalabilitySLACrossing finds the first ramp-up stage over the limit
@@ -493,17 +490,4 @@ func applyScalabilitySLACrossing(out *RunArchiveScalability, rampUp []RunArchive
 		vusers := rampUp[crossed].VUsers
 		out.SLACrossedAtVUsers = &vusers
 	}
-}
-
-func medianFloat(values []float64) float64 {
-	if len(values) == 0 {
-		return 0
-	}
-	sorted := append([]float64(nil), values...)
-	sort.Float64s(sorted)
-	middle := len(sorted) / 2
-	if len(sorted)%2 == 1 {
-		return sorted[middle]
-	}
-	return (sorted[middle-1] + sorted[middle]) / 2
 }

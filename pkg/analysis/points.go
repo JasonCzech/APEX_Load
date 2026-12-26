@@ -459,30 +459,47 @@ func Pearson(pairs []AlignedPair) (float64, bool) {
 		return 0, false
 	}
 	left, right := make([]MetricPoint, len(pairs)), make([]MetricPoint, len(pairs))
-	var leftScale, rightScale float64
+	x, y := make([]float64, len(pairs)), make([]float64, len(pairs))
 	for i, pair := range pairs {
 		left[i], right[i] = pair.Left, pair.Right
 		if pair.Left.Quality != QualityValid || pair.Right.Quality != QualityValid ||
 			pair.Left.Value == nil || pair.Right.Value == nil || !sameAssociation(pair.Left, pair.Right) {
 			return 0, false
 		}
-		leftScale = math.Max(leftScale, math.Abs(*pair.Left.Value))
-		rightScale = math.Max(rightScale, math.Abs(*pair.Right.Value))
+		x[i], y[i] = *pair.Left.Value, *pair.Right.Value
 	}
-	if scalarSeries(left) != nil || scalarSeries(right) != nil || leftScale == 0 || rightScale == 0 {
+	if scalarSeries(left) != nil || scalarSeries(right) != nil {
+		return 0, false
+	}
+	return PearsonValues(x, y)
+}
+
+// PearsonValues is the correlation of two equally long lists of values, whose
+// pairing the caller answers for; false with under three pairs or when either
+// does not vary.
+func PearsonValues(left, right []float64) (float64, bool) {
+	if len(left) < 3 || len(left) != len(right) || len(left) > MaxSeriesPoints {
+		return 0, false
+	}
+	var leftScale, rightScale float64
+	for i := range left {
+		leftScale = math.Max(leftScale, math.Abs(left[i]))
+		rightScale = math.Max(rightScale, math.Abs(right[i]))
+	}
+	if leftScale == 0 || rightScale == 0 {
 		return 0, false
 	}
 	// Normalize first to avoid overflow/underflow of sums and variance products.
 	var leftMean, rightMean float64
-	for _, pair := range pairs {
-		leftMean += *pair.Left.Value / leftScale
-		rightMean += *pair.Right.Value / rightScale
+	for i := range left {
+		leftMean += left[i] / leftScale
+		rightMean += right[i] / rightScale
 	}
-	leftMean /= float64(len(pairs))
-	rightMean /= float64(len(pairs))
+	leftMean /= float64(len(left))
+	rightMean /= float64(len(left))
 	var covariance, leftVariance, rightVariance float64
-	for _, pair := range pairs {
-		x, y := *pair.Left.Value/leftScale-leftMean, *pair.Right.Value/rightScale-rightMean
+	for i := range left {
+		x, y := left[i]/leftScale-leftMean, right[i]/rightScale-rightMean
 		covariance += x * y
 		leftVariance += x * x
 		rightVariance += y * y

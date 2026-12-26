@@ -28,6 +28,64 @@
     "max_sample_age_seconds": 90
   },
   {
+    "id": "host_disk_busy_percent",
+    "name": "host_disk_busy_percent",
+    "expression": "100 * max by (job, instance) (rate(node_disk_io_time_seconds_total{job=\"kube-state-metrics\",namespace=\"checkout\"}[2m]))",
+    "unit": "%",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "job",
+      "instance"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (job, instance) (timestamp(node_disk_io_time_seconds_total{job=\"kube-state-metrics\",namespace=\"checkout\"}))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "host_disk_queue",
+    "name": "host_disk_queue",
+    "expression": "max by (job, instance) (rate(node_disk_io_time_weighted_seconds_total{job=\"kube-state-metrics\",namespace=\"checkout\"}[2m]))",
+    "unit": "requests",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "job",
+      "instance"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (job, instance) (timestamp(node_disk_io_time_weighted_seconds_total{job=\"kube-state-metrics\",namespace=\"checkout\"}))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "host_tcp_retransmits",
+    "name": "host_tcp_retransmits",
+    "expression": "sum by (job, instance) (rate(node_netstat_Tcp_RetransSegs{job=\"kube-state-metrics\",namespace=\"checkout\"}[2m]))",
+    "unit": "segments/s",
+    "semantics": "rate",
+    "allowed_labels": [
+      "job",
+      "instance"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (job, instance) (timestamp(node_netstat_Tcp_RetransSegs{job=\"kube-state-metrics\",namespace=\"checkout\"}))",
+    "max_sample_age_seconds": 90,
+    "terminal_expression": "sum by (job, instance) (rate(node_netstat_Tcp_RetransSegs{job=\"kube-state-metrics\",namespace=\"checkout\"}[{{window.duration}}]))"
+  },
+  {
+    "id": "host_network_receive_drops",
+    "name": "host_network_receive_drops",
+    "expression": "sum by (job, instance) (rate(node_network_receive_drop_total{job=\"kube-state-metrics\",namespace=\"checkout\"}[2m]))",
+    "unit": "packets/s",
+    "semantics": "rate",
+    "allowed_labels": [
+      "job",
+      "instance"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (job, instance) (timestamp(node_network_receive_drop_total{job=\"kube-state-metrics\",namespace=\"checkout\"}))",
+    "max_sample_age_seconds": 90,
+    "terminal_expression": "sum by (job, instance) (rate(node_network_receive_drop_total{job=\"kube-state-metrics\",namespace=\"checkout\"}[{{window.duration}}]))"
+  },
+  {
     "id": "process_cpu_cores",
     "name": "process_cpu_cores",
     "expression": "sum by (job, instance) (rate(process_cpu_seconds_total{job=\"kube-state-metrics\",namespace=\"checkout\"}[2m]))",
@@ -115,6 +173,152 @@
     "terminal_expression": "sum by (job, instance) (rate(jvm_gc_collection_seconds_sum{job=\"kube-state-metrics\",namespace=\"checkout\"}[{{window.duration}}]))"
   },
   {
+    "id": "tomcat_threads_busy_percent",
+    "name": "tomcat_threads_busy_percent",
+    "expression": "100 * max by (job, instance) (tomcat_threads_busy_threads{job=\"kube-state-metrics\",namespace=\"checkout\"} / tomcat_threads_config_max_threads{job=\"kube-state-metrics\",namespace=\"checkout\"})",
+    "unit": "%",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "job",
+      "instance"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (job, instance) (label_replace(timestamp(tomcat_threads_busy_threads{job=\"kube-state-metrics\",namespace=\"checkout\"}), \"apex_operand\", \"0\", \"\", \"\") or label_replace(timestamp(tomcat_threads_config_max_threads{job=\"kube-state-metrics\",namespace=\"checkout\"}), \"apex_operand\", \"1\", \"\", \"\"))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "executor_queued_tasks",
+    "name": "executor_queued_tasks",
+    "expression": "max by (job, instance, name) (executor_queued_tasks{job=\"kube-state-metrics\",namespace=\"checkout\"})",
+    "unit": "tasks",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "job",
+      "instance",
+      "name"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (job, instance, name) (timestamp(executor_queued_tasks{job=\"kube-state-metrics\",namespace=\"checkout\"}))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "redis_cache_hit_percent",
+    "name": "redis_cache_hit_percent",
+    "expression": "100 * sum by (job, instance) (rate(redis_keyspace_hits_total{job=\"kube-state-metrics\",namespace=\"checkout\"}[2m])) / (sum by (job, instance) (rate(redis_keyspace_hits_total{job=\"kube-state-metrics\",namespace=\"checkout\"}[2m])) + sum by (job, instance) (rate(redis_keyspace_misses_total{job=\"kube-state-metrics\",namespace=\"checkout\"}[2m])))",
+    "unit": "%",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "job",
+      "instance"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (job, instance) (label_replace(timestamp(redis_keyspace_hits_total{job=\"kube-state-metrics\",namespace=\"checkout\"}), \"apex_operand\", \"0\", \"\", \"\") or label_replace(timestamp(redis_keyspace_misses_total{job=\"kube-state-metrics\",namespace=\"checkout\"}), \"apex_operand\", \"1\", \"\", \"\"))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "postgres_statement_time_ms",
+    "name": "postgres_statement_time_ms",
+    "expression": "1000 * sum by (job, instance, datname) (rate(pg_stat_statements_seconds_total{job=\"kube-state-metrics\",namespace=\"checkout\"}[2m])) / sum by (job, instance, datname) (rate(pg_stat_statements_calls_total{job=\"kube-state-metrics\",namespace=\"checkout\"}[2m]))",
+    "unit": "ms",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "job",
+      "instance",
+      "datname"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (job, instance, datname) (label_replace(timestamp(pg_stat_statements_seconds_total{job=\"kube-state-metrics\",namespace=\"checkout\"}), \"apex_operand\", \"0\", \"\", \"\") or label_replace(timestamp(pg_stat_statements_calls_total{job=\"kube-state-metrics\",namespace=\"checkout\"}), \"apex_operand\", \"1\", \"\", \"\"))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "postgres_replication_lag_seconds",
+    "name": "postgres_replication_lag_seconds",
+    "expression": "max by (job, instance) (pg_replication_lag_seconds{job=\"kube-state-metrics\",namespace=\"checkout\"})",
+    "unit": "seconds",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "job",
+      "instance"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (job, instance) (timestamp(pg_replication_lag_seconds{job=\"kube-state-metrics\",namespace=\"checkout\"}))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "mysql_statement_time_ms",
+    "name": "mysql_statement_time_ms",
+    "expression": "1000 * sum by (job, instance, schema) (rate(mysql_perf_schema_events_statements_seconds_total{job=\"kube-state-metrics\",namespace=\"checkout\"}[2m])) / sum by (job, instance, schema) (rate(mysql_perf_schema_events_statements_total{job=\"kube-state-metrics\",namespace=\"checkout\"}[2m]))",
+    "unit": "ms",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "job",
+      "instance",
+      "schema"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (job, instance, schema) (label_replace(timestamp(mysql_perf_schema_events_statements_seconds_total{job=\"kube-state-metrics\",namespace=\"checkout\"}), \"apex_operand\", \"0\", \"\", \"\") or label_replace(timestamp(mysql_perf_schema_events_statements_total{job=\"kube-state-metrics\",namespace=\"checkout\"}), \"apex_operand\", \"1\", \"\", \"\"))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "mysql_row_lock_waits",
+    "name": "mysql_row_lock_waits",
+    "expression": "sum by (job, instance) (rate(mysql_global_status_innodb_row_lock_waits{job=\"kube-state-metrics\",namespace=\"checkout\"}[2m]))",
+    "unit": "waits/s",
+    "semantics": "rate",
+    "allowed_labels": [
+      "job",
+      "instance"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (job, instance) (timestamp(mysql_global_status_innodb_row_lock_waits{job=\"kube-state-metrics\",namespace=\"checkout\"}))",
+    "max_sample_age_seconds": 90,
+    "terminal_expression": "sum by (job, instance) (rate(mysql_global_status_innodb_row_lock_waits{job=\"kube-state-metrics\",namespace=\"checkout\"}[{{window.duration}}]))"
+  },
+  {
+    "id": "mysql_row_lock_time",
+    "name": "mysql_row_lock_time",
+    "expression": "sum by (job, instance) (rate(mysql_global_status_innodb_row_lock_time{job=\"kube-state-metrics\",namespace=\"checkout\"}[2m])) / 1000",
+    "unit": "seconds/s",
+    "semantics": "rate",
+    "allowed_labels": [
+      "job",
+      "instance"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (job, instance) (timestamp(mysql_global_status_innodb_row_lock_time{job=\"kube-state-metrics\",namespace=\"checkout\"}))",
+    "max_sample_age_seconds": 90,
+    "terminal_expression": "sum by (job, instance) (rate(mysql_global_status_innodb_row_lock_time{job=\"kube-state-metrics\",namespace=\"checkout\"}[{{window.duration}}])) / 1000"
+  },
+  {
+    "id": "mysql_replication_lag_seconds",
+    "name": "mysql_replication_lag_seconds",
+    "expression": "max by (job, instance) (mysql_slave_status_seconds_behind_master{job=\"kube-state-metrics\",namespace=\"checkout\"})",
+    "unit": "seconds",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "job",
+      "instance"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (job, instance) (timestamp(mysql_slave_status_seconds_behind_master{job=\"kube-state-metrics\",namespace=\"checkout\"}))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "circuit_breaker_open_percent",
+    "name": "circuit_breaker_open_percent",
+    "expression": "100 * max by (job, instance, name) (resilience4j_circuitbreaker_state{job=\"kube-state-metrics\",namespace=\"checkout\",state=\"open\"})",
+    "unit": "%",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "job",
+      "instance",
+      "name"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (job, instance, name) (timestamp(resilience4j_circuitbreaker_state{job=\"kube-state-metrics\",namespace=\"checkout\",state=\"open\"}))",
+    "max_sample_age_seconds": 90
+  },
+  {
     "id": "pod_cpu_cores",
     "name": "pod_cpu_cores",
     "expression": "sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{job=\"kube-state-metrics\",namespace=\"checkout\",container!=\"\",container!=\"POD\"}[2m]))",
@@ -128,6 +332,35 @@
     "freshness_expression": "min by (namespace, pod) (timestamp(container_cpu_usage_seconds_total{job=\"kube-state-metrics\",namespace=\"checkout\",container!=\"\",container!=\"POD\"}))",
     "max_sample_age_seconds": 90,
     "terminal_expression": "sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{job=\"kube-state-metrics\",namespace=\"checkout\",container!=\"\",container!=\"POD\"}[{{window.duration}}]))"
+  },
+  {
+    "id": "pod_cpu_throttled_percent",
+    "name": "pod_cpu_throttled_percent",
+    "expression": "100 * max by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{job=\"kube-state-metrics\",namespace=\"checkout\",container!=\"\",container!=\"POD\"}[2m]) / rate(container_cpu_cfs_periods_total{job=\"kube-state-metrics\",namespace=\"checkout\",container!=\"\",container!=\"POD\"}[2m]))",
+    "unit": "%",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "namespace",
+      "pod"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (namespace, pod) (label_replace(timestamp(container_cpu_cfs_throttled_periods_total{job=\"kube-state-metrics\",namespace=\"checkout\",container!=\"\",container!=\"POD\"}), \"apex_operand\", \"0\", \"\", \"\") or label_replace(timestamp(container_cpu_cfs_periods_total{job=\"kube-state-metrics\",namespace=\"checkout\",container!=\"\",container!=\"POD\"}), \"apex_operand\", \"1\", \"\", \"\"))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "pod_network_receive_drops",
+    "name": "pod_network_receive_drops",
+    "expression": "sum by (namespace, pod) (rate(container_network_receive_packets_dropped_total{job=\"kube-state-metrics\",namespace=\"checkout\"}[2m]))",
+    "unit": "packets/s",
+    "semantics": "rate",
+    "allowed_labels": [
+      "namespace",
+      "pod"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (namespace, pod) (timestamp(container_network_receive_packets_dropped_total{job=\"kube-state-metrics\",namespace=\"checkout\"}))",
+    "max_sample_age_seconds": 90,
+    "terminal_expression": "sum by (namespace, pod) (rate(container_network_receive_packets_dropped_total{job=\"kube-state-metrics\",namespace=\"checkout\"}[{{window.duration}}]))"
   },
   {
     "id": "pod_memory_bytes",
@@ -185,6 +418,73 @@
     ],
     "min_series": 1,
     "freshness_expression": "min by (namespace, deployment) (timestamp(kube_deployment_status_replicas_available{job=\"kube-state-metrics\",namespace=\"checkout\"}))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "deployment_replicas_desired",
+    "name": "deployment_replicas_desired",
+    "expression": "sum by (namespace, deployment) (kube_deployment_spec_replicas{job=\"kube-state-metrics\",namespace=\"checkout\"})",
+    "unit": "replicas",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "namespace",
+      "deployment"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (namespace, deployment) (timestamp(kube_deployment_spec_replicas{job=\"kube-state-metrics\",namespace=\"checkout\"}))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "deployment_rollout_percent",
+    "name": "deployment_rollout_percent",
+    "expression": "100 * clamp_min(1 - sum by (namespace, deployment) (kube_deployment_status_replicas_updated{job=\"kube-state-metrics\",namespace=\"checkout\"}) / sum by (namespace, deployment) (kube_deployment_status_replicas{job=\"kube-state-metrics\",namespace=\"checkout\"}), 0)",
+    "unit": "%",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "namespace",
+      "deployment"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (namespace, deployment) (label_replace(timestamp(kube_deployment_status_replicas_updated{job=\"kube-state-metrics\",namespace=\"checkout\"}), \"apex_operand\", \"0\", \"\", \"\") or label_replace(timestamp(kube_deployment_status_replicas{job=\"kube-state-metrics\",namespace=\"checkout\"}), \"apex_operand\", \"1\", \"\", \"\"))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "node_condition_pressure",
+    "name": "node_condition_pressure",
+    "expression": "100 * max by (node) (kube_node_status_condition{job=\"kube-state-metrics\",condition=~\"MemoryPressure|DiskPressure|PIDPressure\",status=\"true\"})",
+    "unit": "%",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "node"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (node) (timestamp(kube_node_status_condition{job=\"kube-state-metrics\",condition=~\"MemoryPressure|DiskPressure|PIDPressure\",status=\"true\"}))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "node_condition_not_ready",
+    "name": "node_condition_not_ready",
+    "expression": "100 * (1 - max by (node) (kube_node_status_condition{job=\"kube-state-metrics\",condition=\"Ready\",status=\"true\"}))",
+    "unit": "%",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "node"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (node) (timestamp(kube_node_status_condition{job=\"kube-state-metrics\",condition=\"Ready\",status=\"true\"}))",
+    "max_sample_age_seconds": 90
+  },
+  {
+    "id": "pods_evicted",
+    "name": "pods_evicted",
+    "expression": "sum by (namespace) (kube_pod_status_reason{job=\"kube-state-metrics\",namespace=\"checkout\",reason=\"Evicted\"})",
+    "unit": "pods",
+    "semantics": "gauge",
+    "allowed_labels": [
+      "namespace"
+    ],
+    "min_series": 1,
+    "freshness_expression": "min by (namespace) (timestamp(kube_pod_status_reason{job=\"kube-state-metrics\",namespace=\"checkout\",reason=\"Evicted\"}))",
     "max_sample_age_seconds": 90
   },
   {

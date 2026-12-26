@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -216,11 +217,7 @@ func archiveAnalysisNodesForTransaction(tx TransactionEvent) []RunArchiveAnalysi
 		nodes = append(nodes, archiveAnalysisNode("action", tx.ActionName))
 	}
 	if tx.DependencyTarget != "" {
-		label := tx.DependencyTarget
-		if tx.DependencyType != "" {
-			label = tx.DependencyType + ":" + tx.DependencyTarget
-		}
-		nodes = append(nodes, archiveAnalysisNode("dependency", label))
+		nodes = append(nodes, archiveAnalysisNode("dependency", rca.DependencyLabel(tx.DependencyType, tx.DependencyTarget)))
 	}
 	if tx.SourceTransaction != "" {
 		nodes = append(nodes, archiveAnalysisNode("source_transaction", tx.SourceTransaction))
@@ -238,11 +235,7 @@ func archiveAnalysisEdgesForTransaction(tx TransactionEvent) []RunArchiveAnalysi
 		edges = append(edges, archiveAnalysisEdge("group_action", archiveAnalysisNodeID("group", tx.Group), actionID))
 	}
 	if tx.ActionName != "" && tx.DependencyTarget != "" {
-		label := tx.DependencyTarget
-		if tx.DependencyType != "" {
-			label = tx.DependencyType + ":" + tx.DependencyTarget
-		}
-		edges = append(edges, archiveAnalysisEdge("action_dependency", actionID, archiveAnalysisNodeID("dependency", label)))
+		edges = append(edges, archiveAnalysisEdge("action_dependency", actionID, archiveAnalysisNodeID("dependency", rca.DependencyLabel(tx.DependencyType, tx.DependencyTarget))))
 	}
 	if tx.SourceTransaction != "" && tx.ActionName != "" {
 		edges = append(edges, archiveAnalysisEdge("source_transaction_action", archiveAnalysisNodeID("source_transaction", tx.SourceTransaction), actionID))

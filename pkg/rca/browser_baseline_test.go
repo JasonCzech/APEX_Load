@@ -123,6 +123,7 @@ func TestBrowserBaselineFollowsThePinnedBrowserPolicy(t *testing.T) {
 		status string
 		code   string
 	}{
+		{BrowserBaselinePolicy{Ref: "web@2", Mode: "latest_compatible", NoneSelected: true}, DetectionUnavailable, BrowserBaselineNoBaselineRun},
 		{BrowserBaselinePolicy{Ref: "web@2", Mode: "none"}, DetectionUnavailable, BrowserBaselinePolicyOff},
 		{BrowserBaselinePolicy{Ref: "web@2", Mode: "pinned_run", RunID: "golden"}, DetectionUnavailable, BrowserBaselinePolicyPinnedRun},
 		{BrowserBaselinePolicy{Ref: "web@2", Unavailable: "its revision was not found"}, DetectionPartial, BrowserBaselinePolicyUnavailable},

@@ -1,0 +1,82 @@
+{
+  "engine": "apexload.rca.engine.v18+validity.v5+detect.v9+browser_baseline.v1+apexload.rca_graph.v3+signatures.v10+a4b56c57c834.c61969f210b9",
+  "assessments": {
+    "baseline": "0817d4ab59c5e519",
+    "bend": "2195e6dbc0b8346e",
+    "calls": "c9652ecf5e8fb4d1",
+    "chance": "168735578ca94dcb",
+    "events": "72596f5186ddb634",
+    "generators": "b0e1c652197833c4",
+    "held": "9d00197446ae71af"
+  },
+  "says": {
+    "baseline": [
+      "insufficient_evidence, valid",
+      "transaction/t008/p95_ms time increase 12:02:00 to 12:09:10",
+      "monitor/m008/p95_ms time increase 12:02:00 to 12:09:10",
+      "transaction/slow/p95_ms time increase 12:30:00 to 13:00:00",
+      "monitor/m000/p95_ms time increase 12:33:20 to 13:00:00",
+      "monitor/m002/p95_ms time increase 12:33:20 to 13:00:00",
+      "monitor/m001/p95_ms time increase 12:33:20 to 13:00:00",
+      "monitor/m020/p95_ms time increase 12:39:20 to 12:42:40",
+      "transaction/t020/p95_ms time increase 12:39:20 to 12:42:40"
+    ],
+    "bend": [
+      "supported, valid",
+      "#1 capacity_limit medium 1.80 source:prom",
+      "monitor/prometheus/prom/thread_queue/1 level increase 12:12:00 to 12:20:00",
+      "transaction/checkout/p95_ms level increase 12:12:00 to 12:20:00"
+    ],
+    "calls": [
+      "supported, valid",
+      "#1 downstream_slowdown medium 1.20 dependency:http:payments",
+      "dependency/http:payments/server_ms time increase 12:05:00 to 12:10:00",
+      "transaction/checkout/p95_ms time increase 12:05:10 to 12:10:00"
+    ],
+    "chance": [
+      "no_supported_hypothesis, valid",
+      "transaction/t008/p95_ms time increase 12:02:00 to 12:09:10",
+      "monitor/m008/p95_ms time increase 12:02:00 to 12:09:10",
+      "monitor/m000/p95_ms time increase 12:33:20 to 13:00:00",
+      "monitor/m002/p95_ms time increase 12:33:20 to 13:00:00",
+      "monitor/m001/p95_ms time increase 12:33:20 to 13:00:00",
+      "monitor/m020/p95_ms time increase 12:39:20 to 12:42:40",
+      "transaction/t020/p95_ms time increase 12:39:20 to 12:42:40"
+    ],
+    "events": [
+      "supported, valid",
+      "#1 resource_pressure medium 2.10 source:prom",
+      "#2 provider_event medium 0.90 source:prom",
+      "event/prometheus/alert time increase 12:00:10 to 12:00:20",
+      "event/prometheus/alert time increase 12:09:40 to 12:09:50",
+      "monitor/prometheus/prom/cpu/1 time increase 12:10:00 to 12:20:00",
+      "monitor/prometheus/prom/memory/1 time increase 12:10:00 to 12:20:00",
+      "transaction/checkout/p95_ms time increase 12:10:00 to 12:20:00"
+    ],
+    "generators": [
+      "supported, suspect",
+      "#1 load_generator medium 3.00 generator:gen-1 generator:gen-2",
+      "#2 resource_pressure medium 2.00 entity:dynatrace:SERVICE-1",
+      "generator/gen-1/ephemeral_port_pct time increase 12:00:10 to 12:01:22",
+      "generator/gen-1/ephemeral_port_pct time increase 12:02:12 to 12:02:48",
+      "generator/gen-1/ephemeral_port_pct time increase 12:03:02 to 12:03:25",
+      "generator/gen-1/ephemeral_port_pct time increase 12:03:47 to 12:04:21",
+      "generator/gen-1/ephemeral_port_pct time increase 12:04:25 to 12:04:50",
+      "generator/gen-1/ephemeral_port_pct time increase 12:04:54 to 12:05:26",
+      "generator/gen-1/ephemeral_port_pct time increase 12:06:59 to 12:07:49",
+      "generator/gen-1/ephemeral_port_pct time increase 12:08:13 to 12:09:11",
+      "generator/gen-1/ephemeral_port_pct time increase 12:11:02 to 12:11:47",
+      "generator/gen-1/ephemeral_port_pct time increase 12:11:50 to 12:12:33",
+      "generator/gen-1/ephemeral_port_pct time increase 12:13:11 to 12:13:30",
+      "generator/gen-1/ephemeral_port_pct time increase 12:15:09 to 12:15:49",
+      "generator/gen-1/ephemeral_port_pct time increase 12:19:00 to 13:00:00",
+      "generator/gen-2/cpu_pct time increase 12:19:10 to 13:00:00",
+      "monitor/dynatrace/dt/cpu/abc time increase 12:19:30 to 13:00:00",
+      "transaction/Checkout/p95_ms time increase 12:20:00 to 13:00:00"
+    ],
+    "held": [
+      "supported, valid",
+      "#1 resource_pressure medium 1.17 source:prom"
+    ]
+  }
+}

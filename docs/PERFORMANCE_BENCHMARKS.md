@@ -8,7 +8,7 @@ MOBILE_BROWSER_BENCHMARK_RUNBOOK documents (recover from git history if needed).
 
 Contents:
 
-1. [Harness overhead per transaction](#harness-overhead-per-transaction)
+1. [Harness overhead per transaction](#harness-overhead-per-transaction), [Tracing overhead](#tracing-overhead)
 2. Evidence and artifacts: [Local performance evidence harness](#local-performance-evidence-harness), [Browser benchmark artifacts](#browser-benchmark-artifacts)
 3. [Browser benchmark runbook](#browser-benchmark-runbook)
 
@@ -58,6 +58,61 @@ as proof that the complete transaction harness meets the target.
 > Reproduce on generator-class hardware and collect the complete transaction
 > path before quoting a target result. The table is a developer-machine
 > component reference, not a generator-pod SLA.
+
+## Tracing overhead
+
+What it costs a load generator to send trace context (the run setting
+[`trace_context`](OBSERVABILITY_INTEGRATIONS.md#run-level-trace-context)): its CPU, the
+throughput and the p95 response time, with and without. **Not measured yet, and no limit
+is agreed.**
+
+| | Limit |
+| --- | --- |
+| Generator CPU, throughput, p95 | **Unset.** Which of the three has one, and how much, is still to be decided. Decide before the measurement is read, or the result decides it |
+
+### Procedure
+
+1. Use a generator host that does nothing else, and a target that is fast and steady. The
+   [root-cause lab](../scripts/rca-lab/README.md) is one. Keep the generator under about
+   60% CPU: near its limit, more CPU for each request shows as lost throughput.
+2. Write a run request (the body of `POST /api/v1/tests`) with a fixed load: a constant
+   arrival rate, or a fixed number of VUsers with think time. Ten minutes a run is a good
+   start. Set `traceparent` to `false` in the script: a script otherwise sends a context
+   of its own without the setting, and the script refuses to compare such runs.
+3. Measure at least 10 pairs. That is 20 runs, so over three hours of ten-minute runs:
+
+   ```bash
+   python3 scripts/rca-lab/trace_overhead.py --run-request request.json \
+     --origin https://shop.example.test --out trace-overhead.json --api http://127.0.0.1:8080
+   ```
+
+4. Keep the output file with the commit, the host and the run request.
+
+One run of each pair has the setting and one does not, and which comes first alternates,
+so a slow drift of the host counts for neither. The first minute and the last ten seconds
+of each run are left out (`--warm-up`, `--cool-down`). The script checks that the runs with
+the setting sent a context and the others did not, that every run completed, that the
+intervals of its archive hold every request the run's report counts, and that nothing else
+ran. After an interruption, or a run that failed, the same command goes on
+with the pair that was not finished.
+
+### Reading the result
+
+| Measure | From |
+| --- | --- |
+| `generator_cpu_pct` | Mean of the generator processes' CPU, in percent of what they may use |
+| `throughput_rps` | Requests in the window, by its length |
+| `p95_ms` | p95 of every request in the window, from the archive's latency distributions |
+
+Each has its mean without and with trace context, the mean change over the pairs in
+percent, and that change's 95% interval (Student's t over the pairs, one change for each).
+An interval that includes 0 does not show that there is no overhead, only that these pairs
+cannot tell; its ends say how much there may be.
+
+Without a limit the script says neither pass nor fail. Once one is agreed, run the same
+command again with, for example, `--limit generator_cpu_pct=PERCENT`: it judges the pairs it
+has and measures nothing again. A measure passes when its whole interval is within the
+limit, fails (exit code 1) when all of it is beyond, and is `inconclusive` otherwise.
 
 ## Local performance evidence harness
 

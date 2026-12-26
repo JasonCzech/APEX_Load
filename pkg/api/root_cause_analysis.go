@@ -14,6 +14,9 @@ import (
 
 const rootCauseSchemaVersion = "apexload.root_cause.v1"
 
+// RunRootCauseSummary is the run summary: how healthy an archived run was and what
+// it showed. The schema and its names are from when it was the only root-cause
+// analysis; what caused the run's symptoms is Resolved's to say.
 type RunRootCauseSummary struct {
 	SchemaVersion string                 `json:"schema_version"`
 	TestID        string                 `json:"test_id"`
@@ -26,6 +29,9 @@ type RunRootCauseSummary struct {
 	NextActions   []string               `json:"next_actions,omitempty"`
 	Evidence      []string               `json:"evidence,omitempty"`
 	Report        map[string]interface{} `json:"report,omitempty"`
+	// Resolved is the run's one root-cause answer. The summary beside it is the
+	// run's health: its status and findings name no cause.
+	Resolved *ResolvedRootCause `json:"resolved,omitempty"`
 }
 
 type RootCauseSignal struct {
@@ -53,13 +59,25 @@ func (s *Server) handleGetRunArchiveRootCause(w http.ResponseWriter, r *http.Req
 	defer lease.Release()
 	report, err := s.archiveReadCaches().cachedRunArchiveReport(record)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to build root-cause summary: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "failed to build run summary: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, buildRunRootCauseSummary(r.PathValue("id"), report))
+	answer := s.resolveRootCause(r.PathValue("id"), report)
+	answer.Summary.Resolved = answer.resolved()
+	writeJSON(w, http.StatusOK, answer.Summary)
 }
 
+// dominantErrorPatternTitle titles the finding that quotes the commonest error.
+const dominantErrorPatternTitle = "Dominant error pattern detected"
+
 func buildRunRootCauseSummary(testID string, report *RunArchiveReport) RunRootCauseSummary {
+	summary, _ := summarizeRunHealth(testID, report)
+	return summary
+}
+
+// summarizeRunHealth is the run summary and every finding behind it, of which the
+// summary lists the first.
+func summarizeRunHealth(testID string, report *RunArchiveReport) (RunRootCauseSummary, []RootCauseFinding) {
 	summary := RunRootCauseSummary{
 		SchemaVersion: rootCauseSchemaVersion,
 		TestID:        strings.TrimSpace(testID),
@@ -75,7 +93,7 @@ func buildRunRootCauseSummary(testID string, report *RunArchiveReport) RunRootCa
 		summary.Status = "unknown"
 		summary.Confidence = "low"
 		summary.Summary = "No archived report evidence is available for root-cause correlation."
-		return summary
+		return summary, nil
 	}
 	if report.TelemetryAcceptance != nil {
 		summary.Report["telemetry_acceptance"] = cloneTelemetryAcceptanceVerdict(report.TelemetryAcceptance)
@@ -165,7 +183,7 @@ func buildRunRootCauseSummary(testID string, report *RunArchiveReport) RunRootCa
 	}
 	if len(report.ErrorPatterns) > 0 {
 		pattern := report.ErrorPatterns[0]
-		addFinding("errors", "warning", "Dominant error pattern detected", fmt.Sprintf("%q occurred %d time(s).", pattern.Sample, pattern.Count), []string{"error_patterns[0]"}, 60)
+		addFinding("errors", "warning", dominantErrorPatternTitle, fmt.Sprintf("%q occurred %d time(s).", pattern.Sample, pattern.Count), []string{"error_patterns[0]"}, 60)
 	}
 	if telemetry := report.Overview.Telemetry; telemetry != nil {
 		addSignal("Telemetry", telemetry.Status, fmt.Sprintf("%d samples", telemetry.Samples), telemetrySeverity(telemetry.Status), telemetryScore(telemetry.Status))
@@ -235,7 +253,7 @@ func buildRunRootCauseSummary(testID string, report *RunArchiveReport) RunRootCa
 		}
 	}
 	if report.Completeness.Status != "" && report.Completeness.Status != "complete" {
-		addFinding("reporting", "warning", "Archive evidence is incomplete", fmt.Sprintf("Report completeness is %s at %.0f%%.", report.Completeness.Status, report.Completeness.ScorePct), []string{"completeness"}, 35)
+		addFinding("reporting", "warning", "Archive evidence is incomplete", fmt.Sprintf("The report is %.0f%% complete (%s).", report.Completeness.ScorePct, rcaLowerFirst(reportTokenLabel(report.Completeness.Status))), []string{"completeness"}, 35)
 	}
 
 	sort.SliceStable(summary.TopFindings, func(left, right int) bool {
@@ -272,6 +290,7 @@ func buildRunRootCauseSummary(testID string, report *RunArchiveReport) RunRootCa
 		summary.Status = "healthy"
 	}
 	summary.Confidence = rootCauseConfidence(report, summary.TopFindings)
+	findings := summary.TopFindings
 	omitted := 0
 	if len(summary.TopFindings) > rootCauseMaxTopFindings {
 		omitted = len(summary.TopFindings) - rootCauseMaxTopFindings
@@ -289,7 +308,7 @@ func buildRunRootCauseSummary(testID string, report *RunArchiveReport) RunRootCa
 	if len(summary.NextActions) == 0 {
 		summary.NextActions = []string{"Use the engineer report profile to review timeline, action, and resource evidence before closing the release gate."}
 	}
-	return summary
+	return summary, findings
 }
 
 const rootCauseMaxTopFindings = 6
@@ -526,20 +545,87 @@ func rootCauseNextActions(categories map[string]struct{}) []string {
 	return actions
 }
 
-// validityRuleText describes each validity rule for the summary.
-var validityRuleText = map[string]string{
-	rca.RuleGeneratorCPU:          "a load generator held CPU at or above %.0f%%",
-	rca.RuleGeneratorSteal:        "a load generator lost at least %.0f%% of CPU to steal",
-	rca.RuleGeneratorThrottled:    "a load generator was throttled in at least %.0f%% of CPU periods",
-	rca.RuleGeneratorOOMKill:      "a load generator container was OOM-killed",
-	rca.RuleDroppedResults:        "more than %.1f%% of an interval's results were dropped",
-	rca.RuleShedArrivals:          "the open model shed arrivals",
-	rca.RuleDataExhausted:         "test data ran out",
-	rca.RuleGeneratorStatsMissing: "generator statistics are missing for more than %.0f%% of judged intervals",
-	rca.RuleEvidenceIncomplete:    "run evidence is incomplete",
-	rca.RuleNoIntervals:           "no intervals were archived",
-	rca.RuleSharedDataThrottled:   "live table capacity rejected operations",
-	rca.RuleSharedDataUnknown:     "live table operations have unknown outcomes",
+// validityReasonWording is a validity rule in words. text stands on its own;
+// detail, where the rule has a threshold, states the value the verdict used.
+type validityReasonWording struct {
+	text      string
+	detail    string
+	threshold func(rca.ValidityRules) float64
+}
+
+// validityReasonWordings describe each validity rule.
+var validityReasonWordings = map[string]validityReasonWording{
+	rca.RuleGeneratorCPU: {text: "a load generator held high CPU", detail: "a load generator held CPU at or above %.0f%%",
+		threshold: func(r rca.ValidityRules) float64 { return r.CPUPct }},
+	rca.RuleGeneratorSteal: {text: "a load generator's CPU was taken by other machines on its host", detail: "a load generator lost at least %.0f%% of its CPU to other machines on its host",
+		threshold: func(r rca.ValidityRules) float64 { return r.StealPct }},
+	rca.RuleGeneratorThrottled: {text: "a load generator's CPU was throttled", detail: "a load generator was throttled in at least %.0f%% of CPU periods",
+		threshold: func(r rca.ValidityRules) float64 { return r.ThrottledFraction * 100 }},
+	rca.RuleGeneratorMemory: {text: "a load generator was near its memory limit", detail: "a load generator used at least %.0f%% of its container's memory limit",
+		threshold: func(r rca.ValidityRules) float64 { return r.MemoryPct }},
+	rca.RuleGeneratorPorts: {text: "a load generator ran low on ephemeral ports", detail: "a load generator used at least %.0f%% of its ephemeral ports",
+		threshold: func(r rca.ValidityRules) float64 { return r.PortPct }},
+	rca.RuleGeneratorGC: {text: "a load generator was often paused for garbage collection", detail: "a load generator spent at least %.0f%% of its time in garbage collection pauses",
+		threshold: func(r rca.ValidityRules) float64 { return r.GCPausePct }},
+	rca.RuleGeneratorSharedWithOtherRuns: {text: "a load generator was shared with other runs"},
+	rca.RuleGeneratorOOMKill:             {text: "a load generator container was OOM-killed"},
+	rca.RuleDroppedResults: {text: "results were dropped", detail: "more than %.1f%% of an interval's results were dropped",
+		threshold: func(r rca.ValidityRules) float64 { return r.DroppedFraction * 100 }},
+	rca.RuleShedArrivals:  {text: "planned arrivals were dropped, as no VUser was free"},
+	rca.RuleDataExhausted: {text: "test data ran out"},
+	rca.RuleGeneratorStatsMissing: {text: "load generator statistics are missing", detail: "generator statistics are missing for more than %.0f%% of judged intervals",
+		threshold: func(r rca.ValidityRules) float64 { return r.MissingFraction * 100 }},
+	rca.RuleEvidenceIncomplete:    {text: "run evidence is incomplete"},
+	rca.RuleNoIntervals:           {text: "no intervals were archived"},
+	rca.RuleDeviceSessionUnopened: {text: "device sessions did not open, so their VUsers sent no load"},
+	rca.RuleDeviceLost:            {text: "devices were lost during the run"},
+	rca.RuleDeviceSamplesMissing: {text: "many of the devices' samples are missing", detail: "more than %.0f%% of the devices' samples are missing",
+		threshold: func(r rca.ValidityRules) float64 { return r.DeviceSamplesMissing * 100 }},
+	rca.RuleSharedDataThrottled: {text: "live table capacity rejected operations"},
+	rca.RuleSharedDataUnknown:   {text: "live table operations have unknown outcomes"},
+}
+
+// rcaValidityReasonText states a validity reason for people, on every surface
+// that has the reason's code but not the rules it was judged by. A reason it
+// does not know is humanized. Machine-readable reasons stay codes.
+func rcaValidityReasonText(reason string) string {
+	if wording, ok := validityReasonWordings[reason]; ok {
+		return capitalizeFirst(wording.text)
+	}
+	return rcaHumanize(reason)
+}
+
+func rcaValidityReasonTexts(reasons []string) []string {
+	out := make([]string, 0, len(reasons))
+	for _, reason := range reasons {
+		out = append(out, rcaValidityReasonText(reason))
+	}
+	return out
+}
+
+// rcaValidityReasonsSuffix gives validity reasons in parentheses, as part of the
+// sentence before them.
+func rcaValidityReasonsSuffix(reasons []string) string {
+	texts := rcaValidityReasonTexts(reasons)
+	for i, text := range texts {
+		texts[i] = rcaLowerFirst(text)
+	}
+	return reportJoinedSuffix(texts)
+}
+
+// rcaValidityReasonsInOne are validity reasons as the parts of one sentence: the
+// first alone begins with a capital.
+func rcaValidityReasonsInOne(reasons []string) []string {
+	texts := rcaValidityReasonTexts(reasons)
+	for i := 1; i < len(texts); i++ {
+		texts[i] = rcaLowerFirst(texts[i])
+	}
+	return texts
+}
+
+// rcaValidityReasonList joins the first few validity reasons into one sentence.
+func rcaValidityReasonList(reasons []string) string {
+	return rcaListed(rcaValidityReasonsInOne(reasons), "; ")
 }
 
 func validityRootCauseDetail(validity *rca.Validity) string {
@@ -548,25 +634,17 @@ func validityRootCauseDetail(validity *rca.Validity) string {
 	}
 	parts := make([]string, 0, len(validity.Reasons))
 	for _, reason := range validity.Reasons {
-		text := validityRuleText[reason]
-		switch reason {
-		case rca.RuleGeneratorCPU:
-			text = fmt.Sprintf(text, validity.Rules.CPUPct)
-		case rca.RuleGeneratorSteal:
-			text = fmt.Sprintf(text, validity.Rules.StealPct)
-		case rca.RuleGeneratorThrottled:
-			text = fmt.Sprintf(text, validity.Rules.ThrottledFraction*100)
-		case rca.RuleDroppedResults:
-			text = fmt.Sprintf(text, validity.Rules.DroppedFraction*100)
-		case rca.RuleGeneratorStatsMissing:
-			text = fmt.Sprintf(text, validity.Rules.MissingFraction*100)
-		}
-		if text == "" {
-			text = reason
+		wording, ok := validityReasonWordings[reason]
+		text := wording.text
+		switch {
+		case !ok:
+			text = rcaLowerFirst(rcaHumanize(reason))
+		case wording.threshold != nil:
+			text = fmt.Sprintf(wording.detail, wording.threshold(validity.Rules))
 		}
 		parts = append(parts, text)
 	}
-	if validity.Rules.SustainIntervals > 1 && validity.Verdict == rca.ValiditySuspect && !slices.Contains(validity.Reasons, rca.RuleSharedDataThrottled) && !slices.Contains(validity.Reasons, rca.RuleSharedDataUnknown) {
+	if validity.Rules.SustainIntervals > 1 && validity.Verdict == rca.ValiditySuspect && !slices.ContainsFunc(validity.Reasons, rca.DeviceRule) && !slices.Contains(validity.Reasons, rca.RuleSharedDataThrottled) && !slices.Contains(validity.Reasons, rca.RuleSharedDataUnknown) {
 		return fmt.Sprintf("%s for %d or more consecutive intervals at a steady load (%d interval(s) flagged).", capitalizeFirst(strings.Join(parts, "; ")), validity.Rules.SustainIntervals, len(validity.Windows))
 	}
 	return capitalizeFirst(strings.Join(parts, "; ")) + "."

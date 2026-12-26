@@ -44,7 +44,7 @@ func (s *SQLiteStore) SaveCollectorManagementReadiness(project, collector string
 	legacy := []string{}
 	hasManagement := false
 	for _, pack := range r.Packs {
-		if pack == "kafka-offsets" || pack == "servicebus-runtime" || pack == "solace-semp" {
+		if pack == "kafka-offsets" || pack == "servicebus-runtime" || pack == "solace-semp" || pack == "ibmmq-queues" {
 			hasManagement = true
 		} else {
 			legacy = append(legacy, pack)

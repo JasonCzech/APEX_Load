@@ -1,0 +1,75 @@
+.rca-mappings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.rca-mappings h4,
+.rca-mappings h5 {
+  margin: 0 0 6px;
+  overflow-wrap: break-word;
+}
+
+.rca-mapping-groups,
+.rca-mapping-groups > li > ul,
+.rca-mapping-reruns {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rca-mapping-groups > li {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+
+.rca-mapping-candidate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 8px 0 0;
+}
+
+.rca-mapping-candidate-text {
+  flex: 1 1 280px;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.rca-mapping-candidate-text p {
+  margin: 4px 0;
+}
+
+/* What became of a decision is told where the reader is, however far down. */
+.rca-mapping-notice {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.rca-mapping-reruns {
+  max-height: 24rem;
+  overflow-y: auto;
+}
+
+.rca-mapping-focused {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 4px;
+}
+
+.rca-mapping-reruns > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.rca-mappings .btn[aria-disabled="true"] { cursor: not-allowed; opacity: 0.55; box-shadow: none; transform: none; }

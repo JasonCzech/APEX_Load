@@ -102,19 +102,87 @@ func pptxFitParagraphs(paragraphs []string, width, size float64, lines int) []st
 	return out
 }
 
+// pptxFindingBodySize is the type size of a finding card's text.
+const pptxFindingBodySize = 9.5
+
+// pptxFindingRows is how many cards a row of findings has and how high each row is:
+// what its longest text needs. Rows that need more than h get their share of it.
+func pptxFindingRows(findings []pptxFinding, w, h float64) (columns int, heights []float64) {
+	columns = pptxFindingColumns(w)
+	least := (h - pptxStackGap) / 2
+	if len(findings) <= columns {
+		columns, least = max(len(findings), 1), h
+	}
+	least = math.Min(least, 220)
+	cardW := (w - float64(columns-1)*pptxStackGap) / float64(columns)
+	total := 0.0
+	for start := 0; start < len(findings); start += columns {
+		need := least
+		for _, finding := range findings[start:min(start+columns, len(findings))] {
+			lines, paragraphs := 0, strings.Split(finding.Body, "\n")
+			for _, paragraph := range paragraphs {
+				lines += pptxLines(paragraph, cardW-28, pptxFindingBodySize, pptxProseEm)
+			}
+			need = max(need, 92+float64(lines)*(pptxFindingBodySize*pptxLineHeight+1.5)+3*float64(len(paragraphs)))
+		}
+		heights = append(heights, need)
+		total += need
+	}
+	if room := h - float64(len(heights)-1)*pptxStackGap; total > room {
+		for i := range heights {
+			heights[i] *= room / total
+		}
+	}
+	return columns, heights
+}
+
+// pptxFindingsPerSlide is how many of the next findings one slide holds: two rows
+// when their texts fit, else one, else as many wider cards as fit.
+func pptxFindingsPerSlide(findings []pptxFinding, w float64) int {
+	const h = pptxContentBotPt - pptxContentTopPt
+	columns := pptxFindingColumns(w)
+	two := min(2*columns, len(findings))
+	if two <= columns {
+		return pptxFindingsPerRow(findings, two, w, h)
+	}
+	// Judged with no limit, so that nothing is squeezed.
+	total := pptxStackGap
+	_, heights := pptxFindingRows(findings[:two], w, 1e6)
+	for _, height := range heights {
+		if height <= 220 {
+			height = (h - pptxStackGap) / 2 // The least a row of two has.
+		}
+		total += height
+	}
+	if total > h {
+		return pptxFindingsPerRow(findings, columns, w, h)
+	}
+	return two
+}
+
+// pptxFindingsPerRow is how many of the first most findings one row holds without
+// cutting any of their texts; at least one.
+func pptxFindingsPerRow(findings []pptxFinding, most int, w, h float64) int {
+	for ; most > 1; most-- {
+		if _, heights := pptxFindingRows(findings[:most], w, 1e6); heights[0] <= h {
+			break
+		}
+	}
+	return most
+}
+
 // findingCards lays findings out as cards: a tone bar, a severity chip and
 // the finding's key, its title, and what was observed.
 func (s *pptxShapes) findingCards(findings []pptxFinding, x, y, w, h float64) {
-	columns := pptxFindingColumns(w)
+	columns, rows := pptxFindingRows(findings, w, h)
 	cardW := (w - float64(columns-1)*pptxStackGap) / float64(columns)
-	cardH := (h - pptxStackGap) / 2
-	if len(findings) <= columns && h < pptxContentBotPt-pptxContentTopPt {
-		// One row under stat cards takes the height left.
-		cardH = math.Min(h, 220)
-	}
+	cardH := 0.0
 	for index, finding := range findings {
-		cx := x + float64(index%columns)*(cardW+pptxStackGap)
-		cy := y + float64(index/columns)*(cardH+pptxStackGap)
+		if index > 0 && index%columns == 0 {
+			y += cardH + pptxStackGap
+		}
+		cardH = rows[index/columns]
+		cx, cy := x+float64(index%columns)*(cardW+pptxStackGap), y
 		tone := pptxToneColor(finding.Tone)
 		s.shape("Finding card", "roundRect", cx, cy, cardW, cardH, pptxWhite, 0, pptxBorder)
 		s.shape("Finding tone", "rect", cx, cy, 5, cardH, tone, 0, "")
@@ -129,7 +197,7 @@ func (s *pptxShapes) findingCards(findings []pptxFinding, x, y, w, h float64) {
 		}
 		title, size := pptxFitText(firstNonEmptyReportText(finding.Title, "Untitled finding"), innerW, 2, pptxBoldCharEm, 13, 11.5)
 		s.text("Finding title", innerX, cy+38, innerW, 34, "t", pptxPara("", false, 0, pptxRun(title, pptxRunStyle{Size: size, Bold: true, Color: pptxInk})))
-		const bodySize = 9.5
+		const bodySize = pptxFindingBodySize
 		bodyTop := cy + 78
 		lines := int((cy + cardH - 12 - bodyTop) / (bodySize*pptxLineHeight + 1.5))
 		var paragraphs []string

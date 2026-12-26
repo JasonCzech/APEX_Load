@@ -83,6 +83,7 @@ func (rt *distributedTestRuntime) resetForPreparation(
 	rt.remoteArchiveClientsByTarget = nil
 	rt.remoteMetricsStreamsByTarget = cloneMetricsStreamMap(streamsByTarget)
 	rt.remoteMetricsBatchesByTarget = make(map[string]generatorrpc.MetricsBatch)
+	rt.remoteDevicePendingByTarget = nil
 	rt.remoteTransactionResponseTimeSLA = nil
 	rt.remoteTransactionResponseTimeSLALegacyByTarget = nil
 	rt.remoteTargetStates = make(map[string]string)
@@ -91,6 +92,7 @@ func (rt *distributedTestRuntime) resetForPreparation(
 	rt.remoteLifecycleCancel = lifecycleCancel
 	rt.remoteStopFinalizerRunning = false
 	rt.remoteWorkloadCompleted = false
+	resetRemoteLoadEndedLocked(rt)
 	rt.remoteMetricsLastPublishedAt = time.Time{}
 	rt.remoteMetricsFlushScheduled = false
 	rt.remoteMetricsAcceptedRevision = 0
@@ -129,6 +131,7 @@ func (rt *distributedTestRuntime) restorePreparation(r distributedPreparationRol
 	rt.remoteArchiveClientsByTarget = nil
 	rt.remoteMetricsStreamsByTarget = nil
 	rt.remoteMetricsBatchesByTarget = nil
+	rt.remoteDevicePendingByTarget = nil
 	rt.remoteTransactionResponseTimeSLA = nil
 	rt.remoteTransactionResponseTimeSLALegacyByTarget = nil
 	rt.remoteTargetStates = nil
@@ -137,6 +140,7 @@ func (rt *distributedTestRuntime) restorePreparation(r distributedPreparationRol
 	rt.remoteLifecycleCancel = r.lifecycleCancel
 	rt.remoteStopFinalizerRunning = false
 	rt.remoteWorkloadCompleted = false
+	resetRemoteLoadEndedLocked(rt)
 	rt.remoteMetricsLastPublishedAt = time.Time{}
 	rt.remoteMetricsFlushScheduled = false
 	rt.remoteMetricsAcceptedRevision = 0
@@ -576,6 +580,7 @@ func (b *distributedExecutionBackend) closeRemoteResources(tr *TestRunner, test 
 	test.remoteGroupTargets = nil
 	test.remoteGroupShards = nil
 	test.remoteMetricsBatchesByTarget = nil
+	test.remoteDevicePendingByTarget = nil
 	clearDistributedThroughputCapStateLocked(&test.distributedTestRuntime)
 	test.remoteTransactionResponseTimeSLA = nil
 	test.remoteTransactionResponseTimeSLALegacyByTarget = nil
@@ -590,6 +595,7 @@ func (b *distributedExecutionBackend) closeRemoteResources(tr *TestRunner, test 
 	clear(test.remoteRunSupervisionToken[:])
 	test.remoteStopFinalizerRunning = false
 	test.remoteWorkloadCompleted = false
+	resetRemoteLoadEndedLocked(&test.distributedTestRuntime)
 	test.remoteActivated = false
 	test.remoteActivationPending = false
 	clearDistributedRunSecretSnapshotsLocked(test)
@@ -713,19 +719,12 @@ func (b *distributedExecutionBackend) startDistributedStopFinalizer(tr *TestRunn
 				}
 			}
 			if err == nil {
-				tr.mu.Lock()
-				if tr.tests[test.ID] != test || test.Status != "STOPPING" || test.remoteFinalizing {
-					tr.mu.Unlock()
-					return
+				tr.mu.RLock()
+				controlGeneration := test.remoteControlGeneration
+				tr.mu.RUnlock()
+				if finalStatus, claimed := tr.awaitStoppedOutcome(lifecycleCtx, test, controlGeneration, allAlreadyCompletedStopAt, distributedTerminalBatchWait); claimed {
+					b.completeDistributedTestRun(tr, test, finalStatus, "")
 				}
-				finalStatus := "ABORTED"
-				if allAlreadyCompletedStopAt {
-					finalStatus = "COMPLETE"
-					test.remoteWorkloadCompleted = true
-				}
-				test.remoteFinalizing = true
-				tr.mu.Unlock()
-				b.completeDistributedTestRun(tr, test, finalStatus, "")
 				return
 			}
 			slog.Warn("forced distributed stop retry failed", "test_id", test.ID, "error", err)
@@ -743,20 +742,30 @@ func (b *distributedExecutionBackend) startDistributedStopFinalizer(tr *TestRunn
 // finalizeAcknowledgedForcedStop runs only after every target acknowledged a
 // graceful=false Stop RPC. At that point remote execution teardown is complete,
 // so retain the durable STOPPING fence while the normal archive/terminal path
-// finishes, then publish ABORTED. A concurrent graceful finalizer observes
+// finishes, then publish ABORTED (COMPLETE when the load had already ended
+// before the stop and every generator completed). A concurrent graceful finalizer observes
 // remoteFinalizing and exits without issuing a later duplicate escalation.
 func (b *distributedExecutionBackend) finalizeAcknowledgedForcedStop(tr *TestRunner, test *ManagedTest) {
 	if b == nil || tr == nil || test == nil {
 		return
 	}
-	tr.mu.Lock()
-	if tr.tests[test.ID] != test || test.Status != "STOPPING" || test.remoteFinalizing {
-		tr.mu.Unlock()
-		return
+	tr.mu.RLock()
+	controlGeneration, lifecycleCtx := test.remoteControlGeneration, test.remoteLifecycleCtx
+	tr.mu.RUnlock()
+	if lifecycleCtx == nil {
+		lifecycleCtx = context.Background()
 	}
-	test.remoteFinalizing = true
-	tr.mu.Unlock()
-	go b.completeDistributedTestRun(tr, test, "ABORTED", "")
+	finalStatus, claimed, wait := tr.claimStoppedOutcome(lifecycleCtx, test, controlGeneration, false, false)
+	switch {
+	case claimed:
+		go b.completeDistributedTestRun(tr, test, finalStatus, "")
+	case wait:
+		go func() {
+			if finalStatus, claimed := tr.awaitStoppedOutcome(lifecycleCtx, test, controlGeneration, false, distributedTerminalBatchWait); claimed {
+				b.completeDistributedTestRun(tr, test, finalStatus, "")
+			}
+		}()
+	}
 }
 
 func (b *distributedExecutionBackend) forceStopDistributedTargets(parent context.Context, testID string, executionGeneration uint64, clients map[string]generatorClient, runSupervisionToken []byte) error {
@@ -1559,6 +1568,10 @@ func (b *distributedExecutionBackend) publishDistributedMetricsRevision(ctx cont
 		if live.NativeEvidence != nil {
 			live.NativeEvidence.JointPublications = takePendingJointPublicationsLocked(test, live.NativeEvidence.Publication)
 		}
+		// And their device windows, each exactly once: a stored batch keeps
+		// no device summary, so a generator that finished early repeats
+		// nothing and two windows accepted between points both count.
+		live.Device = takePendingRemoteDeviceSummariesLocked(test)
 		return true
 	})
 	if !installed {
@@ -1748,9 +1761,11 @@ func (b *distributedExecutionBackend) storeRemoteMetricsBatchOnly(tr *TestRunner
 		}
 	}
 	carryRemoteHTTPVersionMixLocked(test, target, &batch)
-	countDistributedWindowLocked(test, target, own, &batch)
+	fresh := countDistributedWindowLocked(test, target, own, &batch)
+	acceptRemoteDeviceSummaryLocked(test, target, &batch, fresh)
 	observeRemoteShardDeliveryLocked(test, target, own)
 	test.remoteMetricsBatchesByTarget[target] = batch
+	noteRemoteLoadEndedLocked(test, target, batch.LifecycleState, time.Now())
 	// Each generator's stages and run totals are counted where its batch is
 	// accepted: publications are throttled fleet-wide, so most batches are
 	// only stored.
@@ -1805,8 +1820,9 @@ func (b *distributedExecutionBackend) storeRemoteMetricsBatchOnly(tr *TestRunner
 // as repeated only when an available collection identity proves it: an older
 // generator with no identity must still have its terminal timing sampled.
 // Telemetry is copied because the caller's batch may be retained elsewhere.
-// The caller holds tr.mu.
-func countDistributedWindowLocked(test *ManagedTest, target string, own generatorrpc.MetricsBatch, accepted *generatorrpc.MetricsBatch) {
+// It reports whether the window was fresh (counted now). The caller holds
+// tr.mu.
+func countDistributedWindowLocked(test *ManagedTest, target string, own generatorrpc.MetricsBatch, accepted *generatorrpc.MetricsBatch) bool {
 	var window *runTotalsWindow
 	fresh := test.runTotals.newDistributedWindow(target, own)
 	if fresh {
@@ -1823,6 +1839,7 @@ func countDistributedWindowLocked(test *ManagedTest, target string, own generato
 			(own.Telemetry != nil && (own.Telemetry.CollectionSequence > 0 || own.Telemetry.PublishedAtUnixMs > 0)))
 		accepted.Telemetry = &telemetry
 	}
+	return fresh
 }
 
 // A lifecycle-only replay retains metrics for the live summary, but does not
@@ -1971,7 +1988,9 @@ func effectiveTransactionResponseTimeSLAForTestGroup(test *ManagedTest, groupNam
 			continue
 		}
 		if test.Groups[index].ResolvedTransactionSLA != nil {
-			if test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs != nil && *test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs > 0 {
+			// The Appium built-in is derived again by the generator from the
+			// shipped script; a scalar would judge every row against it.
+			if !test.Groups[index].ResolvedTransactionSLA.TransitionsOnly && test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs != nil && *test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs > 0 {
 				return *test.Groups[index].ResolvedTransactionSLA.DefaultThresholdMs, true
 			}
 			return 0, false
@@ -1982,6 +2001,23 @@ func effectiveTransactionResponseTimeSLAForTestGroup(test *ManagedTest, groupNam
 		return defaultMs, defaultMs > 0
 	}
 	return 0, false
+}
+
+// transactionSLADeviceTransitionBuiltinForTestGroup reports whether the
+// group's stored policy has the Appium device-transition built-in: the
+// assignment then asks the generator to derive it, as the archive judges it.
+func transactionSLADeviceTransitionBuiltinForTestGroup(test *ManagedTest, groupName string) bool {
+	if test == nil {
+		return false
+	}
+	for index := range test.Groups {
+		if strings.TrimSpace(test.Groups[index].Name) != strings.TrimSpace(groupName) {
+			continue
+		}
+		policy := test.Groups[index].ResolvedTransactionSLA
+		return policy != nil && policy.RequiresFeatureDeviceTransitionSLAV1()
+	}
+	return false
 }
 
 func transactionSLAPolicyForTestGroup(test *ManagedTest, groupName string) (dsl.ResolvedTransactionSLAPolicy, bool) {
@@ -1997,7 +2033,7 @@ func transactionSLAPolicyForTestGroup(test *ManagedTest, groupName string) (dsl.
 			continue
 		}
 		g := test.Groups[index]
-		if g.ResolvedTransactionSLA != nil && g.ResolvedTransactionSLA.ToScriptConfig() != nil {
+		if g.ResolvedTransactionSLA != nil && (g.ResolvedTransactionSLA.TransitionsOnly || g.ResolvedTransactionSLA.ToScriptConfig() != nil) {
 			return *g.ResolvedTransactionSLA, true
 		}
 		threshold := g.TransactionResponseTimeSLAMs
@@ -2124,7 +2160,7 @@ func remoteTransactionResponseTimeSLAResults(test *ManagedTest) []TransactionRes
 			}
 			results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(name, normName, *entry.ThresholdMs, pct, entry.ThresholdSource, pctSrc, nil, true))
 		}
-		if !observedGroups[name] && policy.DefaultThresholdMs != nil && *policy.DefaultThresholdMs > 0 {
+		if !observedGroups[name] && !policy.TransitionsOnly && policy.DefaultThresholdMs != nil && *policy.DefaultThresholdMs > 0 {
 			results = append(results, buildTransactionResponseTimeSLAResultWithPolicy(name, "", *policy.DefaultThresholdMs, policy.DefaultRequiredMetPct, policy.DefaultThresholdSource, policy.DefaultRequiredMetPctSource, nil, false))
 		}
 	}
@@ -2282,7 +2318,8 @@ func isWindowlessTerminalMetricsBatch(batch, prior generatorrpc.MetricsBatch) bo
 		batch.JointInfo != nil ||
 		len(batch.RegionMetrics) > 0 ||
 		batch.Browser != nil ||
-		len(batch.BrowserByDevice) > 0 {
+		len(batch.BrowserByDevice) > 0 ||
+		!batch.Device.Empty() {
 		return false
 	}
 	for _, group := range batch.Groups {
@@ -2713,7 +2750,8 @@ func (b *distributedExecutionBackend) applyRemoteMetricsBatchWithFreshness(tr *T
 			}
 		} else {
 			carryRemoteHTTPVersionMixLocked(test, target, &batch)
-			countDistributedWindowLocked(test, target, own, &batch)
+			fresh := countDistributedWindowLocked(test, target, own, &batch)
+			acceptRemoteDeviceSummaryLocked(test, target, &batch, fresh)
 			observeRemoteShardDeliveryLocked(test, target, own)
 			test.remoteMetricsBatchesByTarget[target] = batch
 			accepted = true
@@ -2778,6 +2816,7 @@ func (b *distributedExecutionBackend) applyRemoteMetricsBatchWithFreshness(tr *T
 	retiredAny := false
 	capSyncNeeded := false
 	if !test.remoteFinalizing && !ignoreTargetTerminal {
+		noteRemoteLoadEndedLocked(test, target, batch.LifecycleState, time.Now())
 		switch batch.LifecycleState {
 		case "ABORTED":
 			test.remoteTargetStates[target] = "ABORTED"
@@ -2810,7 +2849,7 @@ func (b *distributedExecutionBackend) applyRemoteMetricsBatchWithFreshness(tr *T
 				allComplete = strings.EqualFold(state, "COMPLETE") || strings.EqualFold(state, "completed")
 			}
 			if allComplete {
-				if test.Status == "STOPPING" && (!test.stopAtTriggered || test.StoppedBySubject != "" || test.autoStopTrigger != nil) {
+				if test.Status == "STOPPING" && !test.remoteLoadEndedBeforeStop && (!test.stopAtTriggered || test.StoppedBySubject != "" || test.autoStopTrigger != nil) {
 					finalStatus = "ABORTED"
 				} else {
 					finalStatus = "COMPLETE"
@@ -2999,6 +3038,10 @@ func (b *distributedExecutionBackend) completeDistributedTestRun(tr *TestRunner,
 	completedAt := atMicrosecond(time.Now())
 	tr.mu.RLock()
 	elk, dynatrace := test.elkArtifacts, test.dynatraceArtifacts
+	if ended, all := remoteLoadEndedLocked(test); all && !ended.IsZero() && finalStatus != "FAILED" {
+		// What the generators waited for after the load is not part of it.
+		completedAt = atMicrosecond(ended)
+	}
 	tr.mu.RUnlock()
 	elk.stopMonitoring()
 	dynatrace.stopMonitoring()

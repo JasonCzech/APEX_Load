@@ -11,6 +11,7 @@ import (
 	"unsafe"
 
 	"github.com/jasonczech/apexload/pkg/engine"
+	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/scrub"
 )
 
@@ -859,17 +860,19 @@ type timeAnatomyPendingRequest struct {
 	action        string
 	depType       string
 	sourceTx      string
-	stepIndex     int32
-	observed      uint8
-	conn          uint8
-	flags         uint8
+	// dependency is kept only for an observer.
+	dependency string
+	stepIndex  int32
+	observed   uint8
+	conn       uint8
+	flags      uint8
 }
 
 func (p *timeAnatomyPendingRequest) has(flag uint8) bool { return p.flags&flag != 0 }
 
 // bytes is the string bytes the entry holds, interned or not.
 func (p *timeAnatomyPendingRequest) bytes() int64 {
-	return int64(len(p.action) + len(p.depType) + len(p.sourceTx))
+	return int64(len(p.action) + len(p.depType) + len(p.sourceTx) + len(p.dependency))
 }
 
 func (p *timeAnatomyPendingRequest) claimChild() timeAnatomyClaimChild {
@@ -1434,8 +1437,12 @@ func (n *timeAnatomyName) popMax() int64 {
 // archiveTimeAnatomyAccumulator builds RunArchiveTimeAnatomy in the report's
 // single pass. merge never fails: every cap truncates with a reason.
 type archiveTimeAnatomyAccumulator struct {
-	coverage         RunArchiveTimeAnatomyCoverage
-	truncation       RunArchiveTimeAnatomyTruncation
+	coverage   RunArchiveTimeAnatomyCoverage
+	truncation RunArchiveTimeAnatomyTruncation
+	// observe takes each completed instance in place of the report's rows
+	// and samples, which are then not kept: its claimed requests and, when
+	// joined, what they divide its duration into.
+	observe          func(tx *TransactionEvent, ordinal int64, joined bool, vector timeAnatomyInstanceVector, pending []timeAnatomyPendingRequest, claims []int)
 	reasons          map[string]struct{}
 	identities       map[timeAnatomyIdentity]*timeAnatomyIdentityState
 	lruHead, lruTail *timeAnatomyIdentityState // least, most recently seen
@@ -1567,6 +1574,9 @@ func (a *archiveTimeAnatomyAccumulator) mergeRequest(tx *TransactionEvent, ordin
 		stepIndex:     int32(tx.SourceStepIndex),
 		observed:      split.Observed,
 		conn:          class,
+	}
+	if a.observe != nil && tx.DependencyTarget != "" {
+		pending.dependency = a.internString(rca.DependencyLabel(tx.DependencyType, tx.DependencyTarget))
 	}
 	if tx.Success {
 		pending.flags |= timeAnatomyPendingSuccess
@@ -1994,6 +2004,10 @@ func (a *archiveTimeAnatomyAccumulator) mergeTransaction(tx *TransactionEvent, o
 // buffer in (start, ordinal) order. A partial instance (one that may have
 // lost children to a drop or eviction) is not joined.
 func (a *archiveTimeAnatomyAccumulator) mergeInstance(tx *TransactionEvent, ordinal int64, state *timeAnatomyIdentityState, claims []int, partial bool, startNs, endNs int64) {
+	if a.observe != nil {
+		a.observeInstance(tx, ordinal, state, claims, partial, startNs, endNs)
+		return
+	}
 	name := a.names[tx.ActionName]
 	if name == nil {
 		if len(a.names) >= maxTimeAnatomyTransactions {
@@ -2054,14 +2068,7 @@ func (a *archiveTimeAnatomyAccumulator) mergeInstance(tx *TransactionEvent, ordi
 		instance.firstOrdinal = min(instance.firstOrdinal, pending[index].ordinal)
 	}
 	if instance.joined {
-		spans := a.scratchSpans[:0]
-		for _, index := range claims {
-			child := &pending[index]
-			spans = append(spans, timeAnatomySpan{StartNs: child.startNs, DurationMs: child.durationMs, Phases: child.phases})
-		}
-		var vector timeAnatomyInstanceVector
-		vector, a.scratchIntervals = timeAnatomyDecompose(duration, startNs, endNs, spans, a.scratchIntervals)
-		a.scratchSpans = spans
+		vector := a.decompose(duration, startNs, endNs, pending, claims)
 		instance.phases, instance.nonRequest, instance.overlap = vector.Phases, vector.NonRequest, vector.Overlap
 		name.joined++
 		name.durationSum.add(duration)
@@ -2084,6 +2091,33 @@ func (a *archiveTimeAnatomyAccumulator) mergeInstance(tx *TransactionEvent, ordi
 		name.failure = &failure
 	}
 	a.insertSample(name, instance)
+}
+
+// decompose divides an instance's duration between its claimed requests.
+func (a *archiveTimeAnatomyAccumulator) decompose(duration float64, startNs, endNs int64, pending []timeAnatomyPendingRequest, claims []int) timeAnatomyInstanceVector {
+	spans := a.scratchSpans[:0]
+	for _, index := range claims {
+		child := &pending[index]
+		spans = append(spans, timeAnatomySpan{StartNs: child.startNs, DurationMs: child.durationMs, Phases: child.phases})
+	}
+	a.scratchSpans = spans
+	var vector timeAnatomyInstanceVector
+	vector, a.scratchIntervals = timeAnatomyDecompose(duration, startNs, endNs, spans, a.scratchIntervals)
+	return vector
+}
+
+// observeInstance gives a completed instance to the observer. One that may
+// have lost requests, or claimed none, is not joined.
+func (a *archiveTimeAnatomyAccumulator) observeInstance(tx *TransactionEvent, ordinal int64, state *timeAnatomyIdentityState, claims []int, partial bool, startNs, endNs int64) {
+	if tx.Interrupted {
+		return
+	}
+	if partial || len(claims) == 0 {
+		a.observe(tx, ordinal, false, timeAnatomyInstanceVector{}, nil, nil)
+		return
+	}
+	pending := state.pending.items
+	a.observe(tx, ordinal, true, a.decompose(timeAnatomyPos(tx.DurationMs), startNs, endNs, pending, claims), pending, claims)
 }
 
 // timeAnatomyOtherRowReserve is the part of maxTimeAnatomyRows only "Other

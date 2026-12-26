@@ -58,7 +58,7 @@ test('root cause is turned on in Settings and follows a run from Summary to Diag
       by_action: {}, by_transaction: { Checkout: { transactions: 12000, errors: 70, error_pct: 0.58, avg_response_ms: 600, min_response_ms: 90, max_response_ms: 5200, p95_ms: 3100 } },
       error_patterns: [{ signature: 'checkout-503', sample: 'HTTP 503 from /cart/checkout', count: 70, first_seen: '2026-10-05T12:03:40Z', latest_seen: '2026-10-05T12:05:50Z', actions: ['Checkout'] }],
       completeness: { score_pct: 100 }, verdict: { status: 'fail' },
-      validity: { rules_version: 'validity.v1', verdict: 'suspect', reasons: ['gen-1 held CPU at or above 85% for 3 intervals'], windows: [], limitations: [] },
+      validity: { rules_version: 'validity.v1', verdict: 'suspect', reasons: ['generator_cpu'], windows: [], limitations: [] },
       root_cause_view: rcaTestReportView(),
       root_cause_summary: rcaTestSummary({ state: 'running', analysis_id: undefined, revision: undefined, outcome: undefined, top_hypothesis: undefined, origin: undefined, auto_analyze: true,
         latest: { analysis_id: 'rca-1', revision: 2, state: 'running', origin: 'automatic', created_at: '2026-10-05T12:10:02Z' } }),
@@ -109,7 +109,7 @@ test('root cause is turned on in Settings and follows a run from Summary to Diag
   const confidence = page.locator('details.run-report-confidence')
   await expect(confidence.locator('summary')).toContainText('Confidence: Review — 100% evidence')
   await confidence.locator('summary').click()
-  await expect(confidence.getByRole('group', { name: 'What qualifies these results' })).toContainText('Suspect run: gen-1 held CPU at or above 85% for 3 intervals.')
+  await expect(confidence.getByRole('group', { name: 'What qualifies these results' })).toContainText('Suspect run: A load generator held high CPU.')
   await page.keyboard.press('Escape')
   await expect(outcome).toContainText('#1 Resource pressure (medium confidence)', { timeout: 30000 })
   await outcome.screenshot({ path: testInfo.outputPath('run-outcome-root-cause.png') })
@@ -238,4 +238,72 @@ test('root cause is turned on in Settings and follows a run from Summary to Diag
   await expect(page).toHaveURL(/section=time/)
   await expect(page).toHaveURL(/hypothesis=hypothesis-cpu/)
   await expect(panel.getByRole('region', { name: 'Investigation: Resource pressure' })).toBeVisible()
+})
+
+// The connections and their templates are the controller's own; nothing asks
+// Dynatrace or Elasticsearch.
+test('a project administrator says how reports open a connection\'s product', async ({ page }) => {
+  test.setTimeout(90000)
+  if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
+  const request = page.context().request
+  const workspace = await createWorkspace(request)
+  const monitoring = `/api/v1/projects/${workspace.projectId}/monitoring`
+  const dynatrace = idOf(await json(await request.post(`${monitoring}/dynatrace-connections`, { data: { name: 'Shop SaaS', enabled: false, environment_url: 'https://shop.live.dynatrace.com' } })))
+  const elastic = idOf(await json(await request.post(`${monitoring}/elk-connections`, { data: { name: 'Shop logs', enabled: false, endpoint: 'https://search.shop.example.com', auth_type: 'api_key' } })))
+  const links = `${monitoring}/connection-links/dynatrace/${dynatrace}`
+  const saved = async () => await json(await request.get(links)) as { revision: number; settings: Record<string, string> }
+
+  await page.goto(`/#/settings?setting=dynatrace-capture&${scopeQuery(workspace)}`)
+  // A session that signed in before the workspace existed reloads its
+  // project list.
+  await page.reload()
+  const card = page.getByLabel('Dynatrace connections', { exact: true })
+  await card.getByText('Link templates of Shop SaaS').click()
+  const form = card.getByRole('group', { name: 'Link templates of Shop SaaS', exact: true })
+  const save = form.getByRole('button', { name: 'Save link templates', exact: true })
+  const trace = form.getByLabel('Trace link'); const window = form.getByLabel('Time window link'); const entity = form.getByLabel('Entity link (optional)')
+  await expect(trace).toHaveAttribute('placeholder', 'https://shop.live.dynatrace.com/ui/apps/dynatrace.distributedtracing/explorer?traceId={trace_id}')
+  await expect(form.getByLabel('Kibana URL for links')).toHaveCount(0)
+  await expect(save).toBeDisabled()
+
+  // The controller takes no address of another host, and what was typed stays.
+  const windowLink = 'https://shop.live.dynatrace.com/ui/problems?gtf={from_utc}%20to%20{to_utc}'
+  await window.fill('https://elsewhere.example.com/?from={from_utc}&to={to_utc}')
+  await save.click()
+  await expect(form.getByRole('alert')).toBeVisible()
+  await expect(window).toHaveValue('https://elsewhere.example.com/?from={from_utc}&to={to_utc}')
+  expect((await saved()).revision).toBe(0)
+  await window.fill(windowLink)
+  await entity.fill('https://shop.live.dynatrace.com/ui/entity/{entity_id}')
+  await save.click()
+  await expect(form.getByRole('status')).toHaveText('Link templates saved. Reports use them at once.')
+  await expect(save).toBeDisabled()
+  expect(await saved()).toMatchObject({ revision: 1, settings: { window_template: windowLink, entity_template: 'https://shop.live.dynatrace.com/ui/entity/{entity_id}' } })
+
+  // Somebody else changes them meanwhile: this page's change is refused, and
+  // loading again shows theirs.
+  await json(await request.put(links, { data: { revision: 1, entity_template: 'https://shop.live.dynatrace.com/ui/theirs/{entity_id}' } }))
+  await entity.fill('https://shop.live.dynatrace.com/ui/mine/{entity_id}')
+  await save.click()
+  await expect(form.getByRole('alert')).toContainText('The link templates changed since they were loaded, so yours were not saved.')
+  expect((await saved()).settings.entity_template).toContain('/theirs/')
+  await form.getByRole('button', { name: 'Load again', exact: true }).click()
+  await expect(entity).toHaveValue('https://shop.live.dynatrace.com/ui/theirs/{entity_id}')
+  await expect(window).toHaveValue('')
+  await entity.fill('https://shop.live.dynatrace.com/ui/mine/{entity_id}')
+  await save.click()
+  await expect(form.getByRole('status')).toHaveText('Link templates saved. Reports use them at once.')
+  expect(await saved()).toMatchObject({ revision: 3, settings: { entity_template: 'https://shop.live.dynatrace.com/ui/mine/{entity_id}' } })
+
+  // Elasticsearch opens in Kibana, whose address gives the links their defaults.
+  await page.goto(`/#/settings?setting=elk-capture&${scopeQuery(workspace)}`)
+  await page.getByText('Link templates of Shop logs').click()
+  const kibana = page.getByRole('group', { name: 'Link templates of Shop logs', exact: true })
+  await expect(kibana.getByRole('textbox', { name: /^Trace link/ })).toHaveAttribute('placeholder', '')
+  await kibana.getByLabel('Kibana URL for links').fill('https://kibana.shop.example.com')
+  await kibana.getByRole('button', { name: 'Save link templates', exact: true }).click()
+  await expect(kibana.getByRole('status')).toHaveText('Link templates saved. Reports use them at once.')
+  await expect(kibana.getByRole('textbox', { name: /^Trace link/ })).toHaveAttribute('placeholder', /^https:\/\/kibana\.shop\.example\.com\/app\/discover#/)
+  await expect(kibana.getByRole('textbox', { name: /^Time window link/ })).toHaveAttribute('placeholder', /^https:\/\/kibana\.shop\.example\.com\/app\/discover#/)
+  expect(await json(await request.get(`${monitoring}/connection-links/elk/${elastic}`))).toMatchObject({ revision: 1, settings: { ui_url: 'https://kibana.shop.example.com' } })
 })

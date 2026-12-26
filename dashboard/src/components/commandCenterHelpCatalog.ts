@@ -27,6 +27,7 @@ const OPS_HELP_BY_TABLE_TAB: Record<CommandCenterHelpTableTab, WorkspaceHelpTopi
       'Click Adjust run in the run shelf (or choose Adjust run from a group action menu) to edit group VUser or TPS targets, switch Immediate vs. Gradual ramps, and extend or shorten remaining duration together.',
       'Open the action menu on any group in Groups or Adjust run to jump straight to live Runtime settings, Inputs, or Open script.',
       'Filter Run event stream across Alerts, Errors, Infra, and Changes, or acknowledge active threshold alerts inline or from the run shelf Alerts popover.',
+      'Load level reading, marked Provisional, is an early look at each steady load level once it ends, in projects that show root-cause analyses. It affects no SLA, stop rule or result.',
     ],
     callout:
       'Rates reflect the rolling 10 s average while error counts and percentages stay run-to-date so transient spikes remain visible.',
@@ -175,6 +176,21 @@ const GRAFANA_HELP_BY_TAB: Record<GraphGroupTabId, WorkspaceHelpTopic> = {
       'Compare TTFT against TPOT to separate prompt-prefill queuing from decode saturation.',
       'Watch goodput and throttle rate alongside concurrency to spot batching limits.',
       'Hover any LLM chart with Details open to read synchronized percentiles across all three cards.',
+    ],
+    docsHref: MONITORING_RUN_DOCS,
+    docsLabel: 'Open live run guide',
+  },
+  device: {
+    id: 'grafana-device',
+    eyebrow: 'Graph Wall · Device',
+    title: 'Watch each observed device under the load',
+    summary:
+      'Follow the CPU and memory (PSS) of each device observer, one line per device, on the same time axis as the load.',
+    points: [
+      'A device line climbing with the VUser count shows the app itself working harder as the back end slows.',
+      'Each line is one device label: model, OS version and a short device tag. Device serials are never shown.',
+      'The tab appears once a device reports a CPU or memory sample and stays for the run, whatever time range is shown.',
+      'After the run, the report\u2019s Device area places every step under the load curves with its UI time, screenshot and video.',
     ],
     docsHref: MONITORING_RUN_DOCS,
     docsLabel: 'Open live run guide',

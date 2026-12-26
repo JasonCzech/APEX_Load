@@ -55,6 +55,7 @@ export const PROJECT_SETTINGS_SUBSECTIONS = [
   { id: 'analysis', title: 'Analysis' },
   { id: 'redaction', title: 'Redaction rules' },
   { id: 'analysis-policies', title: 'Browser & journey policies' },
+  { id: 'rca-mappings', title: 'Root-cause mappings' },
 ] as const
 
 export type ProjectSettingsSubsectionId = typeof PROJECT_SETTINGS_SUBSECTIONS[number]['id']

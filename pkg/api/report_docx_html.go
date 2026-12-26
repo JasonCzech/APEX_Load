@@ -250,7 +250,15 @@ func (c *docxConverter) collectRuns(n *html.Node, props docxRunProps, preserve b
 				next.bold = true
 				next.color, next.shade = pillColors(ch)
 			}
+			label := hasClass(ch, "metric-label")
+			if label {
+				next.bold = true
+			}
 			c.collectRuns(ch, next, preserve, nextLink, runs)
+			if label {
+				// A page puts the label on a line of its own.
+				*runs = append(*runs, docxRun{text: ": ", props: next})
+			}
 		}
 	}
 }
@@ -413,7 +421,7 @@ func (c *docxConverter) block(out *bytes.Buffer, n *html.Node) {
 	switch {
 	case isTag(n, "script", "style", "head", "title", "meta", "link", "svg"):
 		return
-	case hasClass(n, "skip-link"), hasClass(n, "back-link"), hasClass(n, "masthead"), hasClass(n, "header-rule"):
+	case hasClass(n, "skip-link"), hasClass(n, "back-link"), hasClass(n, "masthead"), hasClass(n, "header-rule"), hasClass(n, "pdf-only"):
 		return
 	case hasClass(n, "page-footer"):
 		c.inlineParagraph(out, n, docxRunProps{size: 16, color: docxSlate}, docxParaProps{before: 240, align: "center"}, false)
@@ -537,7 +545,11 @@ func (c *docxConverter) contents(out *bytes.Buffer, n *html.Node) {
 	c.spacer(out)
 }
 
-func (c *docxConverter) list(out *bytes.Buffer, n *html.Node) {
+func (c *docxConverter) list(out *bytes.Buffer, n *html.Node) { c.listAt(out, n, 500) }
+
+// listAt writes a list at an indent, and the lists inside its items one step
+// further in.
+func (c *docxConverter) listAt(out *bytes.Buffer, n *html.Node, indent int) {
 	ordered := isTag(n, "ol")
 	i := 0
 	for _, li := range elementChildren(n) {
@@ -549,10 +561,23 @@ func (c *docxConverter) list(out *bytes.Buffer, n *html.Node) {
 		if ordered {
 			marker = strconv.Itoa(i) + ".\t"
 		}
-		var runs []docxRun
-		runs = append(runs, docxRun{text: marker})
-		c.collectRuns(li, docxRunProps{}, false, "", &runs)
-		c.paragraph(out, runs, docxParaProps{after: 60, indent: 500, hang: 300})
+		runs := []docxRun{{text: marker}}
+		own := &html.Node{Type: html.ElementNode, Data: "li"}
+		var nested []*html.Node
+		for ch := li.FirstChild; ch != nil; ch = ch.NextSibling {
+			if isTag(ch, "ul", "ol") {
+				nested = append(nested, ch)
+				continue
+			}
+			clone := *ch
+			clone.Parent, clone.PrevSibling, clone.NextSibling = nil, nil, nil
+			own.AppendChild(&clone)
+		}
+		c.collectRuns(own, docxRunProps{}, false, "", &runs)
+		c.paragraph(out, runs, docxParaProps{after: 60, indent: indent, hang: 300})
+		for _, inner := range nested {
+			c.listAt(out, inner, indent+400)
+		}
 	}
 }
 
@@ -579,7 +604,11 @@ func (c *docxConverter) definitionList(out *bytes.Buffer, n *html.Node) {
 		}
 		cellXML(out, 2000, "", t.Bytes())
 		var d bytes.Buffer
-		c.inlineParagraph(&d, row[1], docxRunProps{}, docxParaProps{after: 40}, true)
+		if lists := elementChildren(row[1]); len(lists) == 1 && isTag(lists[0], "ul", "ol") {
+			c.list(&d, lists[0])
+		} else {
+			c.inlineParagraph(&d, row[1], docxRunProps{}, docxParaProps{after: 40}, true)
+		}
 		cellXML(out, 8080, "", d.Bytes())
 		out.WriteString(`</w:tr>`)
 	}
@@ -661,8 +690,12 @@ func (c *docxConverter) finding(out *bytes.Buffer, n *html.Node) {
 			if hasClass(ch, "major") {
 				fill = "FDF3DA"
 			}
+			out.WriteString(`<w:tr><w:trPr><w:cantSplit/></w:trPr>`)
+		} else {
+			// Its rows are kept whole each; kept whole together, a long one left its
+			// title alone on a page.
+			out.WriteString(`<w:tr>`)
 		}
-		out.WriteString(`<w:tr><w:trPr><w:cantSplit/></w:trPr>`)
 		var buf bytes.Buffer
 		if hasClass(ch, "finding-head") {
 			var runs []docxRun

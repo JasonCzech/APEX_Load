@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App'
 import { readAppHistoryIndex, withAppHistoryIndex } from './appRouting'
+import { provisionalReadingFixture } from './components/provisionalReadingFixture'
 import { DEFAULT_SETTINGS } from './components/settingsPageModel'
 import type { WailsDesktopBridge } from './desktop/desktopBridge'
 import { ApiProvider } from './hooks/ApiProvider'
@@ -1495,6 +1496,45 @@ describe('AppShell hook-order stability across navigation', () => {
     }
     expect(window.location.hash).toMatch(/^#\/report\/run-b/)
     expect(hookOrderErrors).toEqual([])
+  }, 20000)
+
+  it('changes no run status and raises no notification for a provisional reading', async () => {
+    scopeFixturesEnabled = true
+    const notifications: string[] = []
+    class StubNotification {
+      static permission = 'granted'
+      constructor(title: string) { notifications.push(title) }
+    }
+    vi.stubGlobal('Notification', StubNotification)
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    window.history.replaceState({}, '', `#/dashboard?${projectBWorkspaceQuery}`)
+    await act(async () => {
+      root.render(<ApiProvider><App /></ApiProvider>)
+    })
+    await flush()
+    const emit = async (message: Record<string, unknown>) => {
+      await act(async () => {
+        StubWebSocket.instances.forEach(socket => socket.emit({ test_id: 'run-b', test_name: 'Run B', project_id: 'project-b', ...message }))
+      })
+      await flush()
+    }
+    const activeRuns = () => Array.from(container.querySelectorAll('.topbar-run-name'), run => run.textContent)
+    // The shell takes messages once its project scope has loaded.
+    for (let attempt = 0; attempt < 50 && activeRuns().length === 0; attempt += 1) {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+      await emit({ type: 'test_started', status: 'RUNNING' })
+    }
+    expect(activeRuns()).toEqual(['Run B'])
+    const status = () => container.querySelector('.topbar-run-dot')?.parentElement?.outerHTML
+    const before = status()
+    await emit({ type: 'rca_provisional', timestamp: '2026-12-20T10:04:02Z', data: provisionalReadingFixture({ test_id: 'run-b', project_id: 'project-b' }) })
+    expect(status()).toBe(before)
+    expect(notifications).toEqual([])
+    // The same socket does notify of a run's own outcome.
+    await emit({ type: 'test_complete', status: 'COMPLETE' })
+    expect(activeRuns()).toEqual([])
+    expect(notifications).toEqual(['Test complete'])
+    hasFocus.mockRestore()
   }, 20000)
 
   it('opens a run whose fetched status is terminal as completed though a stale live status says RUNNING', async () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
+import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from 'vitest'
 
@@ -27,6 +27,8 @@ vi.mock('../hooks/apiClient', async (importOriginal) => ({
 
 const mocks = vi.hoisted(() => ({
   outcomeProps: {} as Record<string, unknown>,
+  /** The baseline comparison's request for an analysis against a baseline. */
+  analyzeRootCause: undefined as undefined | ((baselineId: string) => Promise<string>),
   /** The lazy report builder's props, as the page last passed them. */
   builderProps: null as null | { onAnnotationsSaved?: (annotations: Record<string, unknown>, profile: string) => void; onClose: () => void; commentaryLens?: string },
   /** The Performance timeline's history and count basis, as the page last drew it. */
@@ -180,6 +182,10 @@ vi.mock('./RunOutcomeSummary', () => ({
   default: (props: Record<string, unknown>) => { mocks.outcomeProps = props; return <section data-testid="outcome" /> },
   RunMetricPopulations: () => <div data-testid="metric-populations" />,
 }))
+vi.mock('./baselineComparison/BaselineComparisonWorkspace', async importOriginal => {
+  const { default: Workspace } = await importOriginal<typeof import('./baselineComparison/BaselineComparisonWorkspace')>()
+  return { default: (props: ComponentProps<typeof Workspace>) => { mocks.analyzeRootCause = props.onAnalyzeRootCause; return <Workspace {...props} /> } }
+})
 vi.mock('./runReport/RunReportKpiScorecard', () => ({ default: () => <section data-testid="kpis" /> }))
 // The timeline shows the view state it was given, and reports a zoom window or a graph choice.
 vi.mock('./runReport/SynchronizedTimeline', () => ({
@@ -212,6 +218,7 @@ vi.mock('./runReport/BusinessKeyLookup', () => ({
   </section>,
 }))
 vi.mock('./runReport/RunReportExportActions', () => ({ default: () => <section data-testid="exports" /> }))
+vi.mock('./deviceExperience/DeviceExperienceArea', () => ({ default: ({ report }: { report: RunArchiveReport }) => <section data-testid="device-experience">{report.device_sessions?.length ?? 0} device sessions</section> }))
 vi.mock('./runReport/BrowserIntelligenceView', () => ({ default: ({ onOpenDiagnostics }: { onOpenDiagnostics: () => void }) => <section data-testid="browser-intelligence"><button onClick={onOpenDiagnostics}>Open root-cause analysis</button></section> }))
 
 const ensureFiltersOpen = async (container: HTMLElement) => {
@@ -821,7 +828,7 @@ describe('RunReportPage', () => {
     mocks.api.getRootCauseAssessment.mockResolvedValue(rcaTestResponse())
     await act(async () => root.render(<RunReportPage testId="run-1" onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
     // The Summary states the root cause once, in the outcome cell.
-    expect(container.textContent).not.toContain('Root cause: Resource pressure is the leading hypothesis')
+    expect(container.textContent).not.toContain('Root cause: Checkout · p95 latency rose by 300 ms')
     const outcome = mocks.outcomeProps as { rootCauseSummary?: { top_hypothesis?: { id: string } }; onRootCause?: (action: string) => void }
     expect(outcome.rootCauseSummary?.top_hypothesis?.id).toBe('hypothesis-cpu')
     await act(async () => outcome.onRootCause?.('investigate'))
@@ -876,6 +883,37 @@ describe('RunReportPage', () => {
     expect(mocks.api.getRootCauseAnalysis).toHaveBeenCalledWith('run-1', 'rca-1', expect.anything())
     expect(mocks.api.getRootCauseAssessment).not.toHaveBeenCalled()
     expect(container.querySelector('.rca-investigation')?.getAttribute('aria-label')).toBe('Investigation: Resource pressure')
+  })
+
+  it('keeps what is typed about an analysis when a hypothesis of it is opened', async () => {
+    mocks.polling.test = buildTest('COMPLETE')
+    mocks.archiveModel.archiveReport = { manifest: {}, overview: {} } as unknown as RunArchiveReport
+    mocks.api.getRootCauseAssessment.mockResolvedValue(rcaTestResponse())
+    await act(async () => root.render(<RunReportPage testId="run-1" initialSection="time" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />))
+    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.rca-hypothesis button')).find(b => b.textContent!.startsWith('Investigate'))!.click())
+    expect(onNavigateReport).toHaveBeenLastCalledWith(expect.objectContaining({ analysis: 'rca-1' }), { retainedGuardIds: expect.arrayContaining(['rca-draft-verdict']) })
+  })
+
+  it('does not open an analysis against a baseline that starts after the page moved to another run', async () => {
+    mocks.polling.test = buildTest('COMPLETE')
+    mocks.archiveModel.hasArchive = true
+    mocks.archiveModel.archiveReport = { manifest: {}, overview: {} } as unknown as RunArchiveReport
+    mocks.api.getRootCauseAssessment.mockResolvedValue(rcaTestResponse())
+    let start!: (response: unknown) => void
+    mocks.api.requestRootCauseAnalysis.mockImplementation(() => new Promise(resolve => { start = resolve }))
+    const page = (testId: string) => <RunReportPage testId={testId} initialSection="comparison" canPublishConfluence onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} />
+    await act(async () => root.render(page('run-1')))
+    for (const moved of [true, false]) {
+      await act(async () => root.render(page('run-1')))
+      let reply!: Promise<string>
+      await act(async () => { reply = mocks.analyzeRootCause!('base-1') })
+      if (moved) await act(async () => root.render(page('run-2')))
+      onNavigateReport.mockClear()
+      await act(async () => start({ ...rcaTestResponse(), analysis_id: 'rca-9', state: 'queued', assessment: undefined }))
+      await reply
+      const opened = onNavigateReport.mock.calls.filter(([next]) => (next as { analysis?: string }).analysis === 'rca-9')
+      expect(opened).toHaveLength(moved ? 0 : 1)
+    }
   })
 
   it('offers recovery instead of pending findings after the archive request fails', async () => {
@@ -1076,6 +1114,38 @@ describe('RunReportPage', () => {
     expect(container.querySelector('[data-testid="browser-intelligence"]')).not.toBeNull()
     await act(async () => { Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Open root-cause analysis')!.click() })
     expect(onNavigateReport).toHaveBeenCalledWith(expect.objectContaining({ section: 'time' }))
+  })
+
+  it('offers the Device area only for runs with a device session or an Appium group (MP4.2)', async () => {
+    const render = async (section: string) => act(async () => { root.render(<NavigationGuardProvider><RunReportPage testId="run-1" initialSection={section as never} onOpenCommandCenter={onOpenCommandCenter} onNavigateReport={onNavigateReport} /></NavigationGuardProvider>) })
+    mocks.polling.test = buildTest('COMPLETE')
+    mocks.archiveModel.archiveReport = { overview: {} } as unknown as RunArchiveReport
+    await render('verdict')
+    expect(container.querySelector('#result-tab-device')).toBeNull()
+    // A Device link to a run without one falls back to Verdict.
+    await render('device')
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Verdict')
+    expect(container.querySelector('[data-testid="device-experience"]')).toBeNull()
+    // A report with a device session offers it and loads the area on demand.
+    mocks.archiveModel.archiveReport = { overview: {}, device_sessions: [{ group: 'Mobile', vuser_id: 1, provider: 'local', device_label: 'Pixel 8 · Android 15 · a1b2c3' }] } as unknown as RunArchiveReport
+    await render('verdict')
+    expect(container.querySelector('#result-tab-device')).not.toBeNull()
+    await render('device')
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Device')
+    await act(async () => { await vi.dynamicImportSettled() })
+    expect(container.querySelector('[data-testid="device-experience"]')?.textContent).toBe('1 device sessions')
+    // An Appium group whose device never opened a session still gets the area (its lane says why).
+    mocks.archiveModel.archiveReport = { overview: {} } as unknown as RunArchiveReport
+    mocks.polling.test = { ...buildTest('COMPLETE'), groups: [{ name: 'Mobile', script_id: 's', script_name: 'Mobile', protocol: 'appium', vusers: 1 }] }
+    await render('verdict')
+    expect(container.querySelector('#result-tab-device')).not.toBeNull()
+    // The archived report could not be read: the area says so instead of rendering nothing.
+    mocks.archiveModel.archiveReport = null
+    mocks.archiveModel.archiveError = 'The archive could not be read.'
+    await render('device')
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Device')
+    expect(container.querySelector('[data-testid="device-experience"]')).toBeNull()
+    expect(container.textContent).toContain('Device lanes read the run’s archived report, which is not available.')
   })
 
   it('restores the requested report section when navigation changes', async () => {

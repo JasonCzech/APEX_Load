@@ -3,13 +3,16 @@ package rca
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 )
 
-// GraphSchemaVersion is the per-run graph contract.
-const GraphSchemaVersion = "apexload.rca_graph.v1"
+// GraphSchemaVersion is the per-run graph contract. v2 added measured_by edges
+// and names workloads, pods, cluster nodes and services by their own prefixes.
+// v3 added devices and the runs_on edges to them from the actions they ran.
+const GraphSchemaVersion = "apexload.rca_graph.v3"
 
 // Node kinds.
 const (
@@ -109,10 +112,46 @@ type Graph struct {
 	// Aliases map another ID's node to the entity node it names, such as a
 	// Dynatrace classic ID to its Smartscape entity.
 	Aliases map[string]string `json:"aliases,omitempty"`
+	// calls and walk are what the hypothesis stage follows: which transaction
+	// made which call, and the used edges before the budgets cut them.
+	calls *callMembership
+	walk  *graphWalk
+}
+
+// graphWalk is a graph's edges, its nodes' kinds and its aliases.
+type graphWalk struct {
+	kinds   map[string]string
+	edges   []GraphEdge
+	aliases map[string]string
+	// broad are the bound sources that cover many workloads or hosts, and how
+	// many.
+	broad map[string]int
+	// shared are the nodes that stand for more than one thing of their name.
+	shared map[string]bool
+	// offers are the mappings awaiting a decision, which nothing walks.
+	offers []mappingOffer
+}
+
+// walkable is the uncut graph when it was built here, else the graph itself.
+func (g Graph) walkable() graphWalk {
+	if g.walk != nil {
+		return *g.walk
+	}
+	kinds := make(map[string]string, len(g.Nodes))
+	for _, n := range g.Nodes {
+		kinds[n.ID] = n.Kind
+	}
+	return graphWalk{kinds: kinds, edges: g.Edges}
 }
 
 // Resolve maps a node ID through the graph's aliases.
 func (g Graph) Resolve(id string) string {
+	if g.walk != nil {
+		if target, ok := g.walk.aliases[id]; ok {
+			return target
+		}
+		return id
+	}
 	if target, ok := g.Aliases[id]; ok {
 		return target
 	}
@@ -133,6 +172,8 @@ type GraphSource struct {
 	ID       string
 	Provider string
 	Label    string
+	// Service is the dependency the operator bound the source to, "" for none.
+	Service string
 }
 
 // GraphEntity is a provider entity. ID and ParentID are unique within the
@@ -169,13 +210,18 @@ type GraphObservation struct {
 	SourceID string
 	Provider string
 	Entities []string
-	// Infrastructure maps an infrastructure type (host, pod, node, queue) to
-	// the values seen.
+	// Infrastructure maps an infrastructure type (Infra constants) to the
+	// values seen, and Placements says which of them belong together.
 	Infrastructure map[string][]string
+	Placements     []GraphPlacement
+	// Covers is how many workloads its points are of, or hosts where that is
+	// more, or things their labels tell apart where they name neither.
+	Covers int
 }
 
 // GraphMapping is an operator's decision that a dependency is, or is not, a
-// provider entity, frozen with its revision.
+// provider entity or, by NodeID, something monitor points' labels named,
+// frozen with its revision.
 type GraphMapping struct {
 	ID         string `json:"id"`
 	Revision   int64  `json:"revision"`
@@ -183,17 +229,39 @@ type GraphMapping struct {
 	Provider   string `json:"provider"`
 	EntityID   string `json:"entity_id"`
 	EntityName string `json:"entity_name,omitempty"`
-	Decision   string `json:"decision"`
+	// NodeID is set instead of Provider and EntityID (MappableNodeID).
+	NodeID   string `json:"node_id,omitempty"`
+	Decision string `json:"decision"`
 }
 
 // GraphInput is the frozen evidence a run's graph is built from.
 type GraphInput struct {
-	Calls        []GraphCall
-	Sources      []GraphSource
-	Entities     []GraphEntity
-	Relations    []GraphRelation
-	Observations []GraphObservation
-	Mappings     []GraphMapping
+	Calls []GraphCall
+	// Nested are the transactions seen to run inside others, and
+	// CallsIncomplete says some calls could not be placed in a transaction.
+	Nested          []GraphNesting
+	CallsIncomplete bool
+	// Runs are the actions each device ran, and DevicesIncomplete says some
+	// rows of a device could not be placed on one.
+	Runs              []GraphRun
+	DevicesIncomplete bool
+	// SharedDevices are the labels that several sessions reported and nothing
+	// tells apart: what is measured of one may be of several devices.
+	SharedDevices []string
+	// DeviceCohorts are the kinds of device (DeviceCohort) the labels stand for,
+	// where they are known: a cause on a device keeps its key on another of its
+	// kind.
+	DeviceCohorts map[string]string
+	Sources       []GraphSource
+	Entities      []GraphEntity
+	Relations     []GraphRelation
+	Observations  []GraphObservation
+	// SharedNames are the infrastructure nodes whose name monitor points gave
+	// in more than one cluster or environment: several things, one node.
+	SharedNames []string
+	Mappings    []GraphMapping
+	// Generators are the load generators that drove the run.
+	Generators []string
 	// Limitations the caller found while collecting the evidence.
 	Limitations []Limitation
 }
@@ -208,8 +276,38 @@ func DependencyLabel(kind, target string) string {
 	if kind == "" {
 		return target
 	}
+	if webDependency(kind) {
+		// One host, however a script wrote it: letter case, or its scheme's own
+		// port. What follows a # is an operation, whose case counts.
+		host, operation, named := strings.Cut(target, "#")
+		host = strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(host), ":443"), ":80")
+		if target = host; named {
+			target += "#" + operation
+		}
+	}
 	return kind + ":" + target
 }
+
+// CanonicalDependency is a label as DependencyLabel gives it now, for one kept
+// from before.
+func CanonicalDependency(label string) string {
+	kind, target, named := strings.Cut(label, ":")
+	if !named {
+		return label
+	}
+	return DependencyLabel(kind, target)
+}
+
+// webDependency reports whether a dependency type is reached by URL, so that a
+// target without a port is on its scheme's own.
+func webDependency(kind string) bool {
+	switch kind {
+	case "http", "websocket", "soap", "java_http":
+		return true
+	}
+	return false
+}
+
 func DependencyNodeID(label string) string { return NodeDependency + ":" + label }
 
 // entityNodePrefix starts every provider entity's node ID.
@@ -218,10 +316,6 @@ const entityNodePrefix = "entity:"
 func EntityNodeID(provider, id string) string {
 	return entityNodePrefix + provider + ":" + id
 }
-func InfrastructureNodeID(kind, value string) string {
-	return NodeInfrastructure + ":" + kind + ":" + value
-}
-func sourceNodeID(id string) string { return "source:" + id }
 
 // DependencyHost is the host a dependency target names, lower-cased and
 // without a scheme, credentials or port, or "" when it names none.
@@ -258,6 +352,12 @@ type graphBuilder struct {
 	// placeholders are entity nodes known only by ID, from a relation end
 	// or a mapping, until something describes them.
 	placeholders map[string]bool
+	// broad are the bound sources that cover many workloads or hosts.
+	broad  map[string]int
+	shared map[string]bool
+	// targets are what the run's calls named each dependency node by: one node
+	// may have been reached on several ports, or written in several ways.
+	targets map[string][]string
 }
 
 func (b *graphBuilder) node(n GraphNode) *GraphNode {
@@ -306,12 +406,16 @@ func nodeKindRank(kind string) int {
 		return 1
 	case NodeDependency:
 		return 2
-	case NodeMonitorSource:
+	case NodeGenerator:
 		return 3
-	case NodeProviderEntity:
+	case NodeDevice:
 		return 4
+	case NodeMonitorSource:
+		return 5
+	case NodeProviderEntity:
+		return 6
 	}
-	return 5
+	return 7
 }
 
 // entityID resolves a provider entity ID, or one of its aliases, to its node
@@ -362,7 +466,7 @@ func BuildGraph(input GraphInput, budgeter *Budgeter) (Graph, []Limitation) {
 		budgeter = NewBudgeter(DefaultBudget, nil, nil)
 	}
 	limitations := append([]Limitation{}, input.Limitations...)
-	b := &graphBuilder{nodes: map[string]*GraphNode{}, edges: map[string]*GraphEdge{}, aliases: map[string]string{}, placeholders: map[string]bool{}}
+	b := &graphBuilder{nodes: map[string]*GraphNode{}, edges: map[string]*GraphEdge{}, aliases: map[string]string{}, placeholders: map[string]bool{}, broad: map[string]int{}, shared: map[string]bool{}, targets: map[string][]string{}}
 
 	// What the run recorded: actions, the dependencies they reached and the
 	// transactions that enclosed them.
@@ -374,7 +478,7 @@ func BuildGraph(input GraphInput, budgeter *Budgeter) (Graph, []Limitation) {
 			continue
 		}
 		action := b.node(GraphNode{ID: ActionNodeID(call.Action), Kind: NodeAction, Label: call.Action}).ID
-		if call.Transaction != "" && call.Transaction != call.Action {
+		if call.Transaction != "" {
 			transaction := b.node(GraphNode{ID: TransactionNodeID(call.Transaction), Kind: NodeTransaction, Label: call.Transaction}).ID
 			b.edge(GraphEdge{Kind: EdgeContains, From: transaction, To: action, Confidence: ConfidenceExplicit, Provenance: ProvenanceArchiveRows, Used: true})
 		}
@@ -390,8 +494,23 @@ func BuildGraph(input GraphInput, budgeter *Budgeter) (Graph, []Limitation) {
 			attributes["host"] = host
 		}
 		dependency := b.node(GraphNode{ID: DependencyNodeID(label), Kind: NodeDependency, Label: label, Type: call.DependencyType, Attributes: attributes}).ID
+		if !slices.Contains(b.targets[dependency], call.Target) {
+			b.targets[dependency] = append(b.targets[dependency], call.Target)
+		}
 		b.edge(GraphEdge{Kind: EdgeCalls, From: action, To: dependency, Confidence: ConfidenceExplicit, Provenance: ProvenanceArchiveRows, Used: true})
 	}
+
+	for _, n := range input.Nested {
+		if n.Outer == "" || n.Inner == "" || n.Outer == n.Inner {
+			continue
+		}
+		outer := b.node(GraphNode{ID: TransactionNodeID(n.Outer), Kind: NodeTransaction, Label: n.Outer}).ID
+		inner := b.node(GraphNode{ID: TransactionNodeID(n.Inner), Kind: NodeTransaction, Label: n.Inner}).ID
+		b.edge(GraphEdge{Kind: EdgeContains, From: outer, To: inner, Confidence: ConfidenceExplicit, Provenance: ProvenanceArchiveRows, Used: true})
+	}
+
+	b.driveBy(input.Generators)
+	b.runOn(input.Runs)
 
 	// What providers reported.
 	for _, source := range input.Sources {
@@ -402,13 +521,13 @@ func BuildGraph(input GraphInput, budgeter *Budgeter) (Graph, []Limitation) {
 		if label == "" {
 			label = source.ID
 		}
-		b.node(GraphNode{ID: sourceNodeID(source.ID), Kind: NodeMonitorSource, Label: label, Provider: source.Provider})
+		b.node(GraphNode{ID: SourceNodeID(source.ID), Kind: NodeMonitorSource, Label: label, Provider: source.Provider})
 	}
 	monitors := func(sourceID, to string, provenance string) {
 		if sourceID == "" {
 			return
 		}
-		from := sourceNodeID(sourceID)
+		from := SourceNodeID(sourceID)
 		if b.nodes[from] == nil {
 			b.node(GraphNode{ID: from, Kind: NodeMonitorSource, Label: sourceID})
 		}
@@ -476,13 +595,18 @@ func BuildGraph(input GraphInput, budgeter *Budgeter) (Graph, []Limitation) {
 				if value == "" {
 					continue
 				}
-				id := b.node(GraphNode{ID: InfrastructureNodeID(kind, value), Kind: NodeInfrastructure, Label: value, Type: kind}).ID
-				monitors(o.SourceID, id, ProvenanceMonitorPoints)
+				monitors(o.SourceID, b.observedNode(kind, value), ProvenanceMonitorPoints)
 			}
 		}
 	}
 
+	limitations = append(limitations, b.bindSources(input.Sources, input.Observations)...)
 	unapproved, ambiguous := b.mapDependencies(input.Mappings)
+	// After the mappings, which can name a workload.
+	b.placePods(input.Observations)
+	if limitation, ok := b.shareNames(input.SharedNames); ok {
+		limitations = append(limitations, limitation)
+	}
 	if unapproved > 0 {
 		limitations = append(limitations, Limitation{Code: LimitationGraphUnapproved, Detail: fmt.Sprintf("%d dependencies have inferred entity matches awaiting approval; they are not used", unapproved)})
 	}
@@ -491,6 +615,7 @@ func BuildGraph(input GraphInput, budgeter *Budgeter) (Graph, []Limitation) {
 	}
 
 	graph, cut := b.bounded(budgeter)
+	graph.calls, graph.walk = newCallMembership(input), b.walk()
 	if cut != "" {
 		limitations = append(limitations, Limitation{Code: LimitationGraphTruncated, Detail: cut})
 	}
@@ -510,9 +635,61 @@ func BuildGraph(input GraphInput, budgeter *Budgeter) (Graph, []Limitation) {
 	return graph, limitations
 }
 
-// mapDependencies links dependencies to provider entities: approved mappings
-// as explicit edges; otherwise entities or infrastructure whose name is the
-// dependency's host, as inferred edges left unused. It returns how many
+// driveBy links every transaction, or every action when none was recorded, to
+// the load generators behind it.
+func (b *graphBuilder) driveBy(generators []string) {
+	if len(generators) == 0 {
+		return
+	}
+	var driven []string
+	for _, kind := range []string{NodeTransaction, NodeAction} {
+		for id, n := range b.nodes {
+			if n.Kind == kind {
+				driven = append(driven, id)
+			}
+		}
+		if len(driven) > 0 {
+			break
+		}
+	}
+	all := b.node(GraphNode{ID: GeneratorsNodeID, Kind: NodeGenerator, Label: "load generators"}).ID
+	for _, id := range driven {
+		b.edge(GraphEdge{Kind: EdgeDrivenBy, From: id, To: all, Confidence: ConfidenceExplicit, Provenance: ProvenanceGenerator, Used: true})
+	}
+	for _, target := range generators {
+		one := b.node(GraphNode{ID: GeneratorNodeID(target), Kind: NodeGenerator, Label: target}).ID
+		b.edge(GraphEdge{Kind: EdgeContains, From: all, To: one, Confidence: ConfidenceExplicit, Provenance: ProvenanceGenerator, Used: true})
+	}
+}
+
+// walk is every used edge, whatever the stored graph keeps.
+func (b *graphBuilder) walk() *graphWalk {
+	w := &graphWalk{kinds: make(map[string]string, len(b.nodes)), aliases: map[string]string{}, broad: b.broad, shared: b.shared}
+	for alias, target := range b.aliases {
+		if b.nodes[target] != nil {
+			w.aliases[alias] = target
+		}
+	}
+	for id, n := range b.nodes {
+		w.kinds[id] = n.Kind
+	}
+	for _, e := range b.edges {
+		switch {
+		case e.Used:
+			w.edges = append(w.edges, *e)
+		case e.Kind == EdgeMapsTo:
+			w.offers = append(w.offers, mappingOffer{edge: *e, dependency: b.nodes[e.From].Label, target: *b.nodes[e.To]})
+		}
+	}
+	sortEdges(w.edges)
+	slices.SortFunc(w.offers, func(x, y mappingOffer) int { return strings.Compare(x.edge.ID, y.edge.ID) })
+	return w
+}
+
+// mapDependencies links dependencies to what they are: approved mappings as
+// explicit edges; otherwise provider entities whose name is the dependency's
+// host, and hosts, services and workloads monitor points named that it may be,
+// as inferred edges left unused. It returns how many
 // dependencies have unapproved candidates and how many have several.
 func (b *graphBuilder) mapDependencies(mappings []GraphMapping) (int, int) {
 	approved := map[string][]GraphMapping{}
@@ -522,13 +699,16 @@ func (b *graphBuilder) mapDependencies(mappings []GraphMapping) (int, int) {
 		case MappingApproved:
 			approved[m.Dependency] = append(approved[m.Dependency], m)
 		case MappingRejected:
-			rejected[m.Dependency+"\x00"+b.entityID(m.Provider, m.EntityID)] = true
+			target := m.NodeID
+			if target == "" {
+				target = b.entityID(m.Provider, m.EntityID)
+			}
+			rejected[m.Dependency+"\x00"+target] = true
 		}
 	}
 	// Candidate targets by lower-cased name: provider entities, including
-	// provider-reported infrastructure, which a decision can name. Hosts and
-	// pods seen only in point dimensions cannot be decided, so they are not
-	// candidates.
+	// provider-reported infrastructure, and what points' labels named.
+	places := b.placeCandidates()
 	byName := map[string][]string{}
 	for id, n := range b.nodes {
 		if !strings.HasPrefix(id, entityNodePrefix) {
@@ -549,8 +729,12 @@ func (b *graphBuilder) mapDependencies(mappings []GraphMapping) (int, int) {
 		dependency := b.nodes[id]
 		if decisions := approved[dependency.Label]; len(decisions) > 0 {
 			for _, m := range decisions {
-				label := m.EntityName
-				target := b.entityNode(m.Provider, m.EntityID, label, "", false)
+				var target string
+				if kind, value, ok := infrastructureNode(m.NodeID); ok {
+					target = b.observedNode(kind, value)
+				} else {
+					target = b.entityNode(m.Provider, m.EntityID, m.EntityName, "", false)
+				}
 				b.edge(GraphEdge{Kind: EdgeMapsTo, From: id, To: target, Confidence: ConfidenceExplicit, Provenance: ProvenanceMapping + ":" + m.ID, Revision: strconv.FormatInt(m.Revision, 10), Used: true})
 			}
 			continue
@@ -560,7 +744,7 @@ func (b *graphBuilder) mapDependencies(mappings []GraphMapping) (int, int) {
 			continue
 		}
 		var candidates []string
-		for _, target := range uniqueSorted(byName[host]) {
+		for _, target := range uniqueSorted(append(places.of(host, dependency.Type), byName[host]...)) {
 			if !rejected[dependency.Label+"\x00"+target] {
 				candidates = append(candidates, target)
 			}

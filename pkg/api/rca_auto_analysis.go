@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 
@@ -148,17 +149,21 @@ func (s *Server) notifyRunValidity(testID string) {
 	}
 	summary := "run validity " + validity.Verdict
 	if len(validity.Reasons) > 0 {
-		summary += ": " + validity.Reasons[0]
+		// All of them: a chat message shows no other list of them.
+		summary += ": " + strings.Join(rcaValidityReasonsInOne(validity.Reasons), "; ")
 	}
-	conditions := []string{"run:" + testID, "report:" + rcaReportLink(testID, "", "")}
+	conditions := []string{"run:" + testID}
 	for _, reason := range validity.Reasons {
-		if len(conditions) >= maxTelemetryAcceptanceEventConditions {
+		if len(conditions) >= maxTelemetryAcceptanceEventConditions-1 {
 			break
 		}
-		conditions = append(conditions, "reason:"+reason)
+		conditions = append(conditions, rcaReasonCondition+reason)
 	}
+	// The link is last: a channel that joins conditions with a bare comma must
+	// not run the next one into it.
+	conditions = append(conditions, rcaReportCondition+rcaPublicReportLink(testID, "", ""))
 	s.runner.notifier.Dispatch(settings, NotificationEvent{Type: notificationEventRunValidity, TestID: testID, ProjectID: project, TestName: name,
-		Status: validity.Verdict, Severity: severity, Summary: summary, Conditions: conditions, Timestamp: time.Now().UTC()})
+		Status: validity.Verdict, Severity: severity, Summary: summary, Conditions: conditions, Timestamp: time.Now().UTC(), Links: rcaNotificationLinks(testID, "", "")})
 }
 
 // rcaReportLink is the dashboard route of a run's root cause, relative to
@@ -175,6 +180,39 @@ func rcaReportLink(testID, analysisID, hypothesisID string) string {
 	return link
 }
 
+// rcaReportCondition prefixes the event condition that links the run's root
+// cause.
+const rcaReportCondition = "report:"
+
+// rcaReasonCondition prefixes an event condition that is a validity rule's code.
+const rcaReasonCondition = "reason:"
+
+// rcaPublicReportLink is rcaReportLink as a reader outside the dashboard
+// opens it: absolute when the controller knows its public URL
+// (APEXLOAD_PUBLIC_URL), else a path on the controller.
+func rcaPublicReportLink(testID, analysisID, hypothesisID string) string {
+	return firstNonEmpty(rcaAbsoluteReportLink(testID, analysisID, hypothesisID), "/"+rcaReportLink(url.PathEscape(testID), analysisID, hypothesisID))
+}
+
+// rcaAbsoluteReportLink is rcaReportLink at the public address, or empty when the controller does
+// not know its public address, or has one no path can follow: a path alone opens nothing outside the dashboard.
+func rcaAbsoluteReportLink(testID, analysisID, hypothesisID string) string {
+	if base, err := url.Parse(ciPublicURL("")); err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" || base.RawQuery != "" || base.Fragment != "" {
+		return ""
+	}
+	return ciPublicURL("/" + rcaReportLink(url.PathEscape(testID), analysisID, hypothesisID))
+}
+
+// rcaNotificationLinks link a run's root cause, or are nil without a public
+// address.
+func rcaNotificationLinks(testID, analysisID, hypothesisID string) *NotificationLinks {
+	link := rcaAbsoluteReportLink(testID, analysisID, hypothesisID)
+	if link == "" {
+		return nil
+	}
+	return &NotificationLinks{RootCause: link}
+}
+
 // notifyRCAAnalysisCompleted announces a completed analysis of a project that
 // presents root cause, once per analysis.
 func (s *Server) notifyRCAAnalysisCompleted(analysis *storage.RCAAnalysis, assessment *rca.Assessment) {
@@ -183,6 +221,11 @@ func (s *Server) notifyRCAAnalysisCompleted(analysis *storage.RCAAnalysis, asses
 	}
 	settings := s.runner.currentNotificationSettings()
 	if !notificationWanted(settings, notificationEventRCAAnalysisCompleted) || !rcaV2PresentEnabled(s.store, analysis.ProjectID) {
+		return
+	}
+	// Nothing but causes the project knows of is nothing to announce.
+	accepted := s.rcaAcceptedCauses(analysis.ProjectID, time.Now())
+	if rcaAnnouncementOf(assessment, analysis.CompletedAt, accepted).quiet {
 		return
 	}
 	if claims, ok := s.store.(storage.RunNotificationClaimStore); ok {
@@ -195,7 +238,7 @@ func (s *Server) notifyRCAAnalysisCompleted(analysis *storage.RCAAnalysis, asses
 			return
 		}
 	}
-	event := rcaAnalysisCompletedEvent(analysis, assessment)
+	event := rcaAnalysisCompletedEvent(analysis, assessment, accepted)
 	if test, ok := s.runner.GetTestSummary(analysis.TestID); ok && test != nil {
 		event.TestName = firstNonEmpty(test.Name, analysis.TestID)
 	}
@@ -205,31 +248,39 @@ func (s *Server) notifyRCAAnalysisCompleted(analysis *storage.RCAAnalysis, asses
 // rcaAnalysisCompletedEvent is the rca_analysis_completed event for a
 // completed analysis: its outcome as the status, a severity that follows the
 // run's validity and whether a cause is supported, the same one-line summary
-// the reports state, and the leading hypotheses with the report's route.
-func rcaAnalysisCompletedEvent(analysis *storage.RCAAnalysis, assessment *rca.Assessment) NotificationEvent {
+// the reports state, and the leading hypotheses with the report's route. Accepted
+// causes are left out and counted.
+func rcaAnalysisCompletedEvent(analysis *storage.RCAAnalysis, assessment *rca.Assessment, accepted map[string]*ReportAcceptedCause) NotificationEvent {
+	announced := rcaAnnouncementOf(assessment, analysis.CompletedAt, accepted)
 	severity := "info"
 	switch {
+	case announced.quiet:
 	case assessment.Validity.Verdict == rca.ValidityInvalid:
 		severity = "danger"
 	case assessment.Validity.Verdict == rca.ValiditySuspect, assessment.Outcome == rca.OutcomeSupported:
 		severity = "warning"
 	}
 	top := ""
-	if len(assessment.Hypotheses) > 0 {
-		top = assessment.Hypotheses[0].ID
+	if len(announced.hypotheses) > 0 {
+		top = announced.hypotheses[0].ID
 	}
 	conditions := []string{"run:" + analysis.TestID, fmt.Sprintf("analysis:%s@%d", analysis.ID, analysis.Revision), "origin:" + firstNonEmpty(analysis.Origin, storage.RCAOriginRequested),
-		"validity:" + firstNonEmpty(assessment.Validity.Verdict, rca.ValidityUnknown), "report:" + rcaReportLink(analysis.TestID, analysis.ID, top)}
-	for i, hypothesis := range assessment.Hypotheses {
+		"validity:" + firstNonEmpty(assessment.Validity.Verdict, rca.ValidityUnknown)}
+	for i, hypothesis := range announced.hypotheses {
 		if i >= maxRCAEventHypotheses {
 			break
 		}
 		conditions = append(conditions, fmt.Sprintf("hypothesis:#%d %s (%s confidence)", hypothesis.Rank, rcaSignatureTitle(hypothesis.Signature), hypothesis.Confidence))
 	}
+	if announced.accepted > 0 {
+		conditions = append(conditions, fmt.Sprintf("accepted:%d", announced.accepted))
+	}
+	conditions = append(conditions, rcaReportCondition+rcaPublicReportLink(analysis.TestID, analysis.ID, top)) // Last, as above.
 	stamp := time.Now().UTC()
 	if analysis.CompletedAt != nil {
 		stamp = analysis.CompletedAt.UTC()
 	}
 	return NotificationEvent{Type: notificationEventRCAAnalysisCompleted, TestID: analysis.TestID, ProjectID: analysis.ProjectID, TestName: analysis.TestID,
-		Status: assessment.Outcome, Severity: severity, Summary: strings.TrimSpace(reportRootCauseFromV2(assessment, analysis.CompletedAt).Summary), Conditions: conditions, Timestamp: stamp}
+		Status: assessment.Outcome, Severity: severity, Summary: announced.summary, Conditions: conditions, Timestamp: stamp,
+		Links: rcaNotificationLinks(analysis.TestID, analysis.ID, top)}
 }

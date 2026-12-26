@@ -120,6 +120,15 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
     th { overflow-wrap: break-word; background: var(--silver); font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--slate); }
     td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
     td.nowrap, th.nowrap { overflow-wrap: normal; white-space: nowrap; }
+    /* The device experience tables (MP7.1): many narrow columns, so a cell
+       wraps at spaces and the separators of a long device label (<wbr>),
+       never inside a word. */
+    .device-table { font-size: 11.5px; }
+    .device-table th, .device-table td { overflow-wrap: break-word; padding: 7px 6px; }
+    .device-table td.num, .device-table td.loose { overflow-wrap: anywhere; }
+    .device-table td.span { overflow-wrap: break-word; text-align: center; }
+    .device-table th { letter-spacing: .03em; }
+    .pdf-only { display: none; }
     /* A captured table's numbers never break inside a figure. */
     .captured-table td.num { overflow-wrap: normal; white-space: nowrap; }
     tr:last-child td { border-bottom: 0; }
@@ -171,6 +180,9 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
       .export-pdf .report-block { break-before: auto; }
       .export-pdf .page-footer { display: none; }
       .export-pdf table { break-inside: auto; page-break-inside: auto; }
+      /* The PDF prints the slowest device timing rows only, and says so. */
+      .export-pdf tr.pdf-omit { display: none; }
+      .export-pdf .pdf-only { display: block; }
       .review-summary { break-inside: avoid; }
     }
     @media (max-width: 640px) {
@@ -234,6 +246,7 @@ var runArchiveReportShellTemplate = template.Must(template.New("run-archive-repo
     {{end}}
   </div>
   {{if eq .Data.Profile.ID "executive"}}
+    {{with .Data.MainFinding}}<p class="summary-note"><strong>Main finding:</strong> {{.}}</p>{{end}}
     {{with index .Data.Annotations.SectionComments "decision"}}{{if ne . "Not provided"}}<p class="summary-note"><strong>Decision context:</strong> {{.}}</p>{{end}}{{end}}
     {{with index .Data.Annotations.SectionComments "recommendations"}}{{if ne . "Not provided"}}<p class="summary-note"><strong>Recommendation:</strong> {{.}}</p>{{end}}{{end}}
   {{else if eq .Data.Profile.ID "engineer"}}
@@ -271,7 +284,7 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 {{if .Report.MetricPopulations}}<table><thead><tr><th>Population</th><th class="num">Count</th><th class="num">Errors</th><th class="num">P95 (ms)</th><th class="num">Average attempts/s (elapsed run)</th></tr></thead><tbody>
 {{range $kind, $metrics := .Report.MetricPopulations}}<tr><td>{{if eq $kind "action"}}Requests / actions{{else if eq $kind "transaction"}}Named transactions{{else}}Unclassified legacy records{{end}}</td><td class="num">{{hint $metrics.Transactions}}</td><td class="num">{{hint $metrics.Errors}}</td><td class="num">{{if gt $metrics.Transactions 0}}{{approx $metrics.PercentileQuality}}{{f0 $metrics.P95Ms}}{{else}}No samples{{end}}</td><td class="num">{{populationRate $metrics.AverageRate}}</td></tr>{{end}}
 </tbody></table>{{end}}
-<p>Execution: {{executionLabel .Report.Manifest.TerminationReason}}. Planned duration: {{.Report.Manifest.Provenance.Duration}}. Elapsed: {{elapsedDuration .Report.Manifest}}. Planned load: {{.Report.Manifest.Provenance.TotalVUsers}} VUsers; observed peak: {{.Report.Overview.PeakActiveVUsers}}. Archive coverage applies to the captured period, not completion of the planned workload.</p>
+<p>Execution: {{executionLabel .Report.Manifest.TerminationReason}}. Planned duration: {{or .Report.Manifest.Provenance.Duration "not recorded"}}. Elapsed: {{elapsedDuration .Report.Manifest}}. Planned load: {{.Report.Manifest.Provenance.TotalVUsers}} VUsers; observed peak: {{.Report.Overview.PeakActiveVUsers}}. Archive coverage applies to the captured period, not completion of the planned workload.</p>
 <div class="verdict">
   <div class="verdict-badge {{if .Verdict.Failed}}fail{{else if .Verdict.Conditional}}conditional{{end}}">{{.Verdict.Status}}</div>
   <div class="verdict-body {{if .Verdict.Failed}}fail{{else if .Verdict.Conditional}}conditional{{end}}">{{.Verdict.Explanation}}</div>
@@ -440,31 +453,24 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 
 {{define "rca"}}
 <h2>{{sectionTitle "rca"}}</h2>
-{{with .RootCause}}
-<p class="muted">Generated from archived evidence{{if ne $.Profile.ID "executive"}} · {{rootCauseSource .}}{{end}}. Analyst findings are reported separately.</p>
-<p><strong>{{rootCauseOutcome .Outcome}}.</strong> {{.Summary}}</p>
-{{if .Validity}}<p>Run validity: {{rootCauseOutcome .Validity}}{{range .ValidityReasons}} · {{.}}{{end}}</p>{{end}}
-{{range .Notes}}<p class="muted">{{.}}</p>{{end}}
-{{else}}<p class="muted">No generated root-cause analysis is available for this run.</p>{{end}}
+{{if .RootCause}}
+<p class="muted">Generated from archived evidence. Analyst findings are reported separately.</p>
+{{range .RootCauseFacts}}<p>{{if .Label}}<strong>{{.Label}}:</strong> {{end}}{{if eq (len .Values) 1}}{{index .Values 0}}{{end}}</p>{{if gt (len .Values) 1}}<ul>{{range .Values}}<li>{{.}}</li>{{end}}</ul>{{end}}
+{{end}}
 {{range .RootCauseHypotheses}}
 <div class="finding">
-  <div class="finding-head"><span class="fid">#{{.Rank}}</span><span class="ft">{{.Title}}</span>{{if .Confidence}}<span class="pill">{{.Confidence}} confidence</span>{{else if .Severity}}<span class="pill">{{rootCauseOutcome .Severity}}</span>{{end}}</div>
+  <div class="finding-head"><span class="fid">#{{.Rank}}</span><span class="ft">{{.Title}}</span>{{with .Strength}}<span class="pill">{{.}}</span>{{end}}</div>
   <div class="finding-body"><dl>
-    {{if .Explains}}<dt>Explains</dt><dd>{{join .Explains}}</dd>{{end}}
-    {{if .Detail}}<dt>Detail</dt><dd>{{.Detail}}</dd>{{end}}
-    {{range .Chain}}<dt>Evidence</dt><dd>{{.}}</dd>{{end}}
-    {{if .Reasons}}<dt>Confidence</dt><dd><ul>{{range .Reasons}}<li>{{.}}</li>{{end}}</ul></dd>{{end}}
-    {{if $.RootCause}}{{if eq $.RootCause.Source "v2"}}<dt>Contradicting evidence</dt><dd>{{if .Contradicting}}{{join .Contradicting}}{{else}}None found{{end}}</dd>
-    <dt>Would disprove it</dt><dd>{{if .Falsification}}{{.Falsification}}{{else}}Not provided{{end}}</dd>{{end}}{{end}}
-    {{if .Competing}}<dt>Also supported</dt><dd>{{join .Competing}}</dd>{{end}}
-    {{range .Limitations}}<dt>Limitation</dt><dd>{{.}}</dd>{{end}}
+    {{range $.HypothesisRows .}}<dt>{{.Label}}</dt><dd>{{if gt (len .Values) 1}}<ul>{{range .Values}}<li>{{.}}</li>{{end}}</ul>{{else}}{{index .Values 0}}{{end}}</dd>
+    {{end}}
   </dl></div>
 </div>
+{{with $.HypothesisChart .}}<div class="charts">{{.}}</div>{{end}}
 {{end}}
-{{if .RootCause}}{{if gt (len .RootCause.Hypotheses) (len .RootCauseHypotheses)}}<p class="muted">{{sub (len .RootCause.Hypotheses) (len .RootCauseHypotheses)}} more ranked in the Engineer report.</p>{{end}}
-{{with .RootCause.BrowserBaseline}}<div class="browser-baseline"><p>{{.Summary}}</p>{{if .Findings}}<ul>{{range .Findings}}<li>{{.}}</li>{{end}}</ul>{{end}}{{if .Qualification}}<p class="muted">{{range $i, $q := .Qualification}}{{if $i}}; {{end}}{{$q}}{{end}}.</p>{{end}}{{range .Limitations}}<p class="muted">Limitation: {{.}}</p>{{end}}</div>{{end}}
-{{with .RootCause.BrowserSelection}}<div class="browser-selection"><p>{{.Summary}}</p>{{if .Reasons}}<p class="muted">Reasons: {{join .Reasons}}.</p>{{end}}{{if .Rejected}}<ul>{{range .Rejected}}<li>Rejected {{.TestID}}{{if .Reasons}} ({{join .Reasons}}){{end}}{{if .Digest}} [{{.Digest}}]{{end}}</li>{{end}}</ul>{{end}}</div>{{end}}
-{{if .RootCause.Limitations}}<h3>Limitations</h3><ul>{{range .RootCause.Limitations}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
+{{with .UnexplainedChart}}<div class="charts">{{.}}</div>{{end}}
+{{range .RootCauseGroups}}{{if .Title}}<h3>{{.Title}}</h3><ul>{{range .Items}}<li>{{.Text}}{{if .Details}}<ul>{{range .Details}}<li>{{.}}</li>{{end}}</ul>{{end}}</li>{{end}}</ul>{{else}}{{range .Items}}<p class="muted">{{.Text}}</p>{{end}}{{end}}
+{{end}}
+{{else}}<p class="muted">No generated root-cause analysis is available for this run.</p>{{end}}
 {{end}}
 
 {{define "root_cause"}}
@@ -774,6 +780,27 @@ var reportSectionTemplates = template.Must(template.New("run-archive-report-sect
 {{end}}
 {{else}}<p class="muted">No LLM inference telemetry was captured for this run.</p>{{end}}
 {{end}}
+
+{{define "device_experience"}}
+<h2>{{sectionTitle "device_experience"}}</h2>
+{{with .DeviceExperienceView}}{{if .Absent}}<p class="muted">{{.Absent}}</p>{{else}}
+<p class="section-copy">{{.Intro}}</p>
+{{range .Notes}}<p class="muted">{{.}}</p>{{end}}
+{{with .ChartsSVG}}<div class="charts">{{range .}}{{.}}{{end}}</div>{{end}}
+{{template "device_experience_table" .Devices}}
+{{template "device_experience_table" .Outcomes}}
+{{if .Files}}<h3>Evidence files</h3>
+<ul>{{range .Files}}<li><strong>{{.Device}}</strong>: {{range $i, $f := .Files}}{{if $i}}, {{end}}{{if $f.URL}}<a href="{{$f.URL}}">{{$f.Label}}</a>{{else}}<code>{{$f.Label}}</code>{{end}}{{end}}{{if .More}} and {{.More}} more{{end}}</li>{{end}}</ul>{{end}}
+{{template "device_experience_table" .Timings}}
+{{template "device_experience_table" .Resources}}
+{{end}}{{end}}
+{{end}}
+
+{{define "device_experience_table"}}{{if .Rows}}<h3>{{.Caption}}</h3>
+<table class="device-table">
+  <thead><tr>{{range $i, $c := .Columns}}<th{{with $.CellClass $i}} class="{{.}}"{{end}}>{{$.HeaderHTML $i}}</th>{{end}}</tr></thead>
+  <tbody>{{range $r, $row := .Rows}}<tr{{if $.OmittedInPDF $r}} class="pdf-omit"{{end}}>{{range $i, $c := $row}}{{if not $c.Covered}}<td{{with $.ClassOf $i $c}} class="{{.}}"{{end}}{{if $c.Span}} colspan="{{$c.Span}}"{{end}}>{{$c.HTML}}{{range $c.Links}} <a href="{{.URL}}">{{.Label}}</a>{{end}}</td>{{end}}{{end}}</tr>{{end}}</tbody>
+</table>{{with .PDFNote}}<p class="muted pdf-only">{{.}}</p>{{end}}{{end}}{{end}}
 
 {{define "insights"}}
 <h2>{{sectionTitle "insights"}}</h2>

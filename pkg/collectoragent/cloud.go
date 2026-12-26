@@ -46,6 +46,32 @@ type CloudMetric struct {
 	Dimensions map[string]string `json:"dimensions,omitempty"`
 }
 
+// CloudInstanceDimensions are the CloudWatch dimensions that name one instance.
+// A point carries them, so that its average is known to be that instance's and
+// not a group's.
+var CloudInstanceDimensions = []string{"InstanceId", "DBInstanceIdentifier", "CacheNodeId"}
+
+// AzureResourceType is the dimension that says what kind of resource an Azure
+// point is of, as microsoft.compute/virtualmachines, so that the average of one
+// machine is known from that of a scale set's.
+const AzureResourceType = "azure_resource_type"
+
+// maxAzureResourceTypeBytes is as long as a point's label may be.
+const maxAzureResourceTypeBytes = 128
+
+// azureResourceType reads the lowercase type of a resource from its path.
+func azureResourceType(resource string) string {
+	parts := strings.Split(strings.ToLower(resource), "/")
+	if len(parts) < 9 {
+		return ""
+	}
+	out := parts[6]
+	for i := 7; i < len(parts); i += 2 {
+		out += "/" + parts[i]
+	}
+	return out
+}
+
 var cloudRegion = regexp.MustCompile(`^[a-z]{2}-[a-z]+-[0-9]+$`)
 var cloudAccount = regexp.MustCompile(`^[0-9]{12}$`)
 var cloudUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -149,6 +175,11 @@ func cloudPoint(m CloudMetric, at, start, end time.Time, value *float64) (analys
 	dims := map[string]string{"statistic": m.Statistic, "period_seconds": "60"}
 	if m.Filter != "" {
 		dims["filter"] = m.Filter
+	}
+	for _, name := range CloudInstanceDimensions {
+		if value := m.Dimensions[name]; value != "" {
+			dims[name] = value
+		}
 	}
 	p := analysis.MetricPoint{SchemaVersion: analysis.SchemaVersion, TimestampUTC: at.UTC(), MetricName: metricName, Unit: unit, Kind: analysis.KindSummary, Quality: analysis.QualityValid, Dimensions: dims}
 	if value == nil {
@@ -359,6 +390,11 @@ func collectAzureMonitor(ctx context.Context, client *http.Client, q *CloudQuery
 		batch, err := decodeAzureMonitor(body, m, start, end)
 		if err != nil {
 			return nil, err
+		}
+		if of := azureResourceType(q.ResourceID); len(of) <= maxAzureResourceTypeBytes {
+			for i := range batch {
+				batch[i].Dimensions[AzureResourceType] = of
+			}
 		}
 		points = append(points, batch...)
 	}

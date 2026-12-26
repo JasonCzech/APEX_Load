@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/url"
 	"slices"
 
@@ -85,7 +86,7 @@ func (s *Server) rcaPhaseAttributionInput(ctx, readCtx context.Context, record *
 		return nil, nil, ctxErr
 	}
 	if err != nil {
-		return nil, []rca.Limitation{unavailable("the run's time anatomy", err)}, nil
+		return nil, []rca.Limitation{unavailable(detailRunAnatomy, err)}, nil
 	}
 	var limitations []rca.Limitation
 	var baselineAnatomy *RunArchiveTimeAnatomy
@@ -95,7 +96,7 @@ func (s *Server) rcaPhaseAttributionInput(ctx, readCtx context.Context, record *
 			return nil, nil, ctxErr
 		}
 		if err != nil {
-			limitations = append(limitations, unavailable("the baseline's time anatomy", err))
+			limitations = append(limitations, unavailable(detailBaselineAnatomy, err))
 		} else {
 			baselineAnatomy = baselineReport.TimeAnatomy
 		}
@@ -131,8 +132,9 @@ func rcaPhaseAttributions(current, baseline *RunArchiveTimeAnatomy) []rca.PhaseA
 				Transaction: tx.Name, Source: signatures.PhaseSourceTail, Population: tail.Instances,
 				Instances: tail.Tail.Joined, ReferenceInstances: tail.Median.Joined,
 				JoinCoverage: bandCoverage(tail.Tail), ReferenceJoinCoverage: bandCoverage(tail.Median),
-				ReferenceMs: tail.Median.AvgDurationMs, DeltaMs: tail.Delta.TotalMs, Phases: phases,
-				Evidence: timeAnatomyEvidence(tx.Name, signatures.PhaseSourceTail),
+				ReferenceMs: tail.Median.AvgDurationMs, DeltaMs: tail.Delta.TotalMs, Phases: phases, ReferencePhases: phaseMeansByName(tail.Median.Phases),
+				ReferenceDownloads: tailDownloads(tx),
+				Evidence:           timeAnatomyEvidence(tx.Name, signatures.PhaseSourceTail),
 			})
 		}
 		reference := baselineByName[tx.Name]
@@ -152,6 +154,7 @@ func rcaPhaseAttributions(current, baseline *RunArchiveTimeAnatomy) []rca.PhaseA
 				signatures.PhaseServer:   cur.Phases.ServerMs - base.Phases.ServerMs,
 				signatures.PhaseDownload: cur.Phases.DownloadMs - base.Phases.DownloadMs,
 			},
+			ReferencePhases: phaseMeansByName(base.Phases), ReferenceDownloads: actionDownloads(reference),
 			Evidence: timeAnatomyEvidence(tx.Name, signatures.PhaseSourceBaseline),
 		}
 		attribution.ReusePct, attribution.TLSObservedPct = transactionConnectionShares(tx)
@@ -159,6 +162,48 @@ func rcaPhaseAttributions(current, baseline *RunArchiveTimeAnatomy) []rca.PhaseA
 		out = append(out, attribution)
 	}
 	return out
+}
+
+// actionDownloads are how long each action of a transaction took to download,
+// in ms per instance, and nil when it has no request rows. Actions folded into
+// its other requests are left out.
+func actionDownloads(tx *RunArchiveTransactionAnatomy) map[string]float64 {
+	if len(tx.Requests) == 0 || tx.Decomposition.Instances <= 0 {
+		return nil
+	}
+	out := map[string]float64{}
+	for _, row := range tx.Requests {
+		out[row.ActionName] += row.Phases.Download.AvgMs * float64(row.Samples) / float64(tx.Decomposition.Instances)
+	}
+	if tx.OtherRequests != nil {
+		// Any action may have more in there.
+		if other := tx.OtherRequests.Phases.Download.AvgMs * float64(tx.OtherRequests.Samples); other > 0 {
+			out[""] = other / float64(tx.Decomposition.Instances)
+		}
+	}
+	return out
+}
+
+// tailDownloads divides the median instance's download time between the
+// actions as the whole run's was: the bands keep no rows of their own.
+func tailDownloads(tx *RunArchiveTransactionAnatomy) map[string]float64 {
+	out := actionDownloads(tx)
+	total := 0.0
+	// In one order, for a sum of the same values taken in another differs.
+	for _, action := range slices.Sorted(maps.Keys(out)) {
+		total += out[action]
+	}
+	if total <= 0 {
+		return nil
+	}
+	for action := range out {
+		out[action] *= tx.Tail.Median.Phases.DownloadMs / total
+	}
+	return out
+}
+
+func phaseMeansByName(m RunArchivePhaseMeans) map[string]float64 {
+	return map[string]float64{signatures.PhaseDNS: m.DNSMs, signatures.PhaseConnect: m.ConnectMs, signatures.PhaseTLS: m.TLSMs, signatures.PhaseServer: m.ServerMs, signatures.PhaseDownload: m.DownloadMs}
 }
 
 // timeAnatomyAttributedPhases are the tail components that are request

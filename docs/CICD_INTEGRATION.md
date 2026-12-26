@@ -113,13 +113,19 @@ matches no default is ignored without an error, so a mistyped id changes nothing
 - `id` is required: 1 to 64 characters of `a-z`, `0-9`, `_` or `-`.
 - `enabled` must be sent as `true`. `apexctl` refuses a file that omits it; a direct
   API request that omits it is accepted and the SLA is not applied.
-- `family` is `network_latency` or `monitor`, `statistic` is `avg`, `min` or `max`,
+- `family` is `network_latency`, `monitor` or `device`, `statistic` is `avg`, `min` or `max`,
   `comparator` is `lt`, `lte`, `gt`, `gte`, `eq` or `neq`, and `severity` is `fail` or
   `warning`.
 - A `network_latency` SLA uses a route latency metric with its own unit (`ms`, or
   `percent` for `probe_success_pct`) and cannot carry `source_id` or `pack`.
+- A `device` SLA judges a device observer's series, one per device label: `app_crashes`
+  and `app_not_responding` (`count`, running totals), `mem_pss_mb` and
+  `mem_pss_growth_mb` (`MiB`), `cpu_pct`, `battery_drop_pct` and `janky_frames_pct`
+  (`percent`). It uses `avg` or `max` only, cannot carry `source_id` or `pack`, may
+  filter only on `device_label`, and needs no monitoring.
 - Optional fields are `name`, `source_id` (one attached monitor), `pack`,
-  `dimensions`, `min_coverage_pct` (0 to 100; omitted or 0 means 95),
+  `dimensions`, `min_coverage_pct` (0 to 100; omitted or 0 means 95, or 60 for a
+  `device` SLA),
   `start_offset_seconds` and `end_offset_seconds`. Both offsets count seconds from the
   start of load and bound the judged window, so the end offset must be greater than
   the start offset; it does not trim the tail of the run.
@@ -130,6 +136,52 @@ run monitoring is off for the project, or when its `source_id` is not in the req
 metric, a fail-severity SLA cannot be judged and the run ends `monitoring_incomplete`.
 
 The same object is `goals.metric_slas` on `POST /api/v1/ci/runs`.
+
+A crash gate for a run with a device observer group fails the run on any app crash on
+any device:
+
+```json
+{
+  "additional": [
+    {
+      "id": "no-app-crashes",
+      "family": "device",
+      "metric": "app_crashes",
+      "unit": "count",
+      "statistic": "max",
+      "comparator": "eq",
+      "threshold": 0,
+      "severity": "fail",
+      "enabled": true
+    }
+  ]
+}
+```
+
+A crash breaches it (`sla_breached`, exit 1). When the gate cannot judge a device (no
+device reported, a device session never opened or reported nothing, or crash detection
+was off on a device),
+the run's SLA status carries `sla_incomplete: true` and `apexctl run --api` and
+`apexctl wait` exit 1; a CI run ends `monitoring_incomplete` (exit 3), as for any
+fail-severity SLA that could not be judged. A run without a device observer group leaves
+the gate not evaluated. A system default with the same rule instead ignores the devices
+it cannot judge (not applicable). A default on a sampled metric, such as memory, still
+makes the run incomplete when a device reported it for too little of the run.
+
+To compare two device runs, pin the earlier one as a baseline, then ask for the
+comparison on the later run, naming the baseline and the device acceptance metrics
+(`allow_other_scenarios` only when the two runs used different scenarios):
+
+```bash
+curl -sS -X POST "$APEX/api/v1/tests/$CURRENT/baseline-comparisons" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"baseline_ids":["'"$BASELINE"'"],"regression_metrics":["device_ui_p90","device_launch_p90"]}'
+```
+
+The response's `devices` rows hold each device's step times side by side and `verdict`
+the regression verdict; `GET .../baseline-comparisons/{comparison_id}?format=csv`
+exports them. App launch time is judged by a
+transaction SLA on the launch step (for example P90 at most 1,500 ms on `Launch app`).
 
 | Result | CI outcome | `apexctl ci run` exit |
 | --- | --- | --- |
@@ -209,6 +261,23 @@ the path grammar and rules.
   [follows `redact_run_evidence`](RUNTIME_SETTINGS_PARITY.md#apexctl-console-text-follows-the-run-evidence-setting)
   like run evidence: script literals and token-shaped values print as written
   when it is off. Turn it on for scripts whose CI logs are shared widely.
+
+### Test a fresh app build
+
+A pipeline that builds a mobile app can run the device script on that build. Upload the
+app to the device cloud with the cloud's own API, then give the run the reference it
+answers:
+
+```
+apexctl run --api https://apexload.internal --script mobile-observer.json \
+  --runtime-overrides "{\"override_fields\":[\"appium.app.ref\",\"appium.app.version\",\"appium.app.build\"],\"appium\":{\"app\":{\"ref\":\"$APP_URL\",\"version\":\"$APP_VERSION\",\"build\":\"$BUILD_NUMBER\"}}}"
+```
+
+For BrowserStack, `APP_URL` is the `app_url` of the upload's answer (`bs://…`). An
+overridden reference replaces the script's app, a stored app file too, and drops the
+version and build the script declared, so pass the new ones. An app that the script's
+capabilities name still wins: name it in `config.appium.app` instead. The run and its
+report show the build, and a baseline comparison shows both runs' builds.
 
 ## Patterns
 
@@ -621,7 +690,8 @@ Actions policy's `validity_gate`:
 A failed gate makes the outcome `run_invalid` (exit `1`, Check `failure`) even
 when the SLA was breached or required monitoring was incomplete, because an
 invalid measurement cannot judge the system under test. `validity.enforced` is
-then `true` and `error` names the verdict and its rules. An `unknown` verdict,
+then `true` and `error` names the verdict and its reasons in words (`validity.reasons` holds
+their codes). An `unknown` verdict,
 such as a run with no archived intervals, never fails the gate, and a failed or
 cancelled run keeps its own outcome. If the controller cannot build the run's
 report to judge it, a gated run that would otherwise pass is an
@@ -642,18 +712,33 @@ For a project that presents root cause (see
 a completed CI run's response and `apexctl ci run`'s JSON result carry
 `root_cause`: the `state` of the run's newest analysis (`none`, `queued`,
 `running`, `completed`, `failed` or `cancelled`), and once one completed its
-`outcome`, `top_hypothesis`, `confidence`, `analysis_id` and a `report_url`
-that opens it; `auto_analyze` says the project analyzes every archived run, so
+`headline`, `outcome`, `top_hypothesis`, `confidence`, `analysis_id` and a `report_url`
+that opens it. `text` says it in one line: what changed, by how much and from
+when, and the cause with its confidence, for example `Checkout · p95 latency
++420 ms (+68%) from 14:05 UTC: Database wait, medium confidence`. `impact` lists
+what the leading hypothesis cost the run, with the devices it affected, and
+`hypothesis_url` opens that hypothesis; it is absent when the controller has no
+`APEXLOAD_PUBLIC_URL`. The headline ends by saying so when the project
+[accepts](ROOT_CAUSE_ANALYSIS.md#root-cause-analysis-service) the leading cause;
+`auto_analyze` says the project analyzes every archived run, so
 a run without one yet reads `analysis pending`. It never changes the
 outcome or the exit code.
 
-The Check and the job summary add a `Root cause` row (the leading hypothesis
-with its confidence, `no cause supported`, `insufficient evidence`,
-`analysis pending`, `not analyzed`, or the analysis state), and the action's `root-cause` output holds the same line,
-beside a `validity` output with the verdict. An automatic analysis is queued
+The Check and the job summary add a `Root cause` row (`text`, which is
+`analysis pending`, `not analyzed` or the analysis state until one completed),
+the impact and a link to the hypothesis. The action's `root-cause` output holds
+the same line and `root-cause-url` the link, beside a `validity` output with the
+verdict. From a controller that sends no `text`, `apexctl` prints the headline
+or, without one, the leading hypothesis with its confidence, `no cause
+supported` or `insufficient evidence`. An automatic analysis is queued
 when the run's archive is finalized and usually completes after the Check
-has; a completed Check is not edited afterwards, so it shows the state it
-saw. `apexctl ci run --wait-analysis 5m` (the action's `wait-analysis` input;
+has. The controller then publishes the completed Check's summary again with the
+analysis in it, once per analysis, a re-analysis included. The conclusion never
+changes: the refresh resends the one the Check has, and leaves the Check alone
+if the run would now be judged otherwise, also when it would fail for another
+reason than the Check gives, or while the run's archive cannot be read. A refresh that fails is tried again
+for three days after the analysis ended, and one GitHub's rate limit refused
+waits as long as GitHub asks. `apexctl ci run --wait-analysis 5m` (the action's `wait-analysis` input;
 at most `10m`, default no wait) polls after the run ends until the analysis
 completes or the wait passes, so the job summary and outputs carry the
 verdict; the wait never fails the job.

@@ -216,8 +216,8 @@ export const SETTINGS_DESTINATION_HELP: Readonly<Record<string, SettingsDestinat
   analysis: makeDestinationHelp(
     'analysis',
     destinationTitle('analysis'),
-    'Configure project-level root-cause analysis thresholds and telemetry evidence expectations.',
-    'Saved changes apply inside this panel immediately and affect subsequent run diagnostics and acceptance checks.',
+    'Choose whether this project computes root-cause analyses, shows them, analyzes every archived run, captures provider evidence at archive time, and allows business-key lookups.',
+    'Changes take effect when you save them. They change no SLA result. A setting that the deployment turned on stays on here.',
     false,
     destinationDocsHref('analysis'),
   ),
@@ -228,6 +228,14 @@ export const SETTINGS_DESTINATION_HELP: Readonly<Record<string, SettingsDestinat
     'Draft edits are guarded inside this panel until saved; existing archived reports retain the policies active when they ran.',
     false,
     destinationDocsHref('analysis-policies'),
+  ),
+  'rca-mappings': makeDestinationHelp(
+    'rca-mappings',
+    destinationTitle('rca-mappings'),
+    'Decide what the dependencies your runs call are in monitoring, those that would raise root-cause confidence most first, and what your sources’ metrics measure.',
+    'An approval connects that component’s evidence to every transaction that calls the dependency. Say what a metric measures only where analyses read it wrongly or by its name alone. Each decision saves at once; analyze a run again to use it.',
+    false,
+    destinationDocsHref('rca-mappings'),
   ),
   'github-policy': makeDestinationHelp(
     'github-policy',
@@ -722,6 +730,15 @@ const FIELD_HELP_ENTRIES: readonly SettingsFieldHelp[] = [
     bounds: 'Integer >= 1 day',
     whatItDoes: 'Sets a dedicated retention window for captured browser HAR artifacts, which often include full HTTP bodies.',
     implications: 'Shorter HAR windows reduce storage footprint and limit exposure of retained network captures once Apply Retention is run; expired HAR artifacts are not pruned on a schedule.',
+  },
+  {
+    key: 'archive_retention.device_evidence_retention_days',
+    label: 'Device evidence retention days',
+    destinationId: 'retention',
+    scopeLabel: 'Entire deployment',
+    bounds: 'Integer >= 1 day (7 by default)',
+    whatItDoes: 'Sets how many days after a run its device screen recordings and screenshots can be downloaded.',
+    implications: 'Recordings can show personal data on the device, so they stop being served after this window even while the rest of the run archive is kept; their files are removed when the archive itself is pruned.',
   },
   {
     key: 'archive_retention.har_artifact_dir',
@@ -2202,6 +2219,8 @@ function resolveFieldRawForSystem(
       return { valueText: formatDraftOrNumber(draft, settings.archive_retention.default_retention_days, 'days') }
     case 'archive_retention.har_retention_days':
       return { valueText: formatDraftOrNumber(draft, settings.archive_retention.har_retention_days ?? 7, 'days') }
+    case 'archive_retention.device_evidence_retention_days':
+      return { valueText: formatDraftOrNumber(draft, settings.archive_retention.device_evidence_retention_days ?? 7, 'days') }
     case 'archive_retention.har_artifact_dir':
       return { valueText: formatCatalogText(settings.archive_retention.har_artifact_dir, 'Controller default') }
     case 'thresholds.max_error_rate_pct':

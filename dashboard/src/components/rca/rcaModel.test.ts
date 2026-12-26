@@ -2,26 +2,89 @@ import { describe, expect, it } from 'vitest'
 
 import type { RunArchiveReport } from '../../types'
 import {
+  formatRcaDuration,
   formatRcaEffect,
+  rcaMovedText,
   formatRcaWindow,
   normalizeRcaAssessment,
-  parseRcaSeries,
+  normalizeRcaResponse,
   parseRcaWindow,
+  rcaAddedTimeText,
+  rcaScopeText,
   rcaErrorPatterns,
+  rcaConfidenceReasons,
+  rcaEvidenceLabel,
+  rcaEvidenceLink,
   rcaHypothesisAnomalies,
+  rcaHypothesisRelations,
+  rcaRelationText,
   rcaHypothesisWindow,
   rcaLoadSteps,
+  rcaClaimText,
+  rcaServerText,
   rcaPhaseMarkers,
+  rcaSeriesInWords,
   rcaSeriesLabel,
   rcaSeriesPopulation,
+  rcaStateLines,
+  rcaTemporalText,
+  rcaSummaryLine,
+  rcaSymptomLabel,
+  rcaUnexplainedTargetCount,
+  rcaTargetAmounts,
   rcaTimelinePhases,
   rcaTimelineRows,
   rcaTone,
   rcaValidityConcerns,
+  rcaValidityReasonList,
 } from './rcaModel'
-import { rcaTestAssessment } from './rcaTestFixture'
+import { rcaHypothesisNoteDraft, rcaHypothesisSentence } from './rcaActions'
+import { rcaTestAssessment, rcaTestNarrative, rcaTestResponse, rcaTestSummary } from './rcaTestFixture'
 
 describe('rcaModel', () => {
+  it('gives an uncertainty under a second in milliseconds, as the exports do', () => {
+    expect([400e6, 10e9, 180e9].map(formatRcaDuration)).toEqual(['400 ms', '10 s', '3 min'])
+  })
+
+  it('joins validity reasons into one phrase and counts those it leaves out', () => {
+    expect(rcaValidityReasonList(['generator_cpu', 'data_exhausted', 'generator_oom_kill', 'dropped_results', 'no_intervals']))
+      .toBe('A load generator held high CPU; test data ran out; a load generator container was OOM-killed; 2 more')
+    expect(rcaValidityReasonList([])).toBe('')
+  })
+
+  it('counts the failed targets that no change explains on the summary line', () => {
+    expect(rcaSummaryLine(rcaTestSummary({ outcome: 'no_supported_hypothesis', anomaly_count: 0, unexplained_target_count: 1 }))?.text).toBe('No cause supported · 0 changes detected · 1 failed target without one')
+  })
+
+  it('writes the moments of a claim in the page\'s zone and changes no other word', () => {
+    const [what, when] = rcaTestNarrative.claims
+    expect(rcaClaimText(what, () => 'never')).toBe(what.text)
+    expect(rcaClaimText(when, iso => `<${iso}>`)).toBe('Checkout · p95 latency began to change at <2026-10-05T12:03:20Z> ± 10 s and had not recovered when its load level ended at <2026-10-05T12:06:00Z>.')
+  })
+
+  it('names a breach without a change, and what stayed at its limit', () => {
+    const a = normalizeRcaAssessment(rcaTestAssessment())
+    const target = { id: 'transaction_rule:1', source: 'transaction_rule', name: 'Checkout', series: 'transaction/Checkout/p95_ms', metric: 'p95_duration_ms', comparator: 'lte', threshold: 100, unit: 'ms', status: 'fail' }
+    a.state_symptoms = [{ state: 'no_onset', target }]
+    a.state_evidence = [{ id: 'held', series: 'monitor/prometheus/prom/pool_used/0123456789ab', kind: 'pool', level: 'vusers=50', start: '', end: '', bound: 20, bound_source: 'measured', polarity: 'higher_is_worse', median: 19.5, utilization: 0.975, headroom: 0.025, saturated_share: 1, buckets: 36, state: 'saturated', throughout: true, evidence: [] }]
+    expect(rcaUnexplainedTargetCount(a)).toBe(1)
+    const h = { ...a.hypotheses[0], symptoms: [target.id], states: ['held'], chain: [] }
+    a.hypotheses = [h]
+    expect(rcaUnexplainedTargetCount(a)).toBe(0)
+    expect(rcaSymptomLabel(a, target.id)).toBe('Checkout: p95 duration ≤ 100 ms')
+    expect(rcaStateLines(h, a)).toEqual(['pool_used · Prometheus stayed at 98% of its limit at vusers=50'])
+    expect(rcaHypothesisSentence(h, a)).toContain('explains Checkout: p95 duration ≤ 100 ms.')
+    expect(rcaHypothesisNoteDraft(h, a, 'link')).toContain('- Cause: pool_used · Prometheus stayed at 98% of its limit at vusers=50')
+  })
+
+  it('writes amounts in full, as the report does', () => {
+    const cases: [number[], string[]][] = [
+      [[1e6], ['1000000']], [[2147483648, 2147490000], ['2147483648', '2147490000']], [[1 / 3, 12.5], ['0.333333', '12.5']],
+      [[500, 500.0004], ['500', '500.0004']], [[1e-7, 0], ['0.0000001', '0']], [[5, 5], ['5', '5']],
+    ]
+    for (const [values, want] of cases) expect(rcaTargetAmounts(...values)).toEqual(want)
+  })
+
   it('fills every list the controller sent as null', () => {
     const a = normalizeRcaAssessment(rcaTestAssessment())
     expect(a.validity.limitations).toEqual([])
@@ -34,17 +97,42 @@ describe('rcaModel', () => {
     expect([bare.anomalies, bare.hypotheses, bare.coverage, bare.limitations]).toEqual([[], [], [], []])
   })
 
-  it('parses and labels each kind of series', () => {
-    expect(parseRcaSeries('transaction/Cart/Add item/p95_ms')).toEqual({ dimension: 'transaction', name: 'Cart/Add item', metric: 'p95_ms' })
-    expect(rcaSeriesLabel('action/Login/error_rate')).toBe('Login · error rate')
-    expect(rcaSeriesLabel('dependency/http:api.shop.local/dns_ms')).toBe('http:api.shop.local · DNS time')
-    expect(rcaSeriesLabel('imported/0f3c2a9e-1111-2222-3333-444455556666/host.cpu.usage/abcdef012345')).toBe('host.cpu.usage · imported dataset 0f3c2a9e')
-    expect(rcaSeriesLabel('action_dimensions/["Login","fast-3g","","action"]/p95_ms')).toBe('Login · fast-3g · action · p95 latency')
-    expect(rcaSeriesLabel('browser_document/lcp/3fa9c1e0b2d4/p75')).toBe('LCP p75 · tuple 3fa9c1e0')
-    expect(rcaSeriesLabel('monitor/dynatrace/dt-src/builtin:service.cpu.time/abcdef012345')).toBe('builtin:service.cpu.time · Dynatrace')
-    expect(rcaSeriesLabel('odd')).toBe('odd')
+  it('names a series as the server titled it, in the engine\'s phrases too', () => {
+    const longer = 'transaction/Checkout/p95_ms/extra'
+    const a = { ...rcaTestAssessment(), series_titles: { 'transaction/Checkout/p95_ms': 'Checkout · p95 latency', [longer]: 'the longer one', 'action/a+b (c)/tps': 'a+b (c) · throughput' } }
+    expect(rcaSeriesLabel(a, 'transaction/Checkout/p95_ms')).toBe('Checkout · p95 latency')
+    expect(rcaSeriesLabel(a, 'odd')).toBe('odd')
+    expect(rcaSeriesLabel({}, 'odd')).toBe('odd')
+    const said = rcaSeriesInWords(a, `saw ${longer}, transaction/Checkout/p95_ms and action/a+b (c)/tps`, text => text)
+    expect(said).toContain('the longer one, Checkout · p95 latency and a+b (c) · throughput')
     expect(rcaSeriesPopulation('transaction/Checkout/p95_ms')).toEqual({ population: 'transaction', name: 'Checkout' })
+    expect(rcaSeriesPopulation('transaction/Cart/Add item/p95_ms')).toEqual({ population: 'transaction', name: 'Cart/Add item' })
+    expect(rcaSeriesPopulation('transaction/Checkout/errors/timeout')).toEqual({ population: 'transaction', name: 'Checkout' })
     expect(rcaSeriesPopulation('dependency/http:api/dns_ms')).toBeNull()
+  })
+
+  it('readies a response: its lists filled and its titles beside the series', () => {
+    const response = normalizeRcaResponse(rcaTestResponse())
+    expect(response.assessment?.capacity).toEqual([])
+    expect(response.assessment?.series_titles?.['transaction/Checkout/p95_ms']).toBe('Checkout · p95 latency')
+    const pending = rcaTestResponse({ state: 'running', assessment: undefined })
+    expect(normalizeRcaResponse(pending)).toBe(pending)
+  })
+
+  it('names a provider event by its title and links only to web pages', () => {
+    const ref = { id: 'e', kind: 'provider_event', locator: 'monitor_diagnostics.v1.jsonl#id=1', source: 'prom', title: 'High latency', link: 'https://monitor.shop.local/alerts' }
+    expect(rcaEvidenceLabel(ref)).toBe('High latency (event of prom)')
+    expect(rcaEvidenceLink(ref)).toBe(ref.link)
+    expect(rcaEvidenceLink({ ...ref, link: 'javascript:alert(1)' })).toBeUndefined()
+    expect(rcaEvidenceLabel({ id: 'x', kind: 'interval', locator: 'interval_summaries.jsonl#x' })).toBe('interval_summaries.jsonl#x')
+  })
+
+  it('says how much of the added time was spent where the cause is', () => {
+    const where = { explains_basis: 'mean', explains_where: ['http:payments'] }
+    expect(rcaAddedTimeText({ ...where, explains_pct: 75 })).toBe('75% of the added mean time was spent in calls to http:payments')
+    expect(rcaAddedTimeText({ ...where, explains_pct: 130, explains_phases: ['dns', 'connect', 'unsplit'] })).toBe('All of the added mean time was spent in the DNS, connect time of calls to http:payments')
+    expect(rcaAddedTimeText({ ...where, explains_pct: -3, explains_basis: 'tail_band_mean' })).toBe('None of the time added to the slowest 5% was spent in calls to http:payments')
+    expect(rcaAddedTimeText({})).toBe('')
   })
 
   it('formats effects with their units and sign', () => {
@@ -52,6 +140,12 @@ describe('rcaModel', () => {
     expect(formatRcaEffect({ effect: -4.25, unit: '%' })).toBe('−4.25 pts')
     expect(formatRcaEffect({ effect: 12.5, unit: '1/s' })).toBe('+12.5/s')
     expect(formatRcaEffect({ effect: Number.NaN, unit: 'ms' })).toBe('Not recorded')
+    expect(formatRcaEffect({ effect: 120, unit: 'events', recurring: true })).toBe('+120 events, recurring')
+    expect(rcaMovedText({ direction: 'decrease', effect: -40, unit: 'ms' })).toBe('fell −40 ms')
+    expect(rcaMovedText({ direction: 'increase', effect: 40, unit: 'ms', pattern: 'tail' })).toBe('rose for its slowest results only (+40 ms)')
+    expect(rcaMovedText({ direction: 'decrease', effect: -40, unit: 'ms', pattern: 'dispersion' })).toBe('became more variable (+40 ms spread)')
+    expect(formatRcaEffect({ effect: 120, unit: 'ms', pattern: 'bursts' })).toBe('+120 ms, in short bursts')
+    expect(formatRcaEffect({ effect: 120, unit: 'ms', pattern: 'tail', fdr_rejected: true })).toBe('+120 ms, slowest results only, within chance')
     // A small change keeps two significant digits rather than reading as zero.
     expect(formatRcaEffect({ effect: 0.0012, unit: '%' })).toBe('+0.0012 pts')
     expect(formatRcaEffect({ effect: -0.5, unit: 'ms' })).toBe('−0.5 ms')
@@ -127,6 +221,10 @@ describe('rcaModel', () => {
     expect(rcaTimelineRows([point('2026-10-05T12:00:10Z', 1)], null).map(row => new Date(row.t).toISOString())).toEqual(['2026-10-05T12:00:10.000Z'])
   })
 
+  it('names what a change was found by', () => {
+    expect(rcaScopeText({ scope: 'level', level: '40 VUsers' })).toBe('As the load grew (from 40 VUsers)')
+  })
+
   it('keeps the spans that were not valid and tones the controller statuses', () => {
     const windows = normalizeRcaAssessment(rcaTestAssessment()).validity.windows
     expect(rcaValidityConcerns(windows).map(w => w.verdict)).toEqual(['suspect'])
@@ -144,5 +242,52 @@ describe('rcaModel', () => {
     ] } as unknown as RunArchiveReport
     expect(rcaErrorPatterns(report, ['Checkout'], window).map(p => p.signature)).toEqual(['inside', 'spanning'])
     expect(rcaErrorPatterns(report, ['Checkout'], null).map(p => p.signature)).toEqual(['inside', 'spanning', 'before'])
+  })
+})
+
+describe('rcaTemporalText', () => {
+  it('says what orders a cause whose onset does not', () => {
+    const lag = { seconds: 40, low_seconds: 25, high_seconds: 55, correlation: 0.9, pairs: 40 }
+    expect(rcaTemporalText({ order_basis: 'lag', lag, dose: 0.8, co_recovered: true })).toBe(' (by 25 to 55 s; larger at the same times; ended together)')
+    // A lag that did not settle the order is not told as one.
+    expect(rcaTemporalText({ order_basis: 'unknown', lag })).toBe('')
+    expect(rcaTemporalText(undefined)).toBe('')
+  })
+})
+
+describe('faults', () => {
+  it('says what follows from what', () => {
+    const a = normalizeRcaAssessment(rcaTestAssessment())
+    // An analysis from before faults has none.
+    expect(rcaHypothesisRelations(a.hypotheses[1], a)).toEqual([])
+    const [cause, effect] = a.hypotheses
+    effect.secondary_to = cause.id
+    effect.variants = [{ id: 'v', symptoms: [], confidence: 'low', score: 0.1 }]
+    expect(rcaHypothesisRelations(effect, a)).toEqual(['Follows from #1 Resource pressure', 'Includes 1 other finding of this cause on mostly the same evidence'])
+    expect(rcaHypothesisRelations({ ...effect, secondary_to: undefined, variants: undefined, possible_upstream: [cause.id] }, a)).toEqual(['May follow from #1 Resource pressure, which the evidence does not settle'])
+    expect(rcaRelationText('leads_to')).toBe('came first and can lead to')
+  })
+  it('takes the reason that limits a confidence, and its moments, from the server\'s fields', () => {
+    const at = (iso: string) => `<${iso}>`
+    const a = rcaTestAssessment()
+    const window = { start: '2026-10-05T23:58:00Z', end: '2026-10-06T00:04:00Z' }
+    const doubt = 'the run was suspect from 23:58:00 to 00:04:00 (dropped_results), during the symptom'
+    const h = { ...a.hypotheses[0], confidence_reasons: ['the evidence is large', doubt], confidence_cap: { reason: doubt, window } }
+    const said = 'The run was suspect from 2026-10-05 23:58:00 UTC to 2026-10-06 00:04:00 UTC (results were dropped), during the symptom'
+    const times = [window.start, window.end].map((moment, i) => ({ reference: h.id, field: i ? 'end' : 'start', at: moment, text: said.match(/\d{4}-\S+ \S+ UTC/g)![i] }))
+    const told = { id: h.id, rank: 1, title: 'x', reasons: ['The evidence is large', said], confidence_limit: { reason: 1, times } }
+    expect(rcaConfidenceReasons(a, h, told, at)).toEqual({ limit: 1, reasons: ['The evidence is large', `The run was suspect from <${window.start}> to <${window.end}> (results were dropped), during the symptom`] })
+    // Any other wording is as good: the page looks for nothing in it.
+    const reworded = { ...told, reasons: ['x', 'In doubt [2026/10/05 23:58] on'], confidence_limit: { reason: 1, times: [{ ...times[0], text: '2026/10/05 23:58' }] } }
+    expect(rcaConfidenceReasons(a, h, reworded, at).reasons[1]).toBe(`In doubt [<${window.start}>] on`)
+    expect(rcaConfidenceReasons(a, h, { ...told, confidence_limit: undefined }, at).limit).toBeUndefined()
+    // Without the server's hypothesis the engine's words stand.
+    expect(rcaConfidenceReasons(a, h, undefined, at)).toMatchObject({ limit: 1, reasons: ['The evidence is large', expect.stringContaining(`from <${window.start}> to <${window.end}> (`)] })
+  })
+  it('writes every moment the server puts in a text in the page\'s zone', () => {
+    const at = (iso: string) => `<${iso}>`
+    expect(rcaServerText('Accepted until 2026-11-01 09:00 UTC by Ann', at)).toBe('Accepted until <2026-11-01T09:00:00Z> by Ann')
+    expect(rcaServerText('from 2026-10-05 12:03:20 UTC', at)).toBe('from <2026-10-05T12:03:20Z>')
+    expect(rcaServerText('at Oct 5, 2026, 12:03:20 PM UTC.', at)).toBe('at <2026-10-05T12:03:20.000Z>.')
   })
 })

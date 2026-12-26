@@ -153,7 +153,7 @@ func (s *SQLiteStore) RestoreThresholdEvaluationAndIncidents(projectID, testID, 
 }
 
 // ImportCompletedRCAAnalysis inserts a pre-computed completed root-cause
-// analysis and its bounded critiques onto an imported run with fresh IDs and a
+// analysis, its verdicts and its bounded critiques onto an imported run with fresh IDs and a
 // monotonic revision, without requiring a live worker lease.
 func (s *SQLiteStore) ImportCompletedRCAAnalysis(analysis *RCAAnalysis, critiques []RCACritique) error {
 	if analysis == nil {
@@ -201,6 +201,12 @@ func (s *SQLiteStore) ImportCompletedRCAAnalysis(analysis *RCAAnalysis, critique
 	if _, err := tx.Exec(`INSERT INTO rca_analyses(id, project_id, test_id, revision, state, created_at, completed_at, input_digest, payload, owner, origin)
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)`,
 		analysisID, project, test, revision, RCAStateCompleted, createdAt, completedAt, analysis.InputDigest, string(analysis.Payload), origin); err != nil {
+		return err
+	}
+	if err := indexRCAAnalysisTx(tx, analysisID, analysis.Index); err != nil {
+		return err
+	}
+	if err := importRCAVerdictsTx(tx, project, test, analysisID, createdAt, analysis.Verdicts); err != nil {
 		return err
 	}
 	insertedCritiques := 0

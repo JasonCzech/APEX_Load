@@ -82,8 +82,8 @@ func agentFixtures() []agentFixture {
 
 	rcaRun := agentFixtureReport()
 	rcaRun.RootCauseView = &ReportRootCause{Source: "v2", AnalysisID: "an-1", Revision: 2, Outcome: "explained", Hypotheses: []ReportRootCauseHypothesis{
-		{ID: "hypothesis-1", Rank: 1, Title: "Database connection pool saturation", Confidence: "high"},
-		{ID: "hypothesis-2", Rank: 2, Title: "GC pauses on app tier", Confidence: "low"},
+		{ID: "hypothesis-1", Rank: 1, Title: "Database connection pool saturation", Confidence: "high", Severity: rca.ImpactMajor},
+		{ID: "hypothesis-2", Rank: 2, Title: "GC pauses on app tier", Confidence: "low", Severity: rca.ImpactMinor},
 	}}
 	rcaRun.RootCauseSummary = &ReportRootCauseSummary{State: "completed", AnalysisID: "an-1", Revision: 2}
 

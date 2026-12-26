@@ -84,7 +84,7 @@ func ciRequireSLAOnlyByShadowedMetricSLAs(goals ciRunGoalsRequest, defaults []an
 	if !goals.RequireSLA || goals.loadGoalsEvaluated() || len(goals.MonitorRules) > 0 || !goals.MetricSLAs.HasEnabledAdditional() {
 		return false
 	}
-	if script != nil && dsl.TransactionSLAConfigHasJudgedTarget(script.Config.TransactionSLA) {
+	if dsl.ScriptHasTransactionSLATarget(script) {
 		return false
 	}
 	for _, sla := range analysis.ResolveMetricSLAs(defaults, goals.MetricSLAs).SLAs {
@@ -226,6 +226,11 @@ type ciRunResponse struct {
 	ReportURL                         string                             `json:"report_url"`
 	CheckURL                          string                             `json:"check_url,omitempty"`
 	Error                             string                             `json:"error,omitempty"`
+	// DeviceEvidenceNotChecked counts the archive's device evidence files
+	// (screen recordings and screenshots) whose content the terminal
+	// evidence check did not hash: device evidence is not checked until
+	// downloaded. Each is checked against its manifest entry.
+	DeviceEvidenceNotChecked int `json:"device_evidence_not_checked,omitempty" openapi:"readonly"`
 
 	terminalEvidenceChecked  bool `json:"-"`
 	terminalEvidenceVerified bool `json:"-"`
@@ -1104,7 +1109,7 @@ func validateCIRunRequest(req ciRunCreateRequest, policy storage.GitHubActionsPo
 			return fmt.Errorf("execution.variables[%q] is invalid or too large", key)
 		}
 	}
-	hasScriptSLA := dsl.TransactionSLAConfigHasJudgedTarget(script.Config.TransactionSLA)
+	hasScriptSLA := dsl.ScriptHasTransactionSLATarget(script)
 	if req.Goals.RequireSLA && !req.Goals.evaluated() && !hasScriptSLA {
 		return fmt.Errorf("goals.require_sla is true but no SLA threshold was supplied")
 	}
@@ -2464,7 +2469,7 @@ func finalizeCIRunOutcome(response *ciRunResponse, metadata ciRunMetadata) {
 	response.Outcome = "run_invalid"
 	response.Error = fmt.Sprintf("Run validity is %s, which the project's CI validity gate (%s) fails", response.Validity.Verdict, metadata.ValidityGate)
 	if len(response.Validity.Reasons) > 0 {
-		response.Error += ": " + strings.Join(response.Validity.Reasons, "; ")
+		response.Error += ": " + rcaValidityReasonList(response.Validity.Reasons)
 	}
 }
 

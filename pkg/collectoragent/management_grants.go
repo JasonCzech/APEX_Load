@@ -231,7 +231,7 @@ func managementLabel(value string, max int) bool {
 	return true
 }
 func isManagementPack(pack string) bool {
-	return pack == "kafka-offsets" || pack == "servicebus-runtime" || pack == "solace-semp"
+	return pack == "kafka-offsets" || pack == "servicebus-runtime" || pack == "solace-semp" || pack == "ibmmq-queues"
 }
 
 // Reject duplicate/case-aliased JSON keys before encoding/json can overwrite

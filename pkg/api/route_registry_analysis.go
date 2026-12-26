@@ -32,10 +32,17 @@ var analysisAPIRouteCatalog = apiRouteCatalog{Domain: "analysis", Routes: []apiR
 	newAuthenticatedAPIRoute(http.MethodDelete, "/api/v1/analysis/comparisons/{id}", "handleAnalysisDefinitions", editorProjectAccess(resolveAnalysisProject), func(s *Server) http.Handler { return http.HandlerFunc(s.handleAnalysisDefinitions) }),
 	// Root-cause graph mapping decisions (rca_mapping definitions).
 	newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/analysis/rca-mappings", "handleAnalysisDefinitions", viewerProjectAccess(resolveAnalysisProject), func(s *Server) http.Handler { return http.HandlerFunc(s.handleAnalysisDefinitions) }),
+	newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/analysis/rca-mapping-candidates", "handleRCAMappingCandidates", viewerProjectAccess(resolveAnalysisProject), func(s *Server) http.Handler { return http.HandlerFunc(s.handleRCAMappingCandidates) }),
 	newAuthenticatedAPIRoute(http.MethodPost, "/api/v1/analysis/rca-mappings", "handleAnalysisDefinitions", editorProjectAccess(resolveAnalysisProject), func(s *Server) http.Handler { return http.HandlerFunc(s.handleAnalysisDefinitions) }),
 	newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/analysis/rca-mappings/{id}", "handleAnalysisDefinitions", viewerProjectAccess(resolveAnalysisProject), func(s *Server) http.Handler { return http.HandlerFunc(s.handleAnalysisDefinitions) }),
 	newAuthenticatedAPIRoute(http.MethodPut, "/api/v1/analysis/rca-mappings/{id}", "handleAnalysisDefinitions", editorProjectAccess(resolveAnalysisProject), func(s *Server) http.Handler { return http.HandlerFunc(s.handleAnalysisDefinitions) }),
 	newAuthenticatedAPIRoute(http.MethodDelete, "/api/v1/analysis/rca-mappings/{id}", "handleAnalysisDefinitions", editorProjectAccess(resolveAnalysisProject), func(s *Server) http.Handler { return http.HandlerFunc(s.handleAnalysisDefinitions) }),
+	// What a metric measures, as an operator decided (rca_metric_kind definitions).
+	newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/analysis/rca-metric-kinds", "handleAnalysisDefinitions", viewerProjectAccess(resolveAnalysisProject), func(s *Server) http.Handler { return http.HandlerFunc(s.handleAnalysisDefinitions) }),
+	newAuthenticatedAPIRoute(http.MethodPost, "/api/v1/analysis/rca-metric-kinds", "handleAnalysisDefinitions", editorProjectAccess(resolveAnalysisProject), func(s *Server) http.Handler { return http.HandlerFunc(s.handleAnalysisDefinitions) }),
+	newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/analysis/rca-metric-kinds/{id}", "handleAnalysisDefinitions", viewerProjectAccess(resolveAnalysisProject), func(s *Server) http.Handler { return http.HandlerFunc(s.handleAnalysisDefinitions) }),
+	newAuthenticatedAPIRoute(http.MethodPut, "/api/v1/analysis/rca-metric-kinds/{id}", "handleAnalysisDefinitions", editorProjectAccess(resolveAnalysisProject), func(s *Server) http.Handler { return http.HandlerFunc(s.handleAnalysisDefinitions) }),
+	newAuthenticatedAPIRoute(http.MethodDelete, "/api/v1/analysis/rca-metric-kinds/{id}", "handleAnalysisDefinitions", editorProjectAccess(resolveAnalysisProject), func(s *Server) http.Handler { return http.HandlerFunc(s.handleAnalysisDefinitions) }),
 	// Business-key mappings (business_key_mapping definitions): project admins
 	// approve them.
 	newAuthenticatedAPIRoute(http.MethodGet, "/api/v1/analysis/business-key-mappings", "handleAnalysisDefinitions", viewerProjectAccess(resolveAnalysisProject), func(s *Server) http.Handler { return http.HandlerFunc(s.handleAnalysisDefinitions) }),

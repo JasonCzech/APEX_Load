@@ -10,6 +10,7 @@ package api
 //go:generate go run ../../cmd/swaggergen -server server.go -out ../../docs/swagger.yaml -catalog-out ../../docs/api-endpoint-catalog.json -embed-out apidocs/swagger.yaml -catalog-embed-out apidocs/api-endpoint-catalog.json
 //go:generate go run ../../cmd/openapits -in ../../docs/swagger.yaml -out ../../dashboard/src/types/generated/openapi.ts
 //go:generate go run ../../cmd/reportcatalog -out ../../dashboard/src/types/generated/reportBlockCatalog.ts
+//go:generate go run ../../cmd/rcacatalog -out ../../dashboard/src/types/generated/rcaCatalog.ts
 
 import (
 	"bytes"

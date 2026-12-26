@@ -45,7 +45,11 @@ type MetricsCollector struct {
 	capWaitPrev                          map[string]throughputCapWaitReading
 	transactionResponseTimeSLAJudges     map[string]*dsl.TransactionSLAJudge
 	transactionResponseTimeSLACumulative map[string]*TransactionResponseTimeSLACompliance
-	groupRunTotals                       sync.Map // map[string]*groupRunCounters; lock-free hot-path attribution
+	// transactionResponseTimeSLAJudged: a judge has judged a sample (met,
+	// missed or an excluded error). A run judged only by the Appium built-in
+	// has fleet SLA counts from then on (see HasCriterionBeforeJudging).
+	transactionResponseTimeSLAJudged bool
+	groupRunTotals                   sync.Map // map[string]*groupRunCounters; lock-free hot-path attribution
 	// jointProjection, when set, counts every sample of its population
 	// under its exact dimension tuple (joint evidence v4); groupProtocols
 	// names each group's protocol for the protocol dimension.
@@ -61,6 +65,20 @@ type MetricsCollector struct {
 	// snapshot (if any) is stored, and replaced lazily: every waiter wakes.
 	collectionTickMu sync.Mutex
 	collectionTick   chan struct{}
+	// deviceCounters holds each device session's running skipped and
+	// dropped counts as its results last carried them, so a window counts
+	// only its own; only the aggregation goroutine touches it.
+	deviceCounters map[deviceCounterKey]deviceCounterReading
+	// deviceCrashBaselines keeps the crash totals of sessions evicted from
+	// deviceCounters, and deviceCounterSeq orders the readings' updates
+	// (evictDeviceCounters); only the aggregation goroutine touches them.
+	deviceCrashBaselines map[deviceCounterKey]deviceCrashBaseline
+	deviceCounterSeq     uint64
+	// unpublishedDevice merges the device summaries of the snapshots stored
+	// since a publisher last took them (LatestSnapshotTakingDevice), so a
+	// publisher slower than the collection tick still publishes every
+	// device sample exactly once. Guarded by snapshotsMu.
+	unpublishedDevice *protocol.DeviceSummary
 }
 
 // CollectionTicked returns a channel closed after the next collection tick,
@@ -172,15 +190,18 @@ type MetricsSnapshot struct {
 	ByNetworkProfile   map[string]*ActionMetrics `json:"by_network_profile,omitempty"`
 	ByDimensions       map[string]*ActionMetrics `json:"by_dimensions,omitempty"`
 	// Joint is the window's joint evidence v4 under the run's projection.
-	Joint                      *JointMetricsSnapshot     `json:"joint,omitempty"`
-	ByActionProperty           map[string]*ActionMetrics `json:"by_action_property,omitempty"`
-	ByProperty                 map[string]*ActionMetrics `json:"by_property,omitempty"`
-	ByRegion                   map[string]*ActionMetrics `json:"by_region,omitempty"`
-	ByGroup                    map[string]*GroupMetrics
-	ByGroupTransaction         map[string]map[string]*ActionMetrics   `json:"by_group_transaction,omitempty"` // each group's share of its business transactions (count, errors, average and percentiles), named as in ByTransaction
-	BrowserDocuments           *protocol.BrowserDocumentSummary       `json:"browser_documents,omitempty"`
-	Browser                    *BrowserMetricsSummary                 `json:"browser,omitempty"`
-	BrowserByDevice            map[string]*BrowserDeviceMetrics       `json:"browser_by_device,omitempty"`
+	Joint              *JointMetricsSnapshot     `json:"joint,omitempty"`
+	ByActionProperty   map[string]*ActionMetrics `json:"by_action_property,omitempty"`
+	ByProperty         map[string]*ActionMetrics `json:"by_property,omitempty"`
+	ByRegion           map[string]*ActionMetrics `json:"by_region,omitempty"`
+	ByGroup            map[string]*GroupMetrics
+	ByGroupTransaction map[string]map[string]*ActionMetrics `json:"by_group_transaction,omitempty"` // each group's share of its business transactions (count, errors, average and percentiles), named as in ByTransaction
+	BrowserDocuments   *protocol.BrowserDocumentSummary     `json:"browser_documents,omitempty"`
+	Browser            *BrowserMetricsSummary               `json:"browser,omitempty"`
+	BrowserByDevice    map[string]*BrowserDeviceMetrics     `json:"browser_by_device,omitempty"`
+	// Device is the window's device observer samples per device label (nil
+	// when the window had none).
+	Device                     *protocol.DeviceSummary                `json:"device,omitempty"`
 	MessagingProgress          *protocol.MessagingProgressSnapshot    `json:"messaging_progress,omitempty"`
 	Telemetry                  *TelemetryMetrics                      `json:"telemetry,omitempty"`
 	Resources                  *SystemResources                       `json:"resources,omitempty"`
@@ -677,7 +698,39 @@ func (mc *MetricsCollector) LatestSnapshot() (MetricsSnapshot, bool) {
 	snapshot := mc.snapshots[len(mc.snapshots)-1]
 	snapshot.BrowserDocuments = snapshot.BrowserDocuments.Clone()
 	snapshot.MessagingProgress = snapshot.MessagingProgress.Clone()
+	snapshot.Device = snapshot.Device.Clone()
 	return snapshot, true
+}
+
+// LatestSnapshotTakingDevice is LatestSnapshot for the one publisher of the
+// run's device series (the local broadcaster, or a generator's metrics
+// publisher): its Device covers every snapshot stored since the previous
+// call, not only the latest window, and the call takes it, so each device
+// sample is published exactly once however many collection windows one
+// publication spans.
+func (mc *MetricsCollector) LatestSnapshotTakingDevice() (MetricsSnapshot, bool) {
+	mc.snapshotsMu.Lock()
+	defer mc.snapshotsMu.Unlock()
+	if len(mc.snapshots) == 0 {
+		return MetricsSnapshot{}, false
+	}
+	snapshot := mc.snapshots[len(mc.snapshots)-1]
+	snapshot.BrowserDocuments = snapshot.BrowserDocuments.Clone()
+	snapshot.MessagingProgress = snapshot.MessagingProgress.Clone()
+	snapshot.Device = mc.unpublishedDevice
+	mc.unpublishedDevice = nil
+	return snapshot, true
+}
+
+// TakeUnpublishedDevice takes the device samples no
+// LatestSnapshotTakingDevice call has published yet (nil when none), for a
+// final publication built from another snapshot.
+func (mc *MetricsCollector) TakeUnpublishedDevice() *protocol.DeviceSummary {
+	mc.snapshotsMu.Lock()
+	defer mc.snapshotsMu.Unlock()
+	device := mc.unpublishedDevice
+	mc.unpublishedDevice = nil
+	return device
 }
 
 func (mc *MetricsCollector) TotalTransactions() int64 {
@@ -839,6 +892,9 @@ func (mc *MetricsCollector) aggregate(interval time.Duration) {
 func (mc *MetricsCollector) publishSnapshot(batch []*protocol.Result, window time.Duration) {
 	if mc.timingObserver != nil {
 		for _, result := range batch {
+			if result.SampleKind == protocol.SampleKindDeviceSamples {
+				continue
+			}
 			mc.timingObserver(ResultTiming{StartTime: result.StartTime, Duration: result.Duration,
 				Success: result.Success, BusinessTransaction: result.BusinessTransaction})
 		}
@@ -859,6 +915,7 @@ func (mc *MetricsCollector) publishSnapshot(batch []*protocol.Result, window tim
 		limit = 3600
 	}
 	mc.snapshots = append(mc.snapshots, snap)
+	protocol.MergeDeviceSummaries(&mc.unpublishedDevice, snap.Device)
 	mc.snapshotSizes = append(mc.snapshotSizes, snapshotSize)
 	mc.snapshotBytes += snapshotSize
 	for (len(mc.snapshots) > limit || mc.snapshotBytes > maxMetricsSnapshotBytes) && len(mc.snapshots) > 1 {
@@ -949,11 +1006,18 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 	groupTransactionSketches := make(map[string]*DurationSketch)
 	groupTransactionDurationSum := make(map[string]time.Duration)
 	groupTransactionEntries := 0
+	// A judge with only the Appium built-in counts once it has judged a
+	// transition; before that (and for a script that has none) the run has
+	// no SLA, as the archive reports it.
 	fleetHasActiveSLA := false
+	fleetSLAAwaitsTransition := false
 	for _, judge := range slaJudges {
-		if judge.HasActiveTarget() {
+		if judge.HasCriterionBeforeJudging() {
 			fleetHasActiveSLA = true
 			break
+		}
+		if judge.HasActiveTarget() {
+			fleetSLAAwaitsTransition = true
 		}
 	}
 	var fleetSLAEligible, fleetSLAMissed int64
@@ -969,7 +1033,15 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 	jointProjection, groupProtocols := mc.jointProjection, mc.groupProtocols
 	mc.targetsMu.RUnlock()
 	joint := newJointAccumulator(jointProjection)
+	var device *protocol.DeviceSummary
 	for _, r := range results {
+		if r.ClientMetrics != nil && r.ClientMetrics.Device != nil {
+			mc.addDeviceSamples(&device, r)
+		}
+		if r.SampleKind == protocol.SampleKindDeviceSamples {
+			// Samples flushed at the end of a device session: no request.
+			continue
+		}
 		joint.add(jointProjection, r, groupProtocols)
 		if facts, ok := protocol.HTTPVersionFactsFromResult(r); ok {
 			mc.httpVersions.Add(facts)
@@ -980,7 +1052,7 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 			var decision dsl.TransactionSLADecision
 			var hasSampleSLATarget bool
 			if judge != nil {
-				hasSampleSLATarget = judge.HasTargetFor(r.ActionName)
+				hasSampleSLATarget = judge.HasTargetForSample(r.ActionName, r.PropertyDimensions)
 				decision = judge.JudgeResult(r)
 				switch decision.Judgement {
 				case dsl.TransactionSLAMet:
@@ -992,6 +1064,7 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 				if decision.Judgement == dsl.TransactionSLAExcludedError ||
 					decision.Judgement == dsl.TransactionSLAMet ||
 					decision.Judgement == dsl.TransactionSLAMissed {
+					mc.transactionResponseTimeSLAJudged = true
 					key := group + "\x00" + strings.ToLower(decision.Transaction)
 					compliance := mc.transactionResponseTimeSLACumulative[key]
 					if compliance == nil && len(mc.transactionResponseTimeSLACumulative) < maxMetricDimensionEntries {
@@ -1178,7 +1251,7 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 			recordDurationSample(actionDigests, actionDurationSum, actionName, r.Duration)
 			recordPhaseSample(actionPhases, actionName, r)
 
-			if dependencyTarget := strings.TrimSpace(r.DependencyTarget); dependencyTarget != "" {
+			if dependencyTarget := DependencyMetricKey(r.DependencyType, r.DependencyTarget); dependencyTarget != "" {
 				dependencyTarget = boundedDimensionKey(dependencyTarget, snap.ByDependencyTarget)
 				dm, ok := snap.ByDependencyTarget[dependencyTarget]
 				if !ok {
@@ -1254,7 +1327,9 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 				recordDurationSample(jointDigests, jointDurationSum, joint, r.Duration)
 			}
 
-			if r.ClientMetrics != nil {
+			// A device observer's samples (ClientMetrics.Device) are not
+			// browser measures: they never count as page samples.
+			if r.ClientMetrics.HasBrowserMetrics() {
 				if snap.Browser == nil {
 					snap.Browser = &BrowserMetricsSummary{}
 				}
@@ -1316,7 +1391,9 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 					})
 				}
 			}
-			if !observedGroups[group] {
+			// The Appium built-in adds no unobserved default row: a script with no
+			// per-step transactions gives it nothing to judge, which is no gap.
+			if !observedGroups[group] && !judge.DefaultTransitionsOnly() {
 				if thr, pct, ok := judge.DefaultTarget(); ok {
 					snap.TransactionResponseTimeSLA = append(snap.TransactionResponseTimeSLA, TransactionResponseTimeSLACompliance{
 						Group:          group,
@@ -1416,7 +1493,7 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 	if mc.llmSummary != nil {
 		snap.LLM = mc.llmSummary.Clone()
 	}
-	if fleetHasActiveSLA {
+	if fleetHasActiveSLA || (fleetSLAAwaitsTransition && mc.transactionResponseTimeSLAJudged) {
 		eligible := fleetSLAEligible
 		missed := fleetSLAMissed
 		snap.SLAEligible = &eligible
@@ -1491,6 +1568,9 @@ func (mc *MetricsCollector) computeSnapshot(results []*protocol.Result, window t
 	}
 	if len(snap.BrowserByDevice) == 0 {
 		snap.BrowserByDevice = nil
+	}
+	if !device.Empty() {
+		snap.Device = device
 	}
 	snap.Joint = joint.finish()
 

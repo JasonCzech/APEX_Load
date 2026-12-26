@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,8 +63,15 @@ type CapacitySweepLevel struct {
 	HourlyEffectiveCostUSD        *float64 `json:"hourly_effective_cost_usd,omitempty"`
 }
 
-// CapacitySweepKnee describes the load knee detected by piecewise linear fit.
+// CapacitySweepKnee is the load past which latency steepens
+// (rca.FitLoadResponse), between LastGoodLoad and FirstDegradedLoad. Load is
+// the last good one.
 type CapacitySweepKnee struct {
+	LastGoodLoad      float64 `json:"last_good_load"`
+	FirstDegradedLoad float64 `json:"first_degraded_load"`
+	// Quality is strong when leaving out any one level moves the knee by at
+	// most one, and adequate otherwise.
+	Quality     string  `json:"quality"`
 	Load        float64 `json:"load"`
 	LoadUnit    string  `json:"load_unit"`
 	Metric      string  `json:"metric"`
@@ -514,44 +522,25 @@ func finalizeCapacitySweepSpans(
 		report.Levels = append(report.Levels, lvl)
 	}
 
-	// Fit knee using rca.KneeFit on TTFT p95 (if LLM data present) or E2E p95.
-	useTTFT := false
-	for _, l := range report.Levels {
-		if l.TTFTP95Ms > 0 {
-			useTTFT = true
-			break
-		}
-	}
-	capLevels := make([]rca.CapacityLevel, 0, len(report.Levels))
-	metricName := "p95_ms"
-	if useTTFT {
-		metricName = "ttft_p95_ms"
-	}
-	for _, l := range report.Levels {
-		val := l.P95Ms
-		if useTTFT {
-			val = l.TTFTP95Ms
-		}
-		capLevels = append(capLevels, rca.CapacityLevel{
-			Load:  l.OfferedLoad,
-			P95Ms: val,
-		})
-	}
-	kneeLoad, before, after, reason := rca.KneeFit(capLevels, 5.0)
+	// Fit knee using rca.FitLoadResponse on TTFT p95 (if LLM data present) or E2E p95.
+	fit, metricName := fitCapacitySweep(report.Levels)
 	loadUnit := "vusers"
 	if mode == "rate" {
 		loadUnit = "tps"
 	}
-	if kneeLoad != nil {
+	if fit.LastGoodLoad != nil {
 		report.Knee = &CapacitySweepKnee{
-			Load:        *kneeLoad,
-			LoadUnit:    loadUnit,
-			Metric:      metricName,
-			SlopeBefore: before,
-			SlopeAfter:  after,
+			Load:              *fit.LastGoodLoad,
+			LastGoodLoad:      *fit.LastGoodLoad,
+			FirstDegradedLoad: *fit.FirstDegradedLoad,
+			Quality:           fit.Quality,
+			LoadUnit:          loadUnit,
+			Metric:            metricName,
+			SlopeBefore:       fit.SlopeBefore,
+			SlopeAfter:        fit.SlopeAfter,
 		}
 	} else {
-		report.KneeNote = reason
+		report.KneeNote = fit.Reason
 	}
 
 	// Max sustainable rate at SLO: highest GoodputTPS (or SystemOutputTokensPerSec) among levels with MeetsSLO.
@@ -821,3 +810,33 @@ func FormatCapacitySweepCSV(report *CapacitySweepReport) string {
 	w.Flush()
 	return sb.String()
 }
+
+// fitCapacitySweep fits the levels' p95, that of the time to first token when
+// it was measured, and names it.
+func fitCapacitySweep(sweep []CapacitySweepLevel) (rca.LoadFit, string) {
+	useTTFT := slices.ContainsFunc(sweep, func(l CapacitySweepLevel) bool { return l.TTFTP95Ms > 0 })
+	loads := make([]float64, 0, len(sweep))
+	levels := make([]rca.ResponseLevel, 0, len(sweep))
+	for _, l := range sweep {
+		p95, p99, timed := l.P95Ms, l.P99Ms, l.Requests-l.Errors
+		if useTTFT {
+			p95, p99 = l.TTFTP95Ms, l.TTFTP99Ms
+		}
+		if p95 <= 0 {
+			continue // Nothing succeeded there, so nothing was timed.
+		}
+		loads = append(loads, l.OfferedLoad)
+		levels = append(levels, rca.ResponseLevel{Load: l.OfferedLoad, Value: p95, Samples: int(max(timed, 0)), Scale: p95ErrorScale * math.Max(p99-p95, 0)})
+	}
+	fit := rca.FitLoadResponse(levels[:rca.RampUp(loads, 0)], false, rca.DefaultDetectParams.LatencyFloorMs)
+	if useTTFT {
+		return fit, "ttft_p95_ms"
+	}
+	return fit, "p95_ms"
+}
+
+// p95ErrorScale makes the distance from the p95 to the p99 the Scale of a p95
+// of n results, whose standard error is then that of a median: 1.2533 Scale/√n.
+// A p95's own is √(0.95·0.05/n)/f, and where the slowest twentieth falls off
+// exponentially its density f is 0.05·ln 5 over that distance.
+const p95ErrorScale = 0.21794 / (0.05 * 1.60944) / 1.2533

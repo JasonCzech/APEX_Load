@@ -441,8 +441,15 @@ type sourceTransactionRuntimeState struct {
 	// iteration is the last iteration it was open in (the one that opened
 	// it, carried forward while it stays open): a transaction left open is
 	// recorded in that iteration even when it is closed after teardown.
-	iteration        int64
-	thinkTime        time.Duration
+	iteration int64
+	thinkTime time.Duration
+	// deviceTransitions counts the device steps timed until their screen was
+	// ready (protocol.Result.DeviceTransition) while the transaction was open.
+	deviceTransitions int
+	// coldLaunches and warmLaunches count the device app launch steps
+	// (protocol.Result.DeviceLaunch) by mode while the transaction was open.
+	coldLaunches     int
+	warmLaunches     int
 	status           string
 	stoppedAt        time.Time
 	stoppedThinkTime time.Duration
@@ -837,6 +844,8 @@ func (vu *VUser) finalizeSourceTransaction(key, reason string) *protocol.Result 
 		ErrorMessage: reason,
 		AuthoredStep: state.authoredStep.Clone(),
 	}
+	// A transition (or launch) the lost session cut off is still one.
+	applyTransactionDeviceSteps(source, state)
 	source = applySourceTransactionRollups(source, state, duration, nil)
 	// The wall-clock span keeps think time inside the transaction in its
 	// interval (journey accounting reads it).
@@ -1128,6 +1137,11 @@ func sourceTransactionStatusSuccess(status string) bool {
 	return status == sourceTransactionPass
 }
 
+// SetTransactionFailure is the message of a transaction a script records as not
+// passed with lr_set_transaction. The script chose its result and its duration,
+// so no request is what failed it.
+const SetTransactionFailure = "the script set the transaction as not passed"
+
 func sourceTransactionFailureResult(name, status string, startedAt time.Time) *protocol.Result {
 	if sourceTransactionStatusSuccess(status) {
 		return nil
@@ -1319,6 +1333,13 @@ func (vu *VUser) handleSourceTransactionActionContext(ctx context.Context, actio
 				Success:    success,
 			}
 		})
+		if launches, _ := state.launchTag(); state.deviceTransitions > 0 || launches > 0 {
+			if txSource == nil {
+				// As applySourceTransactionRollups synthesizes one.
+				txSource = &protocol.Result{ActionName: nameWithoutSpaces(endName), StartTime: state.startedAt, Success: success}
+			}
+			applyTransactionDeviceSteps(txSource, state)
+		}
 		restoreEpoch := vu.recordingSourceTransaction(state)
 		vu.recordTransactionSpan(endName, duration, success, txSource, state.startedAt)
 		restoreEpoch()
@@ -1397,7 +1418,11 @@ func (vu *VUser) handleSourceTransactionActionContext(ctx context.Context, actio
 			return fmt.Errorf("lr_set_transaction requires name, a finite non-negative duration in seconds, and PASS, FAIL, or STOP status")
 		}
 		success := sourceTransactionStatusSuccess(status)
-		vu.recordTransaction(transactionName, duration, success, sourceTransactionFailureResult(transactionName, status, time.Now().Add(-duration)))
+		failure := sourceTransactionFailureResult(transactionName, status, time.Now().Add(-duration))
+		if failure != nil {
+			failure.ErrorMessage = SetTransactionFailure
+		}
+		vu.recordTransaction(transactionName, duration, success, failure)
 		vu.Variables[sourceTransactionStatusKey(transactionName)] = strconv.FormatBool(success)
 		return nil
 	default:

@@ -68,6 +68,7 @@ write_fallback() {
   emit_output check-url ""
   emit_output validity ""
   emit_output root-cause ""
+  emit_output root-cause-url ""
   emit_output json-path "$json_path"
   emit_output junit-path "$junit_path"
   if [[ "$include_summary" == true ]]; then

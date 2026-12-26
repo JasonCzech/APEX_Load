@@ -82,7 +82,18 @@ func (s *Server) handleVerifyRunArchive(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, verifyRunArchiveIntegrity(record, manifest))
+	report := verifyRunArchiveIntegrity(record, manifest)
+	evidence, err := rcaEvidenceDigestsOf(manifest)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// Whoever pinned an archive's evidence under an earlier engine still finds it.
+	report.EvidenceDigest = evidence.current
+	if evidence.earlier != evidence.current {
+		report.EarlierEvidenceDigests = []string{evidence.earlier}
+	}
+	writeJSON(w, http.StatusOK, report)
 }
 
 func (s *Server) handleDownloadRunArchive(w http.ResponseWriter, r *http.Request) {

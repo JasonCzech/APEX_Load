@@ -67,11 +67,17 @@ func compactMetricsResult(input *protocol.Result) *protocol.Result {
 		client := *input.ClientMetrics
 		client.DocumentEvidence = nil
 		client.RuntimeAvailability = input.ClientMetrics.RuntimeAvailability.Clone()
+		// The collector keeps the device samples' values and times (bounded)
+		// for the window's device summary; the rest is the step's evidence.
+		client.Device = protocol.CompactDeviceMetrics(input.ClientMetrics.Device)
 		client.DeviceProfile = boundedMetricString(client.DeviceProfile, maxMetricLabelBytes)
 		client.DevicePlatform = boundedMetricString(client.DevicePlatform, maxMetricLabelBytes)
 		client.DeviceTier = boundedMetricString(client.DeviceTier, maxMetricLabelBytes)
 		client.BrowserEngine = boundedMetricString(client.BrowserEngine, maxMetricLabelBytes)
 		out.ClientMetrics = &client
+		if client == (protocol.ClientMetrics{}) {
+			out.ClientMetrics = nil
+		}
 	}
 	if input.ServerTelemetry != nil {
 		server := *input.ServerTelemetry
@@ -253,6 +259,8 @@ func estimateMetricsSnapshotBytes(snapshot MetricsSnapshot) int {
 	for key := range snapshot.BrowserByDevice {
 		bytes += len(key) + 256
 	}
+	// Labels, metrics and the flushed session records (up to 32 of 8 KiB).
+	bytes += snapshot.Device.ApproxBytes()
 	for _, row := range snapshot.TransactionResponseTimeSLA {
 		bytes += len(row.Group) + len(row.Transaction) + 96
 	}
@@ -289,4 +297,15 @@ func estimateMetricsSnapshotBytes(snapshot MetricsSnapshot) int {
 		}
 	}
 	return bytes
+}
+
+// DependencyMetricKey is what live metrics count a dependency under: its
+// target, and for a database named by its host the type as well, because an
+// HTTP service on the default port has the same name there.
+func DependencyMetricKey(dependencyType, target string) string {
+	target = strings.TrimSpace(target)
+	if dependencyType != "database" || target == "" || target == "sqlite" || target == "pgx" {
+		return target
+	}
+	return dependencyType + ":" + target
 }

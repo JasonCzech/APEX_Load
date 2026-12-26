@@ -70,8 +70,8 @@ var Domains = []Domain{
 	},
 	{
 		Title:   "Run analysis & live state",
-		Summary: "Root-cause analyses are revisioned per run, with critiques and evidence revisions. Run live tables hold shared mutable data while a run executes, journal every change, and can be finalized into a shared data pool.",
-		Tables: []string{"rca_analyses", "rca_critiques", "rca_evidence_revisions", "rca_auto_admissions", "runtime_secret_provisioning_attempts",
+		Summary: "Root-cause analyses are revisioned per run, with critiques and evidence revisions; the hypothesis index holds what each concluded, for comparing the runs of a scenario. Verdicts are what analysts said of an analysis, and accepted causes what a project has accepted until a day. Run live tables hold shared mutable data while a run executes, journal every change, and can be finalized into a shared data pool.",
+		Tables: []string{"rca_analyses", "rca_critiques", "rca_evidence_revisions", "rca_auto_admissions", "rca_hypothesis_index", "rca_verdicts", "rca_accepted_causes", "runtime_secret_provisioning_attempts",
 			"live_tables", "live_table_journal", "live_table_finalizations"},
 	},
 	{
@@ -167,6 +167,7 @@ var LogicalRefs = map[ColumnRef]string{
 	{"github_check_intents", "installation_id"}:              "github_app_installations",
 	{"github_check_links", "test_id"}:                        "tests",
 	{"github_check_links", "script_id"}:                      "scripts",
+	{"github_check_links", "summary_analysis_id"}:            "rca_analyses",
 	{"github_connection_revocations", "user_id"}:             "users",
 	{"github_connections", "user_id"}:                        "users",
 	{"live_table_finalizations", "output_pool_id"}:           "shared_data_pools",

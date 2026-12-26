@@ -1,9 +1,9 @@
 {
   "schema": "apexload.agent_brief.v1",
-  "brief_digest": "6b7ccd4d71cba4e45b5721f609aadb083f7389027f2305232fe237f5128ca8ac",
+  "brief_digest": "b8ff875471abe95065007ccb06b514ddfb688a44f1e3df69a7237ca49baf5430",
   "generated_from": {
     "manifest_sha256": "abc123",
-    "builder_version": "2",
+    "builder_version": "4",
     "comparison_id": "cmp-1"
   },
   "detail_level": "standard",

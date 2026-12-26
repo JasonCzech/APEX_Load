@@ -559,10 +559,10 @@ func TestAgentEvidenceCountsOnlyKeptFindingsAndLinksWhereTheEvidenceIs(t *testin
 		t.Fatalf("kept %d, omitted %+v", kept, brief.Truncation.Omitted)
 	}
 	report := agentFixtureReport()
-	report.RootCauseView = &ReportRootCause{Source: reportRootCauseV1, Hypotheses: []ReportRootCauseHypothesis{{Rank: 1, Title: "Connection pool saturation", Severity: "high"}}}
+	report.RootCauseView = &ReportRootCause{Source: reportRootCauseV2, Hypotheses: []ReportRootCauseHypothesis{{Rank: 1, Title: "Connection pool saturation", Severity: "high"}}}
 	full, _ := buildAgentBrief(agentBriefInputs{Report: report}, agentBriefOptions{Detail: agentDetailFull})
-	if finding := agentFindingByKind(full, agentKindRCAHypothesis); finding == nil || finding.Evidence[0].URI != "/tests/run-1/archive/root-cause" {
-		t.Fatalf("v1 rca evidence = %+v", finding)
+	if finding := agentFindingByKind(full, agentKindRCAHypothesis); finding == nil || finding.Evidence[0].URI != "/tests/run-1/archive/root-cause/v2" {
+		t.Fatalf("rca evidence = %+v", finding)
 	}
 }
 
@@ -574,6 +574,7 @@ func TestAgentRegressionUnitsCoverEveryRegressionMetric(t *testing.T) {
 		"grpc_message_throughput": "per_s", "grpc_uncompressed_payload_bytes": "bytes", "grpc_client_call_rate": "per_s", "grpc_codec_overlap_ratio": "",
 		"websocket_message_throughput": "per_s", "websocket_reconnect_p95": "ms", "websocket_send_p95": "ms", "websocket_receive_p95": "ms",
 		"websocket_text_receive_p95": "ms", "websocket_binary_receive_p95": "ms", "ws_ping_pong_rtt_ms": "ms", "ws_receive_wait_ms": "ms", "ws_application_pending_writes": "count",
+		"device_ui_p90": "ms", "device_launch_p90": "ms",
 	}
 	for _, metric := range baselineRegressionMetrics {
 		unit, ok := want[metric]

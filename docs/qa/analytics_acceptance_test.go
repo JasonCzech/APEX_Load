@@ -91,7 +91,7 @@ const (
 // analyticsAcceptanceLaneChecks are the native steps every desktop lane runs.
 var analyticsAcceptanceLaneChecks = []struct{ Check, Command string }{
 	{"Native analytics contracts", "go test -timeout 30m -tags analytics_duckdb ./pkg/analysis/... -run 'Test(Analysis|Native|Worker|Parquet|Lagged|BucketSeries|RCAImported)'"},
-	{analyticsAcceptanceAPICheck, "scripts/ci/go-test-api.sh --tags analytics_duckdb --run 'Test(Analysis|Native|Worker|Parquet|Lagged|BucketSeries|RCAImported)' -timeout 30m"},
+	{analyticsAcceptanceAPICheck, "scripts/ci/go-test-api.sh --tags analytics_duckdb --run 'Test(Analysis|Native|Worker|Parquet|Lagged|BucketSeries|RCAImported|ImportMapping)' -timeout 30m"},
 	{"Worker race checks", "go test -timeout 45m -race -tags analytics_duckdb ./pkg/analysis/duckdb -run 'Test(Worker|Native)'"},
 	{"Controller build with DuckDB", "go build -tags analytics_duckdb -o \"${controller}\" ./cmd/controller"},
 	{"Controller native worker startup", "python3 scripts/test_native_worker_startup.py --binary \"${controller}\""},

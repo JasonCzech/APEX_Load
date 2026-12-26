@@ -383,6 +383,9 @@ export class ApiError extends Error {
   ref?: string;
   requestId?: string;
   payload?: unknown;
+  // retryAfterSeconds is the response's Retry-After, when it gave a number
+  // of seconds.
+  retryAfterSeconds?: number;
 
   constructor(
     message: string,
@@ -727,7 +730,12 @@ async function requestEnvelopeFromOrigin<T>(
       if (matchedRecorded) {
         matchedRecorded.message = (message || `HTTP ${res.status}`).slice(0, 300);
       }
-      throw new ApiError(message, res.status, body, reqId);
+      const failure = new ApiError(message, res.status, body, reqId);
+      const retryAfter = Number(res.headers.get("Retry-After") ?? "");
+      if (res.headers.get("Retry-After") && Number.isFinite(retryAfter) && retryAfter >= 0) {
+        failure.retryAfterSeconds = retryAfter;
+      }
+      throw failure;
     }
     return { body: (await parseJsonResponse(res, maxResponseBytes)) as T, headers: new Headers(res.headers), status: res.status };
   })();

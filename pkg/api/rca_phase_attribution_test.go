@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -248,5 +250,45 @@ func TestRCAPhaseAttributionRequestDimensionBoundIsReusable(t *testing.T) {
 	// The bounded-analysis loader's limit is a bound too.
 	if !rcaReportDeterministicError(fmt.Errorf("read summaries: %w", archiveReportBoundErrorf("archive exceeds bounded analysis limit"))) {
 		t.Fatal("a wrapped bounded-analysis error is not deterministic")
+	}
+}
+
+// Each action's own download time is known, so a small response that grew is
+// not weighed against another's large download.
+func TestRCAPhaseAttributionsDivideTheDownload(t *testing.T) {
+	anatomy := phaseAnatomyFixture("ok", 500, 100, 0, 0, 0)
+	row := func(action string, occurrence int, ms float64) RunArchiveAnatomyRequest {
+		return RunArchiveAnatomyRequest{ActionName: action, Occurrence: occurrence, Samples: 500, Phases: RunArchiveAnatomyPhaseStats{Download: RunArchivePhaseStat{Samples: 500, AvgMs: ms}}}
+	}
+	anatomy.Requests = []RunArchiveAnatomyRequest{row("GET /price", 1, 1), row("GET /price", 2, 1), row("GET /video", 1, 998)}
+	anatomy.Tail.Median.Phases.DownloadMs = 800
+	current := &RunArchiveTimeAnatomy{Transactions: []RunArchiveTransactionAnatomy{anatomy}}
+	got := rcaPhaseAttributions(current, current)
+	if len(got) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	for i, want := range []map[string]float64{{"GET /price": 1.6, "GET /video": 798.4}, {"GET /price": 2, "GET /video": 998}} {
+		for action, ms := range want {
+			if v := got[i].ReferenceDownloads[action]; math.Abs(v-ms) > 1e-6 {
+				t.Errorf("%s %s: %v", got[i].Source, action, v)
+			}
+		}
+	}
+	// What was folded together may hold more of any action.
+	other := row("", 0, 10)
+	anatomy.OtherRequests = &other
+	if d := tailDownloads(&anatomy); d["GET /price"] >= 1.6 {
+		t.Fatalf("%v", d)
+	}
+	// The same archive gives the same bytes, whatever order its actions come in.
+	anatomy.Requests = nil
+	for i := range 12 {
+		anatomy.Requests = append(anatomy.Requests, row(fmt.Sprintf("GET /%d", i), 1, 1/float64(3+7*i)))
+	}
+	first := tailDownloads(&anatomy)
+	for range 200 {
+		if again := tailDownloads(&anatomy); !maps.Equal(again, first) {
+			t.Fatalf("%v, then %v", first, again)
+		}
 	}
 }

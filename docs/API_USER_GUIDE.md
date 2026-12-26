@@ -293,6 +293,7 @@ Import endpoints (per-importer `support-matrix` GET routes and further importers
 - `POST /api/v1/scripts/import/enterprise-script-archive` — LoadRunner-style script archive (also `/validate`, `/save`). Steps whose URL path matches a background request pattern (by default the Salesforce Mobile SDK's `connect/proxy/app-analytics-logging`, `nebulaLogger` and `analyticsEvent`) are sent as background requests, outside transaction times; the form field `background_requests` (a JSON array of URL path patterns, `[]` for none) replaces the defaults
 - `POST /api/v1/scripts/import/recorder` — Recorder export
 - `POST /api/v1/scripts/import/github` — Import a script from GitHub
+- `POST /api/v1/scripts/import/{id}/device-app/upload`: store a mobile app (`.apk` or `.ipa`, at most 256 MiB) for a device script. Send it as the multipart field `file` with `?project_id=`. Copy `file_name`, `storage_ref`, `sha256` and `size_bytes` from the answer to the script's `config.appium.app.file`; runs of that script send the app to the BrowserStack or Kobiton account it names. A run with `script_shakeout: true` stays `PENDING` while its app is uploaded, with a `pending_reason` that starts with `waiting for the app upload`, and then starts on its own; a failed upload leaves it in `SHAKEOUT_REVIEW`. A replay or an editor calibration whose app is not uploaded within about two minutes answers `503` with `Retry-After`: the upload goes on, so send the request again. It answers `422` when the script's own settings or its stored file are the reason, and `502` when the provider refuses the app. The Kubernetes ingress we ship refuses request bodies over 64 MB (`nginx.ingress.kubernetes.io/proxy-body-size`): raise it to upload larger apps through it.
 
 #### Shared HTTP import finalization
 
@@ -503,14 +504,17 @@ comparator, threshold, severity, min_coverage_pct?, start_offset_seconds?,
 end_offset_seconds?, enabled}`. `family` is `network_latency` (metrics `latency_ms`,
 `probe_total_ms`, `dns_ms`, `connect_ms`, `tls_ms`, `ttfb_ms`, `jitter_ms` in `ms`, and
 `probe_success_pct` in `percent`; for an HTTP or HTTPS target `latency_ms` is the TCP
-connect time and `probe_total_ms` the whole probe) or `monitor` (any metric a monitor reports; `unit`
-may be empty when the collector reports none). `statistic` is `avg`, `min` or `max`;
+connect time and `probe_total_ms` the whole probe), `monitor` (any metric a monitor reports; `unit`
+may be empty when the collector reports none) or `device` (a device observer's series, one per
+`device_label`: `app_crashes` and `app_not_responding` in `count`, `mem_pss_mb` and
+`mem_pss_growth_mb` in `MiB`, `cpu_pct`, `battery_drop_pct` and `janky_frames_pct` in `percent`;
+`avg` or `max` only, default minimum coverage 60). `statistic` is `avg`, `min` or `max`;
 `comparator` is `lt`, `lte`, `gt`, `gte`, `eq` or `neq`; `severity` is `fail` or
 `warning`. `dimensions` filters series: a series matches when it carries every pair.
 `id` is required on an additional SLA (1 to 64 characters of `a-z`, `0-9`, `_` or `-`)
 and `enabled` must be sent as `true`: omitted, the SLA is stored but not applied. A
 `network_latency` SLA cannot carry `source_id` or `pack`. `min_coverage_pct` is 0 to
-100 (omitted or 0 means 95). `start_offset_seconds` and `end_offset_seconds` both count
+100 (omitted or 0 means 95, or 60 for the `device` family). `start_offset_seconds` and `end_offset_seconds` both count
 from the start of load and bound the judged window; the end offset must be greater
 than the start offset, and without it the window runs to the end of the run.
 
@@ -518,8 +522,8 @@ Two read routes serve editors that cannot read system settings (project Viewer a
 up, service-account scope `read`):
 
 - `GET /api/v1/projects/{id}/metric-slas` — `defaults`, `settings_revision`, `catalog`
-  (`route_latency` metrics and collector `packs`, each `dynamic` or with its fixed
-  `metrics`), `monitoring_enabled`, the project's `sources` with the metrics each
+  (`route_latency` metrics, `device` metrics and collector `packs`, each `dynamic` or
+  with its fixed `metrics`), `monitoring_enabled`, the project's `sources` with the metrics each
   declares, and `limits`.
 - `GET /api/v1/scenarios/{id}/metric-slas` — the scenario's resolved set: each entry
   has the `sla` with its `provenance` (`system_default`, `scenario_override` or
@@ -585,8 +589,10 @@ Control endpoints:
 - `GET /api/v1/tests/{id}/metrics` — Current metrics snapshot.
 - `GET /api/v1/tests/{id}/errors/evidence` — Live error evidence for a running test. Query params: `signature` (required — error pattern key), `action` (optional filter), `limit` (1–100, default 20). Response: `{test_id, signature, evidence:[]}` where each item carries `id`, `signature`, `action`, `group`, `timestamp`, `duration_ms`, `status`, `status_code`, `error_message`, and optional `snapshot`.
 - `GET /api/v1/tests/{id}/sla-status` — SLA gate status for a run (includes `transaction_response_time_sla_results` with per-transaction thresholds, `required_met_pct`, provenance sources, and `not_observed` status for explicitly configured zero-sample transactions). For [metric SLAs](#metric-slas) it adds `metric_slas` (the run's set: frozen once the run has started, `metric_slas_frozen: true`; before that a preview from current settings) and `metric_sla_results` (each with `status` `pass`, `fail`, `warning`, `not_evaluated` or `not_applicable`, the worst `observed` value, series counts and up to 20 `series`). While a run is active the results are provisional and come with `metric_sla_provisional` (`evaluated_through`, the earliest point up to which every contributing source has been read, which never moves backwards while one controller keeps evaluating the run (a restart or another replica may answer with an earlier value); `evidence_from`, the oldest retained interval row, with `partial_window: true` when the store has trimmed the run's oldest rows so route latency results no longer reach the start of the run; `complete: false` when a refresh was cut short, a source is still being read, or some evidence (including the run's monitor list) could not be read, in which case the affected SLAs are `not_evaluated`; and `computed_at`). A provider source with more points than the provisional budget (or holding far more points than the budget in any metric, or out of time on three consecutive refreshes) is set aside: its SLAs stay `not_evaluated` until the run ends while `complete` stays `true`. Route latency SLAs held while probe spacing is still being learned are also `not_evaluated` with `complete` still `true`. Provisional results never set `sla_breached`, and `apexctl status` labels them provisional. Once the run ends the results are the final ones from the archive. While a finished run's archive is being finalized the endpoint answers `503` with `code: "sla_status_pending"` and `Retry-After`; a finished run whose acceptance evidence is incomplete reports `sla_incomplete: true`.
+- `GET /api/v1/tests/{id}/provisional-analysis` — [Provisional readings](ROOT_CAUSE_ANALYSIS.md#provisional-readings-of-a-run-in-progress) of a run in progress: what changed in each steady load level that ended, and what might explain it. Response: `{schema_version, available, reason, readings}`, newest first, at most 5. Each reading carries `sequence`, `state` (`reading`, `nothing_found` or `skipped` with `skipped_reason`), `level` (with `read_from` when only its last part was read), `validity`, `changes` (with `order_unclear` when which was first cannot be told), `possible_explanations` (always `low` confidence) and `missing_evidence`. `reason` is `disabled` (the project does not compute and show root-cause analyses), `none_yet`, `not_held_here` (another controller drives, or drove, the run), `replaced` (the run's own analysis is complete) or `ended`; with `ended`, readings may still be listed. It answers 503 while the project's settings cannot be read. Nothing decides on these: they are not in SLA status, CI results, reports or exports.
 - `POST /api/v1/tests/{id}/comparison-baseline/pin` — Pin a run as its release comparison baseline.
 - `DELETE /api/v1/tests/{id}/comparison-baseline/pin` — Remove the pinned comparison baseline.
+- `POST /api/v1/tests/{id}/baseline-comparisons` — Compare a finished run with one to five pinned runs. Request: `{"baseline_ids":["<run id>"], "regression_metrics":["successful_p95","device_ui_p90"], "allow_other_scenarios": false}`; `baseline_ids` is required (pinning a run does not select it), and `allow_other_scenarios: true` is needed when a baseline ran another scenario. The saved snapshot carries `transactions`, `resources`, `devices` (device observer step and whole-run rows, paired by device label and step; `device` names the device and `group` its observer group) and `verdict`; `device_ui_p90` and `device_launch_p90` judge the device step rows, each against every baseline: one that no row could be compared with gets its own `not_evaluated` entry with its `baseline_id` in `verdict.evidence`. `GET /api/v1/tests/{id}/baseline-comparisons/{comparison_id}` reads it again, with `?format=csv` for a CSV export.
 
 `stop` lets each VUser finish its currently executing action, skips remaining think time/actions, and then runs teardown. `abort` hard-cancels active local work and sends `graceful: false` to distributed generators. Active requests remain durably `STOPPING` until teardown/archive finalization publishes a terminal `ABORTED` state; the control response therefore reports the current durable status plus `stop_requested` or `abort_requested`. Queued and other pre-start runs transition directly to `ABORTED`.
 
@@ -604,7 +610,7 @@ Use the global WebSocket for dashboard-style updates:
 ws://<controller-host>:8080/api/v1/ws
 ```
 
-Messages are JSON and include a `type` field such as `metrics_update`, `test_created`, `test_started`, `test_complete`, `test_failed`, `test_aborted` (with `aborted_by`: `user`, `controller_shutdown`, `controller_failover` or `controller`), `test_paused`, `test_resumed`, `script_shakeout_started`, `script_shakeout_passed`, `script_shakeout_failed`, `vusers_ramp_started`, `vusers_changed`, `duration_changed`, `latency_update`, and `goal_target_changed`.
+Messages are JSON and include a `type` field such as `metrics_update`, `test_created`, `test_started`, `test_complete`, `test_failed`, `test_aborted` (with `aborted_by`: `user`, `controller_shutdown`, `controller_failover` or `controller`), `test_paused`, `test_resumed`, `script_shakeout_started`, `script_shakeout_passed`, `script_shakeout_failed`, `vusers_ramp_started`, `vusers_changed`, `duration_changed`, `latency_update`, `goal_target_changed`, and `rca_provisional` (one [provisional reading](ROOT_CAUSE_ANALYSIS.md#provisional-readings-of-a-run-in-progress) in `data`; it says nothing of the run's status).
 
 `goal_target_changed` fires whenever `PATCH /api/v1/tests/{id}/goal-targets` succeeds and carries `test_id`, `group`, `target_tps`, `target_average_tps`, and `goal_targets` (a map of group name → `{target_tps, updated_at}`).
 
@@ -614,8 +620,9 @@ Messages are JSON and include a `type` field such as `metrics_update`, `test_cre
 - `GET /api/v1/tests/{id}/archive/report` — Archive report (`format`, `profile` query parameters)
 - `GET /api/v1/tests/{id}/archive` — Download the run archive
 - `GET /api/v1/tests/{id}/archive/manifest` — Archive manifest
-- `GET /api/v1/tests/{id}/archive/verify` — Verify archive artifact integrity
+- `GET /api/v1/tests/{id}/archive/verify` — Verify archive artifact integrity; also states the digest of the evidence a root-cause analysis reads (`evidence_digest`)
 - `GET /api/v1/tests/{id}/archive/comparison` — Baseline comparison
+- `/api/v1/tests/{id}/archive/root-cause/…` — Root-cause analyses: request one, follow it, and read its result, charts, ticket, bundle, history and verdicts. The routes are listed under [Root-cause analysis service](ROOT_CAUSE_ANALYSIS.md#root-cause-analysis-service)
 - `GET /api/v1/tests/{id}/archive/files/{name}` — Download one archive artifact
 
 The archive report's `overview`, `by_action` and `by_group` count every retained

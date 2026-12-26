@@ -1701,9 +1701,11 @@ func (s *SQLiteStore) saveGitHubCheckLink(link *GitHubCheckLink, creationClaiman
 			return false, fmt.Errorf("github check link %q has pending terminal conclusion %q", link.ID, currentPendingConclusion)
 		}
 	}
+	// Two that completed the Check at once each sent a summary, and which one
+	// GitHub kept is not known: without a marker it is published again.
 	result, err := tx.Exec(`INSERT INTO github_check_links
-		(id, kind, test_id, script_id, owner, repo, commit_sha, check_run_id, check_run_url, status, conclusion, pending_conclusion, published_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		(id, kind, test_id, script_id, owner, repo, commit_sha, check_run_id, check_run_url, status, conclusion, pending_conclusion, summary_analysis_id, published_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			kind=excluded.kind,
 			owner=excluded.owner,
@@ -1714,12 +1716,14 @@ func (s *SQLiteStore) saveGitHubCheckLink(link *GitHubCheckLink, creationClaiman
 			status=excluded.status,
 			conclusion=excluded.conclusion,
 			pending_conclusion=excluded.pending_conclusion,
+			summary_analysis_id=CASE WHEN LOWER(github_check_links.status) = 'completed' AND github_check_links.summary_analysis_id <> excluded.summary_analysis_id
+				THEN '' ELSE excluded.summary_analysis_id END,
 			updated_at=excluded.updated_at
 		WHERE COALESCE(github_check_links.kind, excluded.kind) = excluded.kind
 			AND COALESCE(github_check_links.test_id, '') = excluded.test_id
 			AND COALESCE(github_check_links.script_id, '') = excluded.script_id`,
 		link.ID, link.Kind, link.TestID, link.ScriptID, link.Owner, link.Repo, link.CommitSHA, link.CheckRunID, link.CheckRunURL,
-		link.Status, link.Conclusion, link.PendingConclusion, link.PublishedAt, link.UpdatedAt)
+		link.Status, link.Conclusion, link.PendingConclusion, link.SummaryAnalysisID, link.PublishedAt, link.UpdatedAt)
 	if err != nil {
 		return false, err
 	}
@@ -1736,26 +1740,33 @@ func (s *SQLiteStore) saveGitHubCheckLink(link *GitHubCheckLink, creationClaiman
 	return true, nil
 }
 
-func (s *SQLiteStore) GetGitHubCheckLink(id string) (*GitHubCheckLink, error) {
+// githubCheckLinkColumns are what scanGitHubCheckLink reads of github_check_links l.
+const githubCheckLinkColumns = `l.id, COALESCE(l.kind, ''), l.test_id, l.script_id, l.owner, l.repo, l.commit_sha, l.check_run_id, l.check_run_url,
+	l.status, l.conclusion, COALESCE(l.pending_conclusion, ''), l.summary_analysis_id, l.published_at, l.updated_at`
+
+// scanGitHubCheckLink reads a link, and then whatever else the query selected.
+func scanGitHubCheckLink(row interface{ Scan(...any) error }, more ...any) (*GitHubCheckLink, error) {
 	link := &GitHubCheckLink{}
-	err := s.db.QueryRow(`SELECT id, COALESCE(kind, ''), test_id, script_id, owner, repo, commit_sha, check_run_id, check_run_url, status, conclusion, COALESCE(pending_conclusion, ''), published_at, updated_at
-		FROM github_check_links WHERE id = ?`, id).
-		Scan(&link.ID, &link.Kind, &link.TestID, &link.ScriptID, &link.Owner, &link.Repo, &link.CommitSHA, &link.CheckRunID,
-			&link.CheckRunURL, &link.Status, &link.Conclusion, &link.PendingConclusion, &link.PublishedAt, &link.UpdatedAt)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return nil, nil
-		}
+	if err := row.Scan(append([]any{&link.ID, &link.Kind, &link.TestID, &link.ScriptID, &link.Owner, &link.Repo, &link.CommitSHA, &link.CheckRunID,
+		&link.CheckRunURL, &link.Status, &link.Conclusion, &link.PendingConclusion, &link.SummaryAnalysisID, &link.PublishedAt, &link.UpdatedAt}, more...)...); err != nil {
 		return nil, err
 	}
 	return link, nil
+}
+
+func (s *SQLiteStore) GetGitHubCheckLink(id string) (*GitHubCheckLink, error) {
+	link, err := scanGitHubCheckLink(s.db.QueryRow(`SELECT `+githubCheckLinkColumns+` FROM github_check_links l WHERE l.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return link, err
 }
 
 func (s *SQLiteStore) ListGitHubCheckLinks(testID string, scriptID string, limit int) ([]*GitHubCheckLink, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	query := `SELECT id, COALESCE(kind, ''), test_id, script_id, owner, repo, commit_sha, check_run_id, check_run_url, status, conclusion, COALESCE(pending_conclusion, ''), published_at, updated_at FROM github_check_links`
+	query := `SELECT ` + githubCheckLinkColumns + ` FROM github_check_links l`
 	args := []any{}
 	filters := []string{}
 	if strings.TrimSpace(testID) != "" {
@@ -1778,9 +1789,8 @@ func (s *SQLiteStore) ListGitHubCheckLinks(testID string, scriptID string, limit
 	defer rows.Close()
 	out := []*GitHubCheckLink{}
 	for rows.Next() {
-		link := &GitHubCheckLink{}
-		if err := rows.Scan(&link.ID, &link.Kind, &link.TestID, &link.ScriptID, &link.Owner, &link.Repo, &link.CommitSHA, &link.CheckRunID,
-			&link.CheckRunURL, &link.Status, &link.Conclusion, &link.PendingConclusion, &link.PublishedAt, &link.UpdatedAt); err != nil {
+		link, err := scanGitHubCheckLink(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, link)
@@ -1792,7 +1802,7 @@ func (s *SQLiteStore) ListIncompleteGitHubCheckLinks(limit int) ([]*GitHubCheckL
 	if limit <= 0 || limit > 1000 {
 		limit = 1000
 	}
-	rows, err := s.db.Query(`SELECT l.id, COALESCE(l.kind, ''), l.test_id, l.script_id, l.owner, l.repo, l.commit_sha, l.check_run_id, l.check_run_url, l.status, l.conclusion, COALESCE(l.pending_conclusion, ''), l.published_at, l.updated_at
+	rows, err := s.db.Query(`SELECT `+githubCheckLinkColumns+`
 		FROM github_check_links l
 		JOIN tests t ON t.id = l.test_id
 		WHERE (LOWER(l.status) != 'completed' OR TRIM(l.conclusion) = '')
@@ -1805,9 +1815,8 @@ func (s *SQLiteStore) ListIncompleteGitHubCheckLinks(limit int) ([]*GitHubCheckL
 	defer rows.Close()
 	out := make([]*GitHubCheckLink, 0)
 	for rows.Next() {
-		link := &GitHubCheckLink{}
-		if err := rows.Scan(&link.ID, &link.Kind, &link.TestID, &link.ScriptID, &link.Owner, &link.Repo, &link.CommitSHA, &link.CheckRunID,
-			&link.CheckRunURL, &link.Status, &link.Conclusion, &link.PendingConclusion, &link.PublishedAt, &link.UpdatedAt); err != nil {
+		link, err := scanGitHubCheckLink(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, link)
@@ -1876,14 +1885,12 @@ func (s *SQLiteStore) ClaimGitHubCheckConclusion(id string, conclusion string) (
 	if err := lockGitHubAnchor(tx, "tests", initial.TestID, projectID); err != nil {
 		return nil, err
 	}
-	query := `SELECT id, COALESCE(kind, ''), test_id, script_id, owner, repo, commit_sha, check_run_id, check_run_url, status, conclusion, COALESCE(pending_conclusion, ''), published_at, updated_at
-		FROM github_check_links WHERE id = ?`
+	query := `SELECT ` + githubCheckLinkColumns + ` FROM github_check_links l WHERE l.id = ?`
 	if s.db.dialect == storeDialectPostgres {
 		query += ` FOR UPDATE`
 	}
-	link := &GitHubCheckLink{}
-	if err := tx.QueryRow(query, id).Scan(&link.ID, &link.Kind, &link.TestID, &link.ScriptID, &link.Owner, &link.Repo, &link.CommitSHA,
-		&link.CheckRunID, &link.CheckRunURL, &link.Status, &link.Conclusion, &link.PendingConclusion, &link.PublishedAt, &link.UpdatedAt); err != nil {
+	link, err := scanGitHubCheckLink(tx.QueryRow(query, id))
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("github check link %q was not found", id)
 		}
@@ -1906,6 +1913,58 @@ func (s *SQLiteStore) ClaimGitHubCheckConclusion(id string, conclusion string) (
 		return nil, err
 	}
 	return link, nil
+}
+
+// ListGitHubCheckSummaryRefreshes lists the completed controller Checks whose
+// summary lacks the run's newest ended root-cause analysis (the newest completed
+// one, or without one the newest that failed or was cancelled), if that ended
+// after endedSince. The least recently tried come first. Those skip names are left
+// out and do not count, so ones that wait keep no others from being listed.
+func (s *SQLiteStore) ListGitHubCheckSummaryRefreshes(endedSince time.Time, limit int, skip func(GitHubCheckSummaryRefresh) bool) ([]GitHubCheckSummaryRefresh, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 1000
+	}
+	rows, err := s.db.Query(`SELECT `+githubCheckLinkColumns+`, a.id
+		FROM github_check_links l
+		JOIN rca_analyses a ON a.test_id = l.test_id
+		WHERE LOWER(COALESCE(l.kind, '')) = 'ci' AND LOWER(l.status) = 'completed' AND TRIM(l.conclusion) <> ''
+			AND a.id <> l.summary_analysis_id AND a.completed_at > ?
+			AND a.id = (SELECT b.id FROM rca_analyses b WHERE b.test_id = l.test_id AND b.state IN (?, ?, ?)
+				ORDER BY CASE WHEN b.state = ? THEN 0 ELSE 1 END, b.revision DESC LIMIT 1)
+		ORDER BY l.updated_at ASC, l.published_at ASC`,
+		endedSince.UTC(), RCAStateCompleted, RCAStateFailed, RCAStateCancelled, RCAStateCompleted)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []GitHubCheckSummaryRefresh
+	for len(out) < limit && rows.Next() {
+		var refresh GitHubCheckSummaryRefresh
+		if refresh.Link, err = scanGitHubCheckLink(rows, &refresh.AnalysisID); err != nil {
+			return nil, err
+		}
+		if skip == nil || !skip(refresh) {
+			out = append(out, refresh)
+		}
+	}
+	return out, rows.Err()
+}
+
+// MarkGitHubCheckSummaryPublished records the analysis a completed Check's summary
+// was published with. It writes nothing of what the Check concluded, and reports
+// false when the link is not completed with that conclusion.
+func (s *SQLiteStore) MarkGitHubCheckSummaryPublished(id string, conclusion string, analysisID string) (bool, error) {
+	if strings.TrimSpace(id) == "" || strings.TrimSpace(conclusion) == "" || strings.TrimSpace(analysisID) == "" {
+		return false, fmt.Errorf("github check link id, conclusion and analysis are required")
+	}
+	result, err := s.db.Exec(`UPDATE github_check_links SET summary_analysis_id = ?, updated_at = ?
+		WHERE id = ? AND LOWER(status) = 'completed' AND LOWER(TRIM(conclusion)) = ?`,
+		analysisID, time.Now().UTC(), id, strings.ToLower(strings.TrimSpace(conclusion)))
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	return affected == 1, err
 }
 
 func (s *SQLiteStore) SaveGitHubCheckIntent(intent *GitHubCheckIntent) error {

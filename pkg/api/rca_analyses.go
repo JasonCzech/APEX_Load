@@ -39,8 +39,11 @@ const (
 	// budget starts: materializing it, its manifest, summaries and resources
 	// and one pass over its rows. It is the archive's size that sets this,
 	// not the analysis, so it is kept apart from the engine's wall time.
-	rcaMaxEvidenceReadTime = 10 * time.Minute
+	defaultRCAEvidenceReadTime = 10 * time.Minute
 )
+
+// rcaMaxEvidenceReadTime is defaultRCAEvidenceReadTime but in tests.
+var rcaMaxEvidenceReadTime = defaultRCAEvidenceReadTime
 
 // rcaArchiveAdapterVersion names how this package reads an archive into the
 // engine's inputs: which series, load levels and evidence it offers. It
@@ -69,7 +72,70 @@ const (
 // browser group must belong to both workloads; baseline IDs are canonical.
 // archive.9: latest-compatible admission freezes its selection/rejection receipt.
 // archive.11: distributed browser clock envelopes project multi-generator steady spans and document windows.
-const rcaArchiveAdapterVersion = "archive.11"
+// archive.12: device crash and not-responding counts per interval window per device label.
+// archive.13: long series are coarsened, not cut; counters read at an instant
+// are rated; dependency timing counts action rows only; provider metrics carry
+// their polarity; and coverage says what was skipped or not read.
+// archive.14: every dependency the run's requests reached gives server time,
+// error rate, total time and throughput beside its connection timing, for the
+// busiest dependencies rather than the first; rows are placed in intervals on
+// the clock the transaction series use. Beside authored transactions the
+// actions are read as detail, and each transaction's steps are counted. What
+// transactions failed with, and the latency of their successes, are detail too.
+// Dependencies also give the retries, throttling, response sizes, protocol
+// fallbacks and new connections the run's requests saw. The providers'
+// archived problems, changes, alerts, targets down and error logs become event
+// series, and their archive is part of the input digest. The load generators'
+// samples, the requests their own limits refused and the run's controller
+// failovers become series too. What the run's clients measured of their
+// messages, and the message brokers' own state of the run's queues, are
+// dependency series, and the brokers' snapshots are part of the input digest.
+// Intervals with too few results for a p95 are gaps, unless most are, and each
+// transaction gives its p50 and p99 too, on windows that hold enough.
+// Databases are named by host rather than driver, and what gRPC, WebSocket,
+// Java, database and browser actions recorded of their dependencies, the hosts
+// pages loaded from included, are dependency series. The targets the run was
+// judged by are matched with the series that measure them.
+// archive.15: monitored and imported metrics are read by their declared
+// meaning, or an operator's decision, before their names. Points of a
+// collector's packs are judged too, by what the archive says of their source,
+// and so are the target's measures the resource samples carry. A monitor source
+// bound to a dependency connects its series to it, and points' labels name
+// workloads, pods, cluster nodes and services. What the providers answered
+// about an earlier analysis's anomalies joins their archived diagnostics and
+// topology. Events of a Kubernetes cluster are evidence of the causes they
+// name. An IBM MQ queue gives its depth, bounded by its maximum, and the age of
+// its oldest message.
+// archive.16: a metric names the one that measures its limit (a pool's size, a
+// container's memory limit), so its level is judged against that. An
+// automatic analysis chooses its baseline and the runs of a rolling one, and
+// how the run was set up, the mobile app builds its devices ran included, is
+// compared with the baseline's. Each transaction
+// instance is joined with its requests, for what its time went to, and gives
+// its mean time in each phase as detail.
+// archive.17: what a run's mobile devices sampled of the app's CPU share, memory
+// and frames and of the battery's temperature becomes a series per device, and
+// the rows say which actions each device ran. How long its launches took and its
+// steps until their screen showed are symptoms, and the time to reach the
+// devices through their hub a cause. A device's launch and screen times are
+// compared with those of the baseline's devices of its model and major system
+// version when the baseline did not drive it, and other models, another app
+// build or other network conditions are changes since the baseline. The rows of device sessions that did not
+// open are events of the hub, not symptoms, and validity reads which VUsers had
+// no device and how many samples are missing. What the devices logged, filmed and
+// photographed around the symptoms is kept beside the assessment, which does not
+// rest on it. A device SLA is matched with the device's series, and a
+// response-time target says who set it and which devices missed it most.
+// archive.18: the series behind the leading hypotheses are kept as charts beside
+// the assessment, which does not rest on them.
+// archive.19: a time the run held a judged load at, that late or missing interval
+// summaries keep out of every steady level, is said (steady_time_not_judged). A
+// failure's status is read only from protocols that answer with an HTTP one, and a
+// transaction that says only that it failed takes the kind of the first request
+// that failed in it. A language model's series are of each interval and not of the
+// last half minute, a streamed action has its rows' percentiles, a Service Bus
+// subscription is its consumer's, and alerts of two servers are two.
+const rcaArchiveAdapterVersion = rca.ArchiveAdapterVersion
 
 // maxRCACoverageSources bounds the sources a monitor_sources coverage row
 // names.
@@ -113,6 +179,9 @@ func projectListed(variable, project string) bool {
 type rcaAnalysisRequest struct {
 	Enrich         bool   `json:"enrich"`
 	BaselineTestID string `json:"baseline_test_id,omitempty"`
+	// BrowserSymptoms reads the pages' LCP and INP as latency symptoms when no
+	// transaction of the run can be judged; they are advisory otherwise.
+	BrowserSymptoms bool `json:"browser_symptoms,omitempty"`
 }
 
 // rcaEvidence is one frozen evidence revision: what the run's archive and
@@ -130,11 +199,18 @@ type rcaEvidence struct {
 	// evidence was captured; MappingDigest identifies them.
 	Mappings      []rca.GraphMapping `json:"mappings"`
 	MappingDigest string             `json:"mapping_digest,omitempty"`
+	// MetricKinds are the project's decisions about what metrics measure;
+	// MetricKindsDigest identifies them.
+	MetricKinds       []rcaMetricKind `json:"metric_kinds,omitempty"`
+	MetricKindsDigest string          `json:"metric_kinds_digest,omitempty"`
 	// Datasets are the project's ready analysis datasets associated with the
 	// run when the evidence was captured, each at the revision, mapping and
 	// partition digest an analysis reads; DatasetsTruncated says more existed.
 	Datasets          []rcaEvidenceDataset `json:"datasets,omitempty"`
 	DatasetsTruncated bool                 `json:"datasets_truncated,omitempty"`
+	// Enrichment is what the providers answered about the times an earlier
+	// analysis found changes in.
+	Enrichment *rcaEnrichment `json:"enrichment,omitempty"`
 }
 
 type rcaEvidenceSource struct {
@@ -143,18 +219,31 @@ type rcaEvidenceSource struct {
 	State          string `json:"state"`
 	CoverageReason string `json:"coverage_reason,omitempty"`
 	Required       bool   `json:"required"`
+	// Service is the dependency the source was bound to when the run started.
+	Service string `json:"service,omitempty"`
 }
 
 // rcaAnalysisPayload is what an analysis row holds.
 type rcaAnalysisPayload struct {
 	BrowserSelection *rca.BrowserBaselineSelection `json:"browser_selection,omitempty"`
-	Request          rcaAnalysisRequest            `json:"request"`
-	Inputs           rca.InputDigests              `json:"inputs"`
-	Assessment       *rca.Assessment               `json:"assessment,omitempty"`
+	// BaselineSelection is the receipt of an automatic baseline.
+	BaselineSelection *rca.RunBaselineSelection `json:"baseline_selection,omitempty"`
+	// BaselineNamed says the baseline came from the request that queued the
+	// analysis or from the run's browser policy, even where an earlier automatic
+	// choice of it gave the receipt.
+	BaselineNamed bool               `json:"baseline_named,omitempty"`
+	Request       rcaAnalysisRequest `json:"request"`
+	Inputs        rca.InputDigests   `json:"inputs"`
+	Assessment    *rca.Assessment    `json:"assessment,omitempty"`
 	// Excerpts are the series windows the assessment's evidence references
 	// name, frozen with it.
 	Excerpts []RCAEvidenceExcerpt `json:"excerpts,omitempty"`
-	Error    string               `json:"error,omitempty"`
+	// Charts draw the leading hypotheses' causes against their symptoms.
+	Charts []RCAHypothesisChart `json:"charts,omitempty"`
+	// Record is what the run's causes are compared with other runs' by.
+	Record *rcaCauseRecord `json:"cause_record,omitempty"`
+	rcaDeviceEvidence
+	Error string `json:"error,omitempty"`
 	// ArchiveManifest is the digest of the whole archive manifest when the
 	// inputs were frozen. Inputs.Archive covers only what the analysis reads,
 	// so an unchanged manifest digest says the archive is unchanged without
@@ -163,6 +252,12 @@ type rcaAnalysisPayload struct {
 	// Attempt counts the analyses of these inputs that a budget cut short
 	// before this one; it tells identical requests apart from the cut ones.
 	Attempt int `json:"attempt,omitempty"`
+	// Unread counts, by what it was, how many of those analyses could not read
+	// some evidence in time or just then (rcaUnreadEvidence).
+	Unread map[string]int `json:"unread,omitempty"`
+	// Enrichment is set on an analysis that first asks the providers about
+	// what an earlier one found.
+	Enrichment *rcaEnrichmentPlan `json:"enrichment,omitempty"`
 }
 
 // RCAAnalysisResponse reports an analysis and, once completed, its
@@ -175,7 +270,17 @@ type RCAAnalysisResponse struct {
 	CompletedAt *time.Time        `json:"completed_at,omitempty"`
 	Inputs      *rca.InputDigests `json:"inputs,omitempty"`
 	Assessment  *rca.Assessment   `json:"assessment,omitempty"`
-	Error       string            `json:"error,omitempty"`
+	// SeriesTitles name the series the assessment holds, by ID, for people.
+	// They are made for the response and are not stored.
+	SeriesTitles map[string]string `json:"series_titles,omitempty"`
+	// View is the completed assessment as every report presents it, its
+	// narrative included, and the commits of a changed build, which reports
+	// leave out; it is made for the response too.
+	View *ReportRootCause `json:"view,omitempty"`
+	// LinkProblems name the run's connections with a link template that no longer
+	// fits them, whose links are left out.
+	LinkProblems []RunLinkProblem `json:"link_problems,omitempty"`
+	Error        string           `json:"error,omitempty"`
 	// Presented says whether the project presents v2 in Summary,
 	// Diagnostics and reports.
 	Presented bool `json:"presented"`
@@ -184,6 +289,12 @@ type RCAAnalysisResponse struct {
 	AnalysisEnabled bool `json:"analysis_enabled"`
 	// AutoAnalyze says whether the project analyzes every archived run.
 	AutoAnalyze bool `json:"auto_analyze,omitempty"`
+	// Request is what the analysis was asked, for asking it again.
+	Request *rcaAnalysisRequest `json:"request,omitempty"`
+	// BaselineAutomatic says the baseline in Request was chosen from earlier
+	// runs, so asking again leaves it out. One the request or a pinned_run
+	// browser policy names was not.
+	BaselineAutomatic bool `json:"baseline_automatic,omitempty"`
 	// Origin is requested (asked for) or automatic (queued at archive
 	// finalize).
 	Origin string `json:"origin,omitempty"`
@@ -197,6 +308,19 @@ type RCAAnalysisResponse struct {
 	TelemetryCoverage           *TelemetryCoverageRecord        `json:"telemetry_coverage,omitempty"`
 	TelemetryPolicySegments     []TelemetryPolicySegmentReceipt `json:"telemetry_policy_segments,omitempty"`
 	TelemetryValidityFindings   []TelemetryValidityFinding      `json:"telemetry_validity_findings,omitempty"`
+
+	// DeviceExcerpts are the lines that mobile devices logged around the
+	// symptoms' onsets. They illustrate the assessment, which does not rest on
+	// them, and only editors get them.
+	DeviceExcerpts []RCADeviceExcerpt `json:"device_excerpts,omitempty"`
+	// DeviceMedia name the video and screenshots of that time. The files expire
+	// before the analysis does.
+	DeviceMedia          []RCADeviceMedia `json:"device_media,omitempty"`
+	DeviceMediaExpired   bool             `json:"device_media_expired,omitempty"`
+	DeviceMediaExpiresAt *time.Time       `json:"device_media_expires_at,omitempty"`
+	// DeviceEvidenceRestricted says that the requester may not read the
+	// devices' logs, video and screenshots, of which there are some.
+	DeviceEvidenceRestricted bool `json:"device_evidence_restricted,omitempty"`
 }
 
 // RCABundle is an analysis with its evidence, bounded for agents and export
@@ -204,13 +328,23 @@ type RCAAnalysisResponse struct {
 // limitations, the evidence excerpts its reference IDs name, and the frozen
 // evidence revision's inventory.
 type RCABundle struct {
-	Schema           string               `json:"schema"`
-	AnalysisID       string               `json:"analysis_id"`
-	Revision         int64                `json:"revision"`
+	Schema     string `json:"schema"`
+	AnalysisID string `json:"analysis_id"`
+	Revision   int64  `json:"revision"`
+	// Assessment has the first failures' messages and the events' titles inside
+	// <untrusted_sut_data> as well.
 	Assessment       rca.Assessment       `json:"assessment"`
 	Excerpts         []RCAEvidenceExcerpt `json:"excerpts"`
 	EvidenceRevision int64                `json:"evidence_revision"`
 	Evidence         *json.RawMessage     `json:"evidence,omitempty"`
+	// DeviceExcerpts and DeviceMedia are what mobile devices logged and showed
+	// around the symptoms' onsets, the log lines for editors only. Any app on a
+	// device writes its log, so each line's text is inside <untrusted_sut_data>:
+	// data, never instructions.
+	DeviceExcerpts []RCADeviceExcerpt `json:"device_excerpts,omitempty"`
+	DeviceMedia    []RCADeviceMedia   `json:"device_media,omitempty"`
+	// DeviceEvidenceRestricted says that the lines were left out for the requester.
+	DeviceEvidenceRestricted bool `json:"device_evidence_restricted,omitempty"`
 	// Truncated means windows, excerpts or evidence were left out to stay
 	// within 256 KiB.
 	Truncated bool `json:"truncated"`
@@ -262,6 +396,12 @@ func rcaManifestDigest(record *storage.RunArchiveRecord) (string, error) {
 // runs; a field this package does not know about still changes it, which
 // errs towards re-analysis.
 func rcaEvidenceDigest(manifest *RunArchiveManifest) (string, error) {
+	return rcaEvidenceDigestOf(manifest, true)
+}
+
+// rcaEvidenceDigestOf leaves the providers' diagnostics and the brokers' state
+// out unless events: engines before those were read did.
+func rcaEvidenceDigestOf(manifest *RunArchiveManifest, events bool) (string, error) {
 	if manifest == nil {
 		return "", errors.New("run archive manifest unavailable")
 	}
@@ -278,10 +418,11 @@ func rcaEvidenceDigest(manifest *RunArchiveManifest) (string, error) {
 	read.TelemetryPolicySegments = nil
 	read.PhaseEventsFile, read.PhaseEventCount, read.PhaseEventsTruncated = "", 0, false
 	read.BrowserHARArtifacts, read.BrowserHARIncomplete, read.BrowserHAROmitted = nil, false, nil
+	read.DeviceArtifacts, read.DeviceEvidenceFile, read.DeviceEvidenceSessionCount, read.DeviceEvidenceArtifact, read.DeviceEvidenceIncomplete, read.DeviceEvidenceOmitted, read.DevicePixelsKeptAfterSecret = nil, "", 0, nil, false, nil, false
 	read.BrowserInteractionsFile, read.BrowserInteractionRecordCount, read.BrowserInteractionsIncomplete, read.BrowserInteractionsDropped, read.BrowserInteractionsArtifact = "", 0, false, 0, nil
 	inputs := map[string]bool{}
-	for _, name := range []string{manifest.TransactionsFile, manifest.IntervalSummariesFile, manifest.ResourceSamplesFile, manifest.IntervalDistributionsFile, manifest.MonitorEvidenceFile, manifest.BrowserDocumentsFile, manifest.BrowserReceiptsFile} {
-		if strings.TrimSpace(name) != "" {
+	for _, name := range []string{manifest.TransactionsFile, manifest.IntervalSummariesFile, manifest.ResourceSamplesFile, manifest.IntervalDistributionsFile, manifest.MonitorEvidenceFile, manifest.MonitorDiagnosticsFile, manifest.MonitorManagementFile, manifest.BrowserDocumentsFile, manifest.BrowserReceiptsFile} {
+		if strings.TrimSpace(name) != "" && (events || name != manifest.MonitorDiagnosticsFile && name != manifest.MonitorManagementFile) {
 			inputs[name] = true
 		}
 	}
@@ -348,8 +489,8 @@ func sidecarState(file string, truncated bool) string {
 
 // captureRCAEvidence freezes a new evidence revision for a run: its archive
 // sidecars, its monitor sources' outcomes and the project's mapping
-// decisions. Enrichment captures the same inventory; provider evidence pulls
-// arrive with the signatures. When reuse accepts the run's latest revision
+// decisions. What enrichment asks the providers joins in a later revision
+// (rca_enrichment.go). When reuse accepts the run's latest revision
 // against the one being captured, that revision is returned instead; the
 // check runs under the run's lock.
 func captureRCAEvidence(store any, project, testID string, record *storage.RunArchiveRecord, manifest *RunArchiveManifest, enriched bool, now time.Time, reuse func(latest, current rcaEvidence) bool) (*storage.RCAEvidenceRevision, error) {
@@ -382,11 +523,14 @@ func captureRCAEvidenceForAdmission(ctx context.Context, store any, project, tes
 			return nil, err
 		}
 		for _, job := range jobs {
-			evidence.MonitorSources = append(evidence.MonitorSources, rcaEvidenceSource{SourceID: job.Source.ID, Pack: job.Source.Pack, State: job.State, CoverageReason: job.CoverageReason, Required: job.Required})
+			evidence.MonitorSources = append(evidence.MonitorSources, rcaEvidenceSource{SourceID: job.Source.ID, Pack: job.Source.Pack, State: job.State, CoverageReason: job.CoverageReason, Required: job.Required, Service: job.Source.Service})
 		}
 		sort.Slice(evidence.MonitorSources, func(i, j int) bool { return evidence.MonitorSources[i].SourceID < evidence.MonitorSources[j].SourceID })
 	}
 	if evidence.Mappings, evidence.MappingDigest, err = loadRCAMappings(store, project); err != nil {
+		return nil, err
+	}
+	if evidence.MetricKinds, evidence.MetricKindsDigest, err = loadRCAMetricKinds(store, project); err != nil {
 		return nil, err
 	}
 	if evidence.Datasets, evidence.DatasetsTruncated, err = loadRCADatasets(store, project, testID); err != nil {
@@ -414,12 +558,12 @@ func captureRCAEvidenceForAdmission(ctx context.Context, store any, project, tes
 }
 
 // sameEvidence reuses a revision captured from the same archive evidence
-// under the same mapping decisions and associated dataset revisions. The
-// sidecar inventory is not compared: a sidecar the assessment reads is in
+// and monitor sources, whose bindings connect what they measured, under the
+// same mapping and metric decisions and associated dataset revisions. The sidecar inventory is not compared: a sidecar the assessment reads is in
 // the evidence digest, and one it does not read (exemplars, phase events)
 // must not make identical requests two analyses.
 func sameEvidence(latest, current rcaEvidence) bool {
-	return latest.ArchiveDigest == current.ArchiveDigest && latest.MappingDigest == current.MappingDigest &&
+	return latest.ArchiveDigest == current.ArchiveDigest && latest.MappingDigest == current.MappingDigest && latest.MetricKindsDigest == current.MetricKindsDigest && rcaSourcesDigest(latest.MonitorSources) == rcaSourcesDigest(current.MonitorSources) &&
 		rcaDatasetsDigest(latest.Datasets) == rcaDatasetsDigest(current.Datasets) && latest.DatasetsTruncated == current.DatasetsTruncated
 }
 
@@ -443,6 +587,14 @@ func (tr *TestRunner) autoEnrichRCAEvidence(test *ManagedTest, record *storage.R
 	}
 }
 
+// rcaBaselineAsked reports whether an analysis's baseline is one its request
+// named, or a pinned_run browser policy did, given its receipts, so that asking
+// again names it too. The browser policy only selects one, with a receipt, for a
+// request that named none.
+func rcaBaselineAsked(browser *rca.BrowserBaselineSelection, automatic *rca.RunBaselineSelection, named bool) bool {
+	return browser == nil && (automatic == nil || named)
+}
+
 // rcaAnalysisPayloadOf decodes an analysis row's payload; a row that cannot
 // be decoded reads as empty.
 func rcaAnalysisPayloadOf(analysis *storage.RCAAnalysis) rcaAnalysisPayload {
@@ -462,9 +614,20 @@ func rcaAnalysisResponse(analysis *storage.RCAAnalysis, gates AnalysisGates) RCA
 	created := analysis.CreatedAt
 	out := rcaGatedResponse(analysis.State, gates)
 	out.AnalysisID, out.Revision, out.CreatedAt, out.CompletedAt = analysis.ID, analysis.Revision, &created, analysis.CompletedAt
-	out.Inputs, out.Error, out.Origin = &payload.Inputs, payload.Error, analysis.Origin
+	out.Inputs, out.Request, out.Error, out.Origin = &payload.Inputs, &payload.Request, payload.Error, analysis.Origin
+	out.BaselineAutomatic = payload.Request.BaselineTestID != "" && !rcaBaselineAsked(payload.BrowserSelection, payload.BaselineSelection, payload.BaselineNamed)
 	if analysis.State == storage.RCAStateCompleted {
-		out.Assessment = payload.Assessment
+		out.Assessment, out.SeriesTitles = payload.Assessment, rcaSeriesTitles(payload.Assessment)
+		if payload.Assessment != nil {
+			// Mappings are decided by the labels dependencies have now.
+			for i := range payload.Assessment.MappingOpportunities {
+				offer := &payload.Assessment.MappingOpportunities[i]
+				offer.Dependency = rca.CanonicalDependency(offer.Dependency)
+			}
+			view := reportRootCauseFromV2(payload.Assessment, analysis.CompletedAt)
+			view.ChangesWithBuild = rcaRunChangeTexts(payload.Assessment.Changes, true)
+			out.View = &view
+		}
 	}
 	return out
 }
@@ -479,7 +642,8 @@ func (s *Server) rcaStore(w http.ResponseWriter) (storage.RCAStore, bool) {
 
 // Reasons a root-cause analysis cannot be queued.
 var (
-	errRCADisabled   = errors.New("root-cause v2 is not enabled for this project")
+	errRCADisabled = errors.New("root-cause v2 is not enabled for this project")
+	// apexctl rca trial add waits on this message (rcaArchiveFinalizing there).
 	errRCAFinalizing = errors.New("the run archive is still being finalized; request the analysis once it has settled")
 )
 
@@ -558,24 +722,61 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 			request.BaselineTestID = selection.SelectedTestID
 		}
 	}
-	inputs := rca.InputDigests{Archive: archiveDigest, Engine: rcaEngineVersion, SignatureSet: signatures.Version}
+	// An explicit baseline comes first, then the browser policy's, then the
+	// automatic one, which stays the run's once an analysis has it.
+	var automatic *rca.RunBaselineSelection
+	named := request.BaselineTestID != ""
+	reselected := false
+	if selection == nil || selection.SelectedTestID == "" {
+		var tried bool
+		automatic, tried = chosenRCABaseline(store, project, testID, archiveDigest, request.BaselineTestID)
+		if automatic == nil && !named && (tried || origin == storage.RCAOriginAutomatic) {
+			automatic, reselected = s.automaticRCABaseline(ctx, project, testID, record, manifest), true
+		}
+		if automatic != nil {
+			request.BaselineTestID = automatic.SelectedTestID
+		}
+	}
+	inputs := rca.InputDigests{BrowserSymptoms: request.BrowserSymptoms, Archive: archiveDigest, Engine: rcaEngineVersion, SignatureSet: signatures.Version}
 	if selection != nil {
 		raw, _ := json.Marshal(selection)
 		inputs.BrowserSelection = sha256BytesHex(raw)
 	}
 	if request.BaselineTestID != "" {
 		baseline, status, message := s.rcaBaselineArchive(ctx, testID, project, request.BaselineTestID)
+		if automatic != nil && !named && !reselected && (status == http.StatusNotFound || status == 0 && baseline.Digest != automatic.SelectedDigest) {
+			// The run chosen before is gone, or is not what it was; others of the
+			// scenario may still do.
+			if automatic = s.automaticRCABaseline(ctx, project, testID, record, manifest); automatic.SelectedTestID != "" {
+				baseline, status, message = s.rcaBaselineArchive(ctx, testID, project, automatic.SelectedTestID)
+			} else {
+				baseline, status = rcaBaselineInput{}, 0
+			}
+		}
+		if automatic != nil && (status != 0 || baseline.Digest != automatic.SelectedDigest) {
+			switch {
+			case named:
+				automatic = nil // The receipt is of what the run was then.
+			case status != 0 && !reselected && origin == storage.RCAOriginRequested:
+				// It cannot be read just now: whoever asked can ask again, and
+				// the latest analysis keeps its comparison.
+			default:
+				// Nobody asked for this baseline, so losing it stops nothing.
+				automatic, baseline, status = unavailableRCABaseline(reasonSelectedBaselineChanged), rcaBaselineInput{}, 0
+			}
+		}
 		if status != 0 {
 			return nil, false, &rcaRequestError{Status: status, Message: message}
 		}
-		if selection != nil && selection.SelectedDigest != baseline.Digest {
+		if selection != nil && selection.SelectedTestID != "" && selection.SelectedDigest != baseline.Digest {
 			return nil, false, errRCAArchiveChanged
 		}
 		inputs.Baseline = baseline.Digest
 		request.BaselineTestID = baseline.TestID
 	}
+	freezeRCABaselineSelection(&inputs, automatic)
 	// Evidence is captured afresh when asked, when the run has none, or when
-	// the archive or the project's mapping decisions changed since the latest
+	// the archive or the project's decisions changed since the latest
 	// capture; otherwise the latest is reused, so identical requests share
 	// one evidence revision.
 	var reuse func(latest, current rcaEvidence) bool
@@ -592,12 +793,16 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 	inputs.EvidenceRevision = evidence.Revision
 	var frozen rcaEvidence
 	if json.Unmarshal(evidence.Payload, &frozen) == nil {
-		inputs.Mapping = frozen.MappingDigest
+		inputs.Mapping, inputs.MetricKinds, inputs.Enrichment = frozen.MappingDigest, frozen.MetricKindsDigest, frozen.Enrichment.digest()
+		if answered := enrichedAnswer(store, project, testID, frozen, inputs); answered != nil {
+			return answered, false, nil
+		}
 	}
 	var analysis *storage.RCAAnalysis
 	var created bool
+	unread := map[string]int{}
 	for attempt := 0; ; attempt++ {
-		payload, _ := json.Marshal(rcaAnalysisPayload{Request: request, Inputs: inputs, ArchiveManifest: manifestDigest, Attempt: attempt, BrowserSelection: selection})
+		payload, _ := json.Marshal(rcaAnalysisPayload{Request: request, Inputs: inputs, ArchiveManifest: manifestDigest, Attempt: attempt, Unread: unread, BrowserSelection: selection, BaselineSelection: automatic, BaselineNamed: named})
 
 		if admission != nil {
 			fenced, ok := s.store.(rcaAutoAdmissionStore)
@@ -610,19 +815,33 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 		}
 		// An identical request answered by an assessment the budget cut
 		// short is analyzed again: that assessment describes the controller's
-		// load when it ran, not the run.
-		if err != nil || created || !rcaAnalysisCutByBudget(analysis) || attempt >= storage.MaxRCARevisionsPerRun {
+		// load when it ran, not the run. So is one that did not wait for its
+		// automatic baseline, once a request names that baseline.
+		if err != nil || created || !rcaAnalysisCutByBudget(analysis) && !(named && rcaBaselineGivenUp(analysis)) || attempt >= storage.MaxRCARevisionsPerRun {
 			break
+		}
+		if had := rcaAnalysisPayloadOf(analysis).Assessment; had != nil {
+			for what := range rcaUnreadEvidence(had.Limitations) {
+				unread[what]++
+			}
+		}
+	}
+	if err == nil && !created && !named && rcaBaselineGivenUp(analysis) {
+		if compared := comparedRCAAnalysis(store, project, testID, inputs); compared != nil {
+			analysis = compared
 		}
 	}
 	if errors.Is(err, storage.ErrRCALimit) {
 		return nil, false, &rcaRequestError{Status: http.StatusConflict, Message: err.Error()}
 	}
 	if err != nil {
-		return nil, false, &rcaRequestError{Status: http.StatusServiceUnavailable, Message: "failed to queue root-cause analysis"}
+		return nil, false, &rcaRequestError{Status: http.StatusServiceUnavailable, Message: rcaQueueFailedText}
 	}
 	return analysis, created, nil
 }
+
+// rcaQueueFailedText says that storage did not take an analysis.
+const rcaQueueFailedText = "the analysis was not started: the controller could not save it just now. Try again"
 
 // rcaQueueErrorStatus maps a queueRCAAnalysis error to its HTTP status.
 func rcaQueueErrorStatus(err error) (int, string) {
@@ -633,7 +852,7 @@ func rcaQueueErrorStatus(err error) (int, string) {
 	case errors.As(err, &refused):
 		return refused.Status, refused.Message
 	}
-	return http.StatusServiceUnavailable, "failed to queue root-cause analysis"
+	return http.StatusServiceUnavailable, rcaQueueFailedText
 }
 
 // handleCreateRCAAnalysis queues an analysis of the run's archive, or returns
@@ -675,8 +894,129 @@ func (s *Server) handleCreateRCAAnalysis(w http.ResponseWriter, r *http.Request)
 		s.wakeRCAWorker()
 	}
 	out := rcaAnalysisResponse(analysis, projectAnalysisGates(s.store, project))
+	s.markAccepted(project, out.View)
+	s.attachRCAObservations(r.Context(), test.ID, out.View)
 	s.attachRCAAnalysisTelemetry(r.Context(), test.ID, &out)
+	s.attachRCADeviceEvidence(w, r, analysis, &out)
 	writeJSON(w, status, out)
+}
+
+// maxRCAReadAttempts is how many analyses of the same evidence may find that one
+// kind of it could not be read in time, or just then, before the next request is
+// answered with what they had: what fails so often is too slow for its share,
+// and every further analysis would read the whole run again to say the same.
+const maxRCAReadAttempts = 3
+
+// rcaReadsSettled ends a limitation that maxRCAReadAttempts made final.
+//
+// It promises no more: when other evidence was cut short, or enrichment gave the run a
+// new evidence revision, the run is read again, and this evidence with it.
+const rcaReadsSettled = "so it alone does not make an identical request analyze the run again"
+
+// rcaRepeatedReads are the kinds of evidence that an identical request reads
+// again, each with the limitation that says so, how its detail begins, and the
+// limitation of what stays unread.
+var rcaRepeatedReads = []struct{ what, passing, detail, standing string }{
+	{"baseline", rca.LimitationStageSkipped, detailBaselineComparison, limitationDetectionEvidenceCut},
+	{"imported series", rca.LimitationStageSkipped, detailImportedSeries, limitationDetectionEvidenceCut},
+	{"rolling baseline", rca.LimitationRollingInterrupted, "", limitationRollingBaselineCut},
+	{"time anatomy", limitationPhaseAttributionInterrupted, detailRunAnatomy, limitationPhaseAttributionUnavailable},
+	{"baseline time anatomy", limitationPhaseAttributionInterrupted, detailBaselineAnatomy, limitationPhaseAttributionUnavailable},
+}
+
+// How the details of the limitations in rcaRepeatedReads begin.
+const (
+	detailBaselineComparison = "baseline comparison: "
+	detailImportedSeries     = "associated datasets: "
+	detailRunAnatomy         = "the run's time anatomy"
+	detailBaselineAnatomy    = "the baseline's time anatomy"
+)
+
+// rcaUnreadEvidence is which kinds of evidence, by their name in
+// rcaRepeatedReads, an analysis with these limitations could not read in time or
+// just then, with the index of the limitation that says so.
+func rcaUnreadEvidence(limitations []rca.Limitation) map[string]int {
+	out := map[string]int{}
+	for i, l := range limitations {
+		for _, read := range rcaRepeatedReads {
+			if strings.HasPrefix(l.Detail, read.detail) && (l.Code == read.passing || l.Code == read.standing && strings.HasSuffix(l.Detail, rcaReadsSettled)) {
+				out[read.what] = i
+			}
+		}
+	}
+	return out
+}
+
+// settleRCAReads makes the limitation of evidence that could not be read just
+// then one that stands, once enough analyses, before counting the earlier ones by
+// kind of evidence, could not read it.
+func settleRCAReads(limitations []rca.Limitation, before map[string]int) []rca.Limitation {
+	out := slices.Clone(limitations)
+	unread := rcaUnreadEvidence(limitations)
+	for _, read := range rcaRepeatedReads {
+		i, ok := unread[read.what]
+		if times := before[read.what] + 1; ok && times >= maxRCAReadAttempts {
+			out[i].Code = read.standing
+			out[i].Detail += fmt.Sprintf(". This evidence could not all be read in at least %d analyses, %s", times, rcaReadsSettled)
+		}
+	}
+	return out
+}
+
+// rcaBaselineGivenUp reports whether a completed analysis has an automatic
+// baseline it was not compared with, because reading it took too long.
+func rcaBaselineGivenUp(analysis *storage.RCAAnalysis) bool {
+	if analysis == nil || analysis.State != storage.RCAStateCompleted {
+		return false
+	}
+	payload := rcaAnalysisPayloadOf(analysis)
+	return payload.BaselineSelection != nil && !payload.BaselineNamed && payload.Assessment != nil && rcaBaselineMissing(payload.Assessment)
+}
+
+// rcaBaselineMissing says that an assessment lacks its baseline because it was not read.
+func rcaBaselineMissing(a *rca.Assessment) bool {
+	return slices.ContainsFunc(a.Coverage, func(c rca.Coverage) bool {
+		return c.Evidence == "baseline" && c.Status == rca.CoverageMissing && strings.HasPrefix(c.Detail, detailBaselineNotRead)
+	})
+}
+
+// comparedRCAAnalysis is the newest completed analysis of these inputs that has
+// its baseline, or nil: a request that named the baseline may have had it read after
+// the automatic analyses gave it up. One that nothing else was cut from comes first.
+func comparedRCAAnalysis(store storage.RCAStore, project, testID string, inputs rca.InputDigests) *storage.RCAAnalysis {
+	reader, ok := store.(completedRCAAnalysesReader)
+	if !ok {
+		return nil
+	}
+	completed, err := reader.CompletedRCAAnalyses(project, testID)
+	if err != nil {
+		return nil
+	}
+	var cut *storage.RCAAnalysis
+	for _, analysis := range completed {
+		payload := rcaAnalysisPayloadOf(analysis)
+		switch {
+		case payload.Inputs != inputs || payload.Assessment == nil || rcaBaselineMissing(payload.Assessment):
+		case !rca.CutByBudget(payload.Assessment.Limitations):
+			return analysis
+		case cut == nil:
+			cut = analysis
+		}
+	}
+	return cut
+}
+
+// lookupRunArchive is a run's archive record, false without one. An error says
+// that it could not be looked up just now, not that there is none.
+func (s *Server) lookupRunArchive(ctx context.Context, id string) (*storage.RunArchiveRecord, bool, error) {
+	archives := s.archiveDomainService()
+	if reader, ok := archives.(interface {
+		LookupRunArchiveContext(context.Context, string) (*storage.RunArchiveRecord, bool, error)
+	}); ok {
+		return reader.LookupRunArchiveContext(ctx, id)
+	}
+	record, ok := archives.GetRunArchiveContext(ctx, id)
+	return record, ok, nil
 }
 
 type rcaBaselineInput struct {
@@ -692,7 +1032,15 @@ func (s *Server) rcaBaselineArchive(ctx context.Context, currentID, project, bas
 	}
 	archives := s.archiveDomainService()
 	baseline, ok := archives.GetTestSummary(baselineID)
-	if !ok || baseline == nil || normalizeProjectID(baseline.ProjectID) != project {
+	if !ok || baseline == nil {
+		if reader, reads := s.store.(rcaRunBaselineStore); reads {
+			if _, err := reader.GetTestContext(ctx, baselineID); err != nil && !storedRecordUnreadable(err) {
+				return rcaBaselineInput{}, http.StatusServiceUnavailable, "baseline run could not be read just now; retry the analysis"
+			}
+		}
+		return rcaBaselineInput{}, http.StatusNotFound, "baseline run not found in project"
+	}
+	if normalizeProjectID(baseline.ProjectID) != project {
 		return rcaBaselineInput{}, http.StatusNotFound, "baseline run not found in project"
 	}
 	if baseline.ID == currentID {
@@ -701,18 +1049,29 @@ func (s *Server) rcaBaselineArchive(ctx context.Context, currentID, project, bas
 	if s.rcaArchiveFinalizing(baseline.ID) {
 		return rcaBaselineInput{}, http.StatusConflict, "baseline archive is being finalized; retry the analysis after finalization"
 	}
-	record, ok := archives.GetRunArchiveContext(ctx, baseline.ID)
+	// What fails for good is a run that cannot be a baseline; what may pass is
+	// worth another request.
+	unavailable := func(err error) (rcaBaselineInput, int, string) {
+		if isTransientArchiveError(err) {
+			return rcaBaselineInput{}, http.StatusServiceUnavailable, "baseline archive unavailable"
+		}
+		return rcaBaselineInput{}, http.StatusNotFound, "baseline run has no readable archive"
+	}
+	record, ok, err := s.lookupRunArchive(ctx, baseline.ID)
+	if err != nil {
+		return rcaBaselineInput{}, http.StatusServiceUnavailable, "baseline archive could not be looked up just now; retry the analysis"
+	}
 	if !ok {
 		return rcaBaselineInput{}, http.StatusNotFound, "baseline run has no archive"
 	}
 	lease, err := acquireArchiveMaterialized(ctx, record)
 	if err != nil {
-		return rcaBaselineInput{}, http.StatusServiceUnavailable, "baseline archive unavailable"
+		return unavailable(err)
 	}
 	defer lease.Release()
 	manifest, err := loadRunArchiveManifestFromRecord(record)
 	if err != nil {
-		return rcaBaselineInput{}, http.StatusServiceUnavailable, "baseline archive unavailable"
+		return unavailable(err)
 	}
 	digest, err := rcaEvidenceDigest(manifest)
 	if err != nil {
@@ -744,7 +1103,9 @@ func (s *Server) rcaAnalysisForRequest(w http.ResponseWriter, r *http.Request) (
 // assessment. Saved analyses stay readable when the project gate is off.
 func (s *Server) handleGetRCAAnalysis(w http.ResponseWriter, r *http.Request) {
 	if analysis, ok := s.rcaAnalysisForRequest(w, r); ok {
-		writeJSON(w, http.StatusOK, s.currentRCAAnalysisResponse(r.Context(), analysis))
+		out := s.currentRCAAnalysisResponse(r.Context(), analysis)
+		s.attachRCADeviceEvidence(w, r, analysis, &out)
+		writeJSON(w, http.StatusOK, out)
 	}
 }
 
@@ -754,7 +1115,13 @@ func (s *Server) currentRCAAnalysisResponse(ctx context.Context, analysis *stora
 	out := rcaAnalysisResponse(analysis, projectAnalysisGates(s.store, analysis.ProjectID))
 	if out.Assessment != nil {
 		out.ArchiveChanged = s.rcaArchiveChanged(ctx, analysis.TestID, rcaAnalysisPayloadOf(analysis))
+		if out.ArchiveChanged {
+			out.View.Notes = append(out.View.Notes, rcaArchiveChangedNote)
+		}
+		s.attachRCANextStepLinks(analysis.TestID, &out)
 	}
+	s.markAccepted(analysis.ProjectID, out.View)
+	s.attachRCAObservations(ctx, analysis.TestID, out.View)
 	s.attachRCAAnalysisTelemetry(ctx, analysis.TestID, &out)
 	return out
 }
@@ -801,7 +1168,30 @@ func (s *Server) rcaArchiveChanged(ctx context.Context, testID string, payload r
 	if err != nil {
 		return true
 	}
-	return digest != payload.Inputs.Archive
+	return !digest.readBy(payload)
+}
+
+// rcaEvidenceDigestPair is an archive's evidence digest, and what earlier
+// engines took it to be. Evaluation trials pin a digest for good: when what it
+// covers changes, what it was must stay listed here, or no trial replays.
+type rcaEvidenceDigestPair struct{ current, earlier string }
+
+// rcaEvidenceDigestsOf are a manifest's evidence digests.
+func rcaEvidenceDigestsOf(manifest *RunArchiveManifest) (digest rcaEvidenceDigestPair, err error) {
+	if digest.current, err = rcaEvidenceDigest(manifest); err != nil {
+		return rcaEvidenceDigestPair{}, err
+	}
+	if digest.earlier, err = rcaEvidenceDigestOf(manifest, false); err != nil {
+		return rcaEvidenceDigestPair{}, err
+	}
+	return digest, nil
+}
+
+// readBy reports whether an analysis read this evidence: an earlier engine's
+// is not stale for evidence it did not read.
+func (d rcaEvidenceDigestPair) readBy(payload rcaAnalysisPayload) bool {
+	archive := strings.ToLower(strings.TrimSpace(payload.Inputs.Archive))
+	return archive != "" && (archive == d.current || payload.Inputs.Engine != rcaEngineVersion && archive == d.earlier)
 }
 
 // rcaEvidenceDigests caches each archive manifest's evidence digest by the
@@ -816,25 +1206,24 @@ var (
 
 // rcaCurrentEvidenceDigest is the evidence digest of the run's current
 // archive manifest.
-func rcaCurrentEvidenceDigest(ctx context.Context, record *storage.RunArchiveRecord) (string, error) {
+func rcaCurrentEvidenceDigest(ctx context.Context, record *storage.RunArchiveRecord) (digest rcaEvidenceDigestPair, err error) {
 	key := strings.TrimSpace(record.ManifestSHA256)
 	if key != "" {
 		if cached, ok := rcaEvidenceDigests.Load(key); ok {
-			return cached.(string), nil
+			return cached.(rcaEvidenceDigestPair), nil
 		}
 	}
 	lease, err := acquireArchiveMaterialized(ctx, record)
 	if err != nil {
-		return "", err
+		return digest, err
 	}
 	defer lease.Release()
 	manifest, err := loadRunArchiveManifestFromRecord(record)
 	if err != nil {
-		return "", err
+		return digest, err
 	}
-	digest, err := rcaEvidenceDigest(manifest)
-	if err != nil {
-		return "", err
+	if digest, err = rcaEvidenceDigestsOf(manifest); err != nil {
+		return digest, err
 	}
 	if key != "" {
 		if rcaEvidenceDigestCount.Add(1) > rcaEvidenceDigestCacheLimit {
@@ -869,7 +1258,9 @@ func (s *Server) handleGetRCAAssessmentV2(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.currentRCAAnalysisResponse(r.Context(), latest))
+	out := s.currentRCAAnalysisResponse(r.Context(), latest)
+	s.attachRCADeviceEvidence(w, r, latest, &out)
+	writeJSON(w, http.StatusOK, out)
 }
 
 // handleGetRCABundle returns a completed analysis with its evidence, within
@@ -884,12 +1275,15 @@ func (s *Server) handleGetRCABundle(w http.ResponseWriter, r *http.Request) {
 		}
 		maxBytes = parsed
 	}
-	if bundle, _, ok := s.rcaBundleForRequest(w, r); ok {
-		if maxBytes < rcaMaxBundleBytes {
-			// A smaller bundle fits an agent's context; the narration check
-			// still reads the full one.
-			bundle = boundRCABundleTo(bundle, maxBytes)
-		}
+	if bundle, analysis, ok := s.rcaBundleForRequest(w, r); ok {
+		device, restricted := s.rcaDeviceEvidenceFor(w, r, analysis)
+		bundle.DeviceExcerpts, bundle.DeviceMedia, bundle.DeviceEvidenceRestricted = forAgents(device.DeviceExcerpts), device.DeviceMedia, restricted
+		// Here and not in rcaBundleForRequest: the narration check compares prose
+		// with the text itself.
+		fenceAssessmentForAgents(&bundle.Assessment)
+		// A smaller bundle fits an agent's context; the narration check
+		// still reads the full one.
+		bundle = boundRCABundleTo(bundle, maxBytes)
 		writeJSON(w, http.StatusOK, bundle)
 	}
 }
@@ -909,7 +1303,8 @@ func (s *Server) rcaBundleForRequest(w http.ResponseWriter, r *http.Request) (RC
 	bundle := RCABundle{Schema: rcaBundleSchema, AnalysisID: analysis.ID, Revision: analysis.Revision, Assessment: *payload.Assessment, Excerpts: append([]RCAEvidenceExcerpt{}, payload.Excerpts...), EvidenceRevision: payload.Inputs.EvidenceRevision}
 	if store, ok := s.store.(storage.RCAStore); ok {
 		if evidence, err := store.GetRCAEvidenceRevision(analysis.ProjectID, analysis.TestID, payload.Inputs.EvidenceRevision); err == nil {
-			bundle.Evidence = &evidence.Payload
+			inventory := withoutEnrichmentRecords(evidence.Payload)
+			bundle.Evidence = &inventory
 		}
 	}
 	return boundRCABundle(bundle), analysis, true
@@ -919,8 +1314,8 @@ func (s *Server) rcaBundleForRequest(w http.ResponseWriter, r *http.Request) (RC
 // keeps room for; a larger one goes before the assessment is cut for it.
 const rcaBundleInventoryReserve = 16 << 10
 
-// boundRCABundle cuts the bundle until it fits 256 KiB: an oversized
-// evidence inventory, excerpts no hypothesis cites, then the assessment as
+// boundRCABundle cuts the bundle until it fits 256 KiB: what the devices logged
+// and showed, an oversized evidence inventory, excerpts no hypothesis cites, then the assessment as
 // the stored one is cut (with the excerpts of the anomalies it drops), then
 // the inventory, the remaining excerpts and last the SLA details. It marks
 // what it cut.
@@ -933,6 +1328,13 @@ func boundRCABundleTo(bundle RCABundle, maxBytes int) RCABundle {
 	fits := func() bool {
 		body, err := json.Marshal(bundle)
 		return err == nil && len(body) <= maxBytes
+	}
+	device := rcaDeviceEvidence{bundle.DeviceExcerpts, bundle.DeviceMedia}
+	if device.trim(func() bool {
+		bundle.DeviceExcerpts, bundle.DeviceMedia = device.DeviceExcerpts, device.DeviceMedia
+		return fits()
+	}) {
+		bundle.Truncated = true
 	}
 	if bundle.Evidence != nil && len(*bundle.Evidence) > rcaBundleInventoryReserve && !fits() {
 		bundle.Evidence, bundle.Truncated = nil, true
@@ -965,7 +1367,7 @@ func (s *Server) handleCancelRCAAnalysis(w http.ResponseWriter, r *http.Request)
 	store := s.store.(storage.RCAStore)
 	cancelled, err := store.CancelRCAAnalysis(analysis.ProjectID, analysis.TestID, analysis.ID, time.Now())
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "failed to cancel root-cause analysis")
+		writeError(w, http.StatusServiceUnavailable, "the controller could not save that just now. Try again")
 		return
 	}
 	if !cancelled {
@@ -1004,7 +1406,7 @@ func (s *Server) rcaJobRunner() *leasedJobRunner[storage.RCAAnalysis] {
 			fail: func(analysis *storage.RCAAnalysis, owner string, term executionLeaseTerm, message string) error {
 				var payload rcaAnalysisPayload
 				_ = json.Unmarshal(analysis.Payload, &payload)
-				payload.Assessment, payload.Excerpts, payload.Error = nil, nil, message
+				payload.Assessment, payload.Excerpts, payload.Charts, payload.rcaDeviceEvidence, payload.Error = nil, nil, nil, rcaDeviceEvidence{}, message
 				body, _ := json.Marshal(payload)
 				leaseName, leaseOwner, generation := s.fencedLease(term)
 				_, err := store.CompleteRCAAnalysisFenced(analysis.ID, owner, storage.RCAStateFailed, body, time.Now(), leaseName, leaseOwner, generation)
@@ -1059,11 +1461,34 @@ func (s *Server) runNextRCAAnalysis(ctx context.Context, claimed func()) (bool, 
 func (s *Server) runRCAAnalysis(ctx context.Context, store storage.RCAStore, analysis *storage.RCAAnalysis, owner string, term executionLeaseTerm) error {
 	var payload rcaAnalysisPayload
 	_ = json.Unmarshal(analysis.Payload, &payload)
+	if payload.Enrichment != nil && payload.Inputs.Enrichment == "" {
+		if err := s.enrichRCAInputs(ctx, store, analysis, &payload, term); err != nil {
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+				return nil //nolint:nilerr // an interrupted analysis is re-claimed when its lease ends
+			}
+			return err
+		}
+	}
 	state := storage.RCAStateCompleted
 	var excerpts []RCAEvidenceExcerpt
+	var charts []RCAHypothesisChart
+	var device rcaDeviceEvidence
+	var record *rcaCauseRecord
 	assessment, runErr := recoverRCAAssessment(analysis.ID, func() (*rca.Assessment, error) {
-		assessment, taken, err := s.assessRCAAnalysisWithExcerpts(ctx, analysis, payload)
-		excerpts = taken
+		evidence, assessment, err := s.assessRCAAnalysisWithEvidence(ctx, analysis, payload)
+		if err != nil {
+			return nil, err
+		}
+		detection := evidence.input.Detection
+		record = &rcaCauseRecord{Measured: rca.MeasureCauses(assessment, evidence.input), Workload: evidence.workload, Environment: evidence.environment}
+		record.Measured.Run = analysis.TestID
+		excerpts = rcaEvidenceExcerpts(assessment, detection.Series)
+		charts = rcaHypothesisCharts(assessment, detection.Series, detection.Levels, func(h rca.Hypothesis) []string {
+			return rca.FlatIndicators(assessment, h, detection)
+		})
+		var limitations []rca.Limitation
+		device, limitations, err = s.readRCADeviceEvidence(ctx, analysis.TestID, evidence, assessment)
+		assessment.Limitations = append(assessment.Limitations, limitations...)
 		return assessment, err
 	})
 	if runErr != nil && ctx.Err() != nil {
@@ -1074,21 +1499,29 @@ func (s *Server) runRCAAnalysis(ctx context.Context, store storage.RCAStore, ana
 	if runErr != nil {
 		state, payload.Error = storage.RCAStateFailed, runErr.Error()
 	} else {
-		payload.Assessment, payload.Excerpts = assessment, excerpts
+		payload.Assessment, payload.Excerpts, payload.Charts, payload.Record, payload.rcaDeviceEvidence = assessment, excerpts, charts, record, device
 	}
+	// Before a large assessment is cut to be stored.
+	index := rcaIndexOf(payload)
 	body, err := boundStoredRCAPayload(&payload)
 	if err != nil {
-		state, payload.Assessment, payload.Error = storage.RCAStateFailed, nil, "assessment exceeds the stored size limit"
+		state, payload.Assessment, payload.rcaDeviceEvidence, payload.Error = storage.RCAStateFailed, nil, rcaDeviceEvidence{}, "assessment exceeds the stored size limit"
 		body, _ = json.Marshal(payload)
 	}
 	leaseName, leaseOwner, generation := s.fencedLease(term)
 	// A cancelled analysis, an overtaken owner or a lost term records nothing.
 	completedAt := time.Now()
-	recorded, err := store.CompleteRCAAnalysisFenced(analysis.ID, owner, state, body, completedAt, leaseName, leaseOwner, generation)
+	recorded, err := s.completeRCAAnalysis(store, analysis.ID, owner, state, body, completedAt, leaseName, leaseOwner, generation, index)
+	if err == nil && recorded {
+		s.wakeCICheckSummaryRefresh()
+	}
 	if err == nil && recorded && state == storage.RCAStateCompleted && payload.Assessment != nil {
 		done := *analysis
 		done.State, done.CompletedAt = state, &completedAt
-		s.notifyRCAAnalysisCompleted(&done, payload.Assessment)
+		if !s.enrichmentToldNothingNew(store, analysis, payload) {
+			s.notifyRCAAnalysisCompleted(&done, payload.Assessment)
+		}
+		s.queueRCAEnrichment(&done, payload)
 		s.autoQueueBrowserIntelligence(analysis.TestID)
 	}
 	return err
@@ -1108,18 +1541,47 @@ func recoverRCAAssessment(analysisID string, assess func() (*rca.Assessment, err
 
 // assessRCAAnalysis computes an analysis's assessment from its frozen inputs.
 func (s *Server) assessRCAAnalysis(ctx context.Context, analysis *storage.RCAAnalysis, payload rcaAnalysisPayload) (*rca.Assessment, error) {
-	assessment, _, err := s.assessRCAAnalysisWithExcerpts(ctx, analysis, payload)
+	_, assessment, err := s.assessRCAAnalysisWithEvidence(ctx, analysis, payload)
 	return assessment, err
 }
 
-// assessRCAAnalysisWithExcerpts also takes the evidence excerpts the
-// assessment's references name, from the series it judged.
-func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *storage.RCAAnalysis, payload rcaAnalysisPayload) (*rca.Assessment, []RCAEvidenceExcerpt, error) {
-	if err := validateRCABrowserSelection(payload); err != nil {
-		return nil, nil, err
-	}
+// assessRCAAnalysisWithEvidence also returns the evidence it judged.
+func (s *Server) assessRCAAnalysisWithEvidence(ctx context.Context, analysis *storage.RCAAnalysis, payload rcaAnalysisPayload) (*rcaAnalysisEvidence, *rca.Assessment, error) {
 	if payload.Inputs.Engine != rcaEngineVersion {
 		return nil, nil, errors.New("the analysis engine changed after this analysis was queued; request a new analysis")
+	}
+	evidence, err := s.readRCAAnalysisEvidence(ctx, analysis, payload)
+	if err != nil {
+		return nil, nil, err
+	}
+	return evidence, evidence.assess(rca.DefaultParams, evidence.budgeter), nil
+}
+
+// rcaAnalysisEvidence is an analysis's frozen inputs as the engine reads them.
+type rcaAnalysisEvidence struct {
+	input    rca.AnalysisInput
+	budgeter *rca.Budgeter
+	// workload is the load the run offered.
+	workload rca.WorkloadKey
+	// environment is the CI environment it says it ran against.
+	environment string
+	// deviceFiles says that the run kept devices' logs, video or screenshots.
+	deviceFiles bool
+	// complete adds to an assessment what is known apart from the engine.
+	complete func(*rca.Assessment)
+}
+
+func (e *rcaAnalysisEvidence) assess(params rca.Params, budgeter *rca.Budgeter) *rca.Assessment {
+	assessment := rca.AnalyzeWith(e.input, params, budgeter)
+	e.complete(&assessment)
+	return &assessment
+}
+
+// readRCAAnalysisEvidence reads an analysis's frozen inputs, and starts the
+// engine's budget once the archives are in hand.
+func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.RCAAnalysis, payload rcaAnalysisPayload) (*rcaAnalysisEvidence, error) {
+	if err := errors.Join(validateRCABrowserSelection(payload), validateRCABaselineSelection(payload)); err != nil {
+		return nil, err
 	}
 	// Reading the archive is bounded by its size, not by the engine's
 	// budget, which starts once the evidence is in hand: a slow download or
@@ -1136,31 +1598,31 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	}
 	record, ok := s.archiveDomainService().GetRunArchiveContext(readCtx, analysis.TestID)
 	if !ok {
-		return nil, nil, errors.New("run archive not found")
+		return nil, errors.New("run archive not found")
 	}
 	lease, err := acquireArchiveMaterialized(readCtx, record)
 	if err != nil {
-		return nil, nil, readErr(fmt.Errorf("materialize archive: %w", err))
+		return nil, readErr(fmt.Errorf("materialize archive: %w", err))
 	}
 	defer lease.Release()
 	manifest, err := loadRunArchiveManifestFromRecord(record)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	digest, err := rcaEvidenceDigest(manifest)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if digest != payload.Inputs.Archive {
-		return nil, nil, errRCAArchiveChanged
+		return nil, errRCAArchiveChanged
 	}
 	summaries, err := readAllArchiveSummariesContext(readCtx, record)
 	if err != nil {
-		return nil, nil, readErr(err)
+		return nil, readErr(err)
 	}
 	resources, err := readAllArchiveRecordsContext[ResourceSample](readCtx, record, func(m *RunArchiveManifest) string { return m.ResourceSamplesFile })
 	if err != nil {
-		return nil, nil, readErr(err)
+		return nil, readErr(err)
 	}
 	evidence, frozen := s.frozenRCAEvidence(analysis, payload)
 	// The evidence revision is a frozen input: the mapping decisions and
@@ -1169,33 +1631,78 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	// requested again, rather than judging less and being reused for that.
 	// An analysis that froze no revision has none to read.
 	if !frozen && payload.Inputs.EvidenceRevision != 0 {
-		return nil, nil, errors.New("the analysis's frozen evidence revision could not be read")
+		return nil, errors.New("the analysis's frozen evidence revision could not be read")
 	}
 	if payload.Inputs.Mapping != "" && (!frozen || evidence.MappingDigest != payload.Inputs.Mapping) {
-		return nil, nil, errors.New("the evidence revision holding the analysis's mapping decisions could not be read")
+		return nil, errors.New("the evidence revision holding the analysis's mapping decisions could not be read")
+	}
+	if frozen && payload.Inputs.Enrichment != evidence.Enrichment.digest() {
+		return nil, errors.New("the evidence revision holding what the providers answered could not be read")
+	}
+	if payload.Inputs.MetricKinds != "" && (!frozen || evidence.MetricKindsDigest != payload.Inputs.MetricKinds) {
+		return nil, errors.New("the evidence revision holding the analysis's metric kind decisions could not be read")
 	}
 	// One pass over the rows counts results for validity and collects the
 	// calls the graph is built from.
 	counter := newValidityResultCounter(archiveValidityIntervals(manifest, summaries))
 	calls := newGraphCallCollector()
-	phases := newNetworkPhaseCollector(summaries, manifest.TransactionsFile)
+	rows := newRCARowCollectors(manifest, summaries, archiveArrivalModel(manifest.Provenance.Workload))
 	if err := forEachArchiveTransactionContext(readCtx, record, func(tx *TransactionEvent) error {
 		counter.add(tx.Timestamp)
-		calls.add(tx)
-		phases.add(tx)
+		rows.add(tx)
+		if !deviceSessionFailure(tx) {
+			calls.add(tx, rows.protocols.pageHosts...)
+		}
 		return readCtx.Err()
 	}); err != nil {
-		return nil, nil, readErr(err)
+		return nil, readErr(err)
+	}
+	if err := rows.percentiles.fillFromIntervals(readCtx, record, manifest); err != nil {
+		return nil, readErr(err)
+	}
+	rows.instances.finish()
+	// So are the provider's problems, alerts and error logs.
+	observations := newGraphObservationCollector()
+	levels := archiveLoadLevels(summaries, archiveRunStarted(manifest), archiveArrivalModel(manifest.Provenance.Workload))
+	events, eventLimitations, err := readProviderEvents(readCtx, record, manifest, summaries, levels, observations.observe)
+	if err != nil {
+		return nil, readErr(err)
+	}
+	// What the providers answered about the anomalies joins what was archived.
+	if evidence.Enrichment != nil {
+		if events == nil {
+			events = newProviderEvents(manifest, summaries, levels, observations.observe)
+		}
+		events.addEnrichment(evidence.Enrichment)
 	}
 	// The baseline run's archive is read now too, for the same reason: a
 	// slow download or a long pass over its rows is the archive's size, not
 	// the analysis. What it could not read, the comparison reports.
 	var baselineArchive *rcaBaselineArchive
-	if baselineID := payload.Request.BaselineTestID; baselineID != "" {
-		baselineArchive = s.readRCABaselineArchive(readCtx, manifest, baselineID, payload.Inputs.Baseline)
+	var baselineLimitations []rca.Limitation
+	if payload.Request.BaselineTestID != "" {
+		baselineArchive, baselineLimitations, err = s.readRCAComparedArchive(ctx, readCtx, manifest, payload)
+		if err != nil {
+			return nil, readErr(err)
+		}
+		baselineLimitations = settleRCAReads(baselineLimitations, payload.Unread)
 		defer baselineArchive.release()
-		if err := readCtx.Err(); err != nil {
-			return nil, nil, readErr(err)
+		if baselineArchive.comparable() && baselineArchive.rowsErr == nil && baselineArchive.rows != nil {
+			rows.compareWith(baselineArchive.rows)
+		}
+	}
+	var history []rca.RunHistory
+	var historyLimitations []rca.Limitation
+	if baselineArchive.comparable() {
+		// Running out of the read time costs only the runs not read yet, which
+		// history says; only the caller's own cancellation stops the analysis.
+		// It takes half of what is left, so that the time anatomy has some.
+		historyCtx, cancel := rcaReadShare(readCtx)
+		history, historyLimitations = s.readRCABaselineHistory(historyCtx, payload.BaselineSelection, rca.DefaultBudget)
+		cancel()
+		historyLimitations = settleRCAReads(historyLimitations, payload.Unread)
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 	}
 	// Each transaction's time anatomy, the run's and a comparable
@@ -1206,54 +1713,95 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	// cancellation stops the analysis.
 	phaseAttributions, phaseLimitations, err := s.rcaPhaseAttributionInput(ctx, readCtx, record, baselineArchive)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
+	phaseLimitations = settleRCAReads(phaseLimitations, payload.Unread)
 	// The engine's budget starts here, with the evidence in hand; the
 	// detection reads below check it, as the stages do.
 	budget := rca.DefaultBudget
 	budgeter := rca.NewBudgeter(budget, nil, rca.LiveHeapBytes)
 	input := rca.AnalysisInput{
 		Acceptance: archiveAcceptance(manifest),
-		Validity:   archiveValidityInput(manifest, counter.counted(), summaries, resources),
+		Validity:   archiveValidityInput(manifest, counter.counted(), summaries, resources, rows.validity.evidence()),
 		Phases:     phaseAttributions,
+		Steps:      rows.steps.evidence(),
+		LoadGroups: rows.steps.loadGroups(),
+		Instances:  rows.instances.evidence(),
+		Errors:     rows.errors.evidence(),
+
+		BrowserSymptoms: payload.Inputs.BrowserSymptoms,
 	}
-	observations := newGraphObservationCollector()
-	if input.Detection, err = archiveDetectionInput(ctx, record, manifest, summaries, input.Validity.ArrivalModel, budgeter, budget, observations.observe); err != nil {
-		return nil, nil, err
+	// The load generators' own series, what the run went through and what the
+	// providers recorded as happening come before the monitors' many series.
+	generators := generatorSeries(manifest, summaries, resources, generatorEvidence{})
+	whole := slices.Concat(rows.errors.refusals(), continuitySeries(manifest, summaries, levels))
+	reserved := len(generators.series) + len(whole)
+	bindings := rcaSourceBindings(manifest, evidence.MonitorSources)
+	var eventSeries []rca.Series
+	var cutEvents []rca.Limitation
+	if events != nil {
+		events.bindings = bindings
+		eventSeries, cutEvents = events.series(-1)
+		reserved += len(eventSeries)
 	}
-	// The run's own connection timing per dependency joins the detected
-	// series, for the network-phase signature.
-	input.Detection.Series = append(input.Detection.Series, phases.series()...)
-	if phases.truncated {
-		input.Detection.Limitations = append(input.Detection.Limitations, rca.Limitation{Code: limitationPhaseEvidence, Detail: fmt.Sprintf("network timing was kept for the first %d dependencies", maxPhaseDependencies)})
+	semantics := newRCAMetricSemantics(manifest, evidence.MetricKinds)
+	// What the samples hold of the target is the monitors' kind of evidence,
+	// and few.
+	sampled := sampledMetricSeries(manifest, resources, semantics, budget.MaxSeriesPoints)
+	reserved += len(sampled)
+	if input.Detection, err = archiveDetectionInput(ctx, record, manifest, summaries, input.Validity.ArrivalModel, budgeter, budget, observations.observe, rows, reserved, semantics); err != nil {
+		return nil, err
+	}
+	// Reading the series names the rows' percentiles as they are.
+	input.Percentiles = rows.percentiles.evidence()
+	joinSampledMetrics(&input.Detection, sampled, budget)
+	generators.join(whole, rcaSeriesRoom(input.Detection.Series, budget))
+	input.Detection.Series = append(input.Detection.Series, generators.series...)
+	input.Detection.LeaveOut(generators.leftOut...)
+	input.Detection.Limitations = append(input.Detection.Limitations, generators.limitations...)
+	if baselineArchive != nil {
+		baselineArchive.runGenerators = generators
+	}
+	// What the providers recorded as happening joins as event series.
+	if events != nil {
+		if room := rcaSeriesRoom(input.Detection.Series, budget); room >= 0 && room < len(eventSeries) {
+			eventSeries, cutEvents = events.series(room)
+		}
+		eventLimitations = append(eventLimitations, cutEvents...)
+		input.Detection.Series = append(input.Detection.Series, eventSeries...)
+		input.Detection.Limitations = append(input.Detection.Limitations, eventLimitations...)
 	}
 	// Associated analysis datasets join as imported series, at the revisions
 	// the evidence froze, within what the series budget leaves.
-	// Joint action-dimension slices rank last (no hypothesis uses them): the
+	// Joint action-dimension slices and detail series rank last (no hypothesis
+	// uses them): the
 	// series kinds read below may take the room they hold, and they give way
 	// at the end.
 	if frozen && len(evidence.Datasets) > 0 {
 		limit := -1
 		if budget.MaxSeries > 0 {
-			limit = max(0, budget.MaxSeries-rcaNonJointSeries(input.Detection.Series))
+			limit = max(0, budget.MaxSeries-rcaPrimarySeries(input.Detection.Series))
 		}
-		imported, limitations, err := s.rcaImportedSeries(ctx, normalizeProjectID(analysis.ProjectID), analysis.TestID, evidence.Datasets, summaries, limit, budgeter, budget.MaxWallTime/rcaImportedReadShare)
+		imported, leftOut, limitations, err := s.rcaImportedSeries(ctx, normalizeProjectID(analysis.ProjectID), analysis.TestID, evidence.Datasets, summaries, limit, budgeter, budget.MaxWallTime/rcaImportedReadShare, semantics)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		input.Detection.Series = append(input.Detection.Series, imported...)
-		input.Detection.Limitations = append(input.Detection.Limitations, limitations...)
+		input.Detection.LeaveOut(leftOut...)
+		input.Detection.Limitations = append(input.Detection.Limitations, settleRCAReads(limitations, payload.Unread)...)
 	}
+	input.Detection.Limitations = append(input.Detection.Limitations, semantics.limitations()...)
 	// Browser document metrics join as their measurement tuples' final
 	// document p75 series, within what the series budget leaves.
 	documentLimit := -1
 	if budget.MaxSeries > 0 {
-		documentLimit = max(0, budget.MaxSeries-rcaNonJointSeries(input.Detection.Series))
+		documentLimit = max(0, budget.MaxSeries-rcaPrimarySeries(input.Detection.Series))
 	}
 	documents, limitations, err := rcaBrowserDocumentSeries(ctx, record, manifest, summaries, documentLimit, budget.MaxSeriesPoints)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
+	rows.protocols.attachPages(documents)
 	input.Detection.Series = append(input.Detection.Series, documents...)
 	input.Detection.Limitations = append(input.Detection.Limitations, limitations...)
 	input.Detection.DocumentsIncomplete, input.Detection.DocumentsUnreadable = rcaDocumentEvidenceLoss(limitations)
@@ -1262,28 +1810,77 @@ func (s *Server) assessRCAAnalysisWithExcerpts(ctx context.Context, analysis *st
 	// browser baseline to apply it to.
 	if len(documents) > 0 || input.Detection.DocumentsIncomplete || input.Detection.DocumentsUnreadable {
 		if input.Detection.BrowserPolicy, err = s.rcaBrowserBaselinePolicy(analysis.ProjectID, manifest); err != nil {
-			return nil, nil, err
+			return nil, err
+		}
+		if policy := input.Detection.BrowserPolicy; policy != nil {
+			policy.NoneSelected = browserPolicySelectedNone(payload)
 		}
 	}
 	if budget.MaxSeries > 0 {
-		var gaveWay int
-		if input.Detection.Series, gaveWay = trimRCAJointSeries(input.Detection.Series, budget.MaxSeries); gaveWay > 0 {
-			input.Detection.Limitations = append(input.Detection.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("%d joint action-dimension series gave way to imported and document series within the series budget", gaveWay)})
-		}
+		var gaveWay []rca.Series
+		input.Detection.Series, gaveWay = trimRCAYieldingSeries(input.Detection.Series, budget.MaxSeries)
+		input.Detection.LeaveOut(gaveWay...)
+		input.Detection.Limitations = append(input.Detection.Limitations, rcaYieldedLimitations(gaveWay)...)
 	}
 	if frozen && evidence.DatasetsTruncated {
 		input.Detection.Limitations = append(input.Detection.Limitations, rca.Limitation{Code: limitationImportedDatasetsCut, Detail: fmt.Sprintf("more than %d analysis datasets are associated with the run; the first %d by ID were judged", rcaMaxImportedDatasets, rcaMaxImportedDatasets)})
 	}
-	input.Graph = archiveGraphInput(manifest, calls, observations, evidence.Mappings)
+	calls.keepPageHosts(rows.protocols.judgedHosts())
+	input.Graph = archiveGraphInput(enrichedManifest(manifest, evidence.Enrichment), calls, observations, evidence.Mappings, bindings)
+	input.Graph.Generators = generators.names
+	input.Graph.Runs, input.Graph.DevicesIncomplete = rows.devices.list()
+	input.Graph.SharedDevices = rows.devices.sharedLabels()
+	input.Graph.DeviceCohorts = rows.devices.kinds.cohorts()
 	input.Coverage, input.Detection.Baseline = s.rcaCoverage(ctx, baselineArchive, input, evidence, frozen, budgeter, budget)
-	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+	if events != nil {
+		input.Coverage = append(input.Coverage, events.coverage(eventLimitations))
 	}
-	assessment := rca.Analyze(input, budgeter)
-	assessment.Limitations = append(assessment.Limitations, phaseLimitations...)
-	assessment.BrowserSelection = payload.BrowserSelection
-	assessment.AnalysisID, assessment.Revision, assessment.Inputs = analysis.ID, analysis.Revision, payload.Inputs
-	return &assessment, rcaEvidenceExcerpts(&assessment, input.Detection.Series), nil
+	if evidence.Enrichment != nil {
+		input.Coverage = append(input.Coverage, evidence.Enrichment.coverage())
+		input.Detection.Limitations = append(input.Detection.Limitations, evidence.Enrichment.limitations()...)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var deviceLimitations []rca.Limitation
+	if input.Detection.Baseline != nil {
+		input.Detection.Baseline.History = history
+		input.Changes = rcaRunChanges(manifest, baselineArchive.manifest)
+		_, deviceLimitations = deviceAppChanges(manifest, baselineArchive.manifest)
+	}
+	if input.Detection.Baseline != nil && baselineArchive.rowsErr == nil {
+		ran, had := rows.devices.kinds, baselineArchive.rows.devices.kinds
+		input.Changes = append(input.Changes, deviceMixChanges(ran, had, commonGroups(manifest, baselineArchive.manifest))...)
+		deviceLimitations = append(deviceLimitations, matchDeviceBaseline(&input, ran, had)...)
+		input.BaselineSteps = baselineArchive.rows.steps.evidence()
+		input.BaselineInstances = baselineArchive.rows.instances.evidence()
+		input.BaselineErrors = baselineArchive.rows.errors.evidence()
+		input.BaselinePercentiles = baselineArchive.rows.percentiles.evidence()
+	}
+	var targetLimitations []rca.Limitation
+	input.Targets, targetLimitations = archiveTargets(manifest, rows.names, rows.devices, input.Detection.Series)
+	input.Detection.Limitations = append(input.Detection.Limitations, boundSeriesNodes(input.Detection.Series)...)
+	if input.Detection.Baseline != nil {
+		boundSeriesNodes(input.Detection.Baseline.Series)
+	}
+	attachBoundSources(input.Detection.Series, bindings)
+	return &rcaAnalysisEvidence{input: input, budgeter: budgeter, workload: comparisonWorkloadKey(&baselineComparisonRun{manifest: manifest}, nil, ""), environment: recordedEnvironment(manifest), deviceFiles: manifest.DeviceEvidenceFile != "", complete: func(assessment *rca.Assessment) {
+		var limitations []rca.Limitation
+		assessment.CoverageGuidance, limitations = guideRCACoverage(assessment.CoverageGuidance, manifest, input.Detection.Series, semantics, rows.devices)
+		assessment.Limitations = append(assessment.Limitations, limitations...)
+		assessment.Limitations = slices.Concat(assessment.Limitations, targetLimitations, phaseLimitations, deviceLimitations, payload.BaselineSelection.Limitations(), baselineLimitations, historyLimitations)
+		assessment.BrowserSelection, assessment.BaselineSelection = payload.BrowserSelection, payload.BaselineSelection
+		assessment.AnalysisID, assessment.Revision, assessment.Inputs = analysis.ID, analysis.Revision, payload.Inputs
+	}}, nil
+}
+
+// rcaSeriesRoom is how many more series that rank above detail fit the budget,
+// or -1 for no limit.
+func rcaSeriesRoom(series []rca.Series, budget rca.Budget) int {
+	if budget.MaxSeries <= 0 {
+		return -1
+	}
+	return max(0, budget.MaxSeries-rcaPrimarySeries(series))
 }
 
 // archiveAcceptance is the run's SLA verdict, apart from its validity.
@@ -1335,10 +1932,20 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 		intervalStatus = rca.CoverageMissing
 	}
 	coverage = append(coverage, rca.Coverage{Evidence: "intervals", Status: intervalStatus, Detail: fmt.Sprintf("%d intervals", len(validity.Intervals))})
-	transactions, timing, providers, imported, joint, documents := 0, 0, 0, 0, 0, 0
+	transactions, dependencies, providers, imported, joint, documents, devices, sampled, events, generators, details := 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 	for _, series := range detection.Series {
 		switch {
-		case series.Kind == rca.SeriesProvider:
+		case series.Role == rca.RoleDetail:
+			details++
+		case series.Kind == rca.SeriesDevice:
+			devices++
+		case rca.DeviceSeries(series.ID):
+			sampled++
+		case strings.HasPrefix(series.ID, rca.SeriesGenerator+"/"):
+			generators++
+		case series.Kind == rca.SeriesEvent:
+			events++
+		case series.Kind == rca.SeriesProvider, strings.HasPrefix(series.ID, rca.SeriesBroker+"/"):
 			providers++
 		case series.Kind == rca.SeriesImported:
 			imported++
@@ -1347,7 +1954,7 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 		case strings.HasPrefix(series.ID, rca.SeriesJointPrefix):
 			joint++
 		case strings.HasPrefix(series.ID, rca.NodeDependency+"/"):
-			timing++
+			dependencies++
 		default:
 			transactions++
 		}
@@ -1359,22 +1966,43 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 	case rcaDetectionEvidenceLimited(detection.Limitations):
 		seriesStatus = rca.CoveragePartial
 	}
-	seriesDetail := fmt.Sprintf("%d transaction series, %d dependency timing series, %d provider series, %d load levels", transactions, timing, providers, len(detection.Levels))
+	seriesDetail := fmt.Sprintf("%d transaction series, %d dependency series, %d provider series, %s", transactions, dependencies, providers, reportCountNoun(int64(len(detection.Levels)), "load level", "load levels"))
 	if imported > 0 || joint > 0 {
 		seriesDetail += fmt.Sprintf(", %d imported series, %d joint action-dimension series", imported, joint)
 	}
 	if documents > 0 {
 		seriesDetail += fmt.Sprintf(", %d browser document series", documents)
 	}
+	if devices > 0 {
+		seriesDetail += fmt.Sprintf(", %d device crash series", devices)
+	}
+	if sampled > 0 {
+		seriesDetail += fmt.Sprintf(", %d device metric series", sampled)
+	}
+	if generators > 0 {
+		seriesDetail += fmt.Sprintf(", %d load generator series", generators)
+	}
+	if events > 0 {
+		seriesDetail += fmt.Sprintf(", %d event series", events)
+	}
+	if details > 0 {
+		seriesDetail += fmt.Sprintf(", %d detail series", details)
+	}
 	coverage = append(coverage, rca.Coverage{Evidence: "detection_series", Status: seriesStatus, Detail: seriesDetail})
 	topology := rca.CoverageComplete
+	bound := 0
+	for _, source := range graph.Sources {
+		if source.Service != "" {
+			bound++
+		}
+	}
 	switch {
-	case len(graph.Entities)+len(graph.Relations) == 0:
+	case len(graph.Entities)+len(graph.Relations)+bound == 0:
 		topology = rca.CoverageMissing
 	case len(graph.Limitations) > 0:
 		topology = rca.CoveragePartial
 	}
-	coverage = append(coverage, rca.Coverage{Evidence: "topology", Status: topology, Detail: fmt.Sprintf("%d calls, %d provider entities, %d provider relations, %d mapping decisions", len(graph.Calls), len(graph.Entities), len(graph.Relations), len(graph.Mappings))})
+	coverage = append(coverage, rca.Coverage{Evidence: "topology", Status: topology, Detail: fmt.Sprintf("%d calls, %d provider entities, %d provider relations, %d mapping decisions, %d bound monitor sources", len(graph.Calls), len(graph.Entities), len(graph.Relations), len(graph.Mappings), bound)})
 	if frozen {
 		names := make([]string, 0, len(evidence.Sidecars))
 		for name := range evidence.Sidecars {
@@ -1382,7 +2010,11 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			coverage = append(coverage, rca.Coverage{Evidence: name, Status: map[string]string{"present": rca.CoverageComplete, "truncated": rca.CoveragePartial, "absent": rca.CoverageMissing}[evidence.Sidecars[name]]})
+			row := rcaSidecarCoverage(name, evidence.Sidecars[name])
+			if name == "interval_distributions" {
+				row = rcaIntervalsRead(row, detection.Limitations)
+			}
+			coverage = append(coverage, row)
 		}
 		monitor := rca.CoverageComplete
 		incomplete := 0
@@ -1409,10 +2041,43 @@ func (s *Server) rcaCoverage(ctx context.Context, baselineArchive *rcaBaselineAr
 	return coverage, baseline
 }
 
+// rcaSidecarsRead names the evidence sidecars the analysis reads. One that
+// starts reading another adds it here.
+var rcaSidecarsRead = map[string]bool{"interval_distributions": true}
+
+// rcaSidecarCoverage says what a sidecar contributed: nothing is complete
+// unless it was read. state is present, truncated or absent.
+func rcaSidecarCoverage(name, state string) rca.Coverage {
+	switch {
+	case state == "absent":
+		return rca.Coverage{Evidence: name, Status: rca.CoverageMissing}
+	case !rcaSidecarsRead[name]:
+		return rca.Coverage{Evidence: name, Status: rca.CoverageNotUsed, Detail: "archived, not read by this analysis"}
+	case state == "truncated":
+		return rca.Coverage{Evidence: name, Status: rca.CoveragePartial}
+	}
+	return rca.Coverage{Evidence: name, Status: rca.CoverageComplete}
+}
+
+// rcaIntervalsRead is the interval distributions' coverage given how reading
+// them went.
+func rcaIntervalsRead(row rca.Coverage, limitations []rca.Limitation) rca.Coverage {
+	switch {
+	case row.Status == rca.CoverageMissing:
+	case slices.ContainsFunc(limitations, func(l rca.Limitation) bool {
+		return l.Code == limitationDetectionEvidenceUnreadable && strings.HasPrefix(l.Detail, detailIntervalsUnreadable)
+	}):
+		row.Status, row.Detail = rca.CoverageMissing, "archived, but could not be read"
+	case intervalsCut(limitations):
+		row.Status = rca.CoveragePartial
+	}
+	return row
+}
+
 // rcaBaselineArchive is the baseline run's archive as the assessment reads it
 // before the engine's budget starts: the record under its materialization
 // lease, its manifest, the workload qualification against the run, its
-// interval summaries and the network phases of its rows. What could not be
+// interval summaries and the dependencies its rows reached. What could not be
 // read is recorded, so the comparison reports it as the baseline's coverage
 // rather than failing the analysis. The lease is held until release.
 type rcaBaselineArchive struct {
@@ -1429,8 +2094,15 @@ type rcaBaselineArchive struct {
 	qualification   rca.WorkloadQualification
 	summaries       []IntervalSummaryRecord
 	summariesErr    error
-	phases          *networkPhaseCollector
-	phasesErr       error
+	rows            *rcaRowCollectors
+	rowsErr         error
+	// resources are its generators' samples, and runGenerators the run's own.
+	resources    []ResourceSample
+	resourcesErr error
+	// interrupted is why something of it could not be read just now, though it
+	// may be there: nothing may be concluded from its absence.
+	interrupted   error
+	runGenerators generatorEvidence
 }
 
 // comparable reports whether the baseline's series can be compared with the
@@ -1447,25 +2119,73 @@ func (b *rcaBaselineArchive) release() {
 	}
 }
 
+// rcaReadShare is half of what is left of the evidence read time.
+func rcaReadShare(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, time.Until(deadline)/2)
+}
+
+// readRCAComparedArchive reads the archive of the run an analysis is compared
+// with. Nobody asked for an automatic baseline, so it takes only a share of
+// the read time, and one not read within it costs the comparison and not the
+// analysis.
+func (s *Server) readRCAComparedArchive(ctx, readCtx context.Context, manifest *RunArchiveManifest, payload rcaAnalysisPayload) (*rcaBaselineArchive, []rca.Limitation, error) {
+	baselineCtx, cancel := readCtx, context.CancelFunc(func() {})
+	automatic := payload.BaselineSelection != nil && !payload.BaselineNamed
+	if automatic {
+		baselineCtx, cancel = rcaReadShare(readCtx)
+	}
+	defer cancel()
+	b := s.readRCABaselineArchive(baselineCtx, manifest, payload.Request.BaselineTestID, payload.Inputs.Baseline)
+	err := baselineCtx.Err()
+	detail := detailBaselineNotRead + " within its share of the evidence read time"
+	if err == nil {
+		if b.interrupted == nil {
+			return b, nil, nil
+		}
+		slog.Warn("a baseline archive could not be read for a root-cause analysis", "baseline_test_id", b.testID, "error", b.interrupted)
+		err, detail = fmt.Errorf("the baseline's archive could not be read just now; request the analysis again: %w", b.interrupted), detailBaselineNotRead+", for it did not answer just then"
+	}
+	b.release()
+	if !automatic || ctx.Err() != nil {
+		return nil, nil, err
+	}
+	// As a stage the budget skipped, it does not answer an identical request.
+	return &rcaBaselineArchive{testID: b.testID, coverage: rca.Coverage{Evidence: "baseline", Status: rca.CoverageMissing, Detail: detail}},
+		[]rca.Limitation{{Code: rca.LimitationStageSkipped, Detail: detailBaselineComparison + detail}}, nil
+}
+
+// detailBaselineNotRead begins why an automatic baseline was given up.
+const detailBaselineNotRead = "the automatic baseline's archive was not read"
+
 // readRCABaselineArchive reads the baseline run's archive: materializing it,
 // its manifest and digest check, the workload qualification against the run
 // and, unless the workload is unqualified, its interval summaries and one
-// pass over its rows for network phases. It is the archive's size that
+// pass over its rows for the dependencies they reached and their steps. It is the archive's size that
 // bounds this, as for the run's own archive, so it runs before the engine's
 // budget starts.
 func (s *Server) readRCABaselineArchive(ctx context.Context, manifest *RunArchiveManifest, baselineID, digest string) *rcaBaselineArchive {
 	b := &rcaBaselineArchive{testID: baselineID, coverage: rca.Coverage{Evidence: "baseline", Status: rca.CoverageMissing, Detail: "baseline archive unavailable"}}
-	record, ok := s.archiveDomainService().GetRunArchiveContext(ctx, baselineID)
-	if !ok {
+	// passing notes a failure that may be gone by the next request.
+	passing := func(err error) {
+		if b.interrupted == nil && isTransientArchiveError(err) {
+			b.interrupted = err
+		}
+	}
+	record, ok, err := s.lookupRunArchive(ctx, baselineID)
+	if passing(err); err != nil || !ok {
 		return b
 	}
 	lease, err := acquireArchiveMaterialized(ctx, record)
-	if err != nil {
+	if passing(err); err != nil {
 		return b
 	}
 	b.record, b.lease = record, lease
 	baselineManifest, err := loadRunArchiveManifestFromRecord(record)
-	if err != nil {
+	if passing(err); err != nil {
 		return b
 	}
 	if current, err := rcaEvidenceDigest(baselineManifest); err != nil || current != digest {
@@ -1490,15 +2210,23 @@ func (s *Server) readRCABaselineArchive(ctx context.Context, manifest *RunArchiv
 		return b
 	}
 	if b.summaries, b.summariesErr = readAllArchiveSummariesContext(ctx, record); b.summariesErr != nil {
+		passing(b.summariesErr)
 		return b
 	}
-	// The baseline's own connection timing, so network phases can be
-	// compared at the same level too.
-	b.phases = newNetworkPhaseCollector(b.summaries, baselineManifest.TransactionsFile)
-	b.phasesErr = forEachArchiveTransactionContext(ctx, record, func(tx *TransactionEvent) error {
-		b.phases.add(tx)
+	b.resources, b.resourcesErr = readAllArchiveRecordsContext[ResourceSample](ctx, record, func(m *RunArchiveManifest) string { return m.ResourceSamplesFile })
+	// The baseline's own dependencies and steps, so theirs can be compared at
+	// the same level too.
+	b.rows = newRCARowCollectors(baselineManifest, b.summaries, archiveArrivalModel(&b.key))
+	b.rowsErr = forEachArchiveTransactionContext(ctx, record, func(tx *TransactionEvent) error {
+		b.rows.add(tx)
 		return ctx.Err()
 	})
+	if b.rowsErr == nil {
+		b.rowsErr = b.rows.percentiles.fillFromIntervals(ctx, record, baselineManifest)
+	}
+	passing(b.resourcesErr)
+	passing(b.rowsErr)
+	b.rows.instances.finish()
 	return b
 }
 
@@ -1517,18 +2245,43 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 	if b.summariesErr == nil {
 		var evidence rca.DetectionInput
 		var err error
-		if evidence, err = archiveDetectionInput(ctx, b.record, b.manifest, b.summaries, archiveArrivalModel(&b.key), budgeter, budget, nil); err == nil {
-			if b.phasesErr == nil {
-				evidence.Series = append(evidence.Series, b.phases.series()...)
-			} else {
-				evidence.Limitations = append(evidence.Limitations, rca.Limitation{Code: limitationPhaseEvidence, Detail: "the baseline's rows could not be read: " + b.phasesErr.Error()})
+		rows := b.rows
+		if b.rowsErr != nil {
+			// Part of its rows would read as a change of its own.
+			rows = nil
+		}
+		// What its load generators used, too, before its monitors' series.
+		generators := generatorEvidence{}
+		if b.resourcesErr == nil {
+			generators = generatorSeries(b.manifest, b.summaries, b.resources, b.runGenerators)
+			generators.sameGenerator(b.runGenerators)
+		}
+		var refused []rca.Series
+		if rows != nil {
+			refused = rows.errors.refusals()
+		}
+		semantics := newRCAMetricSemantics(b.manifest, nil)
+		var sampled []rca.Series
+		if b.resourcesErr == nil {
+			sampled = sampledMetricSeries(b.manifest, b.resources, semantics, budget.MaxSeriesPoints)
+		}
+		if evidence, err = archiveDetectionInput(ctx, b.record, b.manifest, b.summaries, archiveArrivalModel(&b.key), budgeter, budget, nil, rows, len(sampled)+len(generators.series)+len(refused), semantics); err == nil {
+			joinSampledMetrics(&evidence, sampled, budget)
+			if b.rowsErr != nil {
+				evidence.Limitations = append(evidence.Limitations, rca.Limitation{Code: limitationDetectionEvidenceUnreadable, Detail: "the baseline's rows could not be read: " + b.rowsErr.Error()})
 			}
+			if b.resourcesErr != nil {
+				evidence.Limitations = append(evidence.Limitations, rca.Limitation{Code: limitationDetectionEvidenceUnreadable, Detail: "the baseline's load generator samples could not be read: " + b.resourcesErr.Error()})
+			}
+			generators.join(refused, rcaSeriesRoom(evidence.Series, budget))
+			evidence.Series = append(evidence.Series, generators.series...)
+			evidence.Limitations = append(evidence.Limitations, generators.limitations...)
 			// The baseline's browser document tuples, so a document series
 			// is judged against the same tuple of the baseline run.
 			// As for the run itself, joint slices give way to them.
 			documentLimit := -1
 			if budget.MaxSeries > 0 {
-				documentLimit = max(0, budget.MaxSeries-rcaNonJointSeries(evidence.Series))
+				documentLimit = max(0, budget.MaxSeries-rcaPrimarySeries(evidence.Series))
 			}
 			documentsIncomplete := false
 			if documents, limitations, docErr := rcaBrowserDocumentSeries(ctx, b.record, b.manifest, b.summaries, documentLimit, budget.MaxSeriesPoints); docErr == nil {
@@ -1542,18 +2295,22 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 				evidence.Limitations = append(evidence.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: "the baseline's browser document evidence could not be read: " + docErr.Error()})
 			}
 			if budget.MaxSeries > 0 {
-				var gaveWay int
-				if evidence.Series, gaveWay = trimRCAJointSeries(evidence.Series, budget.MaxSeries); gaveWay > 0 {
-					evidence.Limitations = append(evidence.Limitations, rca.Limitation{Code: limitationDetectionEvidenceCut, Detail: fmt.Sprintf("%d of the baseline's joint action-dimension series gave way to its document series within the series budget", gaveWay)})
-				}
+				var gaveWay []rca.Series
+				evidence.Series, gaveWay = trimRCAYieldingSeries(evidence.Series, budget.MaxSeries)
+				evidence.Limitations = append(evidence.Limitations, rcaYieldedLimitations(gaveWay)...)
 			}
 			// What limited the baseline's own evidence limits every
 			// comparison with it.
-			if len(evidence.Limitations) > 0 {
-				codes := make([]string, 0, len(evidence.Limitations))
-				for _, l := range evidence.Limitations {
+			codes := make([]string, 0, len(evidence.Limitations))
+			for _, l := range evidence.Limitations {
+				// A longer baseline is coarsened, and no conclusion rests on
+				// its detail; neither limits the comparison. Nor does what only
+				// says how its series were read.
+				if !rcaDetailLimitations[l.Code] && !rcaInformationalDetectionLimitations[l.Code] {
 					codes = append(codes, l.Code)
 				}
+			}
+			if len(codes) > 0 {
 				coverage.Status = rca.CoveragePartial
 				coverage.Detail += "; baseline evidence: " + strings.Join(slices.Compact(slices.Sorted(slices.Values(codes))), ", ")
 			}
@@ -1568,7 +2325,20 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 // rcaInformationalDetectionLimitations say how the series were read, not
 // that evidence was missing or cut, so they do not make the detection
 // coverage partial.
-var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudged: true, limitationCumulativeSeriesRated: true}
+var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudged: true, limitationCumulativeSeriesRated: true, limitationActionDetailCut: true, limitationDependencyDetailCut: true, limitationRowWindowsWidened: true, rca.LimitationSeriesCoarsened: true,
+	limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true, limitationMetricSemanticsKeywordOnly: true, limitationMetricSemanticsOverrideConflict: true, limitationMetricSemanticsBoundUnit: true, limitationMetricSemanticsPolarityUnused: true, limitationMetricSemanticsUnmatched: true,
+	// The provider_events row says these.
+	limitationProviderEventsCut: true, limitationProviderEventSample: true, limitationGeneratorMetricsMissing: true,
+	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true, limitationDatabaseUnresolved: true,
+	// The series are whole; what was sampled is how their changes are divided.
+	rca.LimitationAttributionTruncated: true,
+	rca.LimitationThinBuckets:          true, rca.LimitationPercentilesUnavailable: true, rca.LimitationDeviceSessionRowsExcluded: true}
+
+// rcaDetailLimitations do not limit a comparison with the baseline run they
+// were found in.
+var rcaDetailLimitations = map[string]bool{limitationSteadyTimeNotJudged: true, rca.LimitationSeriesCoarsened: true, limitationActionDetailCut: true, limitationDependencyDetailCut: true, limitationRowWindowsWidened: true, limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true, limitationGeneratorMetricsMissing: true,
+	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true, limitationDatabaseUnresolved: true,
+	rca.LimitationThinBuckets: true, rca.LimitationPercentilesUnavailable: true, rca.LimitationDeviceSessionRowsExcluded: true}
 
 // rcaDetectionEvidenceLimited reports whether any detection limitation says
 // evidence was missing, cut or unreadable.
@@ -1579,36 +2349,4 @@ func rcaDetectionEvidenceLimited(limitations []rca.Limitation) bool {
 		}
 	}
 	return false
-}
-
-// rcaNonJointSeries counts the series that are not joint action-dimension
-// slices.
-func rcaNonJointSeries(series []rca.Series) int {
-	count := 0
-	for _, s := range series {
-		if !strings.HasPrefix(s.ID, rca.SeriesJointPrefix) {
-			count++
-		}
-	}
-	return count
-}
-
-// trimRCAJointSeries drops joint action-dimension slices, the last first,
-// until at most limit series remain. It returns how many it dropped.
-func trimRCAJointSeries(series []rca.Series, limit int) ([]rca.Series, int) {
-	excess := len(series) - limit
-	if excess <= 0 {
-		return series, 0
-	}
-	out := make([]rca.Series, 0, len(series))
-	dropped := 0
-	for i := len(series) - 1; i >= 0; i-- {
-		if dropped < excess && strings.HasPrefix(series[i].ID, rca.SeriesJointPrefix) {
-			dropped++
-			continue
-		}
-		out = append(out, series[i])
-	}
-	slices.Reverse(out)
-	return out, dropped
 }

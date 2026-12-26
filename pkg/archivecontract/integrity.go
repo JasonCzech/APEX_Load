@@ -3,7 +3,15 @@ package archivecontract
 
 import (
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/protocol"
 )
+
+// MaxRunArchiveArtifacts bounds the files a run archive declares, its
+// manifest included: its own files (256), its native HARs, its device
+// evidence files and the device sessions sidecar. An integrity report
+// lists at most this many artifacts.
+const MaxRunArchiveArtifacts = 256 + protocol.MaxBrowserHARArtifactsPerRun + protocol.MaxDeviceArtifactsPerRun + 1
 
 type RunArchiveIntegrityArtifact struct {
 	Name           string `json:"name"`
@@ -27,4 +35,9 @@ type RunArchiveIntegrityReport struct {
 	Missing       int                           `json:"missing"`
 	Unverifiable  int                           `json:"unverifiable"`
 	Artifacts     []RunArchiveIntegrityArtifact `json:"artifacts,omitempty"`
+	// EvidenceDigest identifies the evidence a root-cause analysis reads of the
+	// archive (its inputs.archive), and EarlierEvidenceDigests what engines that
+	// read less of it took it to be. The verify route states them.
+	EvidenceDigest         string   `json:"evidence_digest,omitempty"`
+	EarlierEvidenceDigests []string `json:"earlier_evidence_digests,omitempty"`
 }

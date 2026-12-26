@@ -1,12 +1,14 @@
 package api
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"maps"
+	"net"
 	"slices"
 	"strings"
 	"unicode"
@@ -23,12 +25,13 @@ const limitationGraphEvidenceCut = "graph_evidence_cut"
 // Bounds on the graph evidence one archive contributes, beyond the graph's
 // own node and edge budgets.
 const (
-	maxGraphCalls              = 20000
-	maxGraphObservedPerSource  = 1000
-	maxRCAMappingsPerProject   = 1000
-	rcaMappingDefinitionsPage  = 100
-	maxRCAMappingFieldBytes    = 512
-	maxRCAMappingEntityIDBytes = 256
+	maxGraphCalls               = 20000
+	maxGraphObservedPerSource   = 1000
+	maxGraphScopedNodes         = 10000
+	maxRCADefinitionsPerProject = 1000
+	rcaDefinitionsPage          = 100
+	maxRCAMappingFieldBytes     = 512
+	maxRCAMappingEntityIDBytes  = 256
 )
 
 // rcaMappingDefinition is the body of an rca_mapping analysis definition.
@@ -37,7 +40,10 @@ type rcaMappingDefinition struct {
 	Provider   string `json:"provider"`
 	EntityID   string `json:"entity_id"`
 	EntityName string `json:"entity_name,omitempty"`
-	Decision   string `json:"decision"`
+	// NodeID names, in place of a provider's entity, something the run's graph
+	// shows from monitor points' labels (rca.MappableNodeID).
+	NodeID   string `json:"node_id,omitempty"`
+	Decision string `json:"decision"`
 }
 
 func plainText(value string, limit int) bool {
@@ -45,7 +51,8 @@ func plainText(value string, limit int) bool {
 }
 
 // validateRCAMappingDefinition checks a mapping decision: a dependency label
-// as the graph names it, a governed provider, an entity ID and a decision.
+// as the graph names it, a governed provider and an entity ID, or else a graph
+// node's ID, and a decision.
 func validateRCAMappingDefinition(raw json.RawMessage) error {
 	var m rcaMappingDefinition
 	decoder := json.NewDecoder(strings.NewReader(string(raw)))
@@ -56,9 +63,13 @@ func validateRCAMappingDefinition(raw json.RawMessage) error {
 	switch {
 	case !plainText(m.Dependency, maxRCAMappingFieldBytes):
 		return errors.New("dependency must be a dependency label of at most 512 bytes")
-	case !monitorprovider.KnownProviderName(m.Provider):
+	case m.NodeID != "" && (m.Provider != "" || m.EntityID != ""):
+		return errors.New("node_id replaces provider and entity_id; give one or the other")
+	case m.NodeID != "" && (!plainText(m.NodeID, maxRCAMappingFieldBytes) || !rca.MappableNodeID(m.NodeID)):
+		return errors.New("node_id must be a workload:<namespace>/<name>, service:<name>, node:<name> or infrastructure:host:<name> node of the graph; map a pod's workload rather than the pod")
+	case m.NodeID == "" && !monitorprovider.KnownProviderName(m.Provider):
 		return errors.New("provider must be a governed monitoring provider")
-	case !plainText(m.EntityID, maxRCAMappingEntityIDBytes):
+	case m.NodeID == "" && !plainText(m.EntityID, maxRCAMappingEntityIDBytes):
 		return errors.New("entity_id must be at most 256 bytes")
 	case m.EntityName != "" && !plainText(m.EntityName, maxRCAMappingEntityIDBytes):
 		return errors.New("entity_name must be at most 256 bytes")
@@ -69,69 +80,163 @@ func validateRCAMappingDefinition(raw json.RawMessage) error {
 }
 
 // loadRCAMappings reads a project's current mapping decisions, ordered by
-// ID, and a digest that changes whenever any of them does. A project with
-// none has an empty digest.
+// ID, and their digest.
 func loadRCAMappings(store any, project string) ([]rca.GraphMapping, string, error) {
+	return loadRCADefinitions(store, project, storage.AnalysisDefinitionKindRCAMapping, func(d storage.AnalysisDefinition) (rca.GraphMapping, bool) {
+		var m rcaMappingDefinition
+		if json.Unmarshal(d.Definition, &m) != nil {
+			return rca.GraphMapping{}, false
+		}
+		return rca.GraphMapping{ID: d.ID, Revision: d.Revision, Dependency: rca.CanonicalDependency(m.Dependency), Provider: m.Provider, EntityID: m.EntityID, EntityName: m.EntityName, NodeID: m.NodeID, Decision: m.Decision}, true
+	}, func(a, b rca.GraphMapping) int { return strings.Compare(a.ID, b.ID) })
+}
+
+// loadRCADefinitions reads a project's current decisions of one kind, in
+// order, and a digest that changes whenever any of them does. A project with
+// none has an empty digest.
+func loadRCADefinitions[T any](store any, project, kind string, read func(storage.AnalysisDefinition) (T, bool), order func(a, b T) int) ([]T, string, error) {
 	definitions, ok := store.(storage.AnalysisDefinitionStore)
 	if !ok {
 		return nil, "", nil
 	}
-	var mappings []rca.GraphMapping
-	for offset := 0; offset < maxRCAMappingsPerProject; offset += rcaMappingDefinitionsPage {
-		page, err := definitions.ListAnalysisDefinitions(project, storage.AnalysisDefinitionKindRCAMapping, rcaMappingDefinitionsPage, offset)
+	out := []T{}
+	for offset := 0; offset < maxRCADefinitionsPerProject; offset += rcaDefinitionsPage {
+		page, err := definitions.ListAnalysisDefinitions(project, kind, rcaDefinitionsPage, offset)
 		if err != nil {
 			return nil, "", err
 		}
 		for _, d := range page {
-			var m rcaMappingDefinition
-			if d.Deleted || json.Unmarshal(d.Definition, &m) != nil {
+			if d.Deleted {
 				continue
 			}
-			mappings = append(mappings, rca.GraphMapping{ID: d.ID, Revision: d.Revision, Dependency: m.Dependency, Provider: m.Provider, EntityID: m.EntityID, EntityName: m.EntityName, Decision: m.Decision})
+			if decision, ok := read(d); ok {
+				out = append(out, decision)
+			}
 		}
-		if len(page) < rcaMappingDefinitionsPage {
+		if len(page) < rcaDefinitionsPage {
 			break
 		}
 	}
-	if len(mappings) == 0 {
-		return []rca.GraphMapping{}, "", nil
+	if len(out) == 0 {
+		return out, "", nil
 	}
-	slices.SortFunc(mappings, func(a, b rca.GraphMapping) int { return strings.Compare(a.ID, b.ID) })
-	body, err := json.Marshal(mappings)
+	slices.SortFunc(out, order)
+	body, err := json.Marshal(out)
 	if err != nil {
 		return nil, "", err
 	}
 	sum := sha256.Sum256(body)
-	return mappings, hex.EncodeToString(sum[:]), nil
+	return out, hex.EncodeToString(sum[:]), nil
 }
 
-// graphCallCollector keeps a run's distinct archived calls, within bounds.
+// graphCallCollector keeps a run's distinct archived calls, within bounds, and
+// which transactions ran inside which.
+//
+// A request row names at most its innermost transaction, and no row names the
+// one around a transaction, so both are read from time, by the time anatomy's
+// claim rule: what a VUser finished during a transaction, that transaction
+// covers. A VUser's rows are archived as they complete, so a transaction's
+// row comes after everything it covers.
 type graphCallCollector struct {
-	calls     map[rca.GraphCall]bool
+	calls map[rca.GraphCall]bool
+	// pages are the calls to page hosts, bounded apart so that they never
+	// crowd out others: keepPageHosts adds those that are judged to calls.
+	// cutHosts are the hosts of those there was no room for.
+	pages     map[rca.GraphCall]bool
+	cutHosts  map[string]bool
+	nested    map[rca.GraphNesting]bool
 	truncated bool
+	// transactions says the run had any.
+	transactions bool
+	// finished are, per VUser, the latest of each request without a
+	// transaction's name and of each transaction.
+	finished map[timeAnatomyIdentity][]finishedWork
+	held     int
+	// unplaced says some rows could not be placed: they carry no VUser, or
+	// there were too many to remember.
+	unplaced bool
 }
+
+type finishedWork struct {
+	// call has an Action for a request and only a Transaction for one.
+	call           rca.GraphCall
+	startNs, endNs int64
+	epoch          int64
+}
+
+// limitationCallMembershipIncomplete: which transaction made every call is
+// not known, so no dependency is ruled out for a transaction.
+const limitationCallMembershipIncomplete = "call_membership_incomplete"
+
+// maxFinishedWork bounds what the collector remembers across VUsers. A
+// variable so tests can reach it.
+var maxFinishedWork = 500_000
 
 func newGraphCallCollector() *graphCallCollector {
-	return &graphCallCollector{calls: map[rca.GraphCall]bool{}}
+	return &graphCallCollector{calls: map[rca.GraphCall]bool{}, pages: map[rca.GraphCall]bool{}, cutHosts: map[string]bool{}, nested: map[rca.GraphNesting]bool{}, finished: map[timeAnatomyIdentity][]finishedWork{}}
 }
 
 // add records the call an archived row made: its action, the dependency it
-// reached and the business transaction that enclosed it.
-func (c *graphCallCollector) add(tx *TransactionEvent) {
+// reached and the business transaction that enclosed it. pageHosts are the hosts
+// a browser action's page loaded from, each a call of its own.
+func (c *graphCallCollector) add(tx *TransactionEvent, pageHosts ...string) {
 	population := eventPopulation(tx.Population, tx.BusinessTransaction, tx.DependencyType)
 	var call rca.GraphCall
 	switch population {
 	case "transaction":
-		call = rca.GraphCall{Transaction: tx.ActionName}
+		call, c.transactions = rca.GraphCall{Transaction: tx.ActionName}, true
 	case "action":
-		call = rca.GraphCall{Action: tx.ActionName, DependencyType: tx.DependencyType, Target: tx.DependencyTarget}
-		if tx.SourceTransaction != tx.ActionName {
-			call.Transaction = tx.SourceTransaction
-		}
+		call = rca.GraphCall{Transaction: tx.SourceTransaction, Action: tx.ActionName, DependencyType: tx.DependencyType, Target: tx.DependencyTarget}
 	default:
 		return
 	}
-	if call.Action == "" && call.Transaction == "" || c.calls[call] {
+	if call.Action == "" && call.Transaction == "" {
+		return
+	}
+	calls := []rca.GraphCall{call}
+	if population == "action" {
+		for _, host := range pageHosts {
+			page := call
+			page.DependencyType, page.Target = rca.DependencyBrowser, host
+			calls = append(calls, page)
+		}
+	}
+	for _, call := range calls {
+		c.record(call)
+		if (call.Action == "" || call.Transaction == "") && !timeAnatomyRequestExcluded(tx) {
+			c.place(tx, call)
+		}
+	}
+}
+
+// keepPageHosts keeps the calls to the page hosts that are judged.
+func (c *graphCallCollector) keepPageHosts(judged map[string]bool) {
+	for call := range c.pages {
+		if judged[call.Target] {
+			c.calls[call] = true
+		}
+	}
+	for host := range c.cutHosts {
+		c.truncated = c.truncated || judged[host]
+	}
+	clear(c.pages)
+}
+
+// incomplete reports whether a transaction may have made a call no row ties
+// to it.
+func (c *graphCallCollector) incomplete() bool { return c.unplaced && c.transactions }
+
+func (c *graphCallCollector) record(call rca.GraphCall) {
+	if call.DependencyType == rca.DependencyBrowser {
+		if !c.pages[call] && len(c.pages) >= maxGraphCalls {
+			// A script has at most rca.MaxBrowserHostCandidates of them.
+			c.cutHosts[call.Target] = true
+			return
+		}
+		c.pages[call] = true
+		return
+	}
+	if c.calls[call] {
 		return
 	}
 	if len(c.calls) >= maxGraphCalls {
@@ -139,6 +244,53 @@ func (c *graphCallCollector) add(tx *TransactionEvent) {
 		return
 	}
 	c.calls[call] = true
+}
+
+// place gives a transaction what its VUser finished during it, and remembers
+// the row for the transactions still open around it.
+func (c *graphCallCollector) place(tx *TransactionEvent, call rca.GraphCall) {
+	identity, quality := timeAnatomyIdentityOf(tx.Group, tx.VUserID, tx.VUserLifetime)
+	start, end, ok := timeAnatomyWindow(tx.Timestamp, tx.DurationMs, tx.ElapsedMs)
+	if quality == timeAnatomyIdentityNone || !ok {
+		c.unplaced = true
+		return
+	}
+	work := finishedWork{call: call, startNs: start, endNs: end, epoch: timeAnatomyDispatchEpoch(tx)}
+	mine := c.finished[identity]
+	if call.Action == "" {
+		for _, w := range mine {
+			// In the clock's slack before the start, only what still ran then.
+			covered := timeAnatomyClaims(start, end, w.startNs) && (w.startNs >= start || w.endNs > start)
+			if !covered || w.call == call || !timeAnatomyDispatchClaimable(work.epoch, w.epoch) {
+				continue
+			}
+			if w.call.Action != "" {
+				inside := w.call
+				inside.Transaction = call.Transaction
+				c.record(inside)
+			} else if nesting := (rca.GraphNesting{Outer: call.Transaction, Inner: w.call.Transaction}); !c.nested[nesting] {
+				if len(c.nested) >= maxGraphCalls {
+					c.truncated = true
+					continue
+				}
+				c.nested[nesting] = true
+			}
+		}
+	}
+	// A transaction still open now covers a row's latest occurrence if it
+	// covers any, so one of each is enough.
+	for i := range mine {
+		if mine[i].call == call {
+			mine[i] = work
+			return
+		}
+	}
+	if c.held >= maxFinishedWork {
+		c.unplaced = true
+		return
+	}
+	c.held++
+	c.finished[identity] = append(mine, work)
 }
 
 func (c *graphCallCollector) list() []rca.GraphCall {
@@ -149,65 +301,156 @@ func (c *graphCallCollector) list() []rca.GraphCall {
 	return out
 }
 
+func (c *graphCallCollector) nestings() []rca.GraphNesting {
+	return slices.SortedFunc(maps.Keys(c.nested), func(a, b rca.GraphNesting) int {
+		return cmp.Or(strings.Compare(a.Outer, b.Outer), strings.Compare(a.Inner, b.Inner))
+	})
+}
+
 // graphObservationCollector records what each monitor source's points name:
 // provider entities and infrastructure.
 type graphObservationCollector struct {
-	sources   map[string]*rca.GraphObservation
-	seen      map[string]bool
+	sources map[string]*rca.GraphObservation
+	seen    map[string]bool
+	// workloads and hosts count what each source covers.
+	workloads, hosts map[string]map[string]bool
+	// things count, by source and metric, what points that name neither tell
+	// apart by labels nothing here knows.
+	things map[string]map[string]map[string]bool
+	// scopes are the cluster and the environment each node was first named
+	// under, and shared the nodes named under two.
+	scopes    map[string]map[string]string
+	shared    map[string]bool
 	truncated bool
 }
 
 func newGraphObservationCollector() *graphObservationCollector {
-	return &graphObservationCollector{sources: map[string]*rca.GraphObservation{}, seen: map[string]bool{}}
-}
-
-// infrastructureDimensions maps point dimensions to infrastructure types.
-var infrastructureDimensions = map[string]string{
-	"pod": "pod", "pod_name": "pod", "kubernetes_pod_name": "pod", "k8s_pod_name": "pod", "k8s.pod.name": "pod",
-	"instance": "host", "host": "host", "hostname": "host", "host_name": "host", "host.name": "host",
-	"node": "node", "kubernetes_node": "node", "k8s_node_name": "node", "k8s.node.name": "node",
-	"queue": "queue", "queue_name": "queue", "topic": "queue", "destination": "queue",
+	return &graphObservationCollector{sources: map[string]*rca.GraphObservation{}, seen: map[string]bool{}, workloads: map[string]map[string]bool{}, hosts: map[string]map[string]bool{},
+		things: map[string]map[string]map[string]bool{}, scopes: map[string]map[string]string{}, shared: map[string]bool{}}
 }
 
 func (c *graphObservationCollector) observe(point analysis.MetricPoint) {
-	if point.Provider == nil || point.Source == "" {
+	if point.Source == "" {
 		return
+	}
+	// A collector's point names no provider and no entity, only what its
+	// dimensions do; its host is the collector's.
+	provider := analysis.ProviderMeasurement{}
+	if point.Provider != nil {
+		provider = *point.Provider
 	}
 	o := c.sources[point.Source]
 	if o == nil {
-		o = &rca.GraphObservation{SourceID: point.Source, Provider: point.Provider.Name, Infrastructure: map[string][]string{}}
+		o = &rca.GraphObservation{SourceID: point.Source, Provider: provider.Name, Infrastructure: map[string][]string{}}
 		c.sources[point.Source] = o
 	}
 	add := func(key string, record func()) {
 		if c.seen[point.Source+"\x00"+key] {
 			return
 		}
-		if len(o.Entities)+infrastructureCount(o) >= maxGraphObservedPerSource {
+		if len(o.Entities)+len(o.Placements)+infrastructureCount(o) >= maxGraphObservedPerSource {
 			c.truncated = true
 			return
 		}
 		c.seen[point.Source+"\x00"+key] = true
 		record()
 	}
-	for _, key := range slices.Sorted(maps.Keys(point.Provider.EntityIDs)) {
-		id := monitorEntityKey(point.Provider.Name, key, point.Provider.EntityIDs[key])
+	for _, key := range slices.Sorted(maps.Keys(provider.EntityIDs)) {
+		if key == providerSeriesEntityKey {
+			// A hash of one series' labels is no entity.
+			continue
+		}
+		id := monitorEntityKey(provider.Name, key, provider.EntityIDs[key])
 		if id != "" {
 			add("entity\x00"+id, func() { o.Entities = append(o.Entities, id) })
 		}
 	}
-	for _, key := range slices.Sorted(maps.Keys(point.Dimensions)) {
-		kind, ok := infrastructureDimensions[strings.ToLower(key)]
-		if !ok {
-			continue
+	places := placesOf(point.Dimensions)
+	places.each(func(kind, value string) {
+		add("infra\x00"+kind+"\x00"+value, func() { o.Infrastructure[kind] = append(o.Infrastructure[kind], value) })
+	})
+	if places.pod != "" && places.node != "" {
+		add("infra\x00"+rca.InfraNode+"\x00"+places.node, func() {
+			o.Infrastructure[rca.InfraNode] = append(o.Infrastructure[rca.InfraNode], places.node)
+		})
+	}
+	if places.pod != "" && (places.workload != "" || places.node != "") {
+		placement := rca.GraphPlacement{Pod: places.pod, Workload: places.workload, Node: places.node}
+		add("place\x00"+strings.Join([]string{placement.Pod, placement.Workload, placement.Node}, "\x00"), func() { o.Placements = append(o.Placements, placement) })
+	}
+	workload, host := places.covered(provider)
+	c.workloads[point.Source] = countPlace(c.workloads[point.Source], workload)
+	c.hosts[point.Source] = countPlace(c.hosts[point.Source], host)
+	things := 0
+	if workload == "" && host == "" && point.MetricName != "" {
+		if c.things[point.Source] == nil {
+			c.things[point.Source] = map[string]map[string]bool{}
 		}
-		value := strings.TrimSpace(point.Dimensions[key])
-		if kind == "host" {
-			value = rca.DependencyHost(value)
-		}
-		if value != "" {
-			add("infra\x00"+kind+"\x00"+value, func() { o.Infrastructure[kind] = append(o.Infrastructure[kind], value) })
+		if metrics := c.things[point.Source]; metrics[point.MetricName] != nil || len(metrics) < maxGraphObservedPerSource {
+			metrics[point.MetricName] = countPlace(metrics[point.MetricName], labelledThing(point.Dimensions))
+			things = len(metrics[point.MetricName])
 		}
 	}
+	o.Covers = max(o.Covers, len(c.workloads[point.Source]), len(c.hosts[point.Source]), things)
+	c.scope(point, places)
+}
+
+// scope notes which cluster and environment a point's labels put its places
+// in. A loopback host is another one for each source.
+func (c *graphObservationCollector) scope(point analysis.MetricPoint, places pointPlaces) {
+	scopes := rca.NameScopes(point.Dimensions)
+	note := func(kind, value string, scopes map[string]string) {
+		id := rca.InfrastructureNodeID(kind, value)
+		if c.shared[id] || len(scopes) == 0 {
+			return
+		}
+		known := c.scopes[id]
+		if known == nil {
+			if len(c.scopes) >= maxGraphScopedNodes {
+				c.truncated = true
+				return
+			}
+			known = map[string]string{}
+			c.scopes[id] = known
+		}
+		for kind, value := range scopes {
+			if known[kind] == "" {
+				known[kind] = value
+			} else if known[kind] != value {
+				c.shared[id] = true
+				delete(c.scopes, id)
+				return
+			}
+		}
+	}
+	places.each(func(kind, value string) {
+		if kind == rca.InfraHost && loopbackHost(value) {
+			note(kind, value, map[string]string{"source": point.Source})
+			return
+		}
+		note(kind, value, scopes)
+	})
+	if places.pod != "" && places.node != "" {
+		note(rca.InfraNode, places.node, scopes)
+	}
+}
+
+func loopbackHost(host string) bool {
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return host == "localhost" || strings.HasSuffix(host, ".localhost") || ip != nil && ip.IsLoopback()
+}
+
+// countPlace adds a name to a set that stays within the bound of what a source
+// is observed to name.
+func countPlace(names map[string]bool, name string) map[string]bool {
+	if name == "" || len(names) >= maxGraphObservedPerSource {
+		return names
+	}
+	if names == nil {
+		names = map[string]bool{}
+	}
+	names[name] = true
+	return names
 }
 
 func infrastructureCount(o *rca.GraphObservation) int {
@@ -249,6 +492,8 @@ func coverageProvider(coverage RunMonitorCoverage) string {
 		return monitorprovider.ProviderPrometheus
 	case coverage.Selection != nil:
 		return monitorprovider.ProviderAppDynamics
+	case coverage.Pack == monitorprovider.PackKubernetes:
+		return monitorprovider.ProviderKubernetes
 	}
 	return ""
 }
@@ -319,7 +564,7 @@ func archiveGraphTopology(manifest *RunArchiveManifest) ([]rca.GraphSource, []rc
 	for _, coverage := range manifest.MonitorCoverage {
 		provider := coverageProvider(coverage)
 		if coverage.SourceID != "" {
-			sources = append(sources, rca.GraphSource{ID: coverage.SourceID, Provider: provider})
+			sources = append(sources, rca.GraphSource{ID: coverage.SourceID, Provider: provider, Label: coverage.SourceName})
 		}
 		if provider == "" {
 			continue
@@ -378,10 +623,22 @@ func archiveGraphTopology(manifest *RunArchiveManifest) ([]rca.GraphSource, []rc
 	return sources, entities, relations
 }
 
-// archiveGraphInput gathers a run's frozen graph evidence.
-func archiveGraphInput(manifest *RunArchiveManifest, calls *graphCallCollector, observations *graphObservationCollector, mappings []rca.GraphMapping) rca.GraphInput {
-	input := rca.GraphInput{Calls: calls.list(), Observations: observations.list(), Mappings: mappings}
+// archiveGraphInput gathers a run's frozen graph evidence. bindings are the
+// dependencies its monitor sources were bound to.
+func archiveGraphInput(manifest *RunArchiveManifest, calls *graphCallCollector, observations *graphObservationCollector, mappings []rca.GraphMapping, bindings map[string]string) rca.GraphInput {
+	input := rca.GraphInput{Calls: calls.list(), Nested: calls.nestings(), CallsIncomplete: calls.incomplete() || calls.truncated, Observations: observations.list(), SharedNames: slices.Sorted(maps.Keys(observations.shared))}
+	input.Mappings = aliasDatabaseMappings(mappings, input.Calls)
 	input.Sources, input.Entities, input.Relations = archiveGraphTopology(manifest)
+	for i := range input.Sources {
+		if service := bindings[input.Sources[i].ID]; service != "" {
+			// A binding to a database's driver is one to its host, as a decision is.
+			alias := aliasDatabaseMappings([]rca.GraphMapping{{Dependency: service}}, input.Calls)
+			input.Sources[i].Service = alias[len(alias)-1].Dependency
+		}
+	}
+	if calls.incomplete() {
+		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationCallMembershipIncomplete, Detail: "some rows name no VUser, or were too many to follow, so which transaction made every call is not known and no dependency was ruled out for one"})
+	}
 	if calls.truncated || observations.truncated {
 		input.Limitations = append(input.Limitations, rca.Limitation{Code: limitationGraphEvidenceCut, Detail: "the run's distinct calls or a source's observed entities exceeded their bounds"})
 	}

@@ -1,0 +1,23 @@
+{
+  "schema": "apexload.provider_qualification.v1",
+  "provider": "azure-log-analytics",
+  "pack": "azure-log-analytics",
+  "updated": "2026-12-23",
+  "required_permissions": [
+    "An Entra application of the project with a client secret and the Log Analytics Reader role on the one workspace"
+  ],
+  "environments": [],
+  "capabilities": [
+    {
+      "name": "metrics",
+      "summary": "Bucketed counts and numeric statistics of up to eight fixed queries",
+      "outcome": "fixture_tested",
+      "evidence": [
+        "pkg/api/azure_log_analytics_test.go#TestLogAnalyticsCollectsBucketsOfFixedQueries",
+        "pkg/api/azure_log_analytics_test.go#TestLogAnalyticsFailuresAreGapsOfTheirOwnQuery",
+        "pkg/api/azure_log_analytics_test.go#TestLogAnalyticsWindowGoesOnPastAFailingQuery"
+      ],
+      "remaining": "No live workspace was queried, and no KQL here was run by a real engine. A non-production workspace: the generated KQL on string, dynamic and numeric columns, ingestion delay against the five-minute overlap, throttling and partial results"
+    }
+  ]
+}

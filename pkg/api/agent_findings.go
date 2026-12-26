@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 )
 
 // agentFindingInputs is what the finding adapters read.
@@ -40,6 +41,7 @@ func collectAgentFindings(in agentFindingInputs) []AgentFinding {
 	findings = append(findings, agentValidityFindings(runID, report, in.ValidityGate)...)
 	findings = append(findings, agentThroughputFindings(runID, report)...)
 	findings = append(findings, agentEnvironmentFindings(runID, report)...)
+	findings = append(findings, agentObservationFindings(runID, report)...)
 	findings = append(findings, agentAnomalyFindings(runID, report)...)
 	findings = append(findings, agentRCAFindings(runID, report)...)
 	findings = append(findings, agentAutoStopFindings(runID, report)...)
@@ -232,7 +234,7 @@ func agentRegressionUnit(metric string) string {
 		return ""
 	case strings.Contains(metric, "throughput"), strings.HasSuffix(metric, "_rate"):
 		return "per_s"
-	case strings.HasSuffix(metric, "_ms"), strings.HasSuffix(metric, "_mean"), strings.HasSuffix(metric, "_p95"), strings.HasSuffix(metric, "_p99"):
+	case strings.HasSuffix(metric, "_ms"), strings.HasSuffix(metric, "_mean"), strings.HasSuffix(metric, "_p90"), strings.HasSuffix(metric, "_p95"), strings.HasSuffix(metric, "_p99"):
 		return "ms"
 	}
 	// Lags, pending writes and other counts.
@@ -244,8 +246,28 @@ func agentRegressionFindings(runID string, comparison *BaselineComparisonSnapsho
 		return nil
 	}
 	rows := map[string]BaselineComparisonRow{}
-	for _, row := range append(append([]BaselineComparisonRow(nil), comparison.Transactions...), comparison.Resources...) {
-		rows[row.ID] = row
+	for _, compared := range [][]BaselineComparisonRow{comparison.Transactions, comparison.Resources, comparison.Devices} {
+		for _, row := range compared {
+			rows[row.ID] = row
+		}
+	}
+	// A device is named by its label in a finding's ID, so the ID does not
+	// depend on what else was compared; when the current run itself has the
+	// label on several VUsers, the row's name (with group and VUser) is.
+	type vuser struct {
+		group string
+		id    int
+	}
+	labelUsers := map[string]map[vuser]bool{}
+	for _, row := range comparison.Devices {
+		if row.Current == nil || row.Current.Device == nil {
+			continue
+		}
+		d := row.Current.Device
+		if labelUsers[d.DeviceLabel] == nil {
+			labelUsers[d.DeviceLabel] = map[vuser]bool{}
+		}
+		labelUsers[d.DeviceLabel][vuser{d.Group, d.VUserID}] = true
 	}
 	var findings []AgentFinding
 	for _, evidence := range comparison.Verdict.Evidence {
@@ -253,7 +275,18 @@ func agentRegressionFindings(runID string, comparison *BaselineComparisonSnapsho
 			continue
 		}
 		row := rows[evidence.RowID]
-		name := firstNonEmpty(row.Name, evidence.RowID)
+		transaction := firstNonEmpty(row.Name, evidence.RowID)
+		name, key := transaction, transaction
+		if row.Device != "" {
+			// Two devices run the same step: the device tells them apart.
+			name = row.Device + " / " + row.Name
+			key = name
+			if row.Current != nil && row.Current.Device != nil {
+				if label := row.Current.Device.DeviceLabel; label != "" && len(labelUsers[label]) == 1 {
+					key = label + " / " + row.Name
+				}
+			}
+		}
 		unit := agentRegressionUnit(evidence.Metric)
 		metric := &AgentFindingMetric{Name: evidence.Metric, Unit: unit, Observed: evidence.Current, Baseline: evidence.Baseline}
 		observed, base := "unmeasured", "unmeasured"
@@ -266,11 +299,11 @@ func agentRegressionFindings(runID string, comparison *BaselineComparisonSnapsho
 				metric.DeltaPct = agentFloat((*evidence.Current - *evidence.Baseline) / *evidence.Baseline * 100)
 			}
 		}
-		id := agentFindingID(agentKindRegression, row.Group, name, evidence.Metric)
+		id := agentFindingID(agentKindRegression, row.Group, key, evidence.Metric)
 		findings = append(findings, AgentFinding{
 			ID: id, Kind: agentKindRegression, Severity: agentSeverityMajor, Confidence: agentConfidenceHigh,
 			Title:    fmt.Sprintf("%s of %s regressed to %s from baseline %s", evidence.Metric, agentSafeName(name), observed, base),
-			Scope:    AgentScope{Transaction: name, Group: row.Group},
+			Scope:    AgentScope{Transaction: transaction, Group: row.Group},
 			Metric:   metric,
 			Sources:  []string{"baseline_regression"},
 			Evidence: []AgentEvidenceRef{{Ref: "baseline_comparison", URI: agentTestPath(runID, "/baseline-comparisons/"+url.PathEscape(comparison.ID))}},
@@ -386,7 +419,7 @@ func agentValidityFindings(runID string, report *RunArchiveReport, gate string) 
 			}
 			af := AgentFinding{
 				ID: agentFindingID(agentKindValidity, key.rule, key.generator), Kind: agentKindValidity, Severity: severity, Confidence: agentConfidenceHigh,
-				Title:    fmt.Sprintf("Run measurement %s: %s%s (%s vs threshold %s)", validity.Verdict, agentSafeName(key.rule), where, agentFormatNumber(finding.Value, ""), agentFormatNumber(finding.Threshold, "")),
+				Title:    fmt.Sprintf("Run measurement %s: %s%s (%s vs threshold %s)", validity.Verdict, rcaValidityReasonText(key.rule), where, agentFormatNumber(finding.Value, ""), agentFormatNumber(finding.Threshold, "")),
 				Scope:    AgentScope{Generator: key.generator},
 				Metric:   &AgentFindingMetric{Name: key.rule, Observed: agentFloat(finding.Value), Threshold: agentFloat(finding.Threshold)},
 				Sources:  []string{"validity"},
@@ -402,7 +435,7 @@ func agentValidityFindings(runID string, report *RunArchiveReport, gate string) 
 			sort.Strings(reasons)
 			findings = append(findings, AgentFinding{
 				ID: agentFindingID(agentKindValidity, "verdict"), Kind: agentKindValidity, Severity: severity, Confidence: agentConfidenceHigh,
-				Title:    agentSafeText("Run measurement "+validity.Verdict+": "+strings.Join(reasons, "; "), agentTitleMaxRunes),
+				Title:    agentSafeText("Run measurement "+validity.Verdict+": "+rcaValidityReasonList(reasons), agentTitleMaxRunes),
 				Sources:  []string{"validity"},
 				Evidence: evidence,
 			})
@@ -502,6 +535,36 @@ func agentEnvironmentFindings(runID string, report *RunArchiveReport) []AgentFin
 	return findings
 }
 
+func agentObservationID(o ReportObservation) string {
+	return agentFindingID(agentKindEnvironment, append([]string{o.Category, o.Title}, o.Evidence...)...)
+}
+
+// agentObservationFindings are the root-cause view's observations that no other
+// adapter reads. The rest have a kind of their own.
+func agentObservationFindings(runID string, report *RunArchiveReport) []AgentFinding {
+	if report.RootCauseView == nil {
+		return nil
+	}
+	var findings []AgentFinding
+	for _, o := range report.RootCauseView.Observations {
+		switch o.Category {
+		case observationOracle, observationTelemetry, observationProtocol, observationDevices:
+		default:
+			continue
+		}
+		// Its text can quote the system under test and the script's names.
+		findings = append(findings, AgentFinding{
+			ID:   agentObservationID(o),
+			Kind: agentKindEnvironment, Severity: agentSeverityMinor, Confidence: agentConfidenceMedium,
+			Title:     agentSafeText(observationCategoryTitle(o.Category)+": "+o.Title, agentTitleMaxRunes),
+			Sources:   []string{o.Category},
+			Evidence:  []AgentEvidenceRef{{Ref: "report", URI: agentTestPath(runID, "/archive/report")}},
+			Untrusted: agentUntrustedText(o.Category, o.Text, 2048),
+		})
+	}
+	return findings
+}
+
 func agentAnomalyFindings(runID string, report *RunArchiveReport) []AgentFinding {
 	var findings []AgentFinding
 	for _, anomaly := range report.StatisticalFindings {
@@ -534,15 +597,11 @@ func abs(v float64) float64 {
 
 func agentRCAFindings(runID string, report *RunArchiveReport) []AgentFinding {
 	view := report.RootCauseView
-	if view == nil {
+	// The run summary (v1) names no cause.
+	if view == nil || view.Source != reportRootCauseV2 {
 		return nil
 	}
-	// A v1 view comes from the archive's own root-cause summary; only a v2
-	// view has an analysis, its assessment and bundle.
-	evidence := []AgentEvidenceRef{{Ref: "root_cause", URI: agentTestPath(runID, "/archive/root-cause")}}
-	if view.Source == reportRootCauseV2 {
-		evidence = []AgentEvidenceRef{{Ref: "root_cause_v2", URI: agentTestPath(runID, "/archive/root-cause/v2")}}
-	}
+	evidence := []AgentEvidenceRef{{Ref: "root_cause_v2", URI: agentTestPath(runID, "/archive/root-cause/v2")}}
 	next := []AgentNextStep(nil)
 	if view.AnalysisID != "" {
 		evidence = append(evidence, AgentEvidenceRef{Ref: "rca_bundle", URI: agentTestPath(runID, "/archive/root-cause/analyses/"+url.PathEscape(view.AnalysisID)+"/bundle")})
@@ -561,10 +620,6 @@ func agentRCAFindings(runID string, report *RunArchiveReport) []AgentFinding {
 			severity = agentSeverityMajor
 		case "low", "info":
 			severity = agentSeverityInfo
-		case "":
-			if hypothesis.Rank == 1 && confidence != agentConfidenceLow {
-				severity = agentSeverityMajor
-			}
 		}
 		if hypothesis.Severity == "" && confidence == "" {
 			confidence = agentConfidenceMedium
@@ -572,10 +627,44 @@ func agentRCAFindings(runID string, report *RunArchiveReport) []AgentFinding {
 		if confidence == "" {
 			confidence = agentConfidenceMedium
 		}
+		impact := ""
+		if hypothesis.Severity != "" {
+			impact = " (" + rcaLowerFirst(rcaImpactTitle(hypothesis.Severity)) + ")"
+		}
+		if hypothesis.Accepted != nil {
+			severity = agentSeverityInfo
+			impact += " (accepted until " + rcaAcceptedUntil(hypothesis.Accepted.ExpiresAt) + ")"
+		}
+		role := "cause"
+		if hypothesis.Consequence {
+			role = "consequence"
+		}
+		var window *AgentWindow
+		if hypothesis.windowStart != nil && hypothesis.WindowEnd != nil && !hypothesis.WindowEnd.Before(*hypothesis.windowStart) {
+			window = &AgentWindow{From: *hypothesis.windowStart, To: *hypothesis.WindowEnd}
+		}
+		said := fmt.Sprintf("Likely %s #%d: %s", role, hypothesis.Rank, title) + impact
+		switch {
+		case hypothesis.DisproofStatus == signatures.FalsificationFails:
+			said = fmt.Sprintf("Unsettled %s #%d: %s", role, hypothesis.Rank, title) + impact + "; what would disprove it was observed"
+		case hypothesis.PlaceOnly:
+			said = fmt.Sprintf("Where it happened #%d: %s", hypothesis.Rank, title) + impact + "; what caused it there is not known"
+		case confidence == agentConfidenceLow:
+			said = fmt.Sprintf("Possible %s #%d: %s", role, hypothesis.Rank, title) + impact
+		}
+		if hypothesis.ChangedThroughout {
+			what := "what it explains"
+			if hypothesis.OnsetSymptom == "" {
+				// The analysis no longer has what it explains, so the onset is of its cause.
+				what = "what it rests on"
+			}
+			said += "; " + what + " already differed from the baseline run when first judged"
+		}
 		findings = append(findings, AgentFinding{
-			ID: agentFindingID(agentKindRCAHypothesis, title), Kind: agentKindRCAHypothesis, Severity: severity, Confidence: confidence,
-			Title:    fmt.Sprintf("Likely cause #%d: %s", hypothesis.Rank, title),
-			Sources:  []string{"rca_" + firstNonEmpty(view.Source, "v1")},
+			Scope: AgentScope{Window: window},
+			ID:    agentRCAFindingID(hypothesis.CauseKey, title), Kind: agentKindRCAHypothesis, Severity: severity, Confidence: confidence,
+			Title:    said,
+			Sources:  []string{"rca_" + view.Source},
 			Evidence: evidence,
 			Next:     next,
 		})

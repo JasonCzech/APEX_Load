@@ -2645,6 +2645,18 @@ describe('ScriptsPage', () => {
       expectBackOnTheReview()
     })
 
+    it('opens the saved script when the editor goes on, and the review records it as saved', async () => {
+      await openTrackedDraft()
+      await clickExactly('mock-save-keep-open')
+      expect(archiveDraftSaves).toEqual(['saved-script-1'])
+      expect(container.textContent).toContain('script-id:saved-script-1')
+      // A Back in the save's own turn belongs to the save; this one is the user's.
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+      await clickExactly('Back to converted script')
+      expect(container.querySelector('[data-testid="script-editor"]')).toBeNull()
+      expect((container.querySelector('input[aria-label="mock-enterprise-archive-state"]') as HTMLInputElement)?.value).toBe('review-state-preserved')
+    })
+
     it.each([false, true])('retains the source after a late-edit save, including canonical read failure: %s', async failRead => {
       await openTrackedDraft()
       if (failRead) apiMock.getScriptAuthoring.mockRejectedValueOnce(new Error('Canonical read unavailable'))

@@ -30,6 +30,10 @@ const AnalysisDefinitionKindConnectionLinks = "connection_links"
 // run dependency is, or is not, a provider entity, for root-cause graphs.
 const AnalysisDefinitionKindRCAMapping = "rca_mapping"
 
+// AnalysisDefinitionKindRCAMetricKind records an operator's decision about
+// what a monitored or imported metric measures, for root-cause analysis.
+const AnalysisDefinitionKindRCAMetricKind = "rca_metric_kind"
+
 // AnalysisDefinitionKindBusinessKeyMapping is a project admin's approval to
 // join a script extraction (a business key such as an order ID) to a log
 // field of a monitor source.
@@ -57,7 +61,7 @@ var AnalysisPolicyKinds = []string{
 // ownBudgetAnalysisKinds have a definition budget of their own, apart from
 // the mappings' and comparisons' shared budget.
 var ownBudgetAnalysisKinds = map[string]bool{
-	AnalysisDefinitionKindRCAMapping: true, AnalysisDefinitionKindBusinessKeyMapping: true,
+	AnalysisDefinitionKindRCAMapping: true, AnalysisDefinitionKindRCAMetricKind: true, AnalysisDefinitionKindBusinessKeyMapping: true,
 	AnalysisDefinitionKindTelemetryPolicy: true, AnalysisDefinitionKindTelemetryAcceptancePolicy: true,
 	AnalysisDefinitionKindBrowserPolicy: true, AnalysisDefinitionKindJourneyPolicy: true,
 	AnalysisDefinitionKindDerivedOperation: true,
@@ -79,6 +83,34 @@ type AnalysisPolicyStore interface {
 
 var _ AnalysisPolicyStore = (*SQLiteStore)(nil)
 
+// AnalysisDecisionStore keeps at most one live definition of a kind about one
+// subject, decided inside the save transaction.
+type AnalysisDecisionStore interface {
+	SaveAnalysisDecision(in AnalysisDefinition, expected int64, subject func(json.RawMessage) string) (*AnalysisDefinition, error)
+}
+
+var _ AnalysisDecisionStore = (*SQLiteStore)(nil)
+
+// OneDecisionPerSubject is store, saving definitions as decisions about their
+// subjects where it can.
+func OneDecisionPerSubject(store AnalysisDefinitionStore, subject func(json.RawMessage) string) AnalysisDefinitionStore {
+	decisions, ok := store.(AnalysisDecisionStore)
+	if !ok {
+		return store
+	}
+	return decisionStore{store, decisions, subject}
+}
+
+type decisionStore struct {
+	AnalysisDefinitionStore
+	decisions AnalysisDecisionStore
+	subject   func(json.RawMessage) string
+}
+
+func (s decisionStore) SaveAnalysisDefinition(in AnalysisDefinition, expected int64) (*AnalysisDefinition, error) {
+	return s.decisions.SaveAnalysisDecision(in, expected, s.subject)
+}
+
 var (
 	// ErrAnalysisDefinitionInvalid refuses a malformed definition envelope.
 	ErrAnalysisDefinitionInvalid = errors.New("invalid analytical definition")
@@ -88,6 +120,8 @@ var (
 	// ErrAnalysisPolicyDefaultConflict refuses a second live default policy of
 	// the same kind in a project.
 	ErrAnalysisPolicyDefaultConflict = errors.New("another policy of this kind already applies by default")
+	// ErrAnalysisDecisionExists refuses a second live decision about a subject.
+	ErrAnalysisDecisionExists = errors.New("a decision about this already exists")
 )
 
 // maxAnalysisDefinitionsPerKind is each budget's distinct-definition limit.
@@ -104,10 +138,42 @@ func (s *SQLiteStore) SaveAnalysisPolicyDefinition(in AnalysisDefinition, expect
 	if appliesByDefault == nil {
 		return nil, ErrAnalysisDefinitionInvalid
 	}
-	return s.saveAnalysisDefinition(in, expected, appliesByDefault)
+	return s.saveAnalysisDefinition(in, expected, func(tx *storeTx) error {
+		return oneDefaultPolicyTx(tx, in, appliesByDefault)
+	})
 }
 
-func (s *SQLiteStore) saveAnalysisDefinition(in AnalysisDefinition, expected int64, appliesByDefault func(json.RawMessage) (bool, error)) (*AnalysisDefinition, error) {
+// SaveAnalysisDecision saves a decision's revision, unless it is about a
+// subject another live decision of its kind is about: checked under the
+// project lock, so two concurrent saves cannot both decide it. A decision that
+// keeps its subject is saved beside one that stood already.
+func (s *SQLiteStore) SaveAnalysisDecision(in AnalysisDefinition, expected int64, subject func(json.RawMessage) string) (*AnalysisDefinition, error) {
+	if subject == nil {
+		return nil, ErrAnalysisDefinitionInvalid
+	}
+	return s.saveAnalysisDefinition(in, expected, func(tx *storeTx) error {
+		all, err := latestAnalysisDefinitionsTx(tx, in.ProjectID, in.Kind)
+		if err != nil {
+			return err
+		}
+		about := subject(in.Definition)
+		var existing error
+		for _, other := range all {
+			switch {
+			case other.Deleted || subject(other.Definition) != about:
+			case other.ID == in.ID:
+				return nil
+			case existing == nil:
+				existing = fmt.Errorf("%w: %s, revision %d", ErrAnalysisDecisionExists, other.ID, other.Revision)
+			}
+		}
+		return existing
+	})
+}
+
+// saveAnalysisDefinition appends a revision. check, when given, may refuse one
+// that is not a deletion, under the project lock.
+func (s *SQLiteStore) saveAnalysisDefinition(in AnalysisDefinition, expected int64, check func(*storeTx) error) (*AnalysisDefinition, error) {
 	if in.ID == "" || len(in.ID) > 128 || in.ProjectID == "" || strings.TrimSpace(in.Name) == "" || len(in.Name) > 256 || expected < 0 || expected >= 1<<62 || (in.Kind != "mapping" && in.Kind != "comparison" && in.Kind != AnalysisDefinitionKindConnectionLinks && !ownBudgetAnalysisKinds[in.Kind]) || !json.Valid(in.Definition) || len(in.Definition) > 128<<10 {
 		return nil, ErrAnalysisDefinitionInvalid
 	}
@@ -130,7 +196,7 @@ func (s *SQLiteStore) saveAnalysisDefinition(in AnalysisDefinition, expected int
 	}
 	// Connection link settings are one per connection and stay out of the
 	// mappings' and comparisons' budget; root-cause and business-key mapping
-	// decisions each have a budget of their own.
+	// decisions and metric kinds each have a budget of their own.
 	if expected == 0 && in.Kind != AnalysisDefinitionKindConnectionLinks {
 		var n int
 		query := `SELECT COUNT(DISTINCT id) FROM analysis_definitions WHERE project_id=? AND kind IN (?, ?)`
@@ -148,27 +214,9 @@ func (s *SQLiteStore) saveAnalysisDefinition(in AnalysisDefinition, expected int
 	if expected >= 1000 {
 		return nil, fmt.Errorf("%w: revisions", ErrAnalysisDefinitionLimit)
 	}
-	if appliesByDefault != nil && !in.Deleted {
-		isDefault, err := appliesByDefault(in.Definition)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrAnalysisDefinitionInvalid, err)
-		}
-		if isDefault {
-			others, err := latestAnalysisDefinitionsTx(tx, in.ProjectID, in.Kind)
-			if err != nil {
-				return nil, err
-			}
-			for _, other := range others {
-				if other.ID == in.ID || other.Deleted {
-					continue
-				}
-				// A stored row that no longer decodes cannot be proven not to be
-				// a default; it blocks a new default until it is fixed or deleted.
-				otherDefault, err := appliesByDefault(other.Definition)
-				if err != nil || otherDefault {
-					return nil, fmt.Errorf("%w: %q", ErrAnalysisPolicyDefaultConflict, other.Name)
-				}
-			}
+	if check != nil && !in.Deleted {
+		if err := check(tx); err != nil {
+			return nil, err
 		}
 	}
 	in.Revision = expected + 1
@@ -184,6 +232,34 @@ func (s *SQLiteStore) saveAnalysisDefinition(in AnalysisDefinition, expected int
 		return nil, err
 	}
 	return &in, nil
+}
+
+// oneDefaultPolicyTx refuses a policy that applies by default while another
+// live policy of its kind does.
+func oneDefaultPolicyTx(tx *storeTx, in AnalysisDefinition, appliesByDefault func(json.RawMessage) (bool, error)) error {
+	isDefault, err := appliesByDefault(in.Definition)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrAnalysisDefinitionInvalid, err)
+	}
+	if !isDefault {
+		return nil
+	}
+	others, err := latestAnalysisDefinitionsTx(tx, in.ProjectID, in.Kind)
+	if err != nil {
+		return err
+	}
+	for _, other := range others {
+		if other.ID == in.ID || other.Deleted {
+			continue
+		}
+		// A stored row that no longer decodes cannot be proven not to be
+		// a default; it blocks a new default until it is fixed or deleted.
+		otherDefault, err := appliesByDefault(other.Definition)
+		if err != nil || otherDefault {
+			return fmt.Errorf("%w: %q", ErrAnalysisPolicyDefaultConflict, other.Name)
+		}
+	}
+	return nil
 }
 
 func (s *SQLiteStore) GetAnalysisDefinition(project, id string, revision int64) (*AnalysisDefinition, error) {

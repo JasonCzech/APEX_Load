@@ -13,6 +13,7 @@ function entityLabel(row: Row): string {
   if (row.entity.kafka) return `${row.entity.kafka.topic} / ${row.entity.kafka.partition} / ${row.entity.kafka.group}`
   if (row.entity.service_bus) return row.entity.service_bus.queue ?? `${row.entity.service_bus.topic} / ${row.entity.service_bus.subscription}`
   if (row.entity.solace) return `${row.entity.solace.vpn} / ${row.entity.solace.queue ?? row.entity.solace.topic_endpoint}`
+  if (row.entity.ibm_mq) return `${row.entity.ibm_mq.queue_manager} / ${row.entity.ibm_mq.queue}`
   return 'Unavailable entity'
 }
 
@@ -29,6 +30,10 @@ function observations(row: Row): [string, IntegerObservation][] {
     ['Size (bytes)', row.service_bus_runtime.size_bytes], ['Deferred messages', row.service_bus_runtime.deferred],
   ]
   if (row.solace_semp) return [['Instantaneous depth', row.solace_semp.depth]]
+  if (row.ibm_mq_queue) return [
+    ['Current depth', row.ibm_mq_queue.depth], ['Maximum depth', row.ibm_mq_queue.max_depth],
+    ['Oldest message age (seconds)', row.ibm_mq_queue.oldest_message_age_seconds],
+  ]
   return []
 }
 

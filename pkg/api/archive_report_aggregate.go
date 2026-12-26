@@ -14,6 +14,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/protocol"
+	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -167,11 +168,7 @@ func (a *runArchiveNetworkPhaseAccumulator) merge(tx TransactionEvent) {
 		}
 		mergeNetworkPhaseAccumulator(acc, tx)
 	}
-	if tx.DependencyTarget != "" {
-		key := tx.DependencyTarget
-		if tx.DependencyType != "" {
-			key = tx.DependencyType + ":" + key
-		}
+	if key := networkPhaseDependency(tx); key != "" {
 		acc := a.byDependency[key]
 		if acc == nil {
 			acc = &networkPhaseAccumulator{}
@@ -179,6 +176,15 @@ func (a *runArchiveNetworkPhaseAccumulator) merge(tx TransactionEvent) {
 		}
 		mergeNetworkPhaseAccumulator(acc, tx)
 	}
+}
+
+// networkPhaseDependency names a request's dependency as the root-cause analysis
+// does, so that one host has one name on both; "" without a target.
+func networkPhaseDependency(tx TransactionEvent) string {
+	if tx.DependencyTarget == "" {
+		return ""
+	}
+	return rca.DependencyLabel(tx.DependencyType, tx.DependencyTarget)
 }
 
 // countTarget counts one request row against its dependency target.

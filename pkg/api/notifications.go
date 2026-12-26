@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"html"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -101,6 +102,25 @@ type NotificationEvent struct {
 	Summary         string    `json:"summary,omitempty"`
 	Conditions      []string  `json:"conditions,omitempty"`
 	Timestamp       time.Time `json:"timestamp"`
+	// Links are absolute, and absent when the controller does not know its
+	// public address.
+	Links *NotificationLinks `json:"links,omitempty"`
+}
+
+// NotificationLinks open what an event is about in the dashboard.
+type NotificationLinks struct {
+	// RootCause is the run's root cause, at the hypothesis the event leads with.
+	RootCause string `json:"root_cause,omitempty"`
+}
+
+// notificationLinkText names NotificationLinks.RootCause.
+const notificationLinkText = "Open the root cause"
+
+func (e NotificationEvent) rootCauseLink() string {
+	if e.Links == nil {
+		return ""
+	}
+	return e.Links.RootCause
 }
 
 type notificationDispatcher struct {
@@ -438,49 +458,73 @@ func buildNotificationPayloadForWebhook(webhook NotificationWebhookSettings, eve
 	}
 }
 
+// notificationMarkup writes what people and targets named so that neither Slack's
+// markup nor HTML reads it as a mention, a link or a tag.
+var notificationMarkup = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
 func buildSlackNotificationPayload(event NotificationEvent) map[string]any {
 	title := fmt.Sprintf("APEX Load %s", humanizeNotificationEvent(event.Type))
-	return map[string]any{
-		"text": fmt.Sprintf("%s: %s (%s)", title, event.TestName, event.Status),
-		"blocks": []map[string]any{
-			{
-				"type": "header",
-				"text": map[string]any{
-					"type":  "plain_text",
-					"text":  title,
-					"emoji": true,
-				},
-			},
-			{
-				"type":   "section",
-				"fields": notificationSlackFields(event),
-			},
-			{
-				"type": "context",
-				"elements": []map[string]any{{
-					"type": "mrkdwn",
-					"text": fmt.Sprintf("Event: `%s` at %s", event.Type, event.Timestamp.UTC().Format(time.RFC3339)),
-				}},
+	blocks := []map[string]any{
+		{
+			"type": "header",
+			"text": map[string]any{
+				"type":  "plain_text",
+				"text":  title,
+				"emoji": true,
 			},
 		},
+		{
+			"type":   "section",
+			"fields": notificationSlackFields(event),
+		},
 	}
+	if link := event.rootCauseLink(); link != "" {
+		// Slack reads &, < and > in a link as its own.
+		link = strings.NewReplacer("&", "&amp;", "<", "%3C", ">", "%3E", "|", "%7C").Replace(link)
+		blocks = append(blocks, map[string]any{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": "<" + link + "|" + notificationLinkText + ">"}})
+	}
+	return map[string]any{
+		"text": notificationMarkup.Replace(fmt.Sprintf("%s: %s (%s)", title, event.TestName, event.Status)),
+		"blocks": append(blocks, map[string]any{
+			"type": "context",
+			"elements": []map[string]any{{
+				"type": "mrkdwn",
+				"text": fmt.Sprintf("Event: `%s` at %s", event.Type, event.Timestamp.UTC().Format(time.RFC3339)),
+			}},
+		}),
+	}
+}
+
+// readableConditions are the event's conditions for a message people read: without
+// the codes of the validity reasons, which the summary says in words, and without
+// the link when the message has one of its own.
+func (event NotificationEvent) readableConditions() []string {
+	linked := event.rootCauseLink() != ""
+	var out []string
+	for _, condition := range event.Conditions {
+		if event.Type == notificationEventRunValidity && strings.HasPrefix(condition, rcaReasonCondition) || linked && strings.HasPrefix(condition, rcaReportCondition) {
+			continue
+		}
+		out = append(out, condition)
+	}
+	return out
 }
 
 func notificationSlackFields(event NotificationEvent) []map[string]any {
 	fields := []map[string]any{
-		{"type": "mrkdwn", "text": fmt.Sprintf("*Test*\n%s", event.TestName)},
-		{"type": "mrkdwn", "text": fmt.Sprintf("*Status*\n%s", event.Status)},
-		{"type": "mrkdwn", "text": fmt.Sprintf("*Test ID*\n%s", event.TestID)},
-		{"type": "mrkdwn", "text": fmt.Sprintf("*Project*\n%s", fallbackNotificationValue(event.ProjectID))},
+		{"type": "mrkdwn", "text": fmt.Sprintf("*Test*\n%s", notificationMarkup.Replace(event.TestName))},
+		{"type": "mrkdwn", "text": fmt.Sprintf("*Status*\n%s", notificationMarkup.Replace(event.Status))},
+		{"type": "mrkdwn", "text": fmt.Sprintf("*Test ID*\n%s", notificationMarkup.Replace(event.TestID))},
+		{"type": "mrkdwn", "text": fmt.Sprintf("*Project*\n%s", notificationMarkup.Replace(fallbackNotificationValue(event.ProjectID)))},
 	}
 	if strings.TrimSpace(event.Severity) != "" {
-		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Severity*\n%s", event.Severity)})
+		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Severity*\n%s", notificationMarkup.Replace(event.Severity))})
 	}
 	if strings.TrimSpace(event.Summary) != "" {
-		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Summary*\n%s", event.Summary)})
+		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Summary*\n%s", notificationMarkup.Replace(event.Summary))})
 	}
-	if len(event.Conditions) > 0 {
-		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Conditions*\n%s", strings.Join(event.Conditions, ", "))})
+	if conditions := event.readableConditions(); len(conditions) > 0 {
+		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Conditions*\n%s", notificationMarkup.Replace(strings.Join(conditions, ", ")))})
 	}
 	return fields
 }
@@ -529,21 +573,25 @@ func escapeAdaptiveCardText(value string) string {
 
 func buildTeamsNotificationPayload(event NotificationEvent) map[string]any {
 	title := escapeAdaptiveCardText(fmt.Sprintf("APEX Load %s", humanizeNotificationEvent(event.Type)))
+	card := map[string]any{
+		"$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+		"type":    "AdaptiveCard",
+		"version": "1.4",
+		"msteams": map[string]any{"width": "Full"},
+		"body": []map[string]any{
+			{"type": "TextBlock", "weight": "Bolder", "size": "Medium", "wrap": true, "text": title},
+			{"type": "FactSet", "facts": notificationTeamsFacts(event)},
+		},
+	}
+	if link := event.rootCauseLink(); link != "" {
+		card["actions"] = []map[string]any{{"type": "Action.OpenUrl", "title": notificationLinkText, "url": link}}
+	}
 	return map[string]any{
 		"type": "message",
 		"attachments": []map[string]any{{
 			"contentType": "application/vnd.microsoft.card.adaptive",
 			"contentUrl":  nil,
-			"content": map[string]any{
-				"$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
-				"type":    "AdaptiveCard",
-				"version": "1.4",
-				"msteams": map[string]any{"width": "Full"},
-				"body": []map[string]any{
-					{"type": "TextBlock", "weight": "Bolder", "size": "Medium", "wrap": true, "text": title},
-					{"type": "FactSet", "facts": notificationTeamsFacts(event)},
-				},
-			},
+			"content":     card,
 		}},
 	}
 }
@@ -563,8 +611,8 @@ func notificationTeamsFacts(event NotificationEvent) []map[string]any {
 	if summary := escapeAdaptiveCardText(event.Summary); summary != "" {
 		facts = append(facts, map[string]any{"title": "Summary", "value": summary})
 	}
-	if len(event.Conditions) > 0 {
-		if conditions := escapeAdaptiveCardText(strings.Join(event.Conditions, ", ")); conditions != "" {
+	if readable := event.readableConditions(); len(readable) > 0 {
+		if conditions := escapeAdaptiveCardText(strings.Join(readable, ", ")); conditions != "" {
 			facts = append(facts, map[string]any{"title": "Conditions", "value": conditions})
 		}
 	}
@@ -611,6 +659,9 @@ func buildDynatraceNotificationPayload(webhook NotificationWebhookSettings, even
 	if len(event.Conditions) > 0 {
 		properties["apexload.conditions"] = strings.Join(event.Conditions, ",")
 	}
+	if link := event.rootCauseLink(); link != "" {
+		properties["apexload.root_cause_url"] = link
+	}
 	if selector := strings.TrimSpace(webhook.EntitySelector); selector != "" {
 		payload["entitySelector"] = selector
 	}
@@ -646,6 +697,11 @@ func buildGrafanaNotificationPayload(event NotificationEvent) map[string]any {
 	text := fmt.Sprintf("APEX Load %s: %s", humanizeNotificationEvent(event.Type), fallbackNotificationValue(event.TestName))
 	if strings.TrimSpace(event.Summary) != "" {
 		text += " — " + event.Summary
+	}
+	// Grafana shows an annotation's text as sanitized HTML.
+	text = notificationMarkup.Replace(text)
+	if link := event.rootCauseLink(); link != "" {
+		text += ` <a href="` + html.EscapeString(link) + `">` + notificationLinkText + `</a>`
 	}
 	return map[string]any{"time": event.Timestamp.UTC().UnixMilli(), "tags": tags, "text": text}
 }

@@ -49,11 +49,11 @@ Every `llm_request` action records `protocol.LLMDiagnostics` (`pkg/protocol/llm_
 
 ---
 
-## 4. Telemetry Packs & Root-Cause Analysis (`signatures.v2`)
+## 4. Telemetry Packs & Root-Cause Analysis
 
 - **Prometheus Metric Packs**: Query `GET /api/v1/monitoring/prometheus-packs` (`pkg/prometheus/packs.go`, `pkg/api/handlers_llm_perf.go`, `pkg/api/route_registry_prometheus.go`) for curated PromQL packs covering `vllm`, `nim`, `tgi`, `triton-trtllm`, `dcgm-basic`, `dcgm-profiling`, and `otel-genai`.
 - **Collector Cloud & GPU Packs**: The monitoring collector agent includes cloud inference query templates (`pkg/collectoragent/cloud.go`) alongside Prometheus/DCGM packs (`pkg/api/monitoring_readiness_gpu.go`).
-- **RCA `signatures.v2`**: Automatically correlates TTFT/TPOT degradation and 429 throttling against KV-cache saturation (`kv_cache_saturation`), GPU compute saturation (`gpu_compute_saturation`), inference queueing/preemption (`inference_queueing`), and rate limiting (`rate_limited`) in `pkg/rca/signatures/inference.go` and `pkg/rca/hypotheses.go`.
+- **Root-cause signatures**: Automatically correlates TTFT/TPOT degradation and 429 throttling against KV-cache saturation (`kv_cache_saturation`), GPU compute saturation (`gpu_compute_saturation`), inference queueing/preemption (`inference_queueing`), and rate limiting (`rate_limited`) in `pkg/rca/signatures/inference.go` and `pkg/rca/hypotheses.go`.
 
 ---
 
@@ -118,7 +118,7 @@ Every `llm_request` action records `protocol.LLMDiagnostics` (`pkg/protocol/llm_
   - **WP3.6**: Capacity sweep & economics dashboard panel (`dashboard/src/components/CapacitySweepPanel.tsx`).
 - **Phase 4 — Server Telemetry Correlation & Inference RCA (WP4.1–WP4.3)**:
   - **WP4.1**: Curated Prometheus metric packs (`pkg/prometheus/packs.go`) and collector cloud telemetry queries (`pkg/collectoragent/cloud.go`).
-  - **WP4.2**: Inference RCA signatures (`signatures.v2` in `pkg/rca/signatures/inference.go` and `pkg/rca/hypotheses.go`).
+  - **WP4.2**: Inference RCA signatures (in `pkg/rca/signatures/inference.go` and `pkg/rca/hypotheses.go`).
   - **WP4.3**: End-to-end latency decomposition & Little's Law in-flight concurrency (`pkg/api/llm_latency_decomposition.go`, `dashboard/src/components/LLMLatencyBreakdown.tsx`).
 - **Phase 5 — Advanced Workflows & Polish (WP5.5–WP5.7)**:
   - **WP5.5**: Paired bootstrap A/B run and group comparison (`pkg/llmperf/compare/compare.go`, `dashboard/src/components/LLMComparisonPanel.tsx`).
@@ -140,7 +140,7 @@ Every `llm_request` action records `protocol.LLMDiagnostics` (`pkg/protocol/llm_
 7. **Mixed-version generator fleet safety**: `MetricsBatch.llm_summary_version = 45` (`CurrentLLMSummaryVersion = 1`) and `LLMSummary.Incomplete` when a generator predates LLM summaries (decided by the batch version; every LLM request, including a transport failure, carries diagnostics), plus `LLMSummary.NumbersOnly()` on live WebSocket/REST payloads (`pkg/api/llm_live.go`).
 8. **Data-source and memory safety**: Bounded JSONL offsets (`pkg/engine/data.go`, `pkg/dsl/validate.go`), bounded `conversation_var` history (`pkg/engine/llm_conversation.go`), and 64 KiB stream text tail ring buffer.
 9. **Observability integration**: Curated PromQL metric packs (`pkg/prometheus/packs.go`) and W3C `traceparent` / `gen_ai.*` span lookup (`pkg/api/genai_span_lookup.go`).
-10. **RCA `signatures.v2`**: Causal graph signatures for `kv_cache_saturation`, `gpu_compute_saturation`, `inference_queueing`, and `rate_limited` (`pkg/rca/signatures/inference.go`).
+10. **Inference RCA signatures**: Causal graph signatures for `kv_cache_saturation`, `gpu_compute_saturation`, `inference_queueing`, and `rate_limited` (`pkg/rca/signatures/inference.go`).
 11. **Disposable local simulator (`cmd/apexllm-target`)**: Deterministic continuous-batching and fault injection for CI and local verification (`pkg/internal/llmfixture`).
 12. **PII-redacted datasets and samples**: `pkg/scrub` redaction on dataset import and evaluation sample export.
 

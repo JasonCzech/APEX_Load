@@ -65,11 +65,13 @@ func (s *SQLiteStore) SaveTestWithRunMonitors(test *TestRecord, leaseName, lease
 		}
 	}
 	if terminal {
-		at := time.Now().UTC()
+		// The end may be long past: a save tried again, or a run taken over.
+		now := time.Now().UTC()
+		at := now
 		if test.EndTime != nil {
 			at = test.EndTime.UTC()
 		}
-		if err = finishRunMonitorLoadTx(tx, test.ProjectID, test.ID, at); err != nil {
+		if err = finishRunMonitorLoadTx(tx, test.ProjectID, test.ID, at, now); err != nil {
 			return false, err
 		}
 	}
@@ -129,6 +131,8 @@ type MonitorSource struct {
 	LegacyConnectionRevision int64                                 `json:"legacy_connection_revision,omitempty"`
 	Dynatrace                *dynatrace.Selection                  `json:"dynatrace,omitempty"`
 	ElasticQuery             *ElasticQuerySelection                `json:"elastic_query,omitempty"`
+	Kubernetes               *KubernetesSelection                  `json:"kubernetes,omitempty"`
+	LogAnalytics             *LogAnalyticsSelection                `json:"log_analytics,omitempty"`
 }
 
 type MonitorBinding struct {
@@ -190,9 +194,12 @@ type RunMonitorJob struct {
 	DynatraceSnapshot                *DynatraceConnectionSnapshot                    `json:"-"`
 	ElasticSnapshot                  *ElasticConnectionSnapshot                      `json:"-"`
 	ProviderCursor                   string                                          `json:"-"`
-	RunTraceIDs                      []string                                        `json:"-"`
-	ScanConsumedBytes                int64                                           `json:"scan_consumed_bytes,omitempty"`
-	ScanReservedBytes                int64                                           `json:"scan_reserved_bytes,omitempty"`
+	// AbandonedCursor is of a query about a time that no longer counts, left to
+	// be cancelled once the job has ended.
+	AbandonedCursor   string   `json:"-"`
+	RunTraceIDs       []string `json:"-"`
+	ScanConsumedBytes int64    `json:"scan_consumed_bytes,omitempty"`
+	ScanReservedBytes int64    `json:"scan_reserved_bytes,omitempty"`
 }
 
 type MonitorBatchReceipt struct {
@@ -465,6 +472,11 @@ func startRunMonitorsTx(tx *storeTx, project, run, scenario string, started, exp
 				}
 			}
 		}
+		if job.CoverageReason == "" && job.Source.Pack == monitorprovider.PackKubernetes {
+			if job.CoverageReason, err = kubernetesClusterReasonTx(tx, job.Source.ConnectionID); err != nil {
+				return nil, err
+			}
+		}
 		if job.CoverageReason == "" && job.Source.ManagementScope != nil {
 			if err = managementReadinessTx(tx, job.Source, "", started); err != nil {
 				job.CoverageReason = "collector_management_configuration_unavailable"
@@ -698,7 +710,7 @@ func (m MonitorSource) Validate() error {
 		return errors.New("invalid legacy connection revision")
 	}
 	if m.ManagementScope != nil || m.ManagementIdentity != nil {
-		if m.Prometheus != nil || m.AppDynamics != nil || m.Dynatrace != nil || m.Elastic != nil || m.ElasticQuery != nil || m.ExecutorMode != "" || m.ConnectionID != "" {
+		if m.Prometheus != nil || m.AppDynamics != nil || m.Dynatrace != nil || m.Elastic != nil || m.ElasticQuery != nil || m.Kubernetes != nil || m.LogAnalytics != nil || m.ExecutorMode != "" || m.ConnectionID != "" {
 			return errors.New("management source cannot include provider query configuration")
 		}
 		return validateManagementMonitorSource(m)
@@ -717,7 +729,7 @@ func (m MonitorSource) Validate() error {
 	if provider, governed := monitorprovider.Lookup(m.Pack); governed {
 		return monitorSourceValidators[provider.Pack](m, provider)
 	}
-	if m.ExecutorMode == "direct" || m.ConnectionID != "" || m.AppDynamics != nil || m.Prometheus != nil || m.Dynatrace != nil || m.Elastic != nil || m.ElasticQuery != nil {
+	if m.ExecutorMode == "direct" || m.ConnectionID != "" || m.AppDynamics != nil || m.Prometheus != nil || m.Dynatrace != nil || m.Elastic != nil || m.ElasticQuery != nil || m.Kubernetes != nil || m.LogAnalytics != nil {
 		return errors.New("provider fields require a governed provider pack")
 	}
 	if m.IntervalSeconds < 1 || m.IntervalSeconds > 3600 {
@@ -1089,6 +1101,8 @@ var monitorSourceValidators = map[string]func(MonitorSource, monitorprovider.Des
 	monitorprovider.PackPrometheusQuery: validatePrometheusMonitorSource,
 	monitorprovider.PackDynatrace:       validateDynatraceMonitorSource,
 	monitorprovider.PackElasticQuery:    validateElasticMonitorSource,
+	monitorprovider.PackKubernetes:      validateKubernetesMonitorSource,
+	monitorprovider.PackLogAnalytics:    validateLogAnalyticsMonitorSource,
 	"elastic":                           validateExpandedElasticMonitorSource,
 }
 
@@ -1098,6 +1112,7 @@ var monitorSourceTxValidators = map[string]func(*storeTx, *MonitorSource) error{
 	monitorprovider.PackPrometheusQuery: validatePrometheusSourceTx,
 	monitorprovider.PackDynatrace:       validateDynatraceSourceTx,
 	monitorprovider.PackElasticQuery:    validateElasticSourceTx,
+	monitorprovider.PackKubernetes:      validateKubernetesSourceTx,
 	"elastic":                           validateExpandedElasticSourceTx,
 }
 
@@ -1106,21 +1121,21 @@ func intervalOutside(m MonitorSource, d monitorprovider.Descriptor) bool {
 }
 
 func validatePrometheusMonitorSource(m MonitorSource, d monitorprovider.Descriptor) error {
-	if m.ConnectionID == "" || m.Prometheus == nil || m.Prometheus.ProjectID != m.ProjectID || m.Prometheus.Validate() != nil || intervalOutside(m, d) || m.CredentialRef != "" || m.AppDynamics != nil || m.Dynatrace != nil || m.Elastic != nil || m.ElasticQuery != nil {
+	if m.ConnectionID == "" || m.Prometheus == nil || m.Prometheus.ProjectID != m.ProjectID || m.Prometheus.Validate() != nil || intervalOutside(m, d) || m.CredentialRef != "" || m.AppDynamics != nil || m.Dynatrace != nil || m.Elastic != nil || m.ElasticQuery != nil || m.Kubernetes != nil || m.LogAnalytics != nil {
 		return errors.New("invalid Prometheus query source")
 	}
 	return nil
 }
 
 func validateDynatraceMonitorSource(m MonitorSource, d monitorprovider.Descriptor) error {
-	if m.ConnectionID == "" || m.Dynatrace == nil || m.Dynatrace.ProjectID != m.ProjectID || m.Dynatrace.Validate() != nil || intervalOutside(m, d) || m.CredentialRef != "" || m.AppDynamics != nil || m.Prometheus != nil || m.Dynatrace.Cursor != "" || m.Dynatrace.QueryOffset != 0 || m.Elastic != nil || m.ElasticQuery != nil {
+	if m.ConnectionID == "" || m.Dynatrace == nil || m.Dynatrace.ProjectID != m.ProjectID || m.Dynatrace.Validate() != nil || intervalOutside(m, d) || m.CredentialRef != "" || m.AppDynamics != nil || m.Prometheus != nil || m.Dynatrace.Cursor != "" || m.Dynatrace.QueryOffset != 0 || m.Elastic != nil || m.ElasticQuery != nil || m.Kubernetes != nil || m.LogAnalytics != nil {
 		return errors.New("invalid Dynatrace monitor source")
 	}
 	return nil
 }
 
 func validateExpandedElasticMonitorSource(m MonitorSource, d monitorprovider.Descriptor) error {
-	if m.ConnectionID == "" || m.Elastic == nil || m.Elastic.ProjectID != m.ProjectID || m.Elastic.Validate() != nil || intervalOutside(m, d) || m.CredentialRef != "" || m.AppDynamics != nil || m.Dynatrace != nil || m.Prometheus != nil || m.ElasticQuery != nil {
+	if m.ConnectionID == "" || m.Elastic == nil || m.Elastic.ProjectID != m.ProjectID || m.Elastic.Validate() != nil || intervalOutside(m, d) || m.CredentialRef != "" || m.AppDynamics != nil || m.Dynatrace != nil || m.Prometheus != nil || m.ElasticQuery != nil || m.Kubernetes != nil || m.LogAnalytics != nil {
 		return errors.New("invalid Elastic monitor source")
 	}
 	return nil

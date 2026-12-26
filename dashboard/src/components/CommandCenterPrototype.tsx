@@ -17,14 +17,16 @@ import { ProjectContext } from '../hooks/projectContext'
 import PageViewToggle from './PageViewToggle'
 import LazyLoadBoundary from './LazyLoadBoundary'
 import { hasMetricSlaStatus, judgedMetricSlas, useMetricSlaLiveStatus, type MetricSlaLiveStatus as MetricSlaLiveStatusState } from './useMetricSlaLiveStatus'
-import { metricSlaRouteLatencyLines, type MetricSlaChartLine } from './metricSlaChartLines'
+import { metricSlaDeviceLines as deviceSlaLinesFor, metricSlaRouteLatencyLines, type MetricSlaChartLine, type MetricSlaDeviceChartLine } from './metricSlaChartLines'
+import { PROVISIONAL_WAITING, provisionalAnnouncement } from './provisionalReadingModel'
+import { useProvisionalReadings } from './useProvisionalReadings'
 import StatusBadge from './StatusBadge'
 import CommandCenterOverview, { type CommandCenterOverviewProps } from './CommandCenterOverview'
 import { useTestApi } from '../hooks/api/useTestApi'
 import { ApiError } from '../hooks/apiClient'
 import { useOptionalApi } from '../hooks/useApi'
 import type { RcaAnalysisResponse } from '../types/rca'
-import { normalizeRcaAssessment, rcaSummaryLine } from './rca/rcaModel'
+import { normalizeRcaResponse, rcaSummaryLine } from './rca/rcaModel'
 import { rcaSummaryWithResponse } from './rca/useRootCauseSummary'
 import { formatRunClock, parseDurationToSeconds } from '../utils/timeUtils'
 import { runActiveSeconds } from './runReport/executionPresentation'
@@ -113,6 +115,7 @@ import { useClientRenderReporter } from './clientRenderReporter'
 
 const TestExecutionScenarioEditor = lazy(() => import('./TestExecutionScenarioEditor'))
 const MetricSlaLiveStatus = lazy(() => import('./MetricSlaLiveStatus'))
+const ProvisionalReadingPanel = lazy(() => import('./ProvisionalReadingPanel'))
 const CommandCenterLiveDiagnostics = lazy(() => import('./CommandCenterLiveDiagnostics'))
 
 type VariantId = 'ops' | 'grafana'
@@ -1122,7 +1125,9 @@ export default function CommandCenterPrototype({
       activeLiveTest.status,
     )
     : undefined
-  const { localMetricsHistory, latestMetrics, calibrationProgress } = useExecutionMetricsStream(testId || '', streamStatus)
+  const { localMetricsHistory, latestMetrics, calibrationProgress, provisionalReading, streamEpoch } = useExecutionMetricsStream(testId || '', streamStatus)
+  // Display only: no run control, SLA, alert or export on this page reads it.
+  const provisional = useProvisionalReadings({ testId: activeLiveTest ? testId : undefined, status: streamStatus, startedAt: activeLiveTest?.started_at, endedAt: activeLiveTest?.ended_at, streamed: provisionalReading, streamEpoch, heard: latestMetrics || activeLiveTest || undefined })
   const liveMetrics = latestMetrics || activeLiveTest?.live_metrics
   const hasLiveRoute = Boolean(testId)
   const liveMode = Boolean(testId && activeLiveTest)
@@ -2265,8 +2270,19 @@ export default function CommandCenterPrototype({
           onOpenArchive={testId && (onOpenArchive || onOpenExecution) ? () => (onOpenArchive || onOpenExecution)?.(testId) : undefined}
           onOpenResults={onOpenResults}
           testId={testId}
+          analysisArrived={provisional.replaced}
           onOpenRootCause={testId && onOpenRootCause ? () => onOpenRootCause(testId) : undefined}
         />
+      )}
+      {/* There before the first reading is, or a screen reader may not announce that one. */}
+      {liveMode && <span className="sr-only" aria-live="polite">{provisionalAnnouncement(provisional.readings[0])}</span>}
+      {liveMode && provisional.waiting && <p className="command-control-readonly">{PROVISIONAL_WAITING[provisional.waiting]}</p>}
+      {liveMode && provisional.readings.length > 0 && (
+        <LazyLoadBoundary title="Provisional readings could not be loaded.">
+          <Suspense fallback={null}>
+            <ProvisionalReadingPanel readings={provisional.readings} ended={provisional.ended} />
+          </Suspense>
+        </LazyLoadBoundary>
       )}
       {liveMode && testId && (
         routeTab === 'live-tables'
@@ -2907,8 +2923,9 @@ function NotesIcon() {
 // shows only once the archive is ready, when an automatic analysis would
 // already be queued, so a run without one says so plainly. Nothing for a
 // project that does not present root cause, or without the API (tests that
-// render the banner alone).
-function useHistoricalRootCause(testId?: string) {
+// render the banner alone). analysisArrived reads it again: an analysis
+// completed while the page was open.
+function useHistoricalRootCause(testId?: string, analysisArrived = false) {
   const api = useOptionalApi()
   const [response, setResponse] = useState<RcaAnalysisResponse | null>(null)
   useEffect(() => {
@@ -2916,10 +2933,10 @@ function useHistoricalRootCause(testId?: string) {
     if (!api || !testId) return
     const controller = new AbortController()
     api.getRootCauseAssessment(testId, { signal: controller.signal })
-      .then(next => { if (!controller.signal.aborted) setResponse(next.assessment ? { ...next, assessment: normalizeRcaAssessment(next.assessment) } : next) })
+      .then(next => { if (!controller.signal.aborted) setResponse(normalizeRcaResponse(next)) })
       .catch(() => { if (!controller.signal.aborted) setResponse(null) })
     return () => controller.abort()
-  }, [api, testId])
+  }, [analysisArrived, api, testId])
   if (!response?.presented) return null
   const base = { state: response.state, presented: true, analysis_enabled: response.analysis_enabled !== false, auto_analyze: response.auto_analyze, hypothesis_count: 0, anomaly_count: 0 } as const
   return rcaSummaryLine(response.state === 'completed' ? rcaSummaryWithResponse({ ...base, state: 'running', latest: undefined }, response) : base)
@@ -2935,6 +2952,7 @@ function CommandCenterHistoricalBanner({
   onOpenArchive,
   onOpenResults,
   testId,
+  analysisArrived,
   onOpenRootCause,
 }: {
   status: TestStatus
@@ -2946,9 +2964,10 @@ function CommandCenterHistoricalBanner({
   onOpenArchive?: () => void
   onOpenResults?: () => void
   testId?: string
+  analysisArrived?: boolean
   onOpenRootCause?: () => void
 }) {
-  const rootCause = useHistoricalRootCause(archiveReady ? testId : undefined)
+  const rootCause = useHistoricalRootCause(archiveReady ? testId : undefined, analysisArrived)
   return (
     <section className="command-history-banner" aria-label="Historical run snapshot">
       <div>
@@ -3312,6 +3331,7 @@ function GrafanaWallView({
   renderGoalComparison,
 }: GrafanaWallViewProps) {
   const metricSlaLines = useMemo(() => metricSlaRouteLatencyLines(judgedMetricSlas(metricSlaStatus)), [metricSlaStatus])
+  const deviceSlaLines = useMemo(() => deviceSlaLinesFor(judgedMetricSlas(metricSlaStatus)), [metricSlaStatus])
   const [activeGraphGroupTab, setActiveGraphGroupTab] = useCommandViewState<GraphGroupTabId>('graphTab', 'test_results')
   const [underLoadDisplayMode, setUnderLoadDisplayMode] = useCommandViewState<UnderLoadDisplayMode>('underLoadMode', 'graphs')
   const [graphOptionsTarget, setGraphOptionsTarget] = useState<HTMLElement | null>(null)
@@ -3385,6 +3405,7 @@ function GrafanaWallView({
             externalControlsTarget={graphOptionsTarget}
             runFinished={isHistoricalRunStatus(runStatus)}
             metricSlaLines={metricSlaLines}
+            metricSlaDeviceLines={deviceSlaLines}
             routeLatencyTargetNames={routeLatencyTargetNames}
             renderGoalComparison={renderGoalComparison}
           />
@@ -5132,6 +5153,8 @@ interface CommandRuntimeGraphsProps {
   runFinished?: boolean
   /** Metric SLA limits for the Route Latency chart. */
   metricSlaLines?: readonly MetricSlaChartLine[]
+  /** Device SLA limits for the device charts. */
+  metricSlaDeviceLines?: readonly MetricSlaDeviceChartLine[]
   /** Route latency series key → probed target name, from the run's archive. */
   routeLatencyTargetNames?: ReadonlyMap<string, string>
   renderGoalComparison?: (history: MetricsHistoryPoint[]) => ReactNode
@@ -5180,6 +5203,7 @@ function CommandRuntimeGraphs({
   externalControlsTarget = null,
   runFinished = false,
   metricSlaLines,
+  metricSlaDeviceLines,
   routeLatencyTargetNames,
   renderGoalComparison,
 }: CommandRuntimeGraphsProps) {
@@ -5266,6 +5290,7 @@ function CommandRuntimeGraphs({
         latestMetrics={activeMetrics}
         slaPoliciesByGroup={slaPoliciesByGroup}
         metricSlaLines={metricSlaLines}
+        metricSlaDeviceLines={metricSlaDeviceLines}
         routeLatencyTargetNames={routeLatencyTargetNames}
         surface="command-center"
         storageScope={`apexload.commandCenter.${variant}`}

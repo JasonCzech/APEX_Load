@@ -22,7 +22,7 @@ const (
 	defaultDomainID             = "default"
 	defaultProjectID            = "unassigned"
 	defaultRepositoryCategoryID = "uncategorized"
-	intervalSchemaVersion       = "apexload.interval-summary.v8"
+	intervalSchemaVersion       = "apexload.interval-summary.v9"
 	fixtureEnv                  = "local"
 	victimEnv                   = "victim"
 )

@@ -582,6 +582,7 @@ func observeScopedSummaryPoint(out *RunArchiveReport, telemetrySummary *RunArchi
 	if summary.MessagingProgress != nil {
 		protocol.MergeMessagingProgress(&out.MessagingProgress, summary.MessagingProgress)
 	}
+	mergeReportDeviceMetrics(&out.DeviceMetrics, summary.Device)
 	mergeRunArchiveTelemetrySummary(telemetrySummary, summary)
 
 	var txSLAPoints map[string]RunArchiveSummaryTransactionPoint
@@ -670,6 +671,7 @@ func cloneBaseReportShell(base *RunArchiveReport, scope archiveIntervalScope) *R
 	out.Overview = RunArchiveOverview{}
 	out.ResourcePeaks = RunArchiveResourcePeaks{}
 	out.MessagingProgress = nil
+	out.DeviceMetrics = nil
 	out.TimeAnatomy = nil
 	out.NetworkPhases = RunArchiveNetworkPhaseSummary{}
 	out.StatisticalFindings = nil

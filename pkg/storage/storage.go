@@ -659,9 +659,21 @@ type GitHubCheckLink struct {
 	// claimed before the controller calls GitHub. It is intentionally not
 	// exposed through the API: callers should only observe GitHub's status and
 	// the final persisted conclusion.
-	PendingConclusion string    `json:"-"`
+	PendingConclusion string `json:"-"`
+	// SummaryAnalysisID is the root-cause analysis the completed Check's summary
+	// was last published with. Saving a link without one clears it, as does
+	// saving another over that of a completed Check, so the summary is published
+	// again.
+	SummaryAnalysisID string    `json:"-"`
 	PublishedAt       time.Time `json:"published_at"`
 	UpdatedAt         time.Time `json:"updated_at"`
+}
+
+// GitHubCheckSummaryRefresh is a completed controller Check and the run's newest
+// ended root-cause analysis, which its summary does not have yet.
+type GitHubCheckSummaryRefresh struct {
+	Link       *GitHubCheckLink
+	AnalysisID string
 }
 
 // GitHubCheckIntent is the durable outbox record created before a controller-
@@ -697,6 +709,8 @@ type GitHubEnterpriseStore interface {
 	ListIncompleteGitHubCheckLinks(limit int) ([]*GitHubCheckLink, error)
 	TouchGitHubCheckLink(id string, updatedAt time.Time) error
 	ClaimGitHubCheckConclusion(id string, conclusion string) (*GitHubCheckLink, error)
+	ListGitHubCheckSummaryRefreshes(endedSince time.Time, limit int, skip func(GitHubCheckSummaryRefresh) bool) ([]GitHubCheckSummaryRefresh, error)
+	MarkGitHubCheckSummaryPublished(id string, conclusion string, analysisID string) (bool, error)
 	SaveGitHubCheckIntent(intent *GitHubCheckIntent) error
 	GetGitHubCheckIntent(testID string) (*GitHubCheckIntent, error)
 	ListPendingGitHubCheckIntents(limit int) ([]*GitHubCheckIntent, error)

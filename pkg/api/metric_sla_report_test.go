@@ -334,6 +334,21 @@ func TestCTRFIncludesMetricSLAs(t *testing.T) {
 	}
 }
 
+// A name from the system under test neither links nor notifies on the host.
+func TestCIMarkdownLineTextIsInert(t *testing.T) {
+	for in, want := range map[string]string{
+		"ping @octo-team now":      "ping @\u200bocto-team now",
+		"see https://evil.example": "see https\\://evil.example",
+		"see WWW.evil.example":     "see WWW\\.evil.example",
+		"a: b at 12:03, v1.2":      "a: b at 12:03, v1.2",
+		"[x](y)":                   "\\[x\\]\\(y\\)",
+	} {
+		if got := ciMarkdownLineText(in, 256); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestCICheckSummaryListsMetricSLAs(t *testing.T) {
 	legacy := metricSLAReportFixture("provider-pinned:1", analysis.MetricSLAStatusPass, 10)
 	legacy.Legacy = true

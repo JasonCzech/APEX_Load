@@ -10,6 +10,11 @@ import (
 // depth budget. The visiting set still fences cycles; other models retain the
 // general recursion limit, including arbitrary user-authored structures.
 func completeBoundedEvidenceModel(pkg, name string) bool {
+	if pkg == "rca" {
+		// The assessment is nested deeper than the limit, and none of its records
+		// holds a caller's own structure.
+		return true
+	}
 	if pkg == "" || pkg == "api" {
 		switch name {
 		case "TelemetryPolicyEvidence", "TelemetryBudgetPolicy", "TelemetryStageBudget", "BrowserResourcePage", "BrowserResourcePageItem", "BrowserResourcePageLocator", "BrowserResourcePagePopulation", "BrowserResourcePageCoverage",
@@ -26,7 +31,9 @@ func completeBoundedEvidenceModel(pkg, name string) bool {
 			"ScriptDebugConcurrencyVUserStats", "ScriptDebugConcurrencyIterationStats", "ScriptDebugConcurrencyTotals",
 			"ScriptDebugConcurrencyMetricRow", "ScriptDebugConcurrencyVUserFirstError", "ScriptDebugConcurrencyVUserRow",
 			"ScriptDebugConcurrencyErrorGroup", "ScriptDebugConcurrencyTimelinePoint", "ScriptDebugConcurrencyEvidenceStats",
-			"ScriptDebugConcurrencyReconciliation", "ScriptDebugConcurrencySummary":
+			"ScriptDebugConcurrencyReconciliation", "ScriptDebugConcurrencySummary",
+			// What an RCA says to people, nested in an analysis's response.
+			"ReportConsideredCause", "ReportNextStep", "ReportAcceptedCause", "RCANarrativeClaim", "RCANarrativeValue":
 			return true
 		}
 	}
@@ -50,7 +57,7 @@ func completeBoundedEvidenceModel(pkg, name string) bool {
 	if pkg == "analysis" {
 		switch name {
 		case "ParquetPrecisionReview", "ParquetPrecisionRisk", "ParquetDecimalRisk",
-			"MonitorEvidenceEnvelope", "MonitorEvidenceAttribution", "MessagingManagementSnapshot", "MessagingManagementRow", "ManagementEntity", "KafkaManagementEntity", "ServiceBusManagementEntity", "SolaceManagementEntity", "KafkaOffsets", "ServiceBusRuntime", "SolaceSEMP", "ManagementInteger", "ManagementScope", "ManagementIdentity":
+			"MonitorEvidenceEnvelope", "MonitorEvidenceAttribution", "MessagingManagementSnapshot", "MessagingManagementRow", "ManagementEntity", "KafkaManagementEntity", "ServiceBusManagementEntity", "SolaceManagementEntity", "IBMMQManagementEntity", "IBMMQQueue", "KafkaOffsets", "ServiceBusRuntime", "SolaceSEMP", "ManagementInteger", "ManagementScope", "ManagementIdentity":
 			return true
 		}
 	}

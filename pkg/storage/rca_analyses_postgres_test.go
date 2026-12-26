@@ -55,3 +55,33 @@ func TestPostgresLatestRCAAnalyses(t *testing.T) {
 	s, now := rcaPostgresFixture(t)
 	exerciseLatestRCAAnalyses(t, s, now)
 }
+
+func TestPostgresRecentCompletedRCAAnalyses(t *testing.T) {
+	s, now := rcaPostgresFixture(t)
+	exerciseRecentCompletedRCAAnalyses(t, s, now)
+}
+
+func TestPostgresAnalysisDecisions(t *testing.T) {
+	s, _ := rcaPostgresFixture(t)
+	exerciseAnalysisDecisions(t, s)
+}
+
+func TestPostgresRCAHypothesisIndex(t *testing.T) {
+	s, now := rcaPostgresFixture(t)
+	exerciseRCAHypothesisIndex(t, s, now)
+}
+
+func TestPostgresRCAVerdicts(t *testing.T) {
+	s, now := rcaPostgresFixture(t)
+	exerciseRCAVerdicts(t, s, now)
+}
+
+func TestPostgresRCAAcceptedCauses(t *testing.T) {
+	s, now := rcaPostgresFixture(t)
+	exerciseRCAAcceptedCauses(t, s, now)
+}
+
+func TestPostgresGitHubCheckSummaryRefreshes(t *testing.T) {
+	s, now := rcaPostgresFixture(t)
+	exerciseGitHubCheckSummaryRefreshes(t, s, now)
+}

@@ -22,12 +22,14 @@ const (
 	MessagingManagementVersion uint32 = 1
 	MonitorEvidenceVersion     uint32 = 2
 	MaxManagementEntities             = 256
+	MaxIBMMQManagementEntities        = 100
 	MaxManagementSnapshotBytes        = 512 << 10
 	MaxMonitorEvidenceBytes           = 1 << 20
 	MaxMonitorEvidencePoints          = 512
 	ManagementKindKafka               = "kafka_offsets"
 	ManagementKindServiceBus          = "servicebus_runtime"
 	ManagementKindSolace              = "solace_semp"
+	ManagementKindIBMMQ               = "ibm_mq_queue"
 	ManagementStateObserved           = "observed"
 	ManagementStateMissing            = "missing"
 	ManagementStateUnsupported        = "unsupported"
@@ -192,10 +194,17 @@ type SolaceManagementEntity struct {
 	Queue         string `json:"queue,omitempty"`
 	TopicEndpoint string `json:"topic_endpoint,omitempty"`
 }
+
+// IBMMQManagementEntity is one local queue of one queue manager.
+type IBMMQManagementEntity struct {
+	QueueManager string `json:"queue_manager"`
+	Queue        string `json:"queue"`
+}
 type ManagementEntity struct {
 	Kafka      *KafkaManagementEntity      `json:"kafka,omitempty"`
 	ServiceBus *ServiceBusManagementEntity `json:"service_bus,omitempty"`
 	Solace     *SolaceManagementEntity     `json:"solace,omitempty"`
+	IBMMQ      *IBMMQManagementEntity      `json:"ibm_mq,omitempty"`
 }
 
 func (e ManagementEntity) Kind() string {
@@ -208,11 +217,14 @@ func (e ManagementEntity) Kind() string {
 	if e.Solace != nil {
 		return ManagementKindSolace
 	}
+	if e.IBMMQ != nil {
+		return ManagementKindIBMMQ
+	}
 	return ""
 }
 func (e ManagementEntity) Validate() error {
 	n := 0
-	for _, yes := range []bool{e.Kafka != nil, e.ServiceBus != nil, e.Solace != nil} {
+	for _, yes := range []bool{e.Kafka != nil, e.ServiceBus != nil, e.Solace != nil, e.IBMMQ != nil} {
 		if yes {
 			n++
 		}
@@ -247,6 +259,9 @@ func (e ManagementEntity) Validate() error {
 			}
 		}
 	}
+	if q := e.IBMMQ; q != nil && (!validIBMMQName(q.QueueManager) || !validIBMMQName(q.Queue)) {
+		return errors.New("IBM MQ entity requires an exact queue manager and queue name")
+	}
 	return nil
 }
 func (e ManagementEntity) ID() (string, error) {
@@ -271,6 +286,10 @@ func (e ManagementEntity) Clone() ManagementEntity {
 	if e.Solace != nil {
 		x := *e.Solace
 		e.Solace = &x
+	}
+	if e.IBMMQ != nil {
+		x := *e.IBMMQ
+		e.IBMMQ = &x
 	}
 	return e
 }
@@ -325,6 +344,9 @@ func (s ManagementScope) Validate() error {
 	}
 	if len(s.Entities) < 1 || len(s.Entities) > MaxManagementEntities {
 		return errors.New("management scope inventory exceeds bounds")
+	}
+	if s.Kind == ManagementKindIBMMQ && len(s.Entities) > MaxIBMMQManagementEntities {
+		return errors.New("an IBM MQ management scope has at most 100 queues")
 	}
 	seen := map[string]bool{}
 	for _, e := range s.Entities {
@@ -397,7 +419,21 @@ func validateManagementProvider(provider string) error {
 }
 
 func validManagementKind(k string) bool {
-	return k == ManagementKindKafka || k == ManagementKindServiceBus || k == ManagementKindSolace
+	return k == ManagementKindKafka || k == ManagementKindServiceBus || k == ManagementKindSolace || k == ManagementKindIBMMQ
+}
+
+// validIBMMQName accepts the characters of an IBM MQ object name, so never a
+// generic name that selects several.
+func validIBMMQName(name string) bool {
+	if name == "" || len(name) > 48 {
+		return false
+	}
+	for _, c := range name {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("._/%", c)) {
+			return false
+		}
+	}
+	return true
 }
 func validManagementText(s string, max int, optional bool) bool {
 	if s == "" {

@@ -3,6 +3,7 @@ package schemagen
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -837,4 +838,32 @@ func toStringSlice(t *testing.T, raw any) []string {
 		out[i] = str
 	}
 	return out
+}
+
+// The schema states the validator's bounds for video_segment_seconds: 0
+// (the default) or 10 to 170, never 1 to 9.
+func TestVideoSegmentSecondsSchemaMatchesTheValidator(t *testing.T) {
+	schema, err := compileGeneratedSchema(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for seconds, valid := range map[int]bool{0: true, 1: false, 9: false, 10: true, 120: true, 170: true, 171: false} {
+		raw := fmt.Sprintf(`{"name":"Device","protocol":"appium","config":{"appium":{"evidence":{"video_segment_seconds":%d}}},"actions":[{"name":"Shot","type":"appium_screenshot"}]}`, seconds)
+		instance, err := jsonschema.UnmarshalJSON(strings.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		script := dsl.Script{}
+		if err := json.Unmarshal([]byte(raw), &script); err != nil {
+			t.Fatal(err)
+		}
+		script.Config.Appium.Capabilities = map[string]any{"platformName": "Android"}
+		validatorAccepts := true
+		for _, issue := range dsl.ValidateScriptIssues(&script) {
+			validatorAccepts = validatorAccepts && !strings.Contains(issue, "video_segment_seconds")
+		}
+		if schemaAccepts := schema.Validate(instance) == nil; schemaAccepts != valid || validatorAccepts != valid {
+			t.Errorf("%d s: schema accepts %v, validator %v, want %v", seconds, schemaAccepts, validatorAccepts, valid)
+		}
+	}
 }

@@ -31,8 +31,15 @@ func writeRunArchiveAnalysisBundle(report *RunArchiveReport, writer io.Writer, p
 		if err := csvWriter.Write(header); err != nil {
 			return err
 		}
-		if err := csvWriter.WriteAll(rows); err != nil {
-			return err
+		// Names come from the system under test, so none may start a formula.
+		for _, row := range rows {
+			safe := make([]string, len(row))
+			for i, cell := range row {
+				safe[i] = reportCSVSafeCell(cell)
+			}
+			if err := csvWriter.Write(safe); err != nil {
+				return err
+			}
 		}
 		csvWriter.Flush()
 		return csvWriter.Error()
@@ -90,12 +97,48 @@ func writeRunArchiveAnalysisBundle(report *RunArchiveReport, writer io.Writer, p
 		// The generated root cause is its own table, apart from the findings.
 		hypothesisRows := [][]string{}
 		if rc := data.RootCause; rc != nil {
-			for _, h := range rc.Hypotheses {
+			for _, h := range data.RootCauseHypotheses {
+				id := h.ID
+				if rc.AnalysisID == "" {
+					id = "" // Nothing to look it up in.
+				}
 				hypothesisRows = append(hypothesisRows, []string{runID, rc.Source, rc.AnalysisID, toInt(rc.Revision), toInt(int64(h.Rank)), h.Title, h.Confidence, h.Severity,
-					strings.Join(h.Explains, "; "), strings.Join(h.Chain, "; "), strings.Join(h.Contradicting, "; "), h.Falsification})
+					strings.Join(h.Explains, "; "), strings.Join(h.Chain, "; "), strings.Join(h.Contradicting, "; "), h.Falsification, strings.Join(h.Path, " > "),
+					reportOptionalUTC(h.Onset), h.onsetUncertaintyCell(), reportOptionalUTC(h.WindowEnd), strings.Join(h.Reasons, "; "),
+					id, h.Detail, h.AddedTime, strings.Join(h.Relation, "; "), strings.Join(h.Competing, "; "), strings.Join(h.Limitations, "; "), strings.Join(h.Evidence, "; "), strings.Join(h.Impact, " "),
+					h.DisproofStatus, h.Disproof, strings.Join(h.nextStepTexts(), " "), h.Owner, h.acceptedText(), h.probabilityCell(), h.ProbabilityText,
+					h.OnsetSymptom, h.changedThroughoutCell(), h.episodesCell(), h.Recovery, reportOptionalUTC(h.EndedAt), h.DurationNote})
 			}
 		}
-		if err := writeCSV("root_cause_hypotheses.csv", []string{"run_id", "source", "analysis_id", "revision", "rank", "title", "confidence", "severity", "explains", "chain", "contradicting", "falsification"}, hypothesisRows); err != nil {
+		if err := writeCSV("root_cause_hypotheses.csv", []string{"run_id", "source", "analysis_id", "revision", "rank", "title", "confidence", "severity", "explains", "chain", "contradicting", "falsification", "path", "onset", "onset_uncertainty_ms", "window_end", "confidence_reasons",
+			"hypothesis_id", "detail", "added_time", "relation", "competing", "limitations", "evidence", "impact", "disproof_status", "disproof_check", "next_steps", "owner", "accepted", "probability", "probability_basis",
+			"onset_symptom", "changed_throughout", "episodes", "recovery", "ended_at", "duration_note"}, hypothesisRows); err != nil {
+			_ = archive.Close()
+			return err
+		}
+		causeRows := [][]string{}
+		if rc := data.RootCause; rc != nil {
+			for _, c := range rc.Causes {
+				causeRows = append(causeRows, []string{runID, rc.AnalysisID, toInt(rc.Revision), c.Signature, c.Title, c.Status, c.Reason, toInt(int64(c.SymptomCount)), toInt(int64(c.ApplicableSymptomCount)),
+					strings.Join(c.MeasureWith, "; "), strings.Join(c.References, "; ")})
+			}
+		}
+		if err := writeCSV("root_cause_causes.csv", []string{"run_id", "analysis_id", "revision", "signature", "title", "status", "reason", "symptom_count", "applicable_symptom_count", "measure_with", "references"}, causeRows); err != nil {
+			_ = archive.Close()
+			return err
+		}
+		// Everything else the section says, as the report CSV writes it.
+		detailRows := [][]string{}
+		if data.RootCause != nil {
+			if err := csvRootCauseRows(func(_, key, metric, value string) error {
+				detailRows = append(detailRows, []string{runID, key, metric, value})
+				return nil
+			}, "rca", data.RootCause, data.RootCauseHypotheses); err != nil {
+				_ = archive.Close()
+				return err
+			}
+		}
+		if err := writeCSV("root_cause_details.csv", []string{"run_id", "key", "metric", "value"}, detailRows); err != nil {
 			_ = archive.Close()
 			return err
 		}
@@ -123,7 +166,9 @@ func writeRunArchiveAnalysisBundle(report *RunArchiveReport, writer io.Writer, p
 		"Time is UTC in RFC 3339. Latency fields ending _ms are milliseconds; _pct fields are percentages, not fractions.",
 		"Peak TPS is successful named transactions per second. Captured records include the archive population.",
 		"The legacy report CSV remains a separate section/key/metric/value export for existing integrations.",
-		"root_cause_hypotheses.csv is generated analysis (root-cause v2 where the project presents it, else v1); findings.csv holds analyst-authored or derived findings.",
+		"root_cause_hypotheses.csv holds the generated root-cause analysis's hypotheses; it is empty without one, when root_cause_details.csv has the run summary, whose findings are observations and no causes. findings.csv holds analyst-authored or derived findings.",
+		"root_cause_causes.csv has every cause that could explain a symptom of the run and what became of it; it is empty when the profile only counts them or the analysis does not tell (causes_considered in root_cause_details.csv).",
+		"root_cause_details.csv has everything the generated analysis says, one value per row, keyed as in the report CSV's rca section.",
 		"", "Profile: " + profile.Label, "Run ID: " + runID, "",
 	}, "\n"))
 	if err != nil {

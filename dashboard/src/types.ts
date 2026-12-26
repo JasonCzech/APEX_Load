@@ -699,7 +699,24 @@ export interface LoadComparisonRequestOptions {
   testIds?: string[]
 }
 
+export type DeviceAppSource = 'provider' | 'device' | 'declared' | 'unknown'
+
+/** One app build the run's device sessions opened (MP1.2). */
+export interface RunArchiveDeviceApp {
+  groups?: string[]
+  provider?: string
+  app_id?: string
+  version?: string
+  build?: string
+  source?: DeviceAppSource
+  ref?: string
+  sha256?: string
+  /** The listed device sessions that reported the build. */
+  sessions?: number
+}
+
 export interface RunArchiveProvenance {
+  device_apps?: RunArchiveDeviceApp[]
   live_tables?: import('./types/dataPools').RunArchiveLiveTableSummary[]
   project_live_tables?: import('./types/projectLiveTables').ProjectLiveTableRunReference[]
   telemetry_policy?: import('./types/telemetryPolicy').TelemetryBudgetPolicy
@@ -1691,7 +1708,11 @@ export interface CapacitySweepReport {
   levels: CapacitySweepLevelPoint[]
   knee?: {
     level_index?: number
+    /** The last good load; the knee is between it and first_degraded_load. */
     load: number
+    last_good_load?: number
+    first_degraded_load?: number
+    quality?: string
     load_unit?: string
     metric?: string
     ttft_p95_ms?: number
@@ -1939,6 +1960,7 @@ export interface IntervalSummaryRecord {
   transactions?: Record<string, IntervalTransactionMetrics>
   browser?: BrowserLiveMetrics
   browser_by_device?: Record<string, BrowserDeviceLiveMetrics>
+  device?: DeviceSummary
   latency?: NetworkLatency
 	load_levels?: ActiveLoadLevel[]
 }
@@ -2560,12 +2582,35 @@ export interface RunArchiveReport {
   browser_by_engine?: Record<string, BrowserEngineLiveMetrics>
   browser_by_platform?: Record<string, BrowserPlatformLiveMetrics>
   browser_by_device?: Record<string, BrowserDeviceLiveMetrics>
+  // The run's device observer samples per device label (archived intervals
+  // in scope merged).
+  device_metrics?: DeviceSummary
   browser_resources?: BrowserResourceTiming[]
   // The Salesforce Aura actions each transaction's steps sent, most time first.
   aura_actions?: AuraActionRollup[]
   // Browser sessions whose browser major version differs from the driver's
   // tested build or from the recording's.
   browser_version_skews?: BrowserVersionSkew[]
+  // The devices the run's device observers drove: each VUser's latest
+  // session record.
+  device_sessions?: DeviceSession[]
+  // Sessions left out: VUsers past the report's 256 device sessions, plus
+  // device_sessions_stale.
+  device_sessions_omitted?: number
+  // Session records flushed at a VUser's end (newer than its last step's)
+  // that a generator window dropped: those VUsers may show an older record.
+  device_sessions_stale?: number
+  // The Appium groups' VUsers that wrote rows but have no device session
+  // record, no successful row and no row that reached the device (usually
+  // their session did not open), with their first error; past 256 they are
+  // counted in device_sessions_unopened_omitted.
+  device_sessions_unopened?: DeviceSessionUnopened[]
+  device_sessions_unopened_omitted?: number
+  // The "Device experience" section's rows (MP7.1): per device its steps,
+  // crashes and evidence, per device and step its UI times, per device label
+  // its resources, per device its UI time over the run. Whole-run figures;
+  // absent with no device session.
+  device_experience?: RunArchiveDeviceExperience
   browser_evidence_withheld?: BrowserEvidenceWithheld[]
   // Each transaction's times in cold and warm browser iterations.
   browser_iterations?: BrowserIterationTransaction[]
@@ -2582,7 +2627,7 @@ export interface RunArchiveReport {
   // response including batches.
   root_cause_summary?: import('./types/rca').ReportRootCauseSummary
   // validity says whether the run's load generators and telemetry could
-  // carry the load it reports (validity.v1).
+  // carry the load it reports.
   validity?: import('./types/rca').RcaValidity
 }
 
@@ -2886,6 +2931,9 @@ export interface RunArchiveReportProfile {
   // root_cause_hypothesis_limit caps the generated hypotheses the rca
   // section shows; absent shows them all.
   root_cause_hypothesis_limit?: number
+  // root_cause_detail is how much that section says: 'decision' for the
+  // headline, the decision needed and each cause's confidence and impact.
+  root_cause_detail?: string
 }
 
 export interface ReportProfilesResponse {
@@ -3060,6 +3108,443 @@ export interface BrowserVersionSkew {
   actual: string
   expected: string
   sessions: number
+}
+
+// One device observer VUser's latest device session record: the provider
+// that ran it and the device its Appium server reported.
+export interface DeviceSession {
+  group: string
+  vuser_id: number
+  // Names the session in GET .../archive/device/sessions/{session}/steps
+  // (absent in reports written before MP4.2).
+  session_key?: string
+  provider: 'generic' | 'local' | string
+  provider_ref?: string
+  dashboard_url?: string
+  device_label?: string
+  platform?: string
+  platform_version?: string
+  model?: string
+  manufacturer?: string
+  screen?: string
+  // Names the device without its serial: 6 hex characters of a SHA-256 over
+  // a fixed prefix and the udid the server reported.
+  device_tag?: string
+  app_package?: string
+  app_package_from?: 'capabilities' | 'app_id' | 'current_package' | string
+  // The app build the session opened and where its version came from (MP1.2).
+  app_id?: string
+  app_version?: string
+  app_build?: string
+  app_source?: DeviceAppSource
+  metric_sources?: Record<string, DeviceMetricSource>
+}
+
+// An Appium group's VUser that wrote rows but whose device session record
+// never came: session_key reads its rows and failure reason from the steps
+// route.
+export interface DeviceSessionUnopened {
+  group: string
+  vuser_id: number
+  session_key: string
+  failure_reason?: string
+  steps: number
+  failed_steps: number
+}
+
+// The report's device experience (MP7.1). A value with no source carries the
+// reason it is not available instead of a number.
+export interface RunArchiveDeviceExperience {
+  devices: DeviceExperienceDevice[]
+  /** The apps the devices ran in more than one build. */
+  app_warnings?: string[]
+  devices_omitted?: number
+  timings?: DeviceExperienceTiming[]
+  /** Runs of the device × step rows past the report's 512, which no row times. */
+  timings_omitted_runs?: number
+  resources?: DeviceExperienceResource[]
+  resources_unavailable?: string
+  charts?: DeviceExperienceChart[]
+  charts_omitted?: number
+  /** Crashes the device metrics count on a shared device label beyond what its devices' steps named. */
+  unattributed_crashes?: { device_label: string; crashes?: number; not_responding?: number; with_unlisted?: boolean }[]
+}
+
+export interface DeviceExperienceDevice {
+  name: string
+  session_key: string
+  group: string
+  vuser_id: number
+  started: boolean
+  failure_reason?: string
+  provider?: string
+  dashboard_url?: string
+  device_label?: string
+  model?: string
+  os?: string
+  app_package?: string
+  /** The app build the session opened; app_build_unavailable says why neither version nor build is known. */
+  app_id?: string
+  app_version?: string
+  app_build?: string
+  app_source?: DeviceAppSource
+  app_build_unavailable?: string
+  networks?: string[]
+  network_unavailable?: string
+  /** Devices a renewal landed on; parallel_labels those its parallel branches drove at the same time. */
+  other_labels?: string[]
+  parallel_labels?: string[]
+  steps: number
+  failed_steps: number
+  first_step_at?: string
+  last_step_at?: string
+  crashes?: number
+  not_responding?: number
+  crashes_unavailable?: string
+  /** The part of the counts no step named, taken from the device metrics. */
+  crashes_from_metrics?: number
+  not_responding_from_metrics?: number
+  evidence: DeviceExperienceEvidence
+}
+
+export interface DeviceExperienceEvidence {
+  videos: number
+  screenshots: number
+  logs: number
+  omitted?: { kind: string; reason: string; count: number }[]
+  files?: { name: string; kind: string }[]
+  files_omitted?: number
+  unavailable?: string
+}
+
+export interface DeviceExperienceTiming {
+  device: string
+  session_key: string
+  step: string
+  /** Every run of the step; failed counts those among them that failed. */
+  count: number
+  failed: number
+  no_ui_time?: number
+  ui_p50_ms?: number
+  ui_p90_ms?: number
+  ui_p95_ms?: number
+  percentile_quality?: string
+  ui_unavailable?: string
+  within_target_pct?: number
+  judged?: number
+  target_ms?: number
+  target_unavailable?: string
+  launch_cold?: number
+  launch_warm?: number
+  /** Those of them with a launch time: the launches the percentiles cover. */
+  launch_cold_timed?: number
+  launch_warm_timed?: number
+  /** An app launch step: set by its launch evidence, also when every launch failed. */
+  launch?: boolean
+}
+
+export interface DeviceExperienceValue {
+  value?: number
+  unavailable?: string
+}
+
+export interface DeviceExperienceResource {
+  device: string
+  device_label: string
+  app_package?: string
+  samples: number
+  cpu_avg: DeviceExperienceValue
+  cpu_max: DeviceExperienceValue
+  memory_max: DeviceExperienceValue
+  memory_growth: DeviceExperienceValue
+  battery_drop: DeviceExperienceValue
+  janky_pct: DeviceExperienceValue
+  sources?: { metric: string; source?: string; scope?: string; unavailable?: string }[]
+}
+
+export interface DeviceExperienceChart {
+  device: string
+  session_key: string
+  // ui_max_ms is the slowest UI time of the device's steps in the stretch
+  // (absent when none ran); steps is how many steps with a UI time it holds.
+  points: { at: string; ui_max_ms?: number; steps?: number; active_vusers?: number }[]
+}
+
+// A run archive's device sessions and their evidence (GET
+// /api/v1/tests/{id}/archive/device/sessions): video segments with their step
+// index and screenshots, per recording.
+export interface DeviceVideoIndexEntry {
+  step: number
+  action?: string
+  offset_ms: number
+  failed?: boolean
+}
+
+// A kept device log (kind device_log): its platform and log type, the
+// apps watched, its lines and what its size bound left out, and the device
+// clock offset measured as its session opened (absent with
+// clock_unavailable saying why).
+export interface DeviceLogInfo {
+  platform?: string
+  log_type?: string
+  app?: string
+  apps?: string[]
+  lines: number
+  omitted_lines?: number
+  omitted_bytes?: number
+  // Device clock minus generator clock, in milliseconds, and its error bound.
+  clock_offset_ms?: number
+  clock_offset_error_ms?: number
+  clock_round_trip_ms?: number
+  clock_measured_at?: string
+  device_utc_offset_minutes?: number
+  // The read that measured the offset: shell_date (to the nanosecond),
+  // device_time or system_time (to the second).
+  clock_source?: 'shell_date' | 'device_time' | 'system_time' | string
+  clock_unavailable?: string
+}
+
+export interface DeviceEvidenceArtifactEntry {
+  name: string
+  kind: 'device_video' | 'device_screenshot' | 'device_log' | string
+  sequence: number
+  bytes: number
+  started_at?: string
+  ended_at?: string
+  partial?: boolean
+  partial_reason?: string
+  step?: number
+  index?: DeviceVideoIndexEntry[]
+  index_truncated?: boolean
+  index_approximate?: boolean
+  index_error_ms?: number
+  log?: DeviceLogInfo
+}
+
+export interface DeviceEvidenceSession {
+  recording: string
+  group?: string
+  vuser_id?: number
+  source_identity?: string
+  record?: Record<string, unknown>
+  artifacts?: DeviceEvidenceArtifactEntry[]
+  omitted?: Record<string, Record<string, number>>
+}
+
+export interface DeviceEvidenceList {
+  version: number
+  test_id: string
+  project_id?: string
+  sessions: DeviceEvidenceSession[]
+  incomplete: boolean
+  omitted?: Record<string, number>
+  pixels_opt_in_used?: boolean
+  expires_at?: string
+  expired?: boolean
+  download_role: string
+  can_download: boolean
+}
+
+// One device observer VUser's steps (GET
+// /api/v1/tests/{id}/archive/device/sessions/{session}/steps). started_at is
+// on the generator clock, the one the load metrics use.
+export interface DeviceStepCrash {
+  kind?: 'app_crash' | 'app_not_responding' | string
+  source?: string
+  app?: string
+  process?: string
+  exception?: string
+  message?: string
+  reason?: string
+  note?: string
+  // The device log's time, on the device clock.
+  timestamp?: string
+  detected_before_step?: boolean
+  events?: number
+  frames?: string[]
+  lines?: string[]
+}
+
+export interface DeviceStepLaunch {
+  mode?: string
+  counted_as?: string
+  launch_ms?: number
+  os_state?: string
+}
+
+export interface DeviceStepRow {
+  event_id: string
+  name: string
+  iteration?: number
+  // Absent for a row without a timestamp (the lane cannot place it).
+  started_at?: string
+  duration_ms: number
+  ui_ms?: number
+  // Time from started_at to the step's command being sent (element lookup,
+  // launch preparation); ui_ms and a launch's time count from there. Absent
+  // in older archives and for a step that sent no command.
+  sent_offset_ms?: number
+  command_ms?: number
+  hub_rtt_ms?: number
+  resolution_ms?: number
+  settle?: string
+  recording?: string
+  step?: number
+  success: boolean
+  error?: string
+  transition?: string
+  network_profile?: string
+  screenshot?: string
+  has_crash?: boolean
+  crash?: DeviceStepCrash
+  background_crash?: string
+  launch?: DeviceStepLaunch
+}
+
+export interface DeviceSessionSteps {
+  version: number
+  test_id: string
+  session_key: string
+  group: string
+  vuser_id: number
+  clock: 'generator' | string
+  steps: DeviceStepRow[]
+  total: number
+  truncated?: boolean
+  failure_reason?: string
+  // Lines of the session's group that could not be read (skipped).
+  unreadable_rows?: number
+}
+
+// One page of a device observer VUser's kept device log (GET
+// /api/v1/tests/{id}/archive/device/sessions/{session}/log, editor access).
+// at and run_offset_ms are on the generator clock, present only when the
+// log's device clock offset was measured (linkable).
+export interface DeviceLogFile {
+  index: number
+  name: string
+  recording: string
+  sequence: number
+  bytes: number
+  started_at?: string
+  ended_at?: string
+  info?: DeviceLogInfo
+}
+
+export interface DeviceLogRow {
+  line: number
+  text: string
+  device_time?: string
+  // The line's own device-local time ("12-20 10:26:01.123"), when the log
+  // cannot place it on the generator clock.
+  local_time?: string
+  at?: string
+  run_offset_ms?: number
+  level?: 'V' | 'D' | 'I' | 'W' | 'E' | 'F' | string
+  pid?: string
+  tid?: string
+  tag?: string
+  app?: boolean
+  crash?: boolean
+  marker?: boolean
+}
+
+export interface DeviceLogCrashLine {
+  line: number
+  kind: 'app_crash' | 'native_crash' | 'app_not_responding' | string
+  process?: string
+  app?: boolean
+  text: string
+  at?: string
+  run_offset_ms?: number
+}
+
+export interface DeviceSessionLog {
+  version: number
+  test_id: string
+  session_key: string
+  group: string
+  vuser_id: number
+  log: DeviceLogFile
+  logs: DeviceLogFile[]
+  clock: 'generator' | string
+  linkable: boolean
+  run_started_at?: string
+  rows: DeviceLogRow[]
+  total_lines: number
+  scanned_lines: number
+  next_cursor?: string
+  partial?: boolean
+  crashes: DeviceLogCrashLine[]
+  crashes_truncated?: boolean
+  notes?: string[]
+}
+
+// How one device metric is read: the kept source and its scope, or why the
+// metric is unavailable.
+export interface DeviceMetricSource {
+  source?: string
+  scope?: 'app' | 'device' | string
+  unavailable?: string
+  note?: string
+  app_note?: string
+}
+
+// Device observer samples (Appium) per device label over an interval (live,
+// stored history, archived summaries) or a run (report device_metrics).
+// Counts are the window's own; labels past 64 count under "__other__".
+export interface DeviceSummary {
+  sample_count: number
+  skipped_ticks?: number
+  dropped_samples?: number
+  // App crashes and not-responding events the window counted (window
+  // counts; a run's are its total).
+  app_crashes?: number
+  app_not_responding?: number
+  devices?: Record<string, DeviceLabelSummary>
+  // Session records that changed after a VUser's last step (flushed when it
+  // ended); interval summaries only — the report lists them as
+  // device_sessions.
+  sessions?: DeviceSessionRecordEntry[]
+  // Session records left out (over the cap or the wire budget).
+  sessions_dropped?: number
+}
+
+export interface DeviceSessionRecordEntry {
+  group: string
+  vuser_id: number
+  at: string
+  record: Record<string, unknown>
+}
+
+export interface DeviceLabelSummary {
+  device_label: string
+  app_package?: string
+  sample_count: number
+  skipped_ticks?: number
+  dropped_samples?: number
+  // crash_watch: the label's sessions were watched for crashes, so 0 is a
+  // measured zero; app_crashes and app_not_responding are window counts.
+  crash_watch?: boolean
+  app_crashes?: number
+  app_not_responding?: number
+  last_at?: string
+  // Keyed by metric name: cpu_pct, mem_pss_mb, battery_pct, battery_temp_c,
+  // net_rx_bytes, net_tx_bytes (per-sample deltas), janky_frames_pct,
+  // frame_p90_ms; and the launch step measures launch_cold_ms and
+  // launch_warm_ms (one entry per successful appium_launch_app, not sample
+  // rounds).
+  metrics?: Record<string, DeviceMetricSummary>
+}
+
+export interface DeviceMetricSummary {
+  count: number
+  avg: number
+  max: number
+  last: number
+  // Absent when no sample carried a time.
+  last_at?: string
+  source?: string
 }
 
 export interface BrowserResourceTiming {
@@ -3328,6 +3813,7 @@ export interface LiveMetrics {
   groups?: Record<string, GroupLiveMetrics>
   browser?: BrowserLiveMetrics
   browser_by_device?: Record<string, BrowserDeviceLiveMetrics>
+  device?: DeviceSummary
   capacity_status?: LiveCapacityStatus
   goal_status?: GoalStatus
   telemetry_status?: TelemetryRunHealth
@@ -4069,6 +4555,8 @@ export interface MetricsHistoryPoint {
   errAssertion?: number
   errResourceLimit?: number
   errSessionLost?: number
+  errAppCrash?: number
+  errAppNotResponding?: number
   errOther?: number
   // LLM inference time-series metrics
   llmTtftP50Ms?: number

@@ -41,7 +41,7 @@ func validityArchive(n int, generators ...string) (*RunArchiveManifest, []Interv
 
 // judgeArchive judges an archive whose result counts are unrecorded.
 func judgeArchive(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, resources []ResourceSample) *rca.Validity {
-	return archiveRunValidity(manifest, archiveValidityIntervals(manifest, summaries), summaries, resources)
+	return archiveRunValidity(manifest, archiveValidityIntervals(manifest, summaries), summaries, resources, nil)
 }
 
 func TestArchiveValidityJudgesSteadyIntervals(t *testing.T) {
@@ -150,7 +150,7 @@ func TestArchiveValidityDroppedShareCountsEveryResult(t *testing.T) {
 		}
 	}
 	counter.add(summaries[0].Timestamp.Add(-time.Hour)) // before the run: no interval
-	if v := archiveRunValidity(manifest, counter.counted(), summaries, resources); v.Verdict != rca.ValidityValid {
+	if v := archiveRunValidity(manifest, counter.counted(), summaries, resources, nil); v.Verdict != rca.ValidityValid {
 		t.Fatalf("one of 2,001 results dropped: %+v", v)
 	}
 	if v := judgeArchive(manifest, summaries, resources); v.Verdict != rca.ValidityInvalid {

@@ -1086,6 +1086,53 @@ func TestRCACompletionReTriggersBrowserFindingsWithoutDuplicateWebhooks(t *testi
 	case <-time.After(300 * time.Millisecond):
 	}
 
+	// An analysis an earlier engine made read no monitor diagnostics, so its
+	// baseline still holds for a run that archived some; this engine's does not.
+	raw, _ := json.Marshal(BrowserIntelligenceRequest{Run: "browser-rca-hook", Policy: &BrowserIntelligencePolicy{ID: "browser", Revision: 1}})
+	writeArchiveSidecar(t, record, "monitor_diagnostics.v1.jsonl", []RunMonitorDiagnostic{}, func(m *RunArchiveManifest) {
+		m.MonitorDiagnosticsFile = "monitor_diagnostics.v1.jsonl"
+		m.Artifacts = append(m.Artifacts, RunArchiveArtifact{Name: m.MonitorDiagnosticsFile, SHA256: sha256BytesHex(nil)})
+	})
+	rewritten, err := os.ReadFile(record.ManifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.ManifestSHA256 = sha256BytesHex(rewritten)
+	server.runner.mu.Lock()
+	server.runner.archives[record.TestID] = record
+	server.runner.mu.Unlock()
+	if err := store.SaveRunArchive(record); err != nil {
+		t.Fatal(err)
+	}
+	if manifest, err = loadRunArchiveManifestFromRecord(record); err != nil {
+		t.Fatal(err)
+	}
+	digests, err := rcaEvidenceDigestsOf(manifest)
+	if err != nil || digests.current == digests.earlier {
+		t.Fatalf("%+v %v", digests, err)
+	}
+	for attempt, engine := range []string{rcaEngineVersion, "apexload.rca.engine.v10"} {
+		savedPayload.Inputs.Archive, savedPayload.Inputs.Engine = digests.earlier, engine
+		body, _ := json.Marshal(savedPayload)
+		if _, _, err := store.CreateRCAAnalysisWithOrigin(storage.DefaultProjectID, "browser-rca-hook", rcaInputDigest(savedPayload.Inputs, attempt+1), storage.RCAOriginAutomatic, body, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		next, err := store.ClaimRCAAnalysis("rca-worker", time.Now().UTC(), time.Minute)
+		if err != nil || next == nil {
+			t.Fatalf("%+v %v", next, err)
+		}
+		if recorded, err := store.CompleteRCAAnalysisFenced(next.ID, "rca-worker", storage.RCAStateCompleted, body, time.Now().UTC(), "", "", 0); err != nil || !recorded {
+			t.Fatal(recorded, err)
+		}
+		inputs, err := prepareBrowserIntelligence(context.Background(), server, storage.DefaultProjectID, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if engine == rcaEngineVersion && inputs.baselineMismatchReason != "rca_archive_mismatch" || engine != rcaEngineVersion && (inputs.rcaAnalysisID != next.ID || inputs.baselineMismatchReason != "") {
+			t.Fatalf("%s: %q %q", engine, inputs.rcaAnalysisID, inputs.baselineMismatchReason)
+		}
+	}
+
 	// Step 3: evaluating under a named policy revision whose SHA256 does not match the RCA PolicySHA256 reports rca_policy_mismatch.
 	altPolicy := policy
 	altPolicy.Metrics = []BrowserPolicyMetric{{Metric: "lcp", Good: 2400, Poor: 4000, Weight: 1}}

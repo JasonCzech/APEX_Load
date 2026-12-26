@@ -39,13 +39,11 @@ const (
 	// PhaseHandshakeShiftPct is the percentage-point change in connection
 	// reuse or TLS-observed share that says handshakes became more frequent.
 	PhaseHandshakeShiftPct = 10.0
-	// MaxPhaseAttributions bounds the attributions one assessment reads.
-	MaxPhaseAttributions = 512
 )
 
 // LimitationPhaseTransfer: a symptom transaction's extra time went mostly
-// to download, which points at bandwidth or payload size, and no signature
-// measures either.
+// to download, and larger responses do not account for it: they were not
+// measured, or did not grow, which points at bandwidth.
 const LimitationPhaseTransfer = "phase_transfer_unmodeled"
 
 // Phase attribution limitations. Unavailable: a time anatomy could not be
@@ -81,6 +79,12 @@ type PhaseAttribution struct {
 	DeltaMs     float64 `json:"delta_ms"`
 	// Phases is each request phase's share of DeltaMs, in ms.
 	Phases map[string]float64 `json:"phases"`
+	// ReferencePhases are the reference side's mean time in each phase, in
+	// ms, when known.
+	ReferencePhases map[string]float64 `json:"reference_phases,omitempty"`
+	// ReferenceDownloads are the reference side's mean download time by
+	// action, in ms per instance, when known.
+	ReferenceDownloads map[string]float64 `json:"reference_downloads,omitempty"`
 	// Connection reuse and TLS-observed share (percent), each side, when
 	// known: a baseline comparison only.
 	ReusePct                *float64    `json:"reuse_pct,omitempty"`
@@ -110,13 +114,17 @@ func (p PhaseAttribution) Shift() (signatures.PhaseShift, bool) {
 	case !finite(p.DeltaMs) || !finite(p.ReferenceMs) || p.DeltaMs < PhaseMinDeltaMs || p.DeltaMs < PhaseMinDeltaRatio*p.ReferenceMs:
 		return signatures.PhaseShift{}, false
 	}
-	shift := signatures.PhaseShift{Transaction: p.Transaction, Source: p.Source, DeltaMs: p.DeltaMs}
+	shift := signatures.PhaseShift{Transaction: p.Transaction, Source: p.Source, DeltaMs: p.DeltaMs, Downloads: p.ReferenceDownloads}
 	for _, phase := range attributedPhases {
 		delta := p.Phases[phase]
 		if !finite(delta) || delta < PhaseMinGrowthMs || delta/p.DeltaMs < PhaseMinShare {
 			continue
 		}
-		shift.Grown = append(shift.Grown, signatures.PhaseGrowth{Phase: phase, DeltaMs: delta, Share: math.Min(1, delta/p.DeltaMs)})
+		growth := signatures.PhaseGrowth{Phase: phase, DeltaMs: delta, Share: math.Min(1, delta/p.DeltaMs)}
+		if was, known := p.ReferencePhases[phase]; known && finite(was) && was >= 0 {
+			growth.FromMs, growth.FromKnown = was, true
+		}
+		shift.Grown = append(shift.Grown, growth)
 	}
 	sort.SliceStable(shift.Grown, func(i, j int) bool { return shift.Grown[i].DeltaMs > shift.Grown[j].DeltaMs })
 	if len(shift.Grown) == 0 {
@@ -145,9 +153,6 @@ func (p PhaseAttribution) Shift() (signatures.PhaseShift, bool) {
 // node: the baseline comparison when one qualifies, else the tail.
 func phaseShifts(attributions []PhaseAttribution) (map[string]signatures.PhaseShift, map[string]EvidenceRef) {
 	shifts, refs := map[string]signatures.PhaseShift{}, map[string]EvidenceRef{}
-	if len(attributions) > MaxPhaseAttributions {
-		attributions = attributions[:MaxPhaseAttributions]
-	}
 	for _, a := range attributions {
 		shift, ok := a.Shift()
 		if !ok {
@@ -187,13 +192,13 @@ func symptomPhaseShift(kind string, s Series, shifts map[string]signatures.Phase
 }
 
 // transferLimitation names the symptom transactions whose extra time went
-// mostly to download.
+// mostly to download without payload_growth explaining it.
 func transferLimitation(transactions []string) (Limitation, bool) {
 	if len(transactions) == 0 {
 		return Limitation{}, false
 	}
 	transactions = slices.Compact(slices.Sorted(slices.Values(transactions)))
-	return Limitation{Code: LimitationPhaseTransfer, Detail: fmt.Sprintf("the extra time of %s went mostly to download, which points at bandwidth or payload size; no signature measures either", strings.Join(transactions, ", "))}, true
+	return Limitation{Code: LimitationPhaseTransfer, Detail: fmt.Sprintf("the extra time of %s went mostly to download, and no measured growth of the responses accounts for it, which points at bandwidth, or at response sizes that were not measured", strings.Join(transactions, ", "))}, true
 }
 
 // streamedTransactions are the transaction nodes with their own LLM

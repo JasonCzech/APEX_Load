@@ -104,6 +104,9 @@ const (
 	// reads) and is used only by the classpath materializer and distributed
 	// stager via the *Limited helpers. The global MaxBytes is unchanged.
 	MaxJarBytes int64 = 256 << 20
+	// MaxAppBytes bounds one uploaded mobile app (.apk or .ipa), read only
+	// to send it to the device cloud a script names.
+	MaxAppBytes int64 = 256 << 20
 )
 
 var (
@@ -193,6 +196,12 @@ func ValidateStorageRef(ref string) (string, error) {
 // ValidateStorageRefForProject validates a file:// reference and, when the file
 // lives below a project-scoped root, verifies that it belongs to projectID.
 func ValidateStorageRefForProject(ref, projectID string) (string, error) {
+	return ValidateStorageRefForProjectLimited(ref, projectID, MaxBytes)
+}
+
+// ValidateStorageRefForProjectLimited is ValidateStorageRefForProject for an
+// asset class with its own size limit (MaxAppBytes).
+func ValidateStorageRefForProjectLimited(ref, projectID string, maxBytes int64) (string, error) {
 	if parsed, err := url.Parse(strings.TrimSpace(ref)); err == nil && parsed.Scheme == "asset" {
 		if _, err := ValidateStorageRef(ref); err != nil {
 			return "", err
@@ -210,7 +219,7 @@ func ValidateStorageRefForProject(ref, projectID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return ValidatePathForProject(path, projectID)
+	return validatePathForProjectLimited(path, projectID, maxBytes)
 }
 
 func storageRefPath(ref string) (string, error) {
@@ -245,6 +254,10 @@ func storageRefPath(ref string) (string, error) {
 }
 
 func ValidatePath(path string) (string, error) {
+	return validatePathLimited(path, MaxBytes)
+}
+
+func validatePathLimited(path string, maxBytes int64) (string, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return "", fmt.Errorf("path is required")
@@ -280,8 +293,8 @@ func ValidatePath(path string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("file asset %s is not a regular file", abs)
 	}
-	if info.Size() > MaxBytes {
-		return "", fmt.Errorf("file asset %s exceeds %d byte limit", abs, MaxBytes)
+	if info.Size() > maxBytes {
+		return "", fmt.Errorf("file asset %s exceeds %d byte limit", abs, maxBytes)
 	}
 	return realPath, nil
 }
@@ -289,7 +302,11 @@ func ValidatePath(path string) (string, error) {
 // ValidatePathForProject performs the ordinary root/symlink/size checks and
 // additionally fences paths below a registered project root to projectID.
 func ValidatePathForProject(path, projectID string) (string, error) {
-	realPath, err := ValidatePath(path)
+	return validatePathForProjectLimited(path, projectID, MaxBytes)
+}
+
+func validatePathForProjectLimited(path, projectID string, maxBytes int64) (string, error) {
+	realPath, err := validatePathLimited(path, maxBytes)
 	if err != nil {
 		return "", err
 	}
@@ -399,6 +416,19 @@ func OpenStorageRefLimited(ref string, maxBytes int64) (io.ReadCloser, error) {
 	}
 	path, err := storageRefPath(ref)
 	if err != nil {
+		return nil, err
+	}
+	return OpenPathLimited(path, maxBytes)
+}
+
+// OpenProjectStorageRefLimited opens a file:// asset of projectID, with the
+// fences of ValidateStorageRefForProject and a caller-supplied maximum size.
+func OpenProjectStorageRefLimited(ref, projectID string, maxBytes int64) (io.ReadCloser, error) {
+	path, err := storageRefPath(ref)
+	if err != nil {
+		return nil, err
+	}
+	if path, err = validatePathForProjectLimited(path, projectID, maxBytes); err != nil {
 		return nil, err
 	}
 	return OpenPathLimited(path, maxBytes)

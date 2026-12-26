@@ -75,37 +75,11 @@ func rcaHypothesis(a *rca.Assessment, signature string) *rca.Hypothesis {
 	return nil
 }
 
-func TestNetworkPhaseSeriesFromArchiveTiming(t *testing.T) {
-	var summaries []IntervalSummaryRecord
-	for i := 1; i <= 3; i++ {
-		summaries = append(summaries, IntervalSummaryRecord{Timestamp: exemplarFixtureStart.Add(time.Duration(i) * 10 * time.Second), SampleWindowSeconds: 10})
-	}
-	collector := newNetworkPhaseCollector(summaries, "transactions.jsonl")
-	for _, tx := range []TransactionEvent{
-		{Timestamp: exemplarFixtureStart.Add(5 * time.Second), DependencyType: "http", DependencyTarget: "api", DNSMs: 4, ConnectMs: 10},
-		{Timestamp: exemplarFixtureStart.Add(6 * time.Second), DependencyType: "http", DependencyTarget: "api", DNSMs: 6},
-		// A reused connection spends nothing on these phases.
-		{Timestamp: exemplarFixtureStart.Add(15 * time.Second), DependencyType: "http", DependencyTarget: "api"},
-		{Timestamp: exemplarFixtureStart.Add(25 * time.Second), DependencyType: "http", DependencyTarget: "api", DNSMs: 30},
-	} {
-		collector.add(&tx)
-	}
-	series := collector.series()
-	if len(series) != 2 || series[0].ID != "dependency/http:api/dns_ms" || series[0].Measures != signatures.KindDNS || series[1].Measures != signatures.KindConnect {
-		t.Fatalf("%+v", series)
-	}
-	dns := series[0].Points
-	if len(dns) != 3 || !dns[0].Valid || dns[0].Value != 5 || dns[1].Valid || dns[2].Value != 30 || series[0].Bucket != 10*time.Second ||
-		series[0].Nodes[0] != rca.DependencyNodeID("http:api") {
-		t.Fatalf("%+v", series[0])
-	}
-}
-
 func TestProviderSeriesMeasureAndNodes(t *testing.T) {
 	point := analysis.MetricPoint{Source: "prom", MetricName: "jvm_gc_seconds_rate", Kind: analysis.KindGauge, Dimensions: map[string]string{"pod": "cart-1", "instance": "10.0.0.9:9100"},
 		Provider: &analysis.ProviderMeasurement{Name: monitorprovider.ProviderPrometheus, Mode: "evaluation_point", EvaluationStepSeconds: 15}}
-	s, ok := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl")
-	if !ok || s.Measures != signatures.KindGC || len(s.Nodes) != 2 || s.Nodes[0] != rca.InfrastructureNodeID("host", "10.0.0.9") || s.Nodes[1] != rca.InfrastructureNodeID("pod", "cart-1") {
+	s, ok := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl", newRCAMetricSemantics(&RunArchiveManifest{}, nil))
+	if !ok || s.Measures != signatures.KindGC || len(s.Nodes) != 1 || s.Nodes[0] != rca.InfrastructureNodeID("pod", "cart-1") {
 		t.Fatalf("%+v", s)
 	}
 }

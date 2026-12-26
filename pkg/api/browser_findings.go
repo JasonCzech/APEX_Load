@@ -301,7 +301,7 @@ func rcaBrowserBaselineMatchesPolicyDefinition(manifest *RunArchiveManifest, pay
 		if payload.BrowserSelection == nil || strings.TrimSpace(payload.Inputs.BrowserSelection) == "" {
 			return false
 		}
-		return strings.TrimSpace(payload.Request.BaselineTestID) == strings.TrimSpace(payload.BrowserSelection.SelectedTestID)
+		return browserPolicySelectedNone(payload) || strings.TrimSpace(payload.Request.BaselineTestID) == strings.TrimSpace(payload.BrowserSelection.SelectedTestID)
 	case "pinned_run":
 		if strings.TrimSpace(payload.Request.BaselineTestID) != strings.TrimSpace(policy.Baseline.RunID) {
 			return false
@@ -472,7 +472,7 @@ func prepareBrowserIntelligence(ctx context.Context, s *Server, projectID string
 	}
 	inputs.preRCAFingerprint = computeBrowserIntelligenceFingerprint(projectID, test.ID, record.ManifestSHA256, inputs.ref, inputs.policyPins, "", 0, "", "", "", preRCAMismatch)
 
-	archiveDigest, archiveDigestErr := rcaEvidenceDigest(manifest)
+	archiveDigest, archiveDigestErr := rcaEvidenceDigestsOf(manifest)
 	if rcaStore, ok := s.store.(storage.RCAStore); ok && archiveDigestErr == nil {
 		var candidates []*storage.RCAAnalysis
 		if reader, ok := rcaStore.(completedRCAAnalysesReader); ok {
@@ -497,7 +497,7 @@ func prepareBrowserIntelligence(ctx context.Context, s *Server, projectID string
 					if mismatchReason == preRCAMismatch {
 						mismatchReason = preRCAMismatch
 					}
-				case payload.Inputs.Archive != archiveDigest:
+				case !archiveDigest.readBy(payload):
 					if mismatchReason == preRCAMismatch {
 						mismatchReason = "rca_archive_mismatch"
 					}
@@ -523,7 +523,7 @@ func prepareBrowserIntelligence(ctx context.Context, s *Server, projectID string
 					inputs.baselineRunID = matchedPayload.Assessment.BrowserBaseline.Baseline.TestID
 					inputs.baselineQualification = matchedPayload.Assessment.BrowserBaseline.Baseline.Qualification
 					inputs.baselineReasons = slices.Clone(matchedPayload.Assessment.BrowserBaseline.Baseline.Reasons)
-				} else if matchedPayload.Request.BaselineTestID != "" {
+				} else if matchedPayload.Request.BaselineTestID != "" && !browserPolicySelectedNone(matchedPayload) {
 					inputs.baselineRunID = matchedPayload.Request.BaselineTestID
 					inputs.baselineQualification, inputs.baselineReasons = rcaCoverageBaselineQualification(matchedPayload.Assessment.Coverage)
 				}

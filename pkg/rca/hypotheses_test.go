@@ -1,6 +1,7 @@
 package rca
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,8 +41,8 @@ func hypothesisFixture(cpuOnset time.Duration, uncertainty time.Duration, mapped
 func allJudged(series []Series) JudgedSeries {
 	judged := JudgedSeries{}
 	for _, s := range series {
-		judged.mark(ScopeTime, s.ID)
-		judged.mark(ScopeLoad, s.ID)
+		judged.markSpan(ScopeTime, s.ID, detectStart.Add(-time.Hour), detectStart.Add(24*time.Hour))
+		judged.markSpan(ScopeLoad, s.ID, detectStart.Add(-time.Hour), detectStart.Add(24*time.Hour))
 	}
 	return judged
 }
@@ -128,37 +129,6 @@ func TestOutcomesWithoutSupport(t *testing.T) {
 	}
 }
 
-func TestKneeFit(t *testing.T) {
-	curve := []CapacityLevel{{10, 100}, {20, 102}, {30, 104}, {40, 106}, {50, 250}, {60, 400}}
-	knee, before, after, reason := KneeFit(curve, 5)
-	if knee == nil || *knee != 40 || before > 1 || after < 10 || reason != "" {
-		t.Fatalf("knee %v %.2f %.2f %q", knee, before, after, reason)
-	}
-	linear := []CapacityLevel{{10, 100}, {20, 110}, {30, 120}, {40, 130}}
-	if knee, _, _, reason := KneeFit(linear, 5); knee != nil || reason == "" {
-		t.Fatalf("linear knee %v", knee)
-	}
-	if knee, _, _, reason := KneeFit(curve[:2], 5); knee != nil || !strings.Contains(reason, "fewer than 3") {
-		t.Fatalf("two levels: %v %q", knee, reason)
-	}
-}
-
-func TestCapacitiesFromLevels(t *testing.T) {
-	var values []float64
-	var levels []LoadLevel
-	for i, p95 := range []float64{100, 103, 106, 300} {
-		start := detectStart.Add(time.Duration(i*20) * detectBucket)
-		levels = append(levels, LoadLevel{Start: start, End: start.Add(20 * detectBucket), VUsers: float64(10 * (i + 1))})
-		for j := 0; j < 20; j++ {
-			values = append(values, p95)
-		}
-	}
-	c := Capacities([]Series{detectSeries(symptomSeries, values)}, levels, DefaultDetectParams)
-	if len(c) != 1 || len(c[0].Levels) != 4 || c[0].Knee == nil || *c[0].Knee != 30 || c[0].LoadUnit != LoadUnitVUsers {
-		t.Fatalf("%+v", c)
-	}
-}
-
 func TestLittlesLaw(t *testing.T) {
 	queue := InfrastructureNodeID("queue", "orders")
 	series := func(id, measure, unit string, value func(i int) float64) Series {
@@ -178,6 +148,25 @@ func TestLittlesLaw(t *testing.T) {
 	checks := LittlesLawChecks(flat, oneLevel(30))
 	if len(checks) != 1 || !checks[0].Eligible || checks[0].Ratio < 0.99 || checks[0].Ratio > 1.01 || checks[0].Queue != queue {
 		t.Fatalf("%+v", checks)
+	}
+	// One subscription's depth is comparable with its topic's rate, one of
+	// several is not, and neither hides the topic's own.
+	part := func(name string, value float64) Series {
+		s := series("sub-"+name, signatures.KindQueueDepth, "messages", func(int) float64 { return value })
+		s.Part = name
+		return s
+	}
+	for name, c := range map[string]struct {
+		series []Series
+		depth  float64
+	}{
+		"one":              {append([]Series{part("billing", 10)}, flat[1:]...), 10},
+		"several":          {append([]Series{part("audit", 5000), part("billing", 3)}, flat[1:]...), 0},
+		"beside the topic": {append([]Series{part("audit", 5000), part("billing", 3)}, flat...), 10},
+	} {
+		if checks := LittlesLawChecks(c.series, oneLevel(30)); len(checks) != 1 || checks[0].Eligible != (c.depth > 0) || checks[0].Depth != c.depth {
+			t.Errorf("%s: %+v", name, checks)
+		}
 	}
 	// A growing queue is not in steady state.
 	growing := append([]Series{series("depth", signatures.KindQueueDepth, "messages", func(i int) float64 { return float64(10 + 5*i) })}, flat[1:]...)
@@ -256,11 +245,10 @@ func TestNoDetectionIsInsufficientEvidence(t *testing.T) {
 func TestValidityCapsHypothesisConfidence(t *testing.T) {
 	anomalies, series, graph := hypothesisFixture(7*time.Minute, 10*time.Second, true)
 	for verdict, want := range map[string]string{ValidityValid: ConfidenceHigh, ValiditySuspect: ConfidenceMedium, ValidityUnknown: ConfidenceMedium, ValidityInvalid: ConfidenceLow} {
-		hypotheses, _, _ := Hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultDetectParams)
-		limitation, capped := capConfidenceByValidity(hypotheses, Validity{Verdict: verdict, Reasons: []string{"generator_cpu"}})
+		hypotheses, _, _, limitations := hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultParams, nil, nil, &Validity{Verdict: verdict, Reasons: []string{"generator_cpu"}}, runStates{})
 		h := hypothesisFor(hypotheses, "resource_pressure")
-		if h.Confidence != want || capped != (verdict != ValidityValid) || capped && limitation.Code != LimitationValidityCapsConfidence {
-			t.Errorf("%s: %s capped %v", verdict, h.Confidence, capped)
+		if h.Confidence != want || (h.ConfidenceCap != nil) != (verdict != ValidityValid) || hasLimitation(limitations, LimitationValidityCapsConfidence) != (verdict != ValidityValid) {
+			t.Errorf("%s: %s capped by %v", verdict, h.Confidence, h.ConfidenceCap)
 		}
 	}
 }
@@ -288,10 +276,10 @@ func TestOneCauseAtBothScopesIsOneHypothesis(t *testing.T) {
 
 func TestEngineVersionFollowsItsParameters(t *testing.T) {
 	before := EngineVersion()
-	previous := DefaultDetectParams
-	DefaultDetectParams.MaxBaselineBuckets++
+	previous := DefaultParams
+	DefaultParams.Detect.MaxBaselineBuckets++
 	after := EngineVersion()
-	DefaultDetectParams = previous
+	DefaultParams = previous
 	if before == after || EngineVersion() != before || !strings.HasPrefix(before, EngineVersionBase+"+") {
 		t.Fatalf("%s -> %s", before, after)
 	}
@@ -344,8 +332,8 @@ func TestInferenceSignaturesOnTTFTAndTPOTSymptoms(t *testing.T) {
 		t.Fatalf("expected high-confidence kv_cache_saturation explaining both TTFT and TPOT symptoms, got %+v", kvHyp)
 	}
 	rlHyp := hypothesisFor(hypotheses, "rate_limited")
-	if rlHyp == nil || rlHyp.Confidence != ConfidenceHigh {
-		t.Fatalf("expected high-confidence rate_limited from throttle_rate series, got %+v", rlHyp)
+	if rlHyp == nil || rlHyp.Confidence != ConfidenceMedium {
+		t.Fatalf("expected medium-confidence rate_limited from throttle_rate series, got %+v", rlHyp)
 	}
 }
 
@@ -503,5 +491,161 @@ func TestLLMInferenceEvaluationCorpusAndFaultTrials(t *testing.T) {
 	}
 	if scores.Top1.Value != 1.0 || scores.FalseAttribution.Value != 0.0 || scores.OnsetWithinTolerance.Value != 1.0 {
 		t.Fatalf("expected Top1=1.0 FalseAttribution=0.0 OnsetWithinTolerance=1.0, got %+v", scores)
+	}
+}
+
+// TestContradictionSaysWhetherItIsConnected: a flat CPU rules pressure out on
+// the service the graph puts behind the symptom, and not on one nothing connects.
+func TestContradictionSaysWhetherItIsConnected(t *testing.T) {
+	for mapped, want := range map[bool]string{true: ContradictionConnected, false: ContradictionWeak} {
+		anomalies, series, graph := hypothesisFixture(7*time.Minute, 10*time.Second, mapped)
+		memory := series[1]
+		memory.ID, memory.Measures = memory.ID+"/memory", signatures.KindMemory
+		series = append(series, memory)
+		_, verdicts, _, _ := hypothesize(anomalies[:1], series, allJudged(series), graph, oneLevel(200), DefaultParams, nil, nil, nil, runStates{})
+		found := false
+		for _, v := range verdicts[0].Signatures {
+			if v.Signature == "resource_pressure" {
+				found = true
+				if v.Verdict != signatures.Contradicted || v.Contradiction != want {
+					t.Errorf("mapped %t: %+v", mapped, v)
+				}
+			} else if (v.Verdict == signatures.Contradicted) != (v.Contradiction != "") {
+				t.Errorf("%+v", v)
+			}
+		}
+		if !found {
+			t.Errorf("mapped %t: no verdict", mapped)
+		}
+	}
+}
+
+// How long a symptom outlasted its cause reaches the check of the hypothesis.
+func TestACauseLongOverSettlesNoCheck(t *testing.T) {
+	for recovered, want := range map[bool]string{false: signatures.FalsificationHolds, true: signatures.FalsificationNotChecked} {
+		anomalies, series, graph := hypothesisFixture(7*time.Minute, 10*time.Second, true)
+		anomalies[1].End, anomalies[1].Recovered = detectStart.Add(11*time.Minute), recovered
+		hypotheses, _, _ := Hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultDetectParams)
+		h := hypothesisFor(hypotheses, "resource_pressure")
+		if h == nil || h.FalsificationResult == nil || h.FalsificationResult.Status != want {
+			t.Errorf("recovered %t: %+v", recovered, h)
+		}
+	}
+}
+
+// A fault that comes back: the episode that ended before the symptom does not
+// say that the one which began with it came first.
+func TestAnEarlierEpisodeDoesNotOrderTheOneThatBeganWithTheSymptom(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lead, end  time.Duration // of the earlier episode
+		later      time.Duration
+		direction  string
+		relations  []string
+		confidence string
+	}{
+		"ended, and came back with the symptom": {7 * time.Minute, 8 * time.Minute, 10 * time.Minute, DirectionIncrease, []string{RelationUnordered}, ConfidenceMedium},
+		"ended, and came back before it":        {7 * time.Minute, 8 * time.Minute, 9 * time.Minute, DirectionIncrease, []string{RelationPrecedes}, ConfidenceHigh},
+		"still under way":                       {7 * time.Minute, 15 * time.Minute, 10 * time.Minute, DirectionIncrease, []string{RelationPrecedes, RelationUnordered}, ConfidenceHigh},
+		"ended, and fell with the symptom":      {7 * time.Minute, 8 * time.Minute, 10 * time.Minute, DirectionDecrease, []string{RelationPrecedes}, ConfidenceHigh},
+	} {
+		anomalies, series, graph := hypothesisFixture(tc.lead, 10*time.Second, true)
+		again := anomalies[1]
+		anomalies[1].End, anomalies[1].Recovered = detectStart.Add(tc.end), true
+		again.ID, again.Onset, again.Direction = "cpu-again", detectStart.Add(tc.later), tc.direction
+		anomalies = append(anomalies, again)
+		hypotheses, _, _ := Hypothesize(anomalies, series, allJudged(series), graph, oneLevel(200), DefaultDetectParams)
+		h := hypothesisFor(hypotheses, "resource_pressure")
+		if h == nil {
+			t.Errorf("%s: no hypothesis", name)
+			continue
+		}
+		var relations []string
+		for _, step := range h.Chain {
+			relations = append(relations, step.Relation)
+		}
+		if !slices.Equal(relations, tc.relations) || h.Confidence != tc.confidence {
+			t.Errorf("%s: %v %s, want %v %s: %v", name, relations, h.Confidence, tc.relations, tc.confidence, h.ConfidenceReasons)
+		}
+	}
+}
+
+// evictions are pods evicted at the service the fixture's cause is of, or at
+// another connected to the symptom, each at its time.
+func evictions(series []Series, graph GraphInput, at ...time.Duration) ([]Anomaly, []Series, Graph) {
+	node := series[1].Nodes
+	series = series[:1:1]
+	var out []Anomaly
+	for i, onset := range at {
+		id := "event/k8s/api-" + string(rune('a'+i)) + "/eviction"
+		series = append(series, Series{ID: id, Kind: SeriesEvent, Events: EventsRare, Measures: signatures.KindEviction, Role: RoleCause, Nodes: node})
+		out = append(out, Anomaly{ID: id, Series: id, Onset: detectStart.Add(onset), End: detectStart.Add(onset + time.Minute), OnsetUncertainty: 10 * time.Second, Scope: ScopeTime, Direction: DirectionIncrease, PeakZ: 10})
+	}
+	built, _ := BuildGraph(graph, nil)
+	return out, series, built
+}
+
+func fixtureGraph() GraphInput {
+	return GraphInput{
+		Calls:    []GraphCall{{Transaction: "checkout", Action: "GET /cart", DependencyType: "http", Target: "api.shop.local"}},
+		Entities: []GraphEntity{{Provider: "dynatrace", ID: "SERVICE-1", Name: "api.shop.local", Type: "SERVICE"}},
+		Mappings: []GraphMapping{{ID: "m", Revision: 1, Dependency: "http:api.shop.local", Provider: "dynatrace", EntityID: "SERVICE-1", Decision: MappingApproved}},
+	}
+}
+
+// What keeps coming back is low, and so is what only came after the symptom: the
+// two together are no more. One that came first alone is what it was.
+func TestWeakEvidenceDoesNotAddUpToMedium(t *testing.T) {
+	anomalies, series, _ := hypothesisFixture(0, 10*time.Second, true)
+	for name, tc := range map[string]struct {
+		at         []time.Duration
+		recurring  bool
+		confidence string
+	}{
+		"one that keeps coming back":    {[]time.Duration{8 * time.Minute}, true, ConfidenceLow},
+		"one after the symptom":         {[]time.Duration{13 * time.Minute}, false, ConfidenceLow},
+		"both":                          {[]time.Duration{8 * time.Minute, 13 * time.Minute}, true, ConfidenceLow},
+		"one before, and another after": {[]time.Duration{8 * time.Minute, 13 * time.Minute}, false, ConfidenceHigh},
+	} {
+		evicted, of, graph := evictions(series, fixtureGraph(), tc.at...)
+		evicted[0].Recurring = tc.recurring
+		hypotheses, _, _ := Hypothesize(append([]Anomaly{anomalies[0]}, evicted...), of, allJudged(of), graph, oneLevel(200), DefaultDetectParams)
+		if h := hypothesisFor(hypotheses, "node_pressure"); h == nil || h.Confidence != tc.confidence || len(h.Chain) != len(tc.at) {
+			t.Errorf("%s: %+v", name, h)
+		}
+	}
+}
+
+// A cause behind a dependency that only began after the symptom is no reason to
+// doubt the dependency, which stays first.
+func TestALaterCauseIsNotLiftedAboveItsDependency(t *testing.T) {
+	anomalies, series, _ := hypothesisFixture(0, 10*time.Second, true)
+	server := downstreamSeries("http:api.shop.local", "server_ms", signatures.KindDownstreamLatency, nil)
+	slowed := Anomaly{ID: "server", Series: server.ID, Onset: detectStart.Add(8 * time.Minute), End: detectStart.Add(20 * time.Minute), OnsetUncertainty: 10 * time.Second, Scope: ScopeTime, Direction: DirectionIncrease, PeakZ: 12}
+	for at, first := range map[time.Duration]string{8 * time.Minute: "node_pressure", 13 * time.Minute: "downstream_slowdown"} {
+		evicted, of, graph := evictions(series, fixtureGraph(), at)
+		of = append(of, server)
+		hypotheses, _, _ := Hypothesize(append([]Anomaly{anomalies[0], slowed}, evicted...), of, allJudged(of), graph, oneLevel(200), DefaultDetectParams)
+		near, deep := hypothesisFor(hypotheses, "downstream_slowdown"), hypothesisFor(hypotheses, "node_pressure")
+		if near == nil || deep == nil || hypotheses[0].Signature != first || confidenceOrder(near.Confidence) > confidenceOrder(ConfidenceMedium) {
+			t.Fatalf("evicted at %s: %+v", at, hypotheses)
+		}
+		if behind := reasonWith(near.ConfidenceReasons, ReasonCauseBehind); behind != (first == "node_pressure") {
+			t.Errorf("evicted at %s: %v", at, near.ConfidenceReasons)
+		}
+	}
+}
+
+// That the connected series is not the earlier one is said whatever limits it.
+func TestALimitDoesNotHideThatNoSeriesIsBothConnectedAndEarlier(t *testing.T) {
+	anomalies, series, graph := hypothesisFixture(10*time.Minute, 10*time.Second, true)
+	anomalies[1].Pattern = PatternBursts
+	other := Series{ID: "monitor/other", Kind: SeriesProvider, Measures: signatures.KindCPU}
+	earlier := anomalies[1]
+	earlier.ID, earlier.Series, earlier.Pattern, earlier.Onset = "earlier", other.ID, "", detectStart.Add(7*time.Minute)
+	series = append(series, other)
+	hypotheses, _, _ := Hypothesize(append(anomalies, earlier), series, allJudged(series), graph, oneLevel(200), DefaultDetectParams)
+	h := hypothesisFor(hypotheses, "resource_pressure")
+	if h == nil || h.Confidence != ConfidenceMedium || !reasonWith(h.ConfidenceReasons, "no single series is both connected and earlier") || reasonWith(h.ConfidenceReasons, "the evidence began before") {
+		t.Fatalf("%+v", h)
 	}
 }

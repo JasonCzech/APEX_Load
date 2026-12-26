@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sort"
 	"strings"
@@ -427,47 +428,7 @@ func (s *Server) handleGetBaselineComparison(w http.ResponseWriter, r *http.Requ
 	if queryFormat(r) == "csv" {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", `attachment; filename="baseline-comparison.csv"`)
-		writer := csv.NewWriter(w)
-		writeRow := func(row []string) { _ = writer.Write(spreadsheetSafeCSVRow(row)) }
-		writeRow([]string{"comparison_id", "section", "baseline_id", "identity", "metric", "current", "baseline", "delta", "delta_pct", "qualification"})
-		for _, metadata := range []struct {
-			name  string
-			value any
-		}{{"current_run", result.Current}, {"baseline_runs", result.Baselines}, {"effective_policy", result.Policy}, {"request", result.Request}, {"rule_version", result.RuleVersion}, {"created_at", result.CreatedAt}, {"setup_differences", result.Setup}, {"warnings", result.Warnings}, {"verdict", result.Verdict}} {
-			data, _ := json.Marshal(metadata.value)
-			writeRow([]string{result.ID, "context", "", "", metadata.name, string(data), "", "", "", ""})
-		}
-		for _, f := range result.Findings {
-			writeRow([]string{result.ID, "finding", f.BaselineID, f.RowID, f.Metric, "", "", "", "", f.Status + ": " + f.Message})
-		}
-		for _, section := range []struct {
-			name string
-			rows []BaselineComparisonRow
-		}{{"transaction", result.Transactions}, {"resource", result.Resources}} {
-			for _, row := range section.rows {
-				for _, b := range result.Baselines {
-					cell := row.Baselines[b.ID]
-					a, c := "", ""
-					if row.Current != nil {
-						data, _ := json.Marshal(row.Current)
-						a = string(data)
-					}
-					if cell.Measurement != nil {
-						data, _ := json.Marshal(cell.Measurement)
-						c = string(data)
-					}
-					d, pct := "", ""
-					if cell.Delta != nil {
-						d = fmt.Sprint(*cell.Delta)
-					}
-					if cell.DeltaPct != nil {
-						pct = fmt.Sprint(*cell.DeltaPct)
-					}
-					writeRow([]string{result.ID, section.name, b.ID, row.Group + " / " + row.Name, row.Unit, a, c, d, pct, strings.Join(cell.Qualification, "; ")})
-				}
-			}
-		}
-		writer.Flush()
+		writeBaselineComparisonCSV(w, result)
 		return
 	}
 	if queryFormat(r) != "" && queryFormat(r) != "json" {
@@ -476,6 +437,60 @@ func (s *Server) handleGetBaselineComparison(w http.ResponseWriter, r *http.Requ
 	}
 	writeJSON(w, 200, result)
 }
+
+// writeBaselineComparisonCSV writes a saved comparison as CSV: its context,
+// findings, and every compared row (transactions, resources and device
+// observer rows) against each baseline.
+func writeBaselineComparisonCSV(w io.Writer, result *BaselineComparisonSnapshot) {
+	writer := csv.NewWriter(w)
+	writeRow := func(row []string) { _ = writer.Write(spreadsheetSafeCSVRow(row)) }
+	writeRow([]string{"comparison_id", "section", "baseline_id", "identity", "metric", "current", "baseline", "delta", "delta_pct", "qualification"})
+	for _, metadata := range []struct {
+		name  string
+		value any
+	}{{"current_run", result.Current}, {"baseline_runs", result.Baselines}, {"effective_policy", result.Policy}, {"request", result.Request}, {"rule_version", result.RuleVersion}, {"created_at", result.CreatedAt}, {"setup_differences", result.Setup}, {"warnings", result.Warnings}, {"verdict", result.Verdict}} {
+		data, _ := json.Marshal(metadata.value)
+		writeRow([]string{result.ID, "context", "", "", metadata.name, string(data), "", "", "", ""})
+	}
+	for _, f := range result.Findings {
+		writeRow([]string{result.ID, "finding", f.BaselineID, f.RowID, f.Metric, "", "", "", "", f.Status + ": " + f.Message})
+	}
+	for _, section := range []struct {
+		name string
+		rows []BaselineComparisonRow
+	}{{"transaction", result.Transactions}, {"resource", result.Resources}, {"device", result.Devices}} {
+		for _, row := range section.rows {
+			for _, b := range result.Baselines {
+				cell := row.Baselines[b.ID]
+				a, c := "", ""
+				if row.Current != nil {
+					data, _ := json.Marshal(row.Current)
+					a = string(data)
+				}
+				if cell.Measurement != nil {
+					data, _ := json.Marshal(cell.Measurement)
+					c = string(data)
+				}
+				d, pct := "", ""
+				if cell.Delta != nil {
+					d = fmt.Sprint(*cell.Delta)
+				}
+				if cell.DeltaPct != nil {
+					pct = fmt.Sprint(*cell.DeltaPct)
+				}
+				identity := row.Group + " / " + row.Name
+				if row.Device != "" {
+					// A device row names its device and step; its
+					// measurements carry the device figures.
+					identity = row.Device + " / " + row.Name
+				}
+				writeRow([]string{result.ID, section.name, b.ID, identity, row.Unit, a, c, d, pct, strings.Join(cell.Qualification, "; ")})
+			}
+		}
+	}
+	writer.Flush()
+}
+
 func (s *Server) attachSelectedBaselineComparison(w http.ResponseWriter, r *http.Request, report *RunArchiveReport, id string) bool {
 	if id == "" {
 		return true

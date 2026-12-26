@@ -72,6 +72,8 @@ function provenanceSummary(manifest: TestRunManifest | null, snapshotSource: Sce
   return 'Retained run configuration'
 }
 
+const BUILTIN_TRANSITION_SLA_SCOPE = 'Built-in (Appium)'
+
 export default function RunSetupScenarioTab({
   test,
   scenarioSnapshot,
@@ -197,13 +199,24 @@ export default function RunSetupScenarioTab({
     { key: 'totalTps', label: 'Target TPS', color: 'var(--warning)' },
   ]
 
-  const authoredTransactionSlas = useMemo(() => {
+  const { authoredTransactionSlas, builtinWithoutTransitionGroups } = useMemo(() => {
     const rows: Array<{ group: string; transaction: string; thresholdMs: number; requiredPct: number; scope: string }> = []
+    // Groups judged by the Appium built-in whose script emits no per-step
+    // transaction: the built-in has nothing to judge there.
+    const withoutTransitions: string[] = []
     for (const group of plannedGroups) {
       const resolved = group.resolved_transaction_sla
-      if (resolved?.transactions && Object.keys(resolved.transactions).length > 0) {
+      const builtinScope = (source?: string) => (source === 'builtin' && resolved?.transitions_only ? BUILTIN_TRANSITION_SLA_SCOPE : source)
+      const hasEntries = Boolean(resolved?.transactions && Object.keys(resolved.transactions).length > 0)
+      if (resolved?.transactions && hasEntries) {
         for (const [txName, rule] of Object.entries(resolved.transactions)) {
           if (rule.disabled) continue
+          // An entry without its own target inherits the built-in (resolved
+          // with source builtin), which judges nothing in a group with no
+          // per-step transactions.
+          const inheritsBuiltin = resolved.transitions_only &&
+            (rule.threshold_ms === undefined || rule.threshold_ms === null || rule.threshold_source === 'builtin')
+          if (inheritsBuiltin && group.no_device_transition_transactions) continue
           const thresholdMs = rule.threshold_ms ?? resolved.default_threshold_ms
           if (thresholdMs === undefined || thresholdMs === null) continue
           rows.push({
@@ -211,10 +224,24 @@ export default function RunSetupScenarioTab({
             transaction: txName,
             thresholdMs,
             requiredPct: rule.required_met_pct ?? resolved.default_required_met_pct ?? 95,
-            scope: rule.threshold_source || resolved.default_threshold_source || 'Script SLA',
+            scope: builtinScope(rule.threshold_source || resolved.default_threshold_source) || 'Script SLA',
           })
         }
-      } else if (resolved?.default_threshold_ms !== undefined && resolved.default_threshold_ms !== null) {
+      }
+      if (resolved?.transitions_only && resolved.default_threshold_ms !== undefined && resolved.default_threshold_ms !== null) {
+        if (group.no_device_transition_transactions) {
+          withoutTransitions.push(group.name)
+          continue
+        }
+        // The Appium built-in judges every other single transition too.
+        rows.push({
+          group: group.name,
+          transaction: 'Each device transition',
+          thresholdMs: resolved.default_threshold_ms,
+          requiredPct: resolved.default_required_met_pct ?? 95,
+          scope: BUILTIN_TRANSITION_SLA_SCOPE,
+        })
+      } else if (!hasEntries && resolved?.default_threshold_ms !== undefined && resolved.default_threshold_ms !== null) {
         rows.push({
           group: group.name,
           transaction: 'All named transactions',
@@ -222,7 +249,7 @@ export default function RunSetupScenarioTab({
           requiredPct: resolved.default_required_met_pct ?? 95,
           scope: resolved.default_threshold_source || 'Resolved SLA',
         })
-      } else if (group.transaction_response_time_sla_ms !== undefined) {
+      } else if (!hasEntries && group.transaction_response_time_sla_ms !== undefined) {
         rows.push({
           group: group.name,
           transaction: 'All named transactions',
@@ -241,7 +268,7 @@ export default function RunSetupScenarioTab({
         scope: 'Scenario default',
       })
     }
-    return rows
+    return { authoredTransactionSlas: rows, builtinWithoutTransitionGroups: withoutTransitions }
   }, [goalConfig?.transaction_response_time_sla_ms, plannedGroups])
 
   const authoredMetricSlas = useMemo(() => {
@@ -488,6 +515,12 @@ export default function RunSetupScenarioTab({
             </div>
           ) : (
             <EmptyState compact title="No transaction SLA thresholds configured." />
+          )}
+          {builtinWithoutTransitionGroups.length > 0 && (
+            <p className="run-setup-muted" data-testid="run-setup-builtin-transition-hint">
+              {builtinWithoutTransitionGroups.join(', ')}: no per-step transactions, so the built-in 2-second
+              device transition target has nothing to judge. Set Auto transactions to Per action to time each step.
+            </p>
           )}
         </div>
 

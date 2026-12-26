@@ -26,7 +26,7 @@ type BaselineRegressionEvidence struct {
 	Reason     string   `json:"reason,omitempty"`
 }
 
-var baselineRegressionMetrics = []string{"successful_mean", "successful_p95", "successful_p99", "successful_throughput", "error_rate_pct", "consumer_lag_ms", "consumer_offset_lag", "acknowledgement_ms", "grpc_call_p95", "grpc_first_message_p95", "websocket_handshake_p95", "websocket_write_wait_p95", "websocket_ping_rtt_p95", "grpc_encode_p95", "grpc_decode_p95", "grpc_message_throughput", "grpc_uncompressed_payload_bytes", "grpc_client_call_rate", "grpc_codec_overlap_ratio", "websocket_message_throughput", "websocket_reconnect_p95", "websocket_send_p95", "websocket_receive_p95", "websocket_text_receive_p95", "websocket_binary_receive_p95", "ws_ping_pong_rtt_ms", "ws_receive_wait_ms", "ws_application_pending_writes"}
+var baselineRegressionMetrics = []string{"successful_mean", "successful_p95", "successful_p99", "successful_throughput", "error_rate_pct", "consumer_lag_ms", "consumer_offset_lag", "acknowledgement_ms", "grpc_call_p95", "grpc_first_message_p95", "websocket_handshake_p95", "websocket_write_wait_p95", "websocket_ping_rtt_p95", "grpc_encode_p95", "grpc_decode_p95", "grpc_message_throughput", "grpc_uncompressed_payload_bytes", "grpc_client_call_rate", "grpc_codec_overlap_ratio", "websocket_message_throughput", "websocket_reconnect_p95", "websocket_send_p95", "websocket_receive_p95", "websocket_text_receive_p95", "websocket_binary_receive_p95", "ws_ping_pong_rtt_ms", "ws_receive_wait_ms", "ws_application_pending_writes", baselineDeviceUIP90Metric, baselineDeviceLaunchP90Metric}
 
 func validateBaselineRegressionRequest(r BaselineComparisonRequest) error {
 	for i, list := range [][]string{r.RegressionMetrics, r.RegressionProtocols, r.RegressionGroups, r.RegressionIdentities} {
@@ -178,6 +178,10 @@ func evaluateBaselineRegression(s *BaselineComparisonSnapshot) *BaselineRegressi
 		for _, b := range s.Baselines {
 			cell := row.Baselines[b.ID]
 			for _, metric := range metrics {
+				if isBaselineDeviceMetric(metric) {
+					// Device metrics judge the device rows below.
+					continue
+				}
 				e := BaselineRegressionEvidence{RowID: row.ID, BaselineID: b.ID, Metric: metric, Status: "not_evaluated"}
 				a, okA := baselineRegressionValue(row.Current, metric)
 				base, okB := baselineRegressionValue(cell.Measurement, metric)
@@ -230,6 +234,7 @@ func evaluateBaselineRegression(s *BaselineComparisonSnapshot) *BaselineRegressi
 			}
 		}
 	}
+	evaluateBaselineDeviceRegression(s, metrics, v)
 	if len(v.Evidence) == 0 {
 		v.Unavailable++
 		v.Evidence = append(v.Evidence, BaselineRegressionEvidence{Status: "not_evaluated", Reason: "No selected comparable transaction identities"})

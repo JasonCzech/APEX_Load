@@ -151,6 +151,7 @@ const ARTICLE_APP_LINKS: Record<string, HelpRelatedLink[]> = {
   'root-cause': [
     { label: 'Results', href: '#/results', description: 'Inspect Diagnostics in completed runs' },
     { label: 'Project analysis', href: '#/settings?setting=analysis', description: 'Configure project root-cause settings', settingsAccess: 'workspace' },
+    { label: 'Root-cause mappings', href: '#/settings?setting=rca-mappings', description: 'Decide what dependencies are in monitoring', settingsAccess: 'workspace' },
   ],
   'browser-intelligence': [
     { label: 'Results', href: '#/results', description: 'Inspect browser waterfalls and journey metrics' },

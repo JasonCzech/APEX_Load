@@ -96,11 +96,12 @@ func checkDynatraceDurableCanonicalCursorReconciliation(t *testing.T, s *SQLiteS
 	run, _ := s.GetTest("monitor-run")
 	run.Status = "COMPLETE"
 	run.EndTime = &until
+	before := time.Now().UTC()
 	if saved, err := s.SaveTestWithRunMonitors(run, "", "", true); err != nil || !saved {
 		t.Fatalf("terminal load %v %v", saved, err)
 	}
 	job, _ = s.GetRunMonitorJob(source.ProjectID, jobs[0].ID)
-	if job.State != "reconciling" || job.DrainDeadline == nil || !job.DrainDeadline.Equal(until.Add(5*time.Minute)) {
+	if job.State != "reconciling" || job.DrainDeadline == nil || job.DrainDeadline.Before(before.Add(5*time.Minute)) || job.DrainDeadline.After(time.Now().UTC().Add(5*time.Minute)) {
 		t.Fatalf("persisted drain %+v", job)
 	}
 	final := second

@@ -78,7 +78,7 @@ func (c *Client) collectHealth(ctx context.Context, s Selection, t task, from, t
 			}
 			health["status_code"] = code
 		}
-		if err := appendFields(c.cfg.Product+".cluster.", health, nil, []healthField{{"status", "status_code", "gauge", "ratio"}, {"nodes", "number_of_nodes", "gauge", "count"}, {"active_shards", "active_shards", "gauge", "count"}, {"unassigned_shards", "unassigned_shards", "gauge", "count"}, {"pending_tasks", "number_of_pending_tasks", "gauge", "count"}, {"active_shards_percent", "active_shards_percent_as_number", "gauge", "percent"}}); err != nil {
+		if err := appendFields(c.cfg.Product+".cluster.", health, nil, healthFields["cluster."]); err != nil {
 			return err
 		}
 		var nodes struct {
@@ -98,7 +98,7 @@ func (c *Client) collectHealth(ctx context.Context, s Selection, t task, from, t
 			if len(id) > 128 {
 				return errors.New("invalid health entity identity")
 			}
-			if err := appendFields(c.cfg.Product+".node.", nodes.Nodes[id], map[string]string{"node": id}, []healthField{{"heap_percent", "jvm.mem.heap_used_percent", "gauge", "percent"}, {"heap_bytes", "jvm.mem.heap_used_in_bytes", "gauge", "bytes"}, {"cpu_percent", "process.cpu.percent", "gauge", "percent"}, {"index_total", "indices.indexing.index_total", "counter", "count"}, {"query_total", "indices.search.query_total", "counter", "count"}}); err != nil {
+			if err := appendFields(c.cfg.Product+".node.", nodes.Nodes[id], map[string]string{"node": id}, healthFields["node."]); err != nil {
 				return err
 			}
 		}
@@ -122,7 +122,7 @@ func (c *Client) collectHealth(ctx context.Context, s Selection, t task, from, t
 			if len(index) > 128 {
 				return errors.New("health index identity exceeds bounds")
 			}
-			if err := appendFields(c.cfg.Product+".index.", stats.Indices[index], map[string]string{"index": index}, []healthField{{"documents", "primaries.docs.count", "gauge", "count"}, {"store_bytes", "primaries.store.size_in_bytes", "gauge", "bytes"}, {"index_total", "primaries.indexing.index_total", "counter", "count"}, {"query_total", "primaries.search.query_total", "counter", "count"}}); err != nil {
+			if err := appendFields(c.cfg.Product+".index.", stats.Indices[index], map[string]string{"index": index}, healthFields["index."]); err != nil {
 				return err
 			}
 		}
@@ -143,13 +143,13 @@ func (c *Client) collectHealth(ctx context.Context, s Selection, t task, from, t
 		if !ok {
 			return errors.New("unknown Kibana health status")
 		}
-		return appendFields("kibana.", map[string]any{"status": code}, nil, []healthField{{"status", "status", "gauge", "ratio"}})
+		return appendFields("kibana.", map[string]any{"status": code}, nil, healthFields["kibana."])
 	case "logstash":
 		var stats map[string]any
 		if err := c.requestAt(ctx, "logstash", "GET", "/_node/stats/jvm,process,events,pipelines", nil, &stats, false); err != nil {
 			return err
 		}
-		if err := appendFields("logstash.", stats, nil, []healthField{{"heap_percent", "jvm.mem.heap_used_percent", "gauge", "percent"}, {"heap_bytes", "jvm.mem.heap_used_in_bytes", "gauge", "bytes"}, {"threads", "jvm.threads.count", "gauge", "threads"}, {"cpu_percent", "process.cpu.percent", "gauge", "percent"}, {"events_in", "events.in", "counter", "count"}, {"events_out", "events.out", "counter", "count"}}); err != nil {
+		if err := appendFields("logstash.", stats, nil, healthFields["logstash."]); err != nil {
 			return err
 		}
 		pipelines, _ := stats["pipelines"].(map[string]any)
@@ -161,7 +161,7 @@ func (c *Client) collectHealth(ctx context.Context, s Selection, t task, from, t
 			if !ok || len(id) > 128 {
 				return errors.New("invalid Logstash pipeline identity")
 			}
-			if err := appendFields("logstash.pipeline.", row, map[string]string{"pipeline": id}, []healthField{{"events_in", "events.in", "counter", "count"}, {"events_out", "events.out", "counter", "count"}, {"event_duration_ms", "events.duration_in_millis", "counter", "ms"}, {"queue_events", "queue.events_count", "gauge", "count"}, {"queue_bytes", "queue.queue_size_in_bytes", "gauge", "bytes"}}); err != nil {
+			if err := appendFields("logstash.pipeline.", row, map[string]string{"pipeline": id}, healthFields["logstash.pipeline."]); err != nil {
 				return err
 			}
 		}
@@ -172,6 +172,65 @@ func (c *Client) collectHealth(ctx context.Context, s Selection, t task, from, t
 }
 
 type healthField struct{ name, path, kind, unit string }
+
+// healthFields are the measures of each component's health, by what their names
+// begin with; those of a cluster have its product before that.
+var healthFields = map[string][]healthField{
+	"cluster.": {
+		{"status", "status_code", "gauge", "ratio"},
+		{"nodes", "number_of_nodes", "gauge", "count"},
+		{"active_shards", "active_shards", "gauge", "count"},
+		{"unassigned_shards", "unassigned_shards", "gauge", "count"},
+		{"pending_tasks", "number_of_pending_tasks", "gauge", "count"},
+		{"active_shards_percent", "active_shards_percent_as_number", "gauge", "percent"},
+	},
+	"node.": {
+		{"heap_percent", "jvm.mem.heap_used_percent", "gauge", "percent"},
+		{"heap_bytes", "jvm.mem.heap_used_in_bytes", "gauge", "bytes"},
+		{"cpu_percent", "process.cpu.percent", "gauge", "percent"},
+		{"index_total", "indices.indexing.index_total", "counter", "count"},
+		{"query_total", "indices.search.query_total", "counter", "count"},
+	},
+	"index.": {
+		{"documents", "primaries.docs.count", "gauge", "count"},
+		{"store_bytes", "primaries.store.size_in_bytes", "gauge", "bytes"},
+		{"index_total", "primaries.indexing.index_total", "counter", "count"},
+		{"query_total", "primaries.search.query_total", "counter", "count"},
+	},
+	"kibana.": {
+		{"status", "status", "gauge", "ratio"},
+	},
+	"logstash.": {
+		{"heap_percent", "jvm.mem.heap_used_percent", "gauge", "percent"},
+		{"heap_bytes", "jvm.mem.heap_used_in_bytes", "gauge", "bytes"},
+		{"threads", "jvm.threads.count", "gauge", "threads"},
+		{"cpu_percent", "process.cpu.percent", "gauge", "percent"},
+		{"events_in", "events.in", "counter", "count"},
+		{"events_out", "events.out", "counter", "count"},
+	},
+	"logstash.pipeline.": {
+		{"events_in", "events.in", "counter", "count"},
+		{"events_out", "events.out", "counter", "count"},
+		{"event_duration_ms", "events.duration_in_millis", "counter", "ms"},
+		{"queue_events", "queue.events_count", "gauge", "count"},
+		{"queue_bytes", "queue.queue_size_in_bytes", "gauge", "bytes"},
+	},
+}
+
+// HealthMetrics are the names of what the health of a product's components is
+// measured by, and their units.
+func HealthMetrics(product string) map[string]string {
+	out := map[string]string{}
+	for prefix, fields := range healthFields {
+		if prefix == "cluster." || prefix == "node." || prefix == "index." {
+			prefix = product + "." + prefix
+		}
+		for _, field := range fields {
+			out[prefix+field.name] = field.unit
+		}
+	}
+	return out
+}
 
 func sortedMapKeys(m map[string]map[string]any) []string {
 	v := map[string]any{}

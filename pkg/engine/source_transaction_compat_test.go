@@ -237,6 +237,28 @@ func TestSourceSetTransactionRecordsExactCompletedTransactionAndStopsAtGoal(t *t
 	}
 }
 
+// A transaction the script itself failed is recorded with a reason of its own,
+// which is no cause of any request's failure.
+func TestSourceSetTransactionRecordsItsOwnFailure(t *testing.T) {
+	runLogic := dsl.RunLogicConfig{Iterations: 1, AutoTransactions: "none"}
+	sink := &sequenceCaptureSink{}
+	vu := &VUser{
+		Proto:       &sourceSemanticsProtocol{},
+		ResultSink:  sink,
+		HardStopCtx: context.Background(),
+		Script: &dsl.Script{
+			Name:     "set-transaction-failed",
+			Protocol: "http",
+			Config:   dsl.ScriptConfig{RunLogic: runLogic},
+			Actions:  []dsl.Action{sourceTransactionCall("lr_set_transaction", "Manual", 1.25, "LR_FAIL")},
+		},
+	}
+	vu.Run(context.Background())
+	if len(sink.transactions) != 1 || sink.transactions[0].Success || sink.transactions[0].ErrorMessage != SetTransactionFailure {
+		t.Fatalf("transactions = %#v, want one that failed as %q", sink.transactions, SetTransactionFailure)
+	}
+}
+
 func TestFailedSourceSetTransactionDoesNotTransferReplayControl(t *testing.T) {
 	var executed []string
 	protocolName := registerReplayProtocol(t, func(action *protocol.Action) (*protocol.Result, error) {

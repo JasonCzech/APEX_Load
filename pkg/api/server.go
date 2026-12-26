@@ -91,6 +91,8 @@ type Server struct {
 	prometheusClient   func(prometheus.Config, prometheus.Credentials) (*prometheus.Client, error)
 	// elasticHTTPClient replaces the allowlisted Elasticsearch query client in tests.
 	elasticHTTPClient *http.Client
+	// azureLogsHTTPClient replaces the client of Log Analytics sources in tests.
+	azureLogsHTTPClient *http.Client
 	// confluenceTestAllowLoopbackTLS permits dialing 127.0.0.1 HTTPS mock servers
 	// inside unit/integration tests while still running full certificate validation.
 	confluenceTestAllowLoopbackTLS bool
@@ -218,6 +220,7 @@ type Server struct {
 	ciOIDCProviders         map[string]*ciOIDCProviderRuntime
 	ciOIDCExchanges         map[string]ciOIDCExchangeCacheEntry
 	ciChecksCancel          context.CancelFunc
+	ciCheckSummaries        ciCheckSummaryRefresher
 	// selfHealMu serializes replay/debug self-heal write-back. Both the browser
 	// replay and script debug managers fire completion hooks into the shared
 	// persistSelfHealToRepository, whose read-modify-write of the whole objects
@@ -288,6 +291,7 @@ type Server struct {
 	archiveCleanupCancel              context.CancelFunc
 	archiveCleanupDone                chan struct{}
 	providerMonitoringCancel          context.CancelFunc
+	endedMonitorRetries               map[storage.EndedRun]endedMonitorRetry // of endMonitorsOfEndedRuns, which alone uses it
 	archiveFinalizationCancel         context.CancelFunc
 	testMirrorWakeCh                  chan struct{}
 	grantWakeCh                       chan struct{}
@@ -455,6 +459,10 @@ type Server struct {
 	rcaJobsOnce sync.Once
 	rcaJobs     *leasedJobRunner[storage.RCAAnalysis]
 	rcaCancel   context.CancelFunc
+
+	// Provisional readings of runs in progress (rca_provisional.go).
+	rcaProvisional       *rcaProvisionalService
+	rcaProvisionalCancel context.CancelFunc
 
 	evaluationJobsOnce sync.Once
 	evaluationJobs     *leasedJobRunner[storage.EvaluationJob]
@@ -1104,6 +1112,7 @@ func NewServer(cfg ServerConfig) *Server {
 		tracing:                 cfg.TracingStatus,
 		semaphores:              newServerSemaphores(),
 	}
+	s.rcaProvisional = newRCAProvisionalService(s)
 	runner.latencyRouteProbeSlots = s.semaphores.latencyRouteProbeSlots
 	runner.scaleOutEnabled = cfg.ScaleOutEnabled
 	runner.scaleOutMaxSlots = cfg.ScaleOutMaxSlots
@@ -1587,6 +1596,7 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.mux.Handle("GET /api/v1/tests/{id}", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}", auth(http.HandlerFunc(s.handleGetTest))))))
 	s.mux.Handle("GET /api/v1/tests/{id}/manifest", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/manifest", auth(http.HandlerFunc(s.handleGetTestManifest))))))
 	s.mux.Handle("GET /api/v1/tests/{id}/sla-status", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/sla-status", auth(http.HandlerFunc(s.handleGetTestSLAStatus))))))
+	s.mux.Handle("GET /api/v1/tests/{id}/provisional-analysis", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/provisional-analysis", auth(http.HandlerFunc(s.handleGetRCAProvisional))))))
 	s.mux.Handle("GET /api/v1/tests/{id}/report", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/report", auth(http.HandlerFunc(s.handleGetTestHTMLReport))))))
 	s.mux.Handle("GET /api/v1/tests/{id}/report/annotations", cors(log(s.withOwnerRouting("GET /api/v1/tests/{id}/report/annotations", auth(http.HandlerFunc(s.handleGetReportAnnotations))))))
 	s.mux.Handle("PUT /api/v1/tests/{id}/report/annotations", cors(log(s.withOwnerRouting("PUT /api/v1/tests/{id}/report/annotations", auth(http.HandlerFunc(s.handleSaveReportAnnotations))))))
@@ -1793,6 +1803,7 @@ func (s *Server) routes(allowedOrigins []string) {
 	s.mux.Handle("POST /api/v1/scripts/import/sample", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/sample", auth(http.HandlerFunc(s.handleImportSample))))))
 	s.mux.Handle("POST /api/v1/scripts/import/{id}/assets/upload", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/{id}/assets/upload", auth(http.HandlerFunc(s.handleUploadImportAsset))))))
 	s.mux.Handle("POST /api/v1/scripts/import/{id}/java-classpath/upload", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/{id}/java-classpath/upload", auth(http.HandlerFunc(s.handleUploadJavaClasspathJar))))))
+	s.mux.Handle("POST /api/v1/scripts/import/{id}/device-app/upload", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/{id}/device-app/upload", auth(http.HandlerFunc(s.handleUploadDeviceApp))))))
 	s.mux.Handle("POST /api/v1/scripts/import/{id}/java-compile", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/{id}/java-compile", auth(http.HandlerFunc(s.handleCompileJavaSource))))))
 	s.mux.Handle("POST /api/v1/scripts/import/k6", cors(log(s.withOwnerRouting("POST /api/v1/scripts/import/k6", auth(http.HandlerFunc(s.handleImportK6))))))
 	s.mux.Handle("POST /api/v1/scripts/export/k6", cors(log(s.withOwnerRouting("POST /api/v1/scripts/export/k6", auth(http.HandlerFunc(s.handleExportK6))))))
@@ -2347,6 +2358,7 @@ func (s *Server) Start() (startErr error) {
 	s.startArchiveFinalizationRetry()
 	s.startProviderMonitoring()
 	s.startRCAAnalysisWorker()
+	s.startRCAProvisionalWorker()
 	s.startEvaluationWorker()
 	s.startAccessReviewNotifierCadence()
 	s.startTelemetryNotificationWorker()
@@ -3023,6 +3035,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 		&s.providerMonitoringCancel,
 		&s.evaluationCancel,
 		&s.rcaCancel,
+		&s.rcaProvisionalCancel,
 	)
 	stopBackgroundWorkerWithDone(ctx, &s.archiveFinalizationCancel, &s.archiveFinalizationDone)
 	s.stopRemoteRunCleanupRetry(ctx)

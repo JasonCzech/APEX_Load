@@ -46,6 +46,18 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 	if kind == "rca" && action == "eval" {
 		return executeRCAEval(ctx, args[1:], out)
 	}
+	if kind == "rca" && action == "confidence" {
+		return executeRCAConfidence(args[1:], out)
+	}
+	if kind == "rca" && action == "trial" {
+		return executeRCATrialCommand(ctx, args[1:], out)
+	}
+	if kind == "rca" && action == "mappings" {
+		return executeRCAMappingsCommand(ctx, args[1:], out)
+	}
+	if kind == "rca" && action == "metric-kinds" {
+		return executeRCAMetricKindsCommand(ctx, args[1:], out)
+	}
 	if kind == "analysis" && action == "browser-resources" {
 		return runBrowserResourcesCommand(ctx, args[1:], out)
 	}
@@ -113,8 +125,10 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 	afterKey := flags.String("after-key", "", "monitor evidence pagination cursor")
 	analysisID := flags.String("analysis-id", "", "root-cause v2 analysis ID")
 	enrich := flags.Bool("enrich", false, "capture a new root-cause evidence revision before analysis")
+	browserSymptoms := flags.Bool("browser-symptoms", false, "rca analyze: read the pages' LCP and INP as symptoms where no transaction can be judged")
 	baselineID := flags.String("baseline-id", "", "baseline run for root-cause analysis")
 	wait := flags.Duration("wait", 0, "rca analyze, status and show: poll up to this long until the analysis ends (show: until an automatic analysis completes); at most 10m")
+	format := flags.String("format", rcaShowFormats[0], "rca show: json, table or markdown")
 	outFile := flags.String("out", "", "stream output directly to this file path")
 	population := flags.String("population", "", "analysis population (action, transaction, byte, message, browser_document, java_http_action)")
 	aggregation := flags.String("aggregation", "", "analysis aggregation (avg, min, max, sum, count, rate, p50, p75, p90, p95, p99)")
@@ -139,6 +153,15 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 	}
 	if *wait != 0 && (kind != "rca" || (action != "analyze" && action != "status" && action != "show")) {
 		return errors.New("--wait requires rca analyze, status or show")
+	}
+	if err := validateRCAShowFormat(*format); err != nil {
+		return err
+	}
+	if *browserSymptoms && (kind != "rca" || action != "analyze") {
+		return errors.New("--browser-symptoms requires rca analyze")
+	}
+	if *format != rcaShowFormats[0] && (kind != "rca" || action != "show") {
+		return errors.New("--format requires rca show")
 	}
 	if *wait < 0 || *wait > maxRCAWait {
 		return fmt.Errorf("--wait must be between 0 and %s", maxRCAWait)
@@ -184,7 +207,11 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 		switch action {
 		case "analyze":
 			method, path = http.MethodPost, base+"/analyses"
-			body, _ = json.Marshal(map[string]any{"enrich": *enrich, "baseline_test_id": *baselineID})
+			request := map[string]any{"enrich": *enrich, "baseline_test_id": *baselineID}
+			if *browserSymptoms {
+				request["browser_symptoms"] = true
+			}
+			body, _ = json.Marshal(request)
 		case "status", "bundle":
 			if *analysisID == "" {
 				return errors.New("--analysis-id is required")
@@ -196,7 +223,7 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 		case "show":
 			path = base + "/v2"
 		default:
-			return errors.New("rca actions: analyze, status, show, bundle, eval")
+			return errors.New("rca actions: analyze, status, show, bundle, mappings, metric-kinds, eval, trial, confidence")
 		}
 	case "prepare":
 		if err := requireID(); err != nil {
@@ -604,10 +631,13 @@ func executeWorkflowCommand(ctx context.Context, kind string, args []string, out
 		_, err = fmt.Fprintln(out, string(response))
 		return err
 	}
-	if kind == "rca" && *wait > 0 {
+	if kind == "rca" && (*wait > 0 || *format != rcaShowFormats[0]) {
 		response, err := client.waitForRCAAnalysis(ctx, method, path, body, *id, *wait)
 		if err != nil {
 			return err
+		}
+		if *format != rcaShowFormats[0] {
+			return writeRCAShown(out, response, *format)
 		}
 		_, err = fmt.Fprintln(out, string(response))
 		return err
@@ -1180,10 +1210,18 @@ func (c *ApiClient) workflowRequest(ctx context.Context, method, path string, bo
 		return nil, errors.New("controller response exceeds 8 MiB")
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, fmt.Errorf("controller returned %s: %s", res.Status, data)
+		return nil, &workflowStatusError{status: res.StatusCode, text: fmt.Sprintf("controller returned %s: %s", res.Status, data)}
 	}
 	return data, nil
 }
+
+// workflowStatusError is a controller's refusal of a workflow request.
+type workflowStatusError struct {
+	status int
+	text   string
+}
+
+func (e *workflowStatusError) Error() string { return e.text }
 
 // workflowStream sends a workflow request and copies a successful response
 // to out as it arrives, followed by a newline; a failure's bounded body is

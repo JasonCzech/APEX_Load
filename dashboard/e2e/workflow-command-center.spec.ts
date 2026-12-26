@@ -283,3 +283,71 @@ test('the Transactions table attributes each live transaction to the groups that
     await request.delete(`/api/v1/scripts/${sellers}`)
   }
 })
+
+// A provisional reading needs a load level of about 90 seconds and root-cause
+// analysis turned on, so the page is given one: over the run's real stream, and
+// then from the route a page asks when it reconnects or the run ends.
+exportTest('a provisional reading of a load level shows in a live run and gives way to the full analysis', async ({ page, exportRun: run }, testInfo) => {
+  exportTest.setTimeout(150_000)
+  const request = page.context().request
+  const started = Date.parse((await json(await request.get(`/api/v1/tests/${run.testId}`))).started_at as string)
+  const at = (seconds: number) => new Date(started + seconds * 1000).toISOString()
+  const reading = {
+    schema_version: 'apexload.root_cause_provisional.v1', label: 'Provisional', test_id: run.testId, project_id: 'default', generation: 1, sequence: 1, state: 'reading',
+    level: { start: at(30), end: at(150), vusers: 2, label: '2 VUsers' }, evidence_through: at(150), computed_at: at(152),
+    validity: { verdict: 'valid', reasons: [] },
+    changes: [{ title: 'Health P95', direction: 'increase', amount: '+240 ms', onset: at(90) }],
+    possible_explanations: [{ title: 'Resource pressure', confidence: 'low', reasons: ['No approved mapping links them'], evidence: ['Orders CPU (+30%)'] }],
+    missing_evidence: ['Comparison with a baseline run', 'Approved system mappings'],
+  }
+  let answer: Record<string, unknown> = { available: false, reason: 'none_yet', readings: [] }
+  let asked = 0
+  await page.route(`**/api/v1/tests/${run.testId}/provisional-analysis`, route => {
+    asked += 1
+    return route.fulfill({ json: { schema_version: reading.schema_version, ...answer } })
+  })
+  let send: ((message: string) => void) | undefined
+  await page.routeWebSocket(url => url.pathname === `/api/v1/tests/${run.testId}/stream`, socket => {
+    socket.connectToServer()
+    send = message => socket.send(message)
+  })
+  // With run reports off, Command Center keeps showing a run that ended.
+  const showReports = (on: boolean) => page.evaluate(value => window.localStorage.setItem('apexload.featureFlags.runReport', value), String(on))
+  await page.goto('/')
+  await showReports(false)
+  await page.goto(`/#/command-center/${run.testId}`)
+  await page.reload()
+  const status = page.getByRole('combobox', { name: 'Current run', exact: true }).locator('option:checked')
+  await expect(status).toContainText('RUNNING')
+  // Asked at first, and again once the stream is open.
+  await expect.poll(() => asked).toBeGreaterThan(1)
+  const panel = page.getByRole('region', { name: 'Load level reading Provisional', exact: true })
+  await expect(panel).toHaveCount(0)
+
+  expect(send).toBeTruthy()
+  answer = { available: true, readings: [reading] }
+  send?.(JSON.stringify({ type: 'rca_provisional', test_id: run.testId, project_id: 'default', timestamp: reading.computed_at, data: reading }))
+  await expect(panel).toContainText('2 VUsers')
+  await expect(panel).toContainText('Health P95 rose at')
+  await expect(panel).toContainText('Resource pressure · Low confidence')
+  await expect(panel.getByRole('listitem').filter({ hasText: 'Comparison with a baseline run' })).toBeVisible()
+  expect(await panel.innerText()).not.toMatch(/root cause/i)
+  await expect(status).toContainText('RUNNING')
+  await panel.screenshot({ path: testInfo.outputPath('provisional-reading.png') })
+  await page.setViewportSize({ width: 768, height: 1024 })
+  expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+
+  answer = { available: true, reason: 'ended', readings: [reading] }
+  await json(await request.post(`/api/v1/tests/${run.testId}/abort`))
+  await expect(panel).toContainText('that analysis replaces this when it completes.', { timeout: 45_000 })
+  answer = { available: false, reason: 'replaced', readings: [] }
+  await expect(panel).toHaveCount(0, { timeout: 75_000 })
+  await expect(page.getByRole('region', { name: 'Historical run snapshot', exact: true })).toBeVisible()
+
+  // Otherwise the run's report takes over as soon as the run ends.
+  answer = { available: true, reason: 'ended', readings: [reading] }
+  await showReports(true)
+  await page.reload()
+  await expect(page).toHaveURL(new RegExp(`#/report/${run.testId}`))
+  await expect(panel).toHaveCount(0)
+})

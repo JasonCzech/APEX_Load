@@ -21,7 +21,7 @@ import (
 
 func TestRCAExpandedElasticPreservesSnapshotAndQuerySemantics(t *testing.T) {
 	point := analysis.MetricPoint{Source: "elastic-source", MetricName: "cluster_nodes", Kind: analysis.KindGauge, Unit: "count", Provider: &analysis.ProviderMeasurement{Name: "elasticsearch", QueryID: "health-query", MetricID: "health-query", Statistic: "value", WindowKind: "instant"}}
-	series, ok := monitorSeriesTemplate(point, storage.DefaultProjectID, "monitor-evidence")
+	series, ok := monitorSeriesTemplate(point, storage.DefaultProjectID, "monitor-evidence", newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 	if !ok || series.Observation != rca.ObservationSnapshot || series.Bucket != 0 {
 		t.Fatalf("instantaneous health acquired interval semantics: %+v", series)
 	}
@@ -39,7 +39,7 @@ func TestRCAExpandedElasticPreservesSnapshotAndQuerySemantics(t *testing.T) {
 			meta := *point.Provider
 			altered.Provider = &meta
 			change(&altered)
-			other, ok := monitorSeriesTemplate(altered, storage.DefaultProjectID, "monitor-evidence")
+			other, ok := monitorSeriesTemplate(altered, storage.DefaultProjectID, "monitor-evidence", newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 			if !ok || other.ID == series.ID || monitorSeriesKey(altered) == monitorSeriesKey(point) {
 				t.Fatal("incompatible series semantics collapsed")
 			}
@@ -108,10 +108,14 @@ func TestRCADetectsALatencyStepInTheArchive(t *testing.T) {
 		t.Fatalf("%+v", step)
 	}
 	d := assessment.Detection
-	if d.Status != rca.DetectionComplete || d.ParamsVersion != rca.DetectParamsVersion || d.SeriesEvaluated != 3 || len(d.Levels) != 1 ||
+	if d.Status != rca.DetectionComplete || d.ParamsVersion != rca.DetectParamsVersion || d.SeriesEvaluated != 4 || len(d.Levels) != 1 ||
 		assessment.Outcome != rca.OutcomeInsufficientEvidence || !rcaLimitation(assessment, rca.LimitationSignaturesUnmeasured) ||
 		!rcaLimitation(assessment, limitationIntervalDistributionsReconstructed) || !rcaLimitation(assessment, limitationActionsJudged) {
 		t.Fatalf("detection %+v limitations %+v", d, assessment.Limitations)
+	}
+	// How long it judged them survives the stored assessment.
+	if len(d.JudgedSeriesSeconds) == 0 || d.JudgedSeriesSeconds[0].Role != rca.RoleSymptom || d.JudgedSeriesSeconds[0].Seconds <= 0 {
+		t.Fatalf("judged %+v", d.JudgedSeriesSeconds)
 	}
 }
 
@@ -135,9 +139,10 @@ func TestRCADetectsADifferenceFromTheBaselineRun(t *testing.T) {
 		load.Onset.Sub(exemplarFixtureStart) > 40*time.Second {
 		t.Fatalf("%+v", assessment.Anomalies)
 	}
-	// The baseline's own evidence limits are part of its coverage.
+	// The baseline's own evidence limits are part of its coverage; that its
+	// actions were judged is none.
 	for _, c := range assessment.Coverage {
-		if c.Evidence == "baseline" && (c.Status != rca.CoveragePartial || !strings.Contains(c.Detail, "baseline evidence: actions_judged, interval_distributions_reconstructed")) {
+		if c.Evidence == "baseline" && (c.Status != rca.CoveragePartial || !strings.HasSuffix(c.Detail, "baseline evidence: interval_distributions_reconstructed")) {
 			t.Fatalf("baseline coverage %+v", c)
 		}
 	}
@@ -162,7 +167,7 @@ func TestRCADetectionEvidenceBudgetAndUnreadableSidecars(t *testing.T) {
 	budget := rca.DefaultBudget
 	budget.MaxSeries = 4
 	budgeter := rca.NewBudgeter(budget, nil, nil)
-	input, err := archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, budgeter, budget, nil)
+	input, err := archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, budgeter, budget, nil, nil, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,18 +183,25 @@ func TestRCADetectionEvidenceBudgetAndUnreadableSidecars(t *testing.T) {
 	if cut := budgeter.Truncations(); len(cut) != 1 || cut[0].Limit != rca.BudgetSeries || cut[0].Offered != 5 {
 		t.Fatalf("truncations %+v", cut)
 	}
+	// The analysis says that it never looked at the one left out.
+	if len(input.LeftOut) != 1 || input.LeftOut[0].Kind != rca.SeriesProvider || input.LeftOut[0].Points != nil {
+		t.Fatalf("left out %+v", input.LeftOut)
+	}
+	if _, detection, _ := rca.Detect(input, rca.DefaultDetectParams, budgeter); len(detection.Tests) != 2 || detection.Tests[1].Skipped != 1 || !strings.Contains(strings.Join(rcaChangeTestLines(detection.Tests), " "), "1 series not looked at") {
+		t.Fatalf("%+v", detection.Tests)
+	}
 	// A corrupt sidecar costs its evidence, not the analysis.
 	if err := os.WriteFile(filepath.Join(record.ArchivePath, "monitor_points.jsonl"), []byte("{not json\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	input, err = archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil)
+	input, err = archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil, nil, 0, nil)
 	if err != nil || len(input.Series) != 3 || !strings.Contains(limitationCodes(input.Limitations), limitationDetectionEvidenceUnreadable) {
 		t.Fatalf("%v: %d series, %+v", err, len(input.Series), input.Limitations)
 	}
 	// Cancellation still fails the read.
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := archiveDetectionInput(cancelled, record, manifest, summaries, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil); err == nil {
+	if _, err := archiveDetectionInput(cancelled, record, manifest, summaries, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil, nil, 0, nil); err == nil {
 		t.Fatal("cancelled read succeeded")
 	}
 }
@@ -250,7 +262,7 @@ func TestRCADetectionInputFromSidecars(t *testing.T) {
 		t.Fatal(err)
 	}
 	budgeter := rca.NewBudgeter(rca.DefaultBudget, nil, nil)
-	input, err := archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, budgeter, rca.DefaultBudget, nil)
+	input, err := archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, budgeter, rca.DefaultBudget, nil, nil, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,9 +270,9 @@ func TestRCADetectionInputFromSidecars(t *testing.T) {
 	for _, s := range input.Series {
 		byID[s.ID] = s
 	}
-	// Business transactions take precedence over actions.
+	// Business transactions take precedence over actions, which are detail.
 	throughput, ok := byID["transaction/checkout/throughput"]
-	if !ok || byID["action/GET /cart/p95_ms"].ID != "" || len(throughput.Points) != 36 || byID["transaction/checkout/error_rate"].Points[0].Value != 10 {
+	if !ok || byID["action/GET /cart/p95_ms"].Role != rca.RoleDetail || len(throughput.Points) != 36 || byID["transaction/checkout/error_rate"].Points[0].Value != 10 {
 		t.Fatalf("series %v", byID)
 	}
 	zeros := 0
@@ -359,7 +371,7 @@ func TestRCALateTransactionsStartWhenTheyAppear(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, err := archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil)
+	input, err := archiveDetectionInput(context.Background(), record, manifest, summaries, rca.ArrivalClosed, rca.NewBudgeter(rca.DefaultBudget, nil, nil), rca.DefaultBudget, nil, nil, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +419,7 @@ func TestRCAJudgesActionsBesideAutomaticIterationTransactions(t *testing.T) {
 	manifest, _ := loadRunArchiveManifestFromRecord(record)
 	read := func(manifest *RunArchiveManifest) (map[string]bool, string) {
 		t.Helper()
-		reader, _, limitations, err := readTransactionSeries(context.Background(), record, manifest, rca.NewBudgeter(rca.DefaultBudget, nil, nil), -1, rca.MaxSeriesPoints)
+		reader, _, detail, limitations, err := readTransactionSeries(context.Background(), record, manifest, rca.NewBudgeter(rca.DefaultBudget, nil, nil), -1, rca.MaxSeriesPoints, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -415,17 +427,24 @@ func TestRCAJudgesActionsBesideAutomaticIterationTransactions(t *testing.T) {
 		for _, s := range reader.list() {
 			ids[s.ID] = true
 		}
+		for _, s := range detail {
+			if s.Role != rca.RoleDetail {
+				t.Fatalf("%s has role %q", s.ID, s.Role)
+			}
+			ids["detail:"+s.ID] = true
+		}
 		return ids, limitationCodes(limitations)
 	}
 	ids, codes := read(manifest)
 	if !ids["transaction/Checkout script/p95_ms"] || !ids["action/GET /cart/p95_ms"] || !ids["action/POST /pay/p95_ms"] || !strings.Contains(codes, limitationActionsJudged) {
 		t.Fatalf("series %v, limitations %s", ids, codes)
 	}
-	// A transaction the script authored takes precedence, as before.
+	// A transaction the script authored takes precedence; its actions are
+	// detail.
 	authored := *manifest
 	authored.Provenance.Groups = []TestGroup{{Name: "shop", ScriptName: "Another script"}}
 	authored.InitialProvenance = nil
-	if ids, codes := read(&authored); ids["action/GET /cart/p95_ms"] || !ids["transaction/Checkout script/p95_ms"] || strings.Contains(codes, limitationActionsJudged) {
+	if ids, codes := read(&authored); ids["action/GET /cart/p95_ms"] || !ids["detail:action/GET /cart/p95_ms"] || !ids["transaction/Checkout script/p95_ms"] || strings.Contains(codes, limitationActionsJudged) {
 		t.Fatalf("authored transaction: series %v, limitations %s", ids, codes)
 	}
 }
@@ -443,17 +462,17 @@ func TestRCAMonitorSeriesIdentity(t *testing.T) {
 	point := analysis.MetricPoint{Source: "dt-1", MetricName: "builtin:service.response.time", Kind: analysis.KindGauge, Unit: "ms",
 		Dimensions: map[string]string{"service": "checkout", "region": "eu"}, Timing: &analysis.PointTiming{ClockUncertaintyMs: &uncertainty},
 		Provider: &analysis.ProviderMeasurement{Name: monitorprovider.ProviderDynatrace, ResolutionSeconds: 60, Statistic: "avg"}}
-	first, ok := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl")
+	first, ok := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl", newRCAMetricSemantics(&RunArchiveManifest{}, nil))
 	if !ok || first.Observation != rca.ObservationInterval || first.Bucket != time.Minute || first.ClockUncertainty != 250*time.Millisecond {
 		t.Fatalf("%+v", first)
 	}
 	// Dimension order does not change the series; a dimension value does.
 	point.Dimensions = map[string]string{"region": "eu", "service": "checkout"}
-	if again, _ := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl"); again.ID != first.ID {
+	if again, _ := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl", newRCAMetricSemantics(&RunArchiveManifest{}, nil)); again.ID != first.ID {
 		t.Fatalf("%s != %s", again.ID, first.ID)
 	}
 	point.Dimensions["service"] = "cart"
-	if other, _ := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl"); other.ID == first.ID {
+	if other, _ := monitorSeriesTemplate(point, "project-a", "monitor_points.jsonl", newRCAMetricSemantics(&RunArchiveManifest{}, nil)); other.ID == first.ID {
 		t.Fatal("different dimensions share a series")
 	}
 }
@@ -542,8 +561,9 @@ func TestRCABaselineComparesNetworkPhases(t *testing.T) {
 		t.Fatalf("no load-scope TLS anomaly: %+v", assessment.Anomalies)
 	}
 	for _, c := range assessment.Coverage {
-		// Only TLS time was spent, so it is the one timing series.
-		if c.Evidence == "detection_series" && !strings.Contains(c.Detail, "1 dependency timing series") {
+		// Only TLS time was spent and no first byte was timed, so the causes
+		// are TLS time and the error rate.
+		if c.Evidence == "detection_series" && !strings.Contains(c.Detail, "2 dependency series") {
 			t.Fatalf("coverage %+v", c)
 		}
 	}
@@ -569,7 +589,7 @@ func TestRCADetectionLLMSeriesAndGPUReadinessProfile(t *testing.T) {
 			},
 		},
 	}
-	addSummaryLLMSeries(reader, rcaIdentityScope{project: "default", scenario: "sc-1"}, summaries)
+	newLLMCollector(summaries, nil).addTo(reader, rcaIdentityScope{project: "default", scenario: "sc-1"})
 	for _, suffix := range []string{"ttft_p95_ms", "tpot_p95_ms", "output_tokens_per_s", "throttle_rate"} {
 		id := "transaction/llm/" + suffix
 		s := reader.series[id]
@@ -581,12 +601,158 @@ func TestRCADetectionLLMSeriesAndGPUReadinessProfile(t *testing.T) {
 	// series still does not describe it.
 	filed := newRCASeriesReader(-1, 100)
 	filed.series["transaction/Checkout/p95_ms"] = &rca.Series{ID: "transaction/Checkout/p95_ms"}
-	addSummaryLLMSeries(filed, rcaIdentityScope{project: "default", scenario: "sc-1"}, summaries)
+	newLLMCollector(summaries, nil).addTo(filed, rcaIdentityScope{project: "default", scenario: "sc-1"})
 	if s := filed.series["transaction/Checkout/ttft_p95_ms"]; s == nil || !s.RunLevel {
 		t.Fatalf("fallback series on Checkout: %+v", s)
 	}
 	profile := gpuInferenceMonitoringProfile()
 	if profile.ID != "gpu-inference" || len(profile.RequiredMetrics) < 5 {
 		t.Fatalf("unexpected gpuInferenceMonitoringProfile: %+v", profile)
+	}
+}
+
+// Elastic reads every health value at an instant, counters included; a
+// counter still accumulates, so it is rated rather than judged as a snapshot.
+func TestRCAInstantCounterIsCumulative(t *testing.T) {
+	point := analysis.MetricPoint{Source: "elastic-source", MetricName: "indexing_total", Kind: analysis.KindCounter, Unit: "count", Provider: &analysis.ProviderMeasurement{Name: "elasticsearch", QueryID: "health-query", MetricID: "health-query", Statistic: "value", WindowKind: "instant"}}
+	series, ok := monitorSeriesTemplate(point, storage.DefaultProjectID, "monitor-evidence", newRCAMetricSemantics(&RunArchiveManifest{}, nil))
+	if !ok || series.Observation != rca.ObservationCumulative {
+		t.Fatalf("%+v", series)
+	}
+	// A steady counter polled unevenly is a flat rate.
+	for _, seconds := range []int{0, 30, 60, 62, 90, 120} {
+		series.Points = append(series.Points, rca.SeriesPoint{At: exemplarFixtureStart.Add(time.Duration(seconds) * time.Second), Value: float64(10 * seconds), Valid: true})
+	}
+	rated, ok := rateCumulativeSeries(series)
+	if !ok || rated.Bucket != 30*time.Second {
+		t.Fatalf("bucket %s", rated.Bucket)
+	}
+	for _, p := range rated.Points {
+		if !p.Valid || p.Value != 300 {
+			t.Fatalf("%+v", rated.Points)
+		}
+	}
+	// Detection finds nothing in it, and one change where it counts twice as fast.
+	for faster, want := range map[int]int{1: 0, 2: 1} {
+		series.Points = nil
+		total, last := 0, 0
+		for i := range 121 {
+			at := 30*i + []int{0, 2, -1}[i%3]
+			if rate := 10 * (at - last); i > 60 {
+				total += faster * rate
+			} else {
+				total += rate
+			}
+			last = at
+			series.Points = append(series.Points, rca.SeriesPoint{At: exemplarFixtureStart.Add(time.Duration(at) * time.Second), Value: float64(total), Valid: true})
+		}
+		rated, ok := rateCumulativeSeries(series)
+		if !ok {
+			t.Fatal("not rated")
+		}
+		anomalies, _, _ := rca.Detect(rca.DetectionInput{Series: []rca.Series{rated}, Levels: []rca.LoadLevel{{Start: exemplarFixtureStart, End: exemplarFixtureStart.Add(time.Hour + time.Minute), VUsers: 10}}}, rca.DefaultDetectParams, nil)
+		if len(anomalies) != want {
+			t.Errorf("counting %d times as fast from the middle: %+v", faster, anomalies)
+		}
+		for _, a := range anomalies {
+			if a.Direction != rca.DirectionIncrease || a.Onset.Sub(exemplarFixtureStart.Add(30*time.Minute)).Abs() > time.Minute || a.FDRRejected {
+				t.Errorf("%+v", a)
+			}
+		}
+	}
+}
+
+func TestRCASeriesReaderCoarsensLongSeries(t *testing.T) {
+	reader := newRCASeriesReader(-1, 100)
+	template := &rca.Series{ID: "monitor/p/s/cpu/1", Kind: rca.SeriesProvider, Bucket: time.Second, Observation: rca.ObservationInterval}
+	for i := range 250 {
+		reader.add(template, rca.SeriesPoint{At: exemplarFixtureStart.Add(time.Duration(i) * time.Second), Value: float64(i), Valid: true})
+	}
+	series := reader.list()
+	last := series[0].Points[len(series[0].Points)-1]
+	if len(series[0].Points) > 100 || series[0].Native != time.Second || series[0].Bucket != 4*time.Second || last.Value < 245 {
+		t.Fatalf("native %s bucket %s, %d points, last %+v", series[0].Native, series[0].Bucket, len(series[0].Points), last)
+	}
+}
+
+func TestRCASidecarCoverageNeverCallsUnreadEvidenceComplete(t *testing.T) {
+	for _, c := range []struct{ name, state, want string }{
+		{"interval_distributions", "present", rca.CoverageComplete},
+		{"interval_distributions", "truncated", rca.CoveragePartial},
+		{"interval_distributions", "absent", rca.CoverageMissing},
+		{"exemplars", "present", rca.CoverageNotUsed},
+		{"exemplars", "truncated", rca.CoverageNotUsed},
+		{"exemplars", "absent", rca.CoverageMissing},
+	} {
+		if got := rcaSidecarCoverage(c.name, c.state); got.Status != c.want {
+			t.Errorf("%s %s: %s, want %s", c.name, c.state, got.Status, c.want)
+		}
+	}
+}
+
+func TestRCASkippedMonitorDetail(t *testing.T) {
+	skipped := skippedMonitors{{"host\nagent", "kafka-offsets", "no observation semantics"}: 40, {"elastic", "", "no observation semantics"}: 7}
+	for i := range 11 {
+		skipped[skippedMonitor{fmt.Sprintf("source-%02d", i), "", "no observation semantics"}] = 1
+	}
+	got := skipped.detail()
+	if !strings.HasPrefix(got, "58 monitor points were not judged: hostagent [kafka-offsets]: 40 (no observation semantics); elastic: 7 (no observation semantics); source-00: 1") || !strings.HasSuffix(got, "; 3 more") {
+		t.Fatal(got)
+	}
+}
+
+// A long counter is coarsened before it is rated, and stays a count per its
+// own width; a reset inside a wide bucket is a gap.
+func TestRCACoarsenedCounterKeepsItsMeasure(t *testing.T) {
+	reader := newRCASeriesReader(-1, 100)
+	template := &rca.Series{ID: "monitor/p/s/requests/1", Kind: rca.SeriesProvider, Bucket: time.Second, Observation: rca.ObservationCumulative}
+	for i := range 250 {
+		value := float64(10 * i)
+		if i >= 100 {
+			value = float64(10 * (i - 100))
+		}
+		reader.add(template, rca.SeriesPoint{At: exemplarFixtureStart.Add(time.Duration(i) * time.Second), Value: value, Valid: true})
+	}
+	rated, ok := rateCumulativeSeries(reader.list()[0])
+	if !ok || rated.Per != time.Second || rated.Unit != "per 1 s" || rated.Bucket != 4*time.Second {
+		t.Fatalf("%v per %s unit %q bucket %s", ok, rated.Per, rated.Unit, rated.Bucket)
+	}
+	gaps := 0
+	for _, p := range rated.Points {
+		switch {
+		case !p.Valid:
+			gaps++
+		case math.Abs(p.Value-10) > 1e-9:
+			t.Fatalf("%+v", p)
+		}
+	}
+	if gaps != 1 {
+		t.Fatalf("%d gaps, want the reset's", gaps)
+	}
+}
+
+// A point's time is its source's own, so a clock known to be off, or not known
+// at all, says so in the series.
+func TestRCASeriesKeepWhatIsKnownOfTheirClock(t *testing.T) {
+	ms := func(v float64) *float64 { return &v }
+	for name, tc := range map[string]struct {
+		timing     *analysis.PointTiming
+		want       time.Duration
+		unmeasured bool
+	}{
+		"behind":         {&analysis.PointTiming{ClockOffsetMs: ms(-30000), ClockUncertaintyMs: ms(5), OffsetStatus: analysis.OffsetMeasured}, 30*time.Second + 5*time.Millisecond, false},
+		"ahead":          {&analysis.PointTiming{ClockOffsetMs: ms(2000), ClockUncertaintyMs: ms(0), OffsetStatus: analysis.OffsetMeasured}, 2 * time.Second, false},
+		"a provider's":   {&analysis.PointTiming{ClockUncertaintyMs: ms(30000), OffsetStatus: analysis.OffsetUnknown}, 30 * time.Second, false},
+		"never measured": {&analysis.PointTiming{OffsetStatus: analysis.OffsetUnknown}, 0, true},
+		"not recorded":   {nil, 0, false},
+	} {
+		value := 1.0
+		point := analysis.MetricPoint{Timing: tc.timing, Value: &value, TimestampUTC: time.Unix(0, 0)}
+		template := rca.Series{ID: "s", Observation: rca.ObservationSnapshot}
+		reader := newRCASeriesReader(10, 10)
+		addMonitorPoint(reader, &template, &point, true)
+		if template.ClockUncertainty != tc.want || template.ClockUnmeasured != tc.unmeasured {
+			t.Errorf("%s: %s %v", name, template.ClockUncertainty, template.ClockUnmeasured)
+		}
 	}
 }

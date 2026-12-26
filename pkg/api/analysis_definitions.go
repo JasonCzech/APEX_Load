@@ -21,14 +21,16 @@ func (s *Server) handleAnalysisDefinitions(w http.ResponseWriter, r *http.Reques
 		kind = "comparison"
 	case strings.Contains(r.URL.Path, "/rca-mappings"):
 		kind = storage.AnalysisDefinitionKindRCAMapping
+	case strings.Contains(r.URL.Path, "/rca-metric-kinds"):
+		kind = storage.AnalysisDefinitionKindRCAMetricKind
 	case strings.Contains(r.URL.Path, "/business-key-mappings"):
 		kind = storage.AnalysisDefinitionKindBusinessKeyMapping
 	}
-	// Root-cause mappings follow the root-cause v2 gate and business-key
-	// mappings the business-key gate.
+	// Root-cause mappings and metric kinds follow the root-cause v2 gate and
+	// business-key mappings the business-key gate.
 	var enabled bool
 	switch kind {
-	case storage.AnalysisDefinitionKindRCAMapping:
+	case storage.AnalysisDefinitionKindRCAMapping, storage.AnalysisDefinitionKindRCAMetricKind:
 		enabled = rcaV2ProjectEnabled(s.store, project)
 	case storage.AnalysisDefinitionKindBusinessKeyMapping:
 		enabled = businessKeyProjectEnabled(s.store, project)
@@ -43,6 +45,15 @@ func (s *Server) handleAnalysisDefinitions(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		writeError(w, 503, "analysis definitions unavailable")
 		return
+	}
+	switch kind {
+	case storage.AnalysisDefinitionKindRCAMapping:
+		// An approval would hide a rejection of the same pair, so a pair has
+		// one decision.
+		store = storage.OneDecisionPerSubject(store, rcaMappingSubject)
+	case storage.AnalysisDefinitionKindRCAMetricKind:
+		// Of two decisions about a metric only one would apply.
+		store = storage.OneDecisionPerSubject(store, rcaMetricKindSubject)
 	}
 	id := r.PathValue("id")
 	if r.Method == http.MethodGet {
@@ -61,6 +72,9 @@ func (s *Server) handleAnalysisDefinitions(w http.ResponseWriter, r *http.Reques
 				writeError(w, 404, "analytical definition not found")
 				return
 			}
+			if kind == storage.AnalysisDefinitionKindRCAMapping {
+				relabelRCAMapping(in)
+			}
 			writeJSON(w, 200, in)
 		} else {
 			limit, offset := parseLimitOffsetQuery(r, 50)
@@ -68,6 +82,11 @@ func (s *Server) handleAnalysisDefinitions(w http.ResponseWriter, r *http.Reques
 			if err != nil {
 				writeError(w, 500, "cannot list analytical definitions")
 				return
+			}
+			if kind == storage.AnalysisDefinitionKindRCAMapping {
+				for i := range list {
+					relabelRCAMapping(&list[i])
+				}
 			}
 			writeJSON(w, 200, list)
 		}
@@ -121,6 +140,11 @@ func (s *Server) handleAnalysisDefinitions(w http.ResponseWriter, r *http.Reques
 		in.ID, in.ProjectID, in.Kind, in.Deleted = id, project, kind, false
 		if kind == storage.AnalysisDefinitionKindRCAMapping {
 			if err := validateRCAMappingDefinition(in.Definition); err != nil {
+				writeError(w, 400, err.Error())
+				return
+			}
+		} else if kind == storage.AnalysisDefinitionKindRCAMetricKind {
+			if err := validateRCAMetricKindDefinition(in.Definition); err != nil {
 				writeError(w, 400, err.Error())
 				return
 			}
@@ -200,6 +224,10 @@ func (s *Server) handleAnalysisDefinitions(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	saved, err := store.SaveAnalysisDefinition(in, in.Revision)
+	if errors.Is(err, storage.ErrAnalysisDecisionExists) {
+		writeError(w, 409, err.Error()+"; update that decision instead")
+		return
+	}
 	if err != nil {
 		writeError(w, 409, "analytical definition revision conflict or resource limit")
 		return

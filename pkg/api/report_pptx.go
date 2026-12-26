@@ -347,11 +347,29 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 	if plan != nil {
 		block.Notes = append(block.Notes, plan.Overrides[section.ID].Notes...)
 	}
-	charts, err := rasterizeReportCharts(reportSectionChartSpecs(section.ID, report, plan))
+	charts, err := rasterizeReportCharts(reportSectionChartSpecs(section.ID, report, profile))
 	if err != nil {
 		return pptxBlock{}, err
 	}
 	block.Figures = charts
+	// The device experience lays out the tables its PDF prints (the
+	// slowest timing rows), with its notes.
+	if section.ID == reportSectionDeviceExperience {
+		view := data.DeviceExperienceView()
+		if view.Absent != "" {
+			block.Lines = append(block.Lines, view.Absent)
+			block.Figures = nil
+			return block, nil
+		}
+		block.Lines = append(block.Lines, view.Notes...)
+		if view.PrintedNote != "" {
+			block.Lines = append(block.Lines, view.PrintedNote)
+		}
+		// The deck links nothing: it names the kept videos and logs.
+		block.Lines = append(block.Lines, view.FileLines()...)
+		block.Tables = pptxDeviceExperienceTables(view)
+		return block, nil
+	}
 	// A timeline, load-impact or latency section lays out the table its
 	// other formats print (labelled, pivoted, formatted), with its caveats.
 	if section.Applies != nil {
@@ -396,6 +414,9 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 				block.Lines = append(block.Lines, value)
 				return nil
 			}
+			if section.ID == "rca" && strings.HasPrefix(key, csvCauseKey) {
+				return nil // One table, below.
+			}
 			rows = append(rows, pptxCSVRow{Group: group, Key: key, Metric: metric, Value: value})
 			return nil
 		})
@@ -407,7 +428,14 @@ func pptxBlockForSection(section reportSectionRenderer, report *RunArchiveReport
 		block.Scope += " " + window
 		block.Subtitle = window
 	}
+	if section.ID == "rca" {
+		rows = rcaSlideRows(rows, data.RootCause, data.RootCauseHypotheses, reportTimeLocation(report))
+	}
 	pptxShapeServerRows(&block, rows, reportTimeLocation(report))
+	if section.ID == "rca" && data.RootCause != nil && len(data.RootCause.Causes) > 0 {
+		table, notes := pptxCauseTable(data.RootCause.Causes)
+		block.Tables, block.Notes = append(block.Tables, table), append(block.Notes, notes...)
+	}
 	if isScopedReport(report) {
 		// The KPI set of a scoped report covers its window, as the PDF
 		// says ("Headline metrics: … · filtered window").
@@ -558,8 +586,8 @@ const pptxMinPackedFigureH = 180.0
 // (a server section's two a slide), its finding cards, then its tables at
 // up to pptxTableRowsPerSlide rows a slide, shared evenly — a short server
 // table joins the cards, the tables or the single figure before it when
-// there is room — else its text. Only the first slide carries the speaker
-// notes and the KEY POINTS card; a section's caveats join the card when
+// there is room — else its text. Only the first slide carries the block's
+// speaker notes and the KEY POINTS card; a section's caveats join the card when
 // they fit, and are NOTES slides of their own otherwise, as many as they
 // need.
 func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
@@ -697,23 +725,35 @@ func pptxSlidesForBlock(block pptxBlock) []pptxSlide {
 			}
 		}
 	}
+	// A card shows what fits; a finding's notes go with the slide it is on.
+	addFindings := func(slide *pptxSlide, findings []pptxFinding) {
+		slide.Findings = findings
+		for _, finding := range findings {
+			slide.Notes = append(slide.Notes, finding.Notes...)
+		}
+	}
 	start := 0
 	if len(slides) == 1 && slides[0].Figure == nil && len(block.Findings) > 0 {
-		// One row of findings fits under one row of stat cards (a figure
+		// One row of short findings fits under one row of stat cards (a figure
 		// slide has no room for them).
 		width := contentWidth()
 		if panel {
 			width = pptxMainW
 		}
 		if len(slides[0].Facts) <= pptxStatColumns(len(slides[0].Facts), width) {
-			start = min(len(block.Findings), pptxFindingColumns(width))
-			slides[0].Findings = block.Findings[:start]
+			row := block.Findings[:min(len(block.Findings), pptxFindingColumns(width))]
+			room := pptxContentBotPt - pptxContentTopPt - pptxSlideCardsHeight(slides[0], width) - pptxStackGap
+			// Texts that need more room get slides of their own.
+			if _, needed := pptxFindingRows(row, width, 1e6); needed[0] <= room {
+				start = len(row)
+				addFindings(&slides[0], row)
+			}
 		}
 	}
 	for start < len(block.Findings) {
-		perSlide := 2 * pptxFindingColumns(contentWidth())
+		perSlide := pptxFindingsPerSlide(block.Findings[start:], contentWidth())
 		slide := next()
-		slide.Findings = block.Findings[start:min(start+perSlide, len(block.Findings))]
+		addFindings(&slide, block.Findings[start:min(start+perSlide, len(block.Findings))])
 		slides = append(slides, slide)
 		start += perSlide
 	}

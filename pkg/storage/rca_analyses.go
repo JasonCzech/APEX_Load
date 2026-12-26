@@ -73,6 +73,12 @@ type RCAAnalysis struct {
 	Payload        json.RawMessage `json:"payload"`
 	Owner          string          `json:"-"`
 	LeaseExpiresAt *time.Time      `json:"-"`
+	// Index is what an imported analysis is compared with other runs' by; a read
+	// leaves it nil.
+	Index *RCAAnalysisIndex `json:"-"`
+	// Verdicts are what an imported analysis's analysts said of it; a read leaves
+	// them nil.
+	Verdicts []RCAVerdict `json:"-"`
 }
 
 // RCAStore keeps a run's evidence revisions and analyses.
@@ -85,6 +91,7 @@ type RCAStore interface {
 	LatestRCAAnalyses(project string, tests []string) (map[string]RCARunAnalyses, error)
 	GetRCAAnalysis(project, test, id string) (*RCAAnalysis, error)
 	LatestCompletedRCAAnalysis(project, test string) (*RCAAnalysis, error)
+	RecentCompletedRCAAnalyses(project string, limit int) ([]*RCAAnalysis, error)
 	ClaimRCAAnalysis(owner string, now time.Time, lease time.Duration) (*RCAAnalysis, error)
 	RenewRCAAnalysis(id, owner string, now time.Time, lease time.Duration) (bool, error)
 	CompleteRCAAnalysisFenced(id, owner, state string, payload []byte, now time.Time, leaseName, leaseOwner string, generation uint64) (bool, error)
@@ -390,7 +397,17 @@ func (s *SQLiteStore) LatestCompletedRCAAnalysis(project, test string) (*RCAAnal
 
 // CompletedRCAAnalyses returns a run's completed analyses from newest to oldest.
 func (s *SQLiteStore) CompletedRCAAnalyses(project, test string) ([]*RCAAnalysis, error) {
-	rows, err := s.db.Query(`SELECT `+rcaAnalysisColumns+` FROM rca_analyses WHERE project_id = ? AND test_id = ? AND state = ? ORDER BY revision DESC LIMIT ?`, project, test, RCAStateCompleted, MaxRCARevisionsPerRun)
+	return s.completedRCAAnalyses(rcaAnalysisColumns, project, test)
+}
+
+// CompletedRCARevisions returns a run's completed analyses from newest to oldest,
+// without their payloads.
+func (s *SQLiteStore) CompletedRCARevisions(project, test string) ([]*RCAAnalysis, error) {
+	return s.completedRCAAnalyses(strings.Replace(rcaAnalysisColumns, "payload", "'{}' AS payload", 1), project, test)
+}
+
+func (s *SQLiteStore) completedRCAAnalyses(columns, project, test string) ([]*RCAAnalysis, error) {
+	rows, err := s.db.Query(`SELECT `+columns+` FROM rca_analyses WHERE project_id = ? AND test_id = ? AND state = ? ORDER BY revision DESC LIMIT ?`, project, test, RCAStateCompleted, MaxRCARevisionsPerRun)
 	if err != nil {
 		return nil, err
 	}
@@ -489,6 +506,31 @@ func (s *SQLiteStore) LatestRCAAnalyses(project string, tests []string) (map[str
 	return out, completed.Err()
 }
 
+// RecentCompletedRCAAnalyses returns the newest completed analysis of each of a
+// project's most recently analyzed runs, newest first, without their payloads.
+func (s *SQLiteStore) RecentCompletedRCAAnalyses(project string, limit int) ([]*RCAAnalysis, error) {
+	if limit < 1 || limit > maxRCABatchRuns {
+		return nil, errors.New("invalid root-cause batch size")
+	}
+	columns := strings.Replace(rcaAnalysisColumns, "payload", "'{}' AS payload", 1)
+	rows, err := s.db.Query(`SELECT `+columns+` FROM rca_analyses a WHERE project_id = ? AND state = ?
+		AND revision = (SELECT MAX(revision) FROM rca_analyses b WHERE b.test_id = a.test_id AND b.state = ?)
+		ORDER BY completed_at DESC, id LIMIT ?`, project, RCAStateCompleted, RCAStateCompleted, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*RCAAnalysis
+	for rows.Next() {
+		analysis, err := scanRCAAnalysis(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, analysis)
+	}
+	return out, rows.Err()
+}
+
 // ClaimRCAAnalysis leases the next analysis to owner: a running one whose
 // owner's lease expired, or a queued one, requested analyses before
 // automatic ones and each oldest first. A queued automatic analysis waits
@@ -547,6 +589,12 @@ func (s *SQLiteStore) RenewRCAAnalysis(id, owner string, now time.Time, lease ti
 // still holds it and, with a lease name, while the execution term holds; a
 // stale owner or term cannot add a second outcome.
 func (s *SQLiteStore) CompleteRCAAnalysisFenced(id, owner, state string, payload []byte, now time.Time, leaseName, leaseOwner string, generation uint64) (bool, error) {
+	return s.CompleteRCAAnalysisIndexed(id, owner, state, payload, now, leaseName, leaseOwner, generation, nil)
+}
+
+// CompleteRCAAnalysisIndexed is CompleteRCAAnalysisFenced that also writes the
+// rows a completed analysis is compared with other runs' by.
+func (s *SQLiteStore) CompleteRCAAnalysisIndexed(id, owner, state string, payload []byte, now time.Time, leaseName, leaseOwner string, generation uint64, index *RCAAnalysisIndex) (bool, error) {
 	if owner == "" || (state != RCAStateCompleted && state != RCAStateFailed) || !validRCAPayload(payload) {
 		return false, errors.New("invalid root-cause analysis completion")
 	}
@@ -572,6 +620,11 @@ func (s *SQLiteStore) CompleteRCAAnalysisFenced(id, owner, state string, payload
 	n, err := result.RowsAffected()
 	if err != nil || n != 1 {
 		return false, err
+	}
+	if state == RCAStateCompleted {
+		if err := indexRCAAnalysisTx(tx, id, index); err != nil {
+			return false, err
+		}
 	}
 	return true, tx.Commit()
 }
@@ -601,6 +654,12 @@ func endRCAForArchiveTx(tx *storeTx, test string, now time.Time) error {
 // and its project.
 func deleteRCAForTestTx(tx *storeTx, test string) error {
 	if _, err := tx.Exec(`DELETE FROM rca_critiques WHERE test_id = ?`, test); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM rca_hypothesis_index WHERE test_id = ?`, test); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM rca_verdicts WHERE test_id = ?`, test); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM rca_analyses WHERE test_id = ?`, test); err != nil {

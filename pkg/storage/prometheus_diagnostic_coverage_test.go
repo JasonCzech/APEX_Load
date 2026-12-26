@@ -343,3 +343,69 @@ func TestPrometheusDiagnosticFirstHeadPreservesInitialReceiptWithoutUsingIdentit
 		}
 	}
 }
+
+// Forty polls of one firing alert are one fault, at its active time; when it
+// clears and fires again that is another, and only the first and the latest
+// are kept.
+func TestPrometheusDiagnosticFaultStarts(t *testing.T) {
+	at := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
+	job := RunMonitorJob{}
+	poll := func(key string, seconds int, status string, active time.Time) {
+		d := monitorprovider.Diagnostic{TimestampUTC: at.Add(time.Duration(seconds) * time.Second), Status: status, Properties: map[string]string{}}
+		if !active.IsZero() {
+			d.Properties["active_at"] = active.Format(time.RFC3339Nano)
+		}
+		if _, _, err := retainPrometheusDiagnosticTimes(&job, key, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 40 {
+		poll("alert", 60+i*15, "firing", at.Add(30*time.Second))
+	}
+	if got := job.PrometheusDiagnosticTimes["alert"]; got.FaultCount != 1 || len(got.Faults) != 1 || !got.Faults[0].Equal(at.Add(30*time.Second)) {
+		t.Fatalf("%+v", got)
+	}
+	// Cleared and fired again between two polls.
+	poll("alert", 700, "firing", at.Add(690*time.Second))
+	if got := job.PrometheusDiagnosticTimes["alert"]; got.FaultCount != 2 || !got.Faults[1].Equal(at.Add(690*time.Second)) {
+		t.Fatalf("%+v", got)
+	}
+	// Two replicas behind one address began to see it a few seconds apart.
+	for i := range 40 {
+		poll("replicas", 60+i*15, "firing", at.Add(time.Duration(55+i%2*4)*time.Second))
+	}
+	if got := job.PrometheusDiagnosticTimes["replicas"]; got.FaultCount != 1 || !got.Faulty {
+		t.Fatalf("%+v", got)
+	}
+	// Replicas that answer in turn while the alert clears and fires again: each
+	// says when it began, and both of one time are one fault.
+	for i := range 80 {
+		began := 55
+		if i >= 40 {
+			began = 650
+		}
+		poll("refired", 60+i*15, "firing", at.Add(time.Duration(began+i%2*20)*time.Second))
+	}
+	if got := job.PrometheusDiagnosticTimes["refired"]; got.FaultCount != 2 || len(got.Faults) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	// One of them has not fired yet while the other has.
+	for i := range 40 {
+		poll("lagging", 60+i*15, []string{"firing", "pending"}[i%2], at.Add(time.Duration(55+i%2*4)*time.Second))
+	}
+	if got := job.PrometheusDiagnosticTimes["lagging"]; got.FaultCount != 1 {
+		t.Fatalf("%+v", got)
+	}
+	for i := range 20 {
+		poll("target", i*15, []string{"up", "down"}[i%2], time.Time{})
+	}
+	got := job.PrometheusDiagnosticTimes["target"]
+	if got.FaultCount != 10 || len(got.Faults) != maxDiagnosticFaults || !got.Faults[0].Equal(at.Add(15*time.Second)) || !got.Faults[3].Equal(at.Add(285*time.Second)) {
+		t.Fatalf("%+v", got)
+	}
+	// A late poll changes nothing.
+	poll("target", 100, "up", time.Time{})
+	if again := job.PrometheusDiagnosticTimes["target"]; again.FaultCount != 10 || !again.Faulty {
+		t.Fatalf("%+v", again)
+	}
+}

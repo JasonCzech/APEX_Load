@@ -32,6 +32,21 @@ func TestRCAEvaluationCorpusIsWellFormed(t *testing.T) {
 			t.Errorf("trial %s: %v", trial.ID, err)
 		}
 	}
+	if data, err = os.ReadFile(filepath.Join("rca-eval", "ledger.json")); err != nil {
+		t.Fatal(err)
+	}
+	var ledger rca.EvalLedger
+	decoder = json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&ledger); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if len(ledger.Evaluations) > 0 && len(manifest.TrialsIn(rca.SplitHeldOut)) == 0 {
+		t.Error("the ledger has evaluations of a corpus without held-out trials")
+	}
 	readme, err := os.ReadFile(filepath.Join("rca-eval", "README.md"))
 	if err != nil {
 		t.Fatal(err)

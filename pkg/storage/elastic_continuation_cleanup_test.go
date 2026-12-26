@@ -176,7 +176,7 @@ func TestElasticContinuationCleanupCancellationDeadlineAndRetirement(t *testing.
 				t.Fatal(err)
 			}
 			if mode == "deadline" {
-				if err = s.CloseExpiredProviderMonitors(m.ProjectID, job.RunID, until.Add(301*time.Second)); err != nil {
+				if err = s.CloseExpiredProviderMonitors(m.ProjectID, job.RunID, pastDrain(t, s, m.ProjectID, job.ID)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -250,7 +250,7 @@ func TestElasticTerminalSecretConsumersUntilOwnedCleanup(t *testing.T) {
 				if _, err = s.SaveTestWithRunMonitors(run, "", "", true); err != nil {
 					t.Fatal(err)
 				}
-				err = s.CloseExpiredProviderMonitors(m.ProjectID, jobs[0].RunID, until.Add(301*time.Second))
+				err = s.CloseExpiredProviderMonitors(m.ProjectID, jobs[0].RunID, pastDrain(t, s, m.ProjectID, jobs[0].ID))
 			} else {
 				err = s.StopRunMonitors(m.ProjectID, jobs[0].RunID, until)
 			}

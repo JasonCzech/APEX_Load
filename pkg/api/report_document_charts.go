@@ -39,6 +39,10 @@ type reportDocumentChartSpec struct {
 	// Ranges shade a line chart's y spans between two series (a tolerance
 	// band around a target), behind the lines.
 	Ranges []reportChartRange
+	// Panels make a panel chart, with Marks across every panel where the load
+	// changed, in fractional point indices.
+	Panels []reportChartPanel
+	Marks  []float64
 }
 
 type reportDocumentChart struct {
@@ -115,7 +119,7 @@ func buildReportDocumentChartsForProfile(report *RunArchiveReport, profile RunAr
 	var specs []reportDocumentChartSpec
 	for _, id := range reportChartSectionOrder {
 		if _, ok := included[id]; ok {
-			specs = append(specs, reportSectionChartSpecs(id, report, profile.definition)...)
+			specs = append(specs, reportSectionChartSpecs(id, report, profile)...)
 		}
 	}
 	charts, err := rasterizeReportCharts(specs)
@@ -132,19 +136,27 @@ func buildReportDocumentChartsForProfile(report *RunArchiveReport, profile RunAr
 
 // reportChartSectionOrder is the order the sections' charts join a
 // document's chart set: goal attainment, the performance graphs, the time
-// anatomy, then the dashboard-only cards' server renderings.
-var reportChartSectionOrder = append([]string{reportSectionGoalAttainment, "graphs", "time_anatomy"}, reportSeriesSectionIDs...)
+// anatomy, the dashboard-only cards' server renderings, then the root cause's.
+var reportChartSectionOrder = append(append([]string{reportSectionGoalAttainment, "graphs", "time_anatomy"}, reportSeriesSectionIDs...), reportSectionDeviceExperience, "rca")
 
 // reportSectionChartSpecs are the charts one section draws: the graphs over
 // the placing card's window, the time anatomy's stacked bars, or a
-// dashboard-only card's (or goal attainment's) server charts. Other sections
-// draw none.
-func reportSectionChartSpecs(id string, report *RunArchiveReport, plan *reportDefinitionPlan) []reportDocumentChartSpec {
+// dashboard-only card's (or goal attainment's) server charts, or the charts of
+// the hypotheses the profile shows. Other sections draw none.
+func reportSectionChartSpecs(id string, report *RunArchiveReport, profile RunArchiveReportProfile) []reportDocumentChartSpec {
+	plan := profile.definition
 	switch id {
 	case "graphs":
 		return reportDocumentChartSpecs(plan.reportForGraphs(report))
 	case "time_anatomy":
 		return reportTimeAnatomyChartSpecs(report)
+	case "rca":
+		return rcaDocumentChartSpecs(report, profile)
+	case reportSectionDeviceExperience:
+		if report == nil {
+			return nil
+		}
+		return deviceExperienceChartSpecs(report.DeviceExperience, reportTimeLocation(report))
 	}
 	return reportSeriesSectionChartSpecs(id, report, plan)
 }
@@ -211,7 +223,9 @@ func rasterizeReportChart(spec reportDocumentChartSpec, regular, bold font.Face)
 	chartFillRect(canvas, 0, 0, 2, height, chartBorder)
 	chartFillRect(canvas, width-2, 0, width, height, chartBorder)
 	chartText(canvas, bold, 32, 46, chartInk, spec.Title, false)
-	if len(spec.Stacks) > 0 {
+	if len(spec.Panels) > 0 {
+		drawReportPanelChart(canvas, spec, regular)
+	} else if len(spec.Stacks) > 0 {
 		drawReportStackedBarChart(canvas, spec, regular)
 	} else if len(spec.Bars) > 0 {
 		drawReportBarChart(canvas, spec, regular)
@@ -307,10 +321,40 @@ func drawReportLineChart(img *image.RGBA, spec reportDocumentChartSpec, regular 
 			}
 			chartLine(img, x1, y1, x2, y2, paint)
 		}
+		// A point alone between gaps (no value on either side) has no
+		// segment: it is a dot, as the SVG draws it.
+		for index, value := range series.Values {
+			if !reportChartFinite(value) || (index > 0 && reportChartFinite(series.Values[index-1])) || (index+1 < len(series.Values) && reportChartFinite(series.Values[index+1])) {
+				continue
+			}
+			x := left + int(float64(index)*float64(right-left)/float64(len(series.Values)-1))
+			y := bottom - int(value/maxValue*float64(bottom-top))
+			chartFillRect(img, x-3*scale, y-3*scale, x+3*scale, y+3*scale, paint)
+		}
 	}
 	if legend := reportChartLegendSeries(spec.Series, spec.Ranges); len(legend) >= 2 {
-		drawReportChartLegend(img, legend, legendLeft, right, regular)
+		entries, baseline := reportChartLineLegend(legend, legendLeft, left, right, regular)
+		drawReportChartLegend(img, legend, entries, baseline, regular)
 	}
+}
+
+// reportChartLineLegend places a line chart's legend: beside the title
+// (baseline 40) when every label fits there whole, else on a row of its own
+// under the title (baseline 80), across the plot's width, so a long title
+// does not cut the labels a series' scale depends on.
+func reportChartLineLegend(series []reportChartSeries, legendLeft, left, right int, regular font.Face) ([]reportChartLegendEntry, int) {
+	entries := reportChartLegendLayoutWithin(series, legendLeft, right, regular)
+	whole := true
+	for index, entry := range entries {
+		if entry.Hidden || entry.SwatchX < 0 || index >= len(series) || entry.Label != strings.TrimSpace(series[index].Label) {
+			whole = false
+			break
+		}
+	}
+	if whole {
+		return entries, 40
+	}
+	return reportChartLegendLayoutWithin(series, left, right, regular), 80
 }
 
 // drawReportChartRange shades a range column by column: each pixel column
@@ -348,19 +392,19 @@ func drawReportChartRange(img *image.RGBA, r reportChartRange, points, left, rig
 	}
 }
 
-// drawReportChartLegend draws one legend row between left and right, laid
-// out by each label's measured width (a swatch, a gap, the label, a gap
-// before the next), so labels never overlap each other or the chart title
-// whatever their length or number.
-func drawReportChartLegend(img *image.RGBA, series []reportChartSeries, left, right int, regular font.Face) {
-	for index, entry := range reportChartLegendLayoutWithin(series, left, right, regular) {
+// drawReportChartLegend draws one legend row at the baseline, as
+// reportChartLegendLayoutWithin laid it out by each label's measured width
+// (a swatch, a gap, the label, a gap before the next), so labels never
+// overlap each other or the chart title whatever their length or number.
+func drawReportChartLegend(img *image.RGBA, series []reportChartSeries, entries []reportChartLegendEntry, baseline int, regular font.Face) {
+	for index, entry := range entries {
 		if entry.Hidden {
 			continue
 		}
 		if entry.SwatchX >= 0 && index < len(series) {
-			chartFillRect(img, entry.SwatchX, 30, entry.SwatchX+14, 36, reportChartPaint(series[index].Color))
+			chartFillRect(img, entry.SwatchX, baseline-10, entry.SwatchX+14, baseline-4, reportChartPaint(series[index].Color))
 		}
-		chartText(img, regular, entry.LabelX, 40, chartMuted, entry.Label, false)
+		chartText(img, regular, entry.LabelX, baseline, chartMuted, entry.Label, false)
 	}
 }
 

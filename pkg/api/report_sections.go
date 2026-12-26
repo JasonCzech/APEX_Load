@@ -211,77 +211,8 @@ func csvFindingsRows(write reportCSVWriteFunc, section string, findings []Report
 	return nil
 }
 
-// pdfRootCauseLines writes the generated root cause as text lines.
-func pdfRootCauseLines(lines *[]string, view *ReportRootCause, hypotheses []ReportRootCauseHypothesis) {
-	if view == nil {
-		*lines = append(*lines, "No generated root-cause analysis is available for this run.")
-		return
-	}
-	*lines = append(*lines, "Source: "+reportRootCauseSourceLabel(view), "Outcome: "+rcaHumanize(view.Outcome), view.Summary)
-	if view.Validity != "" {
-		*lines = append(*lines, "Run validity: "+rcaHumanize(view.Validity)+reportJoinedSuffix(view.ValidityReasons))
-	}
-	*lines = append(*lines, view.Notes...)
-	for _, h := range hypotheses {
-		strength := h.Confidence
-		if strength != "" {
-			strength += " confidence"
-		} else {
-			strength = h.Severity
-		}
-		*lines = append(*lines, fmt.Sprintf("#%d %s (%s)", h.Rank, h.Title, strength))
-		if len(h.Explains) > 0 {
-			*lines = append(*lines, "  Explains: "+strings.Join(h.Explains, "; "))
-		}
-		if h.Detail != "" {
-			*lines = append(*lines, "  "+h.Detail)
-		}
-		for _, step := range h.Chain {
-			*lines = append(*lines, "  Evidence: "+step)
-		}
-		if view.Source == reportRootCauseV2 {
-			*lines = append(*lines, "  Contradicting evidence: "+reportListOr(h.Contradicting, "none found"))
-			*lines = append(*lines, "  Would disprove it: "+reportProvidedValue(h.Falsification))
-		}
-		for _, limitation := range h.Limitations {
-			*lines = append(*lines, "  Limitation: "+limitation)
-		}
-	}
-	if omitted := len(view.Hypotheses) - len(hypotheses); omitted > 0 {
-		*lines = append(*lines, fmt.Sprintf("%d more ranked in the Engineer report.", omitted))
-	}
-	if b := view.BrowserBaseline; b != nil {
-		*lines = append(*lines, b.Summary)
-		for _, finding := range b.Findings {
-			*lines = append(*lines, "  "+finding)
-		}
-		for _, qualification := range b.Qualification {
-			*lines = append(*lines, "  "+qualification)
-		}
-		for _, limitation := range b.Limitations {
-			*lines = append(*lines, "  Limitation: "+limitation)
-		}
-	}
-	if s := view.BrowserSelection; s != nil {
-		*lines = append(*lines, s.Summary)
-		if len(s.Reasons) > 0 {
-			*lines = append(*lines, "  Reasons: "+strings.Join(s.Reasons, ", "))
-		}
-		for _, rej := range s.Rejected {
-			line := "  Rejected " + rej.TestID
-			if len(rej.Reasons) > 0 {
-				line += " (" + strings.Join(rej.Reasons, ", ") + ")"
-			}
-			if rej.Digest != "" {
-				line += " [" + rej.Digest + "]"
-			}
-			*lines = append(*lines, line)
-		}
-	}
-	for _, limitation := range view.Limitations {
-		*lines = append(*lines, "Limitation: "+limitation)
-	}
-}
+// csvCauseKey begins the key of each cause's rows.
+const csvCauseKey = "cause_"
 
 // csvRootCauseRows writes the generated root cause as CSV rows; each
 // hypothesis is keyed by its rank.
@@ -295,27 +226,94 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 		{"", "analysis_id", view.AnalysisID},
 		{"", "outcome", view.Outcome},
 		{"", "summary", view.Summary},
+		{"", "decision_needed", view.Decision},
 		{"", "confidence", view.Confidence},
 		{"", "validity", view.Validity},
+		{"", "validity_reasons", strings.Join(rcaValidityReasonsInOne(view.ValidityReasons), "; ")},
 		{"", "acceptance", view.Acceptance},
+		{"", "causes_considered", view.CausesSummary},
+		{"", "engine", view.Engine},
+		{"", "completed_at", reportOptionalUTC(view.CompletedAt)},
 	}
 	if view.Revision > 0 {
 		rows = append(rows, [3]string{"", "revision", fmt.Sprint(view.Revision)})
 	}
+	if view.Source == reportRootCauseV1 {
+		rows = append(rows, [3]string{"", "note", reportRunSummaryLabel})
+	}
 	for _, note := range view.Notes {
 		rows = append(rows, [3]string{"", "note", note})
+	}
+	if view.Narrative != nil {
+		for _, claim := range view.Narrative.Claims {
+			rows = append(rows, [3]string{"narrative", claim.Kind, claim.Text})
+		}
 	}
 	for _, h := range hypotheses {
 		key := fmt.Sprintf("hypothesis_%d", h.Rank)
 		rows = append(rows,
-			[3]string{key, "title", h.Title}, [3]string{key, "confidence", h.Confidence}, [3]string{key, "severity", h.Severity},
-			[3]string{key, "detail", h.Detail}, [3]string{key, "explains", strings.Join(h.Explains, "; ")},
-			[3]string{key, "chain", strings.Join(h.Chain, "; ")}, [3]string{key, "competing", strings.Join(h.Competing, "; ")},
+			[3]string{key, "title", h.Title}, [3]string{key, "confidence", h.Confidence}, [3]string{key, "probability", h.probabilityCell()}, [3]string{key, "probability_basis", h.ProbabilityText}, [3]string{key, "severity", h.Severity}, [3]string{key, "impact", strings.Join(h.Impact, " ")},
+			[3]string{key, "detail", h.Detail}, [3]string{key, "explains", strings.Join(h.Explains, "; ")}, [3]string{key, "added_time", h.AddedTime}, [3]string{key, "relation", strings.Join(h.Relation, "; ")},
+			[3]string{key, "path", strings.Join(h.Path, " > ")}, [3]string{key, "chain", strings.Join(h.Chain, "; ")}, [3]string{key, "competing", strings.Join(h.Competing, "; ")},
 			[3]string{key, "falsification", h.Falsification}, [3]string{key, "limitations", strings.Join(h.Limitations, "; ")},
-			[3]string{key, "evidence", strings.Join(h.Evidence, "; ")})
+			[3]string{key, "evidence", strings.Join(h.Evidence, "; ")},
+			[3]string{key, "disproof_status", h.DisproofStatus}, [3]string{key, "disproof_check", h.Disproof},
+			[3]string{key, "next_steps", strings.Join(h.nextStepTexts(), " ")}, [3]string{key, "owner", h.Owner}, [3]string{key, "accepted", h.acceptedText()})
 		if view.Source == reportRootCauseV2 {
 			rows = append(rows, [3]string{key, "contradicting", reportListOr(h.Contradicting, "none found")})
 		}
+		if view.Source != reportRootCauseV1 {
+			rows = append(rows, [3]string{key, "onset", reportOptionalUTC(h.Onset)}, [3]string{key, "onset_uncertainty_ms", h.onsetUncertaintyCell()},
+				[3]string{key, "onset_symptom", h.OnsetSymptom}, [3]string{key, "changed_throughout", h.changedThroughoutCell()}, [3]string{key, "episodes", h.episodesCell()}, [3]string{key, "recovery", h.Recovery}, [3]string{key, "ended_at", reportOptionalUTC(h.EndedAt)},
+				[3]string{key, "window_end", reportOptionalUTC(h.WindowEnd)}, [3]string{key, "confidence_reasons", strings.Join(h.Reasons, "; ")}, [3]string{key, "duration_note", h.DurationNote})
+		}
+	}
+	if omitted := len(view.Hypotheses) - len(hypotheses); omitted > 0 {
+		rows = append(rows, [3]string{"", "note", fmt.Sprintf("%d more ranked in the Engineer report.", omitted)})
+	}
+	for i, line := range view.ConfidenceModel {
+		rows = append(rows, [3]string{fmt.Sprintf("confidence_model_%d", i+1), "text", line})
+	}
+	for i, line := range view.ChangeTests {
+		rows = append(rows, [3]string{fmt.Sprintf("change_tests_%d", i+1), "text", line})
+	}
+	for i, o := range view.Observations {
+		key := fmt.Sprintf("observation_%d", i+1)
+		rows = append(rows, [3]string{key, "category", o.Category}, [3]string{key, "severity", o.Severity}, [3]string{key, "title", o.Title}, [3]string{key, "detail", o.Text}, [3]string{key, "evidence", strings.Join(o.Evidence, "; ")})
+	}
+	for i, action := range view.NextActions {
+		rows = append(rows, [3]string{fmt.Sprintf("next_action_%d", i+1), "text", action})
+	}
+	for i, fault := range view.Faults {
+		rows = append(rows, [3]string{fmt.Sprintf("fault_%d", i+1), "hypotheses", fault})
+	}
+	if len(view.Unexplained) > 0 {
+		rows = append(rows, [3]string{"", "not_explained", strings.Join(view.Unexplained, "; ")})
+	}
+	for i, t := range view.Targets {
+		key := fmt.Sprintf("breached_target_%d", i+1)
+		rows = append(rows, [3]string{key, "target", t.Target}, [3]string{key, "status", t.Status}, [3]string{key, "findings", strings.Join(t.Findings, "; ")})
+	}
+	for i, response := range view.LoadResponse {
+		rows = append(rows, [3]string{fmt.Sprintf("load_response_%d", i+1), "text", response})
+	}
+	for i, change := range view.Changes {
+		rows = append(rows, [3]string{fmt.Sprintf("run_change_%d", i+1), "text", change})
+	}
+	if view.BaselineSelection != "" {
+		rows = append(rows, [3]string{"baseline_selection", "text", view.BaselineSelection})
+	}
+	for i, c := range view.Contributions {
+		key := fmt.Sprintf("step_contributions_%d", i+1)
+		rows = append(rows, [3]string{key, "change", c.Change}, [3]string{key, "steps", strings.Join(c.Steps, "; ")})
+	}
+	for i, a := range view.Attributions {
+		key := fmt.Sprintf("added_time_%d", i+1)
+		rows = append(rows, [3]string{key, "change", a.Change}, [3]string{key, "parts", strings.Join(a.Lines, "; ")})
+	}
+	for i, e := range view.Errors {
+		key := fmt.Sprintf("error_structure_%d", i+1)
+		rows = append(rows, [3]string{key, "change", e.Change}, [3]string{key, "details", strings.Join(e.Details, "; ")})
 	}
 	if b := view.BrowserBaseline; b != nil {
 		rows = append(rows, [3]string{"browser_baseline", "summary", b.Summary})
@@ -340,18 +338,16 @@ func csvRootCauseRows(write reportCSVWriteFunc, section string, view *ReportRoot
 			[3]string{"browser_selection", "reasons", strings.Join(s.Reasons, ", ")},
 		)
 		for _, rej := range s.Rejected {
-			val := rej.TestID
-			if len(rej.Reasons) > 0 {
-				val += " (" + strings.Join(rej.Reasons, ", ") + ")"
-			}
-			if rej.Digest != "" {
-				val += " [" + rej.Digest + "]"
-			}
-			rows = append(rows, [3]string{"browser_selection", "rejected_candidate", val})
+			rows = append(rows, [3]string{"browser_selection", "rejected_candidate", reportRejectedCandidate(rej)})
 		}
 	}
 	for _, c := range view.Coverage {
 		rows = append(rows, [3]string{"coverage", c.Evidence, strings.TrimSpace(c.Status + " " + c.Detail)})
+	}
+	for i, c := range view.Causes {
+		key := fmt.Sprintf("%s%d", csvCauseKey, i+1)
+		rows = append(rows, [3]string{key, "cause", c.Title}, [3]string{key, "signature", c.Signature}, [3]string{key, "result", c.Status}, [3]string{key, "symptoms", fmt.Sprint(c.SymptomCount)},
+			[3]string{key, "applicable_symptoms", fmt.Sprint(c.ApplicableSymptomCount)}, [3]string{key, "reason", c.Reason}, [3]string{key, "measure_with", strings.Join(c.MeasureWith, "; ")})
 	}
 	for _, limitation := range view.Limitations {
 		rows = append(rows, [3]string{"", "limitation", limitation})
@@ -585,6 +581,7 @@ var reportSectionLabels = map[string]string{
 	"artifact_integrity":   "Artifact integrity",
 	"report_authorship":    "Report authorship",
 	"llm_performance":      "LLM inference performance",
+	"device_experience":    "Device experience",
 	"protocol_diagnostics": "Protocol diagnostics",
 	"insights":             "Insights",
 	"scalability":          "Scalability",
@@ -653,6 +650,7 @@ var reportSectionApplies = map[string]func(d *runArchiveHTMLReportData) bool{
 	"llm_performance": func(d *runArchiveHTMLReportData) bool {
 		return d.Report != nil && d.Report.LLM != nil && d.Report.LLM.TotalRequests > 0
 	},
+	reportSectionDeviceExperience: deviceExperienceApplies,
 	"protocol_diagnostics": func(d *runArchiveHTMLReportData) bool {
 		return !slices.Contains(protocolReportLines(d.Report), protocolReportNoSamples)
 	},
@@ -740,7 +738,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 				if reason == "" {
 					reason = "Unknown"
 				}
-				*lines = append(*lines, "Execution: "+reportExecutionLabel(reason), "Planned duration: "+report.Manifest.Provenance.Duration, "Elapsed: "+reportElapsedDuration(report.Manifest), "Evidence coverage applies to the captured period; workload completion is assessed separately. Population average rates use elapsed execution time, including pauses and idle time.")
+				*lines = append(*lines, "Execution: "+reportExecutionLabel(reason), "Planned duration: "+firstNonEmpty(report.Manifest.Provenance.Duration, "not recorded"), "Elapsed: "+reportElapsedDuration(report.Manifest), "Evidence coverage applies to the captured period; workload completion is assessed separately. Population average rates use elapsed execution time, including pauses and idle time.")
 			}
 			for _, key := range []string{"action", "transaction", "unknown"} {
 				if population, ok := report.MetricPopulations[key]; ok && population.Transactions > 0 {
@@ -941,7 +939,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 			appendPerformanceIntervalTableIn(lines, d.Report.SummaryTimeline, reportTimeLocation(d.Report))
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {
-			return csvNote(write, "graphs", "Time-series graphs are available in the HTML report; see summary_timeline rows for the underlying data.")
+			return csvNote(write, "graphs", "The summary timeline holds the values behind the graphs of response time, throughput and errors.")
 		}})
 
 	add(reportSectionRenderer{ID: "dashboard_panels", Label: "Imported Dashboard Panels",
@@ -964,7 +962,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 	add(reportSectionRenderer{ID: "rca", Label: "Root-Cause Analysis",
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
 			pdfHeading(lines, reportSectionTitle("rca"))
-			pdfRootCauseLines(lines, d.RootCause, d.RootCauseHypotheses)
+			pdfRootCauseLines(lines, d.RootCause, d.RootCauseHypotheses, reportTimeLocation(d.Report))
 			*lines = append(*lines, "")
 		},
 		CSV: func(d *runArchiveHTMLReportData, write reportCSVWriteFunc) error {
@@ -1035,7 +1033,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
 			pdfHeading(lines, reportSectionTitle("run_context"))
 			*lines = append(*lines,
-				fmt.Sprintf("Data completeness: %.0f%% (%s)", d.Report.Completeness.ScorePct, d.Report.Completeness.Status),
+				fmt.Sprintf("Data completeness: %.0f%% (%s)", d.Report.Completeness.ScorePct, strings.ToLower(reportTokenLabel(d.Report.Completeness.Status))),
 			)
 			appendPDFValueLine(lines, "Environment", reportEnvironment(d.Report))
 			if d.Report.ChangeAttribution.RuntimeOverrides {
@@ -1064,7 +1062,7 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 	add(reportSectionRenderer{ID: "completeness", Label: "Completeness Score",
 		PDF: func(d *runArchiveHTMLReportData, lines *[]string) {
 			pdfHeading(lines, reportSectionTitle("completeness"))
-			*lines = append(*lines, fmt.Sprintf("Score: %.0f%% (%s)", d.Report.Completeness.ScorePct, d.Report.Completeness.Status))
+			*lines = append(*lines, fmt.Sprintf("Score: %.0f%% (%s)", d.Report.Completeness.ScorePct, strings.ToLower(reportTokenLabel(d.Report.Completeness.Status))))
 			for _, finding := range d.Report.Completeness.Findings {
 				*lines = append(*lines, fmt.Sprintf("- %s: %s", finding.Dimension, finding.Message))
 			}
@@ -1327,6 +1325,12 @@ func buildReportSectionRegistry() map[string]reportSectionRenderer {
 	add(reportSectionRenderer{ID: "llm_performance", Label: "LLM inference performance",
 		PDF: pdfLLMPerformanceLines,
 		CSV: csvLLMPerformanceRows,
+	})
+
+	// --- Device experience (MP7.1) -----------------------------------------
+	add(reportSectionRenderer{ID: reportSectionDeviceExperience, Label: "Device experience",
+		PDF: pdfDeviceExperienceLines,
+		CSV: csvDeviceExperienceRows,
 	})
 
 	// --- Time anatomy ------------------------------------------------------

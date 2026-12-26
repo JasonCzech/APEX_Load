@@ -349,16 +349,21 @@ func TestRCALegacyRunWithoutProjectBelongsToTheDefaultProject(t *testing.T) {
 	}
 }
 
-func TestRCAMappingDecisionsHaveTheirOwnDefinitionBudget(t *testing.T) {
+func TestRCADecisionsHaveTheirOwnDefinitionBudgets(t *testing.T) {
 	s, _ := rcaFixture(t)
-	definition := json.RawMessage(`{"dependency":"x","provider":"dynatrace","entity_id":"E","decision":"approved"}`)
-	for i := 0; i < 1000; i++ {
-		if _, err := s.SaveAnalysisDefinition(AnalysisDefinition{ID: fmt.Sprintf("rca-%04d", i), ProjectID: "rca-p", Kind: AnalysisDefinitionKindRCAMapping, Name: "decision", Definition: definition}, 0); err != nil {
-			t.Fatal(i, err)
+	for kind, body := range map[string]string{
+		AnalysisDefinitionKindRCAMapping:    `{"dependency":"x","provider":"dynatrace","entity_id":"E","decision":"approved"}`,
+		AnalysisDefinitionKindRCAMetricKind: `{"source_id":"prom","metric":"m","kind":"cpu"}`,
+	} {
+		definition := json.RawMessage(body)
+		for i := 0; i < 1000; i++ {
+			if _, err := s.SaveAnalysisDefinition(AnalysisDefinition{ID: fmt.Sprintf("%s-%04d", kind, i), ProjectID: "rca-p", Kind: kind, Name: "decision", Definition: definition}, 0); err != nil {
+				t.Fatal(kind, i, err)
+			}
 		}
-	}
-	if _, err := s.SaveAnalysisDefinition(AnalysisDefinition{ID: "rca-over", ProjectID: "rca-p", Kind: AnalysisDefinitionKindRCAMapping, Name: "decision", Definition: definition}, 0); err == nil {
-		t.Fatal("decision over the budget saved")
+		if _, err := s.SaveAnalysisDefinition(AnalysisDefinition{ID: kind + "-over", ProjectID: "rca-p", Kind: kind, Name: "decision", Definition: definition}, 0); err == nil {
+			t.Fatalf("%s over the budget saved", kind)
+		}
 	}
 	// A full set of decisions leaves the other definitions' budget alone.
 	if _, err := s.SaveAnalysisDefinition(AnalysisDefinition{ID: "comparison", ProjectID: "rca-p", Kind: "comparison", Name: "comparison", Definition: json.RawMessage(`{}`)}, 0); err != nil {
@@ -490,5 +495,57 @@ func exerciseLatestRCAAnalyses(t *testing.T, s *SQLiteStore, now time.Time) {
 	}
 	if _, err := s.LatestRCAAnalyses("rca-p", ids); err == nil {
 		t.Fatal("an oversized batch was accepted")
+	}
+}
+
+func TestRecentCompletedRCAAnalysesListsEachRunsNewestCompleted(t *testing.T) {
+	s, now := rcaFixture(t)
+	exerciseRecentCompletedRCAAnalyses(t, s, now)
+}
+
+// exerciseRecentCompletedRCAAnalyses checks the project-wide read of runs'
+// newest completed analyses.
+func exerciseRecentCompletedRCAAnalyses(t *testing.T, s *SQLiteStore, now time.Time) {
+	t.Helper()
+	complete := func(project, run, digest string, at time.Time) string {
+		t.Helper()
+		analysis, _, err := s.CreateRCAAnalysis(project, run, digest, []byte(`{}`), at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ClaimRCAAnalysis("w", at, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := s.CompleteRCAAnalysisFenced(analysis.ID, "w", RCAStateCompleted, []byte(`{"assessment":{}}`), at, "", "", 0); err != nil || !ok {
+			t.Fatalf("complete = %v, %v", ok, err)
+		}
+		return analysis.ID
+	}
+	if err := s.SaveTest(&TestRecord{ID: "rca-run-2", ProjectID: "rca-p", Name: "two", Status: "COMPLETE", StartTime: now}); err != nil {
+		t.Fatal(err)
+	}
+	oldest := complete("rca-p", "rca-run", digestA, now)
+	second := complete("rca-p", "rca-run-2", digestA, now.Add(time.Minute))
+	first := complete("rca-p", "rca-run", digestB, now.Add(2*time.Minute))
+	complete("rca-other", "rca-other-run", digestA, now.Add(3*time.Minute))
+	// A queued newer analysis does not displace the completed one.
+	if _, _, err := s.CreateRCAAnalysis("rca-p", "rca-run", strings.Repeat("c", 64), []byte(`{}`), now.Add(4*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	revisions, err := s.CompletedRCARevisions("rca-p", "rca-run")
+	if err != nil || len(revisions) != 2 || revisions[0].ID != first || revisions[1].ID != oldest || string(revisions[1].Payload) != `{}` {
+		t.Fatalf("completed revisions: %+v %v", revisions, err)
+	}
+	got, err := s.RecentCompletedRCAAnalyses("rca-p", 50)
+	if err != nil || len(got) != 2 || got[0].ID != first || got[1].ID != second || string(got[0].Payload) != "{}" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if got, err = s.RecentCompletedRCAAnalyses("rca-p", 1); err != nil || len(got) != 1 || got[0].ID != first {
+		t.Fatalf("limited: %+v %v", got, err)
+	}
+	for _, limit := range []int{0, maxRCABatchRuns + 1} {
+		if _, err := s.RecentCompletedRCAAnalyses("rca-p", limit); err == nil {
+			t.Fatalf("limit %d accepted", limit)
+		}
 	}
 }

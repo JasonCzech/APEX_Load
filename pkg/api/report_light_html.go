@@ -24,6 +24,8 @@ const (
 	maxLightLoadStages      = 32
 	maxLightBaselineRows    = 25
 	maxLightHypotheses      = 6
+	maxLightRootCauseItems  = 12
+	maxLightRootCauseRunes  = 480
 )
 
 type lightDashboardRenderOptions struct {
@@ -219,22 +221,22 @@ type lightFindingRow struct {
 }
 
 type lightRootCauseSummary struct {
-	Source     string                        `json:"source,omitempty"`
-	Outcome    string                        `json:"outcome,omitempty"`
-	Summary    string                        `json:"summary,omitempty"`
-	Confidence string                        `json:"confidence,omitempty"`
-	Validity   string                        `json:"validity,omitempty"`
+	Facts      []reportRootCauseRow          `json:"facts,omitempty"`
 	Hypotheses []lightRootCauseHypothesisRow `json:"hypotheses,omitempty"`
+	Groups     []reportRootCauseGroup        `json:"groups,omitempty"`
 	Next       []string                      `json:"next_actions,omitempty"`
+	// Chart is what changed without a cause that explains it, as an SVG data URI.
+	Chart string `json:"chart,omitempty"`
 }
 
 type lightRootCauseHypothesisRow struct {
-	Rank       int      `json:"rank"`
-	Title      string   `json:"title"`
-	Confidence string   `json:"confidence,omitempty"`
-	Severity   string   `json:"severity,omitempty"`
-	Detail     string   `json:"detail,omitempty"`
-	Evidence   []string `json:"evidence,omitempty"`
+	Rank  int    `json:"rank"`
+	Title string `json:"title"`
+	// Strength is its confidence or severity.
+	Strength string               `json:"strength,omitempty"`
+	Rows     []reportRootCauseRow `json:"rows,omitempty"`
+	// Chart is its cause against its symptom, as an SVG data URI.
+	Chart string `json:"chart,omitempty"`
 }
 
 type lightTimeAnatomyRow struct {
@@ -310,6 +312,7 @@ var lightCanonicalTabs = []lightTabMeta{
 	{ID: "errors", Label: "Errors"},
 	{ID: "infrastructure", Label: "Infrastructure"},
 	{ID: "browser", Label: "Browser"},
+	{ID: "device", Label: "Device"},
 	{ID: "comparison", Label: "Baseline comparison"},
 	{ID: "setup", Label: "Setup & evidence"},
 }
@@ -333,6 +336,8 @@ func lightTabForTarget(target string) string {
 		return "infrastructure"
 	case "browser", "browser_findings", "interaction_map", "journey_risk", "web2_migration":
 		return "browser"
+	case "device_experience":
+		return "device"
 	case "baseline_comparison", "release_trend":
 		return "comparison"
 	default:
@@ -677,10 +682,10 @@ func buildLightDashboardPayload(
 		ReleaseTrend:    report.ReleaseTrend,
 	}
 	if !startedAt.IsZero() {
-		payload.StartedAt = startedAt.In(loc).Format("2006-01-02 15:04:05 MST")
+		payload.StartedAt = formatReportDateTimeIn(startedAt, loc)
 	}
 	if !completedAt.IsZero() {
-		payload.CompletedAt = completedAt.In(loc).Format("2006-01-02 15:04:05 MST")
+		payload.CompletedAt = formatReportDateTimeIn(completedAt, loc)
 	}
 	if annotations != nil {
 		notes := &lightAnnotationsSummary{
@@ -714,7 +719,7 @@ func buildLightDashboardPayload(
 	payload.ErrorPatterns, payload.ErrorsTruncated = buildLightErrorPatterns(report.ErrorPatterns)
 	payload.Findings = buildLightFindings(report, annotations, &renderData)
 	payload.Insights = buildLightInsights(report)
-	payload.RootCause = buildLightRootCause(renderData.RootCause)
+	payload.RootCause = buildLightRootCause(&renderData, loc)
 	payload.TimeAnatomy = buildLightTimeAnatomy(report.TimeAnatomy)
 	if report.NetworkPhases.Samples > 0 || report.NetworkPhases.Overall.Count > 0 {
 		netCopy := RunArchiveNetworkPhaseSummary{
@@ -1541,7 +1546,12 @@ func buildLightSectionLines(sectionID string, d *runArchiveHTMLReportData, view 
 		d = &copied
 	}
 	var raw []string
-	renderer.PDF(d, &raw)
+	if sectionID == reportSectionDeviceExperience {
+		// The tab's few lines go to what a reader looks for first.
+		lightDeviceExperienceLines(d, &raw)
+	} else {
+		renderer.PDF(d, &raw)
+	}
 	if windowNote != "" && len(raw) > 0 {
 		raw = append(raw[:1], append([]string{windowNote}, raw[1:]...)...)
 	}
@@ -1553,8 +1563,10 @@ func buildLightSectionLines(sectionID string, d *runArchiveHTMLReportData, view 
 	headingTitle := reportSectionTitle(sectionID)
 	skipComment := strings.TrimSpace(commentAlreadyShown)
 	out := make([]string, 0, min(len(raw), maxLines))
+	dropped := 0
 	appendClean := func(line string) {
 		if len(out) >= maxLines {
+			dropped++
 			return
 		}
 		trimmed := strings.TrimSpace(line)
@@ -1618,39 +1630,82 @@ func buildLightSectionLines(sectionID string, d *runArchiveHTMLReportData, view 
 	if len(out) == 0 {
 		return nil
 	}
+	if dropped > 0 {
+		out = append(out, fmt.Sprintf("%s of this section %s in the full report (the HTML, PDF and CSV exports).", reportCountNoun(int64(dropped), "more line", "more lines"), pluralVerb(int64(dropped))))
+	}
 	return out
 }
 
-func buildLightRootCause(rc *ReportRootCause) *lightRootCauseSummary {
-	if rc == nil {
+// buildLightRootCause is the root cause the report's profile shows, in the rows
+// and groups the other documents print, bounded for one self-contained page.
+func buildLightRootCause(d *runArchiveHTMLReportData, loc *time.Location) *lightRootCauseSummary {
+	if d == nil || d.RootCause == nil {
 		return nil
 	}
-	out := &lightRootCauseSummary{
-		Source:     rc.Source,
-		Outcome:    rc.Outcome,
-		Summary:    rc.Summary,
-		Confidence: rc.Confidence,
-		Validity:   rc.Validity,
-		Next:       append([]string(nil), rc.NextActions...),
+	view := d.RootCause
+	hypotheses := d.RootCauseHypotheses
+	if len(hypotheses) > maxLightHypotheses {
+		hypotheses = hypotheses[:maxLightHypotheses]
 	}
-	for i, h := range rc.Hypotheses {
-		if i >= maxLightHypotheses {
-			break
+	out := &lightRootCauseSummary{Facts: lightRootCauseRows(reportRootCauseFacts(view, loc)), Next: append([]string(nil), view.NextActions...)}
+	for _, h := range hypotheses {
+		row := lightRootCauseHypothesisRow{
+			Rank: h.Rank, Title: h.Title, Strength: h.Strength(), Rows: lightRootCauseRows(reportHypothesisRows(view, h, loc)),
 		}
-		ev := h.Evidence
-		if len(ev) > 4 {
-			ev = ev[:4]
+		if spec, ok := rcaDocumentChartSpec(view, h, loc); ok {
+			row.Chart = lightPanelChart(spec)
 		}
-		out.Hypotheses = append(out.Hypotheses, lightRootCauseHypothesisRow{
-			Rank:       h.Rank,
-			Title:      h.Title,
-			Confidence: h.Confidence,
-			Severity:   h.Severity,
-			Detail:     truncateLightRunes(h.Detail, 360),
-			Evidence:   append([]string(nil), ev...),
-		})
+		out.Hypotheses = append(out.Hypotheses, row)
+	}
+	if spec, ok := rcaUnexplainedChartSpec(view, loc); ok {
+		out.Chart = lightPanelChart(spec)
+	}
+	if more := len(d.RootCauseHypotheses) - len(hypotheses); more > 0 {
+		out.Groups = append(out.Groups, reportRootCauseGroup{Items: []reportRootCauseItem{{Text: lightRootCauseMore(more)}}})
+	}
+	for _, group := range reportRootCauseGroups(view, d.RootCauseHypotheses, loc) {
+		limit := min(len(group.Items), maxLightRootCauseItems)
+		if group.Whole {
+			limit = len(group.Items)
+		}
+		items := make([]reportRootCauseItem, 0, limit)
+		for _, item := range group.Items[:limit] {
+			items = append(items, reportRootCauseItem{Text: truncateLightRunes(item.Text, maxLightRootCauseRunes), Details: lightRootCauseTexts(item.Details)})
+		}
+		if more := len(group.Items) - len(items); more > 0 {
+			items = append(items, reportRootCauseItem{Text: lightRootCauseMore(more)})
+		}
+		out.Groups = append(out.Groups, reportRootCauseGroup{Title: group.Title, Items: items})
 	}
 	return out
+}
+
+// lightPanelChart is a chart as an SVG data URI.
+func lightPanelChart(spec reportDocumentChartSpec) string {
+	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(svgPanelChart(spec)))
+}
+
+func lightRootCauseRows(rows []reportRootCauseRow) []reportRootCauseRow {
+	out := make([]reportRootCauseRow, len(rows))
+	for i, row := range rows {
+		out[i] = reportRootCauseRow{Label: row.Label, Values: lightRootCauseTexts(row.Values)}
+	}
+	return out
+}
+
+func lightRootCauseTexts(values []string) []string {
+	var out []string
+	for _, value := range values[:min(len(values), maxLightRootCauseItems)] {
+		out = append(out, truncateLightRunes(value, maxLightRootCauseRunes))
+	}
+	if more := len(values) - len(out); more > 0 {
+		out = append(out, lightRootCauseMore(more))
+	}
+	return out
+}
+
+func lightRootCauseMore(n int) string {
+	return fmt.Sprintf("%d more in the HTML, PDF and CSV exports.", n)
 }
 
 func buildLightTimeAnatomy(ta *RunArchiveTimeAnatomy) []lightTimeAnatomyRow {

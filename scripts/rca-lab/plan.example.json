@@ -1,0 +1,115 @@
+{
+  "schema": "apexload.rca_trial_plan.v1",
+  "seed": "example-1",
+  "phases_seconds": {"warm_up": 120, "steady": 360, "fault": 240, "recovery": 120},
+  "attempts": 3,
+  "discard_reasons": ["fault_unverified", "fault_not_cleared", "run_failed", "interrupted"],
+  "run_request": "run-request.json",
+  "providers": ["prometheus"],
+  "entries": [
+    {"name": "healthy", "class": "healthy", "trials": 100},
+    {
+      "name": "cpu", "class": "cpu", "trials": 20,
+      "faults": [{"kind": "cpu", "target_entity": "workload:rca-lab/service"}],
+      "targets": [{"entity": "transaction:catalog", "role": "symptom"}]
+    },
+    {
+      "name": "gc", "class": "garbage_collection", "trials": 20,
+      "faults": [{"kind": "gc", "target_entity": "workload:rca-lab/service"}],
+      "targets": [{"entity": "transaction:catalog", "role": "symptom"}]
+    },
+    {
+      "name": "pool", "class": "pool_exhaustion", "trials": 20,
+      "faults": [{"kind": "pool", "set": {"pool_max": 2, "pool_hold_ms": 200}, "target_entity": "workload:rca-lab/service"}],
+      "targets": [{"entity": "transaction:catalog", "role": "symptom"}]
+    },
+    {
+      "name": "lock", "class": "lock", "trials": 20,
+      "faults": [{"kind": "lock", "target_entity": "workload:rca-lab/postgres"}],
+      "targets": [{"entity": "transaction:orders", "role": "symptom"}]
+    },
+    {
+      "name": "restart", "class": "restart", "trials": 20,
+      "faults": [{"kind": "restart", "target_entity": "workload:rca-lab/service"}],
+      "targets": [{"entity": "transaction:catalog", "role": "symptom"}]
+    },
+    {
+      "name": "consumer-lag", "class": "consumer_lag", "trials": 20,
+      "faults": [{"kind": "consumer_lag", "target_entity": "infrastructure:queue:fulfilments"}],
+      "targets": [{"entity": "transaction:fulfil", "role": "symptom"}]
+    },
+    {
+      "name": "rate-limit",
+      "class": "rate_limit",
+      "trials": 20,
+      "faults": [{"kind": "rate_limit", "set": {"quota_rps": 4}}],
+      "targets": [{"entity": "transaction:catalog", "role": "symptom"}],
+      "expect": {
+        "match": "any",
+        "signatures": [
+          {"signature": "rate_limited", "role": "root", "target_entity": "workload:rca-lab/gateway"},
+          {"signature": "rate_limited", "role": "root", "target_entity": "dependency:http:127.0.0.1:18480"}
+        ]
+      }
+    },
+    {
+      "name": "retry-storm", "class": "retry_storm", "trials": 20,
+      "faults": [{"kind": "retry_storm", "target_entity": "workload:rca-lab/gateway"}],
+      "targets": [{"entity": "transaction:catalog", "role": "symptom"}]
+    },
+    {
+      "name": "network-db", "class": "network_loss", "trials": 20,
+      "faults": [{"kind": "network_db", "target_entity": "workload:rca-lab/service"}],
+      "targets": [{"entity": "transaction:catalog", "role": "symptom"}]
+    },
+    {
+      "name": "payload", "class": "payload_growth", "trials": 20,
+      "faults": [{"kind": "payload", "set": {"payload_kib": 4096}, "target_entity": "dependency:http:127.0.0.1:18480"}],
+      "targets": [{"entity": "transaction:catalog", "role": "symptom"}]
+    },
+    {
+      "name": "generator",
+      "class": "generator_saturated",
+      "case": "generator_bottleneck",
+      "trials": 20,
+      "faults": [{"kind": "generator"}],
+      "run_request": "run-request-generator.json",
+      "targets": [{"entity": "transaction:catalog", "role": "symptom"}],
+      "expect": {"signatures": [{"signature": "load_generator", "role": "root", "target_entity": "generator:rca-lab-generator"}], "validity": "suspect"}
+    },
+    {
+      "name": "pool-and-lag",
+      "class": "pool_and_consumer_lag",
+      "trials": 20,
+      "faults": [{"kind": "pool"}, {"kind": "consumer_lag"}],
+      "targets": [{"entity": "transaction:catalog", "role": "symptom"}, {"entity": "transaction:fulfil", "role": "symptom"}],
+      "expect": {
+        "match": "all",
+        "signatures": [
+          {"signature": "pool_exhaustion", "role": "root", "fault": "pool", "target_entity": "workload:rca-lab/service"},
+          {"signature": "consumer_lag", "role": "root", "fault": "consumer_lag", "target_entity": "infrastructure:queue:fulfilments"}
+        ]
+      }
+    },
+    {
+      "name": "slow-beside-payload",
+      "class": "slow_service",
+      "case": "misleading_correlation",
+      "trials": 15,
+      "faults": [{"kind": "payload", "set": {"payload_kib": 32}, "unfelt": true}, {"kind": "downstream"}],
+      "targets": [{"entity": "transaction:catalog", "role": "symptom"}],
+      "expect": {"signatures": [{"signature": "downstream_slowdown", "role": "root", "fault": "downstream", "target_entity": "dependency:http:127.0.0.1:18480"}]}
+    },
+    {
+      "name": "slow-unmonitored",
+      "class": "slow_service",
+      "case": "missing_evidence",
+      "trials": 5,
+      "faults": [{"kind": "downstream"}],
+      "run_request": "run-request-unmonitored.json",
+      "providers": [],
+      "targets": [{"entity": "transaction:catalog", "role": "symptom"}],
+      "expect": {"signatures": [{"signature": "downstream_slowdown", "role": "root", "target_entity": "dependency:http:127.0.0.1:18480"}]}
+    }
+  ]
+}

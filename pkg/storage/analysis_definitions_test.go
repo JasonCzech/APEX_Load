@@ -146,3 +146,76 @@ func exerciseExclusivePolicyDefaults(t *testing.T, store *SQLiteStore) {
 func TestExclusivePolicyDefaults(t *testing.T) {
 	exerciseExclusivePolicyDefaults(t, newAuthoringReceiptTestStore(t))
 }
+
+func TestAnalysisDecisionsAreOnePerSubject(t *testing.T) {
+	exerciseAnalysisDecisions(t, newAuthoringReceiptTestStore(t))
+}
+
+func exerciseAnalysisDecisions(t *testing.T, store *SQLiteStore) {
+	t.Helper()
+	subject := func(raw json.RawMessage) string {
+		var body struct {
+			Subject string `json:"subject"`
+		}
+		_ = json.Unmarshal(raw, &body)
+		return body.Subject
+	}
+	decision := func(id, subject string) AnalysisDefinition {
+		return AnalysisDefinition{ID: id, ProjectID: DefaultProjectID, Kind: AnalysisDefinitionKindRCAMapping, Name: id, Definition: json.RawMessage(`{"subject":"` + subject + `"}`)}
+	}
+	// Of concurrent decisions about one subject, one is saved.
+	errs := make(chan error, 8)
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := store.SaveAnalysisDecision(decision("a-"+strconv.Itoa(i), "a"), 0, subject)
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	saved := 0
+	for err := range errs {
+		if err == nil {
+			saved++
+		} else if !errors.Is(err, ErrAnalysisDecisionExists) {
+			t.Fatal(err)
+		}
+	}
+	if saved != 1 {
+		t.Fatalf("%d decisions about one subject", saved)
+	}
+	if _, err := store.SaveAnalysisDecision(decision("b", "b"), 0, subject); err != nil {
+		t.Fatal(err)
+	}
+	// One may not move onto another's subject; it may be revised.
+	if _, err := store.SaveAnalysisDecision(decision("b", "a"), 1, subject); !errors.Is(err, ErrAnalysisDecisionExists) {
+		t.Fatalf("moved: %v", err)
+	}
+	if _, err := store.SaveAnalysisDecision(decision("b", "b"), 1, subject); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SaveAnalysisDecision(decision("b", "b"), 1, subject); !errors.Is(err, ErrAnalysisRevision) {
+		t.Fatalf("stale: %v", err)
+	}
+	// Two that stood already may each still be revised, and a deleted one
+	// frees its subject.
+	if _, err := store.SaveAnalysisDefinition(decision("b2", "b"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SaveAnalysisDecision(decision("b2", "b"), 1, subject); err != nil {
+		t.Fatal(err)
+	}
+	for id, revision := range map[string]int64{"b": 2, "b2": 2} {
+		gone := decision(id, "b")
+		gone.Deleted = true
+		if _, err := store.SaveAnalysisDecision(gone, revision, subject); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.SaveAnalysisDecision(decision("b3", "b"), 0, subject); err != nil {
+		t.Fatal(err)
+	}
+}

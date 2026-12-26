@@ -4,6 +4,7 @@ package signatures
 // ran short of CPU or memory before the symptom.
 var ResourcePressure = Signature{
 	Name:          "resource_pressure",
+	Title:         "Resource pressure",
 	Required:      []string{KindCPU, KindMemory},
 	Indicators:    []Indicator{{KindCPU, Increase}, {KindMemory, Increase}},
 	Symptoms:      symptomsOfService,

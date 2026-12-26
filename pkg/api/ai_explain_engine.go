@@ -58,7 +58,8 @@ func (s *Server) buildAIExplainResponse(req AIExplainRequest, provider string, p
 		response.Summary, response.Sections, response.Citations, response.NextActions = explainRuntimeSettings()
 	case "report":
 		if req.Report != nil {
-			response.Summary, response.Sections, response.Citations, response.NextActions = explainRunArchiveReport(req.Report, response.TargetID)
+			// The caller's report is all that is read: its run may not be theirs.
+			response.explainReport(req.Report, resolvedRootCauseOf(response.TargetID, req.Report))
 		} else {
 			record, ok := s.runner.GetRunArchive(strings.TrimSpace(req.TargetID))
 			if !ok {
@@ -68,7 +69,7 @@ func (s *Server) buildAIExplainResponse(req AIExplainRequest, provider string, p
 			if err != nil {
 				return response, err
 			}
-			response.Summary, response.Sections, response.Citations, response.NextActions = explainRunArchiveReport(report, response.TargetID)
+			response.explainReport(report, s.resolveRootCause(response.TargetID, report))
 		}
 	default:
 		return response, fmt.Errorf("unsupported target_type %q", req.TargetType)
@@ -134,17 +135,35 @@ func explainRuntimeSettings() (string, []AIExplainSection, []AICitation, []strin
 	}, []AICitation{{Label: "Runtime settings support", Path: "/api/v1/runtime-settings/support-matrix"}}, []string{"Review compatibility-only entries before claiming execution parity."}
 }
 
-func explainRunArchiveReport(report *RunArchiveReport, testID string) (string, []AIExplainSection, []AICitation, []string) {
-	if report == nil {
-		return "No report evidence is available.", nil, nil, []string{"Attach an archive report or target a run archive."}
+// explainReport explains a run's report: how it went, its root cause where an
+// analysis has one, and the run summary.
+func (response *AIExplainResponse) explainReport(report *RunArchiveReport, answer rootCauseAnswer) {
+	root, view, base := answer.Summary, answer.View, "/api/v1/tests/"+strings.TrimSpace(response.TargetID)+"/archive"
+	response.Resolved = answer.resolved()
+	response.Summary, response.NextActions = view.Summary, view.NextActions
+	response.Sections = []AIExplainSection{
+		{Title: "Outcome", Status: root.Status, Summary: fmt.Sprintf("%d transaction(s), %d error(s), %.2f%% error rate.", report.Overview.Transactions, report.Overview.Errors, report.Overview.ErrorPct), Evidence: []string{"overview.transactions", "overview.errors", "overview.error_pct"}},
 	}
-	root := buildRunRootCauseSummary(testID, report)
-	return root.Summary, []AIExplainSection{
-			{Title: "Outcome", Status: root.Status, Summary: fmt.Sprintf("%d transaction(s), %d error(s), %.2f%% error rate.", report.Overview.Transactions, report.Overview.Errors, report.Overview.ErrorPct), Evidence: []string{"overview.transactions", "overview.errors", "overview.error_pct"}},
-			{Title: "Root Cause", Status: root.Status, Summary: root.Summary, Evidence: []string{"/api/v1/tests/" + strings.TrimSpace(testID) + "/archive/root-cause"}},
-			{Title: "Completeness", Status: report.Completeness.Status, Summary: fmt.Sprintf("Archive completeness %.0f%%.", report.Completeness.ScorePct), Evidence: []string{"completeness"}},
-		}, []AICitation{
-			{Label: "Archive report", Path: "/api/v1/tests/" + strings.TrimSpace(testID) + "/archive/report"},
-			{Label: "Root cause", Path: "/api/v1/tests/" + strings.TrimSpace(testID) + "/archive/root-cause"},
-		}, root.NextActions
+	response.Citations = []AICitation{{Label: "Archive report", Path: base + "/report"}}
+	if view.Source == reportRootCauseV2 {
+		section := AIExplainSection{Title: "Root Cause", Status: view.Outcome, Summary: view.Summary, Details: append([]string{}, view.Notes...), Evidence: []string{base + "/root-cause/v2"}}
+		if view.Validity != "" {
+			section.Details = append(section.Details, "Run validity: "+rcaValidityTitle(view.Validity)+rcaValidityReasonsSuffix(view.ValidityReasons))
+		}
+		for _, h := range view.Hypotheses {
+			section.Details = append(section.Details, fmt.Sprintf("#%d %s (%s)", h.Rank, h.Title, h.Strength()))
+		}
+		response.Sections = append(response.Sections, section)
+		response.Citations = append(response.Citations, aiRootCauseCitation(response.TargetID, view.AnalysisID))
+	}
+	summary := AIExplainSection{Title: "Run Summary", Status: root.Status, Summary: root.Summary, Evidence: []string{base + "/root-cause"}}
+	if view.Source != reportRootCauseV2 && answer.Reason != "" {
+		summary.Details = []string{answer.Reason}
+	}
+	response.Sections = append(response.Sections, summary,
+		AIExplainSection{Title: "Completeness", Status: report.Completeness.Status, Summary: fmt.Sprintf("Archive completeness %.0f%%.", report.Completeness.ScorePct), Evidence: []string{"completeness"}})
+	response.Citations = append(response.Citations, AICitation{Label: "Run summary", Path: base + "/root-cause"})
+	if len(response.NextActions) == 0 {
+		response.NextActions = root.NextActions
+	}
 }

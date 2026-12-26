@@ -1417,16 +1417,56 @@ const lightDashboardScript = `(function () {
       box.appendChild(ful);
       return box;
     }
-    if ((k === 'root_cause' || k === 'rca') && payload.root_cause) {
+    if (k === 'rca' && payload.root_cause) {
       var rc = payload.root_cause;
-      box.appendChild(el('p', '', (rc.outcome ? rc.outcome + ': ' : '') + (rc.summary || '')));
+      var rcLines = function (parent, lines) {
+        if (!lines || !lines.length) return;
+        var lul = el('ul', 'light-list');
+        for (var li2 = 0; li2 < lines.length; li2++) lul.appendChild(el('li', '', lines[li2]));
+        parent.appendChild(lul);
+      };
+      var rcRows = function (parent, rows) {
+        for (var ri = 0; rows && ri < rows.length; ri++) {
+          var label = rows[ri].label ? rows[ri].label + ': ' : '';
+          if (rows[ri].values.length === 1) { parent.appendChild(el('div', '', label + rows[ri].values[0])); continue; }
+          var many = el('div', '', label);
+          rcLines(many, rows[ri].values);
+          parent.appendChild(many);
+        }
+      };
+      var rcChart = function (parent, src, alt) {
+        if (typeof src !== 'string' || src.indexOf('data:image/svg+xml;base64,') !== 0) return;
+        var fig = el('figure', 'light-snap-fig');
+        var img = el('img', '');
+        img.src = src;
+        img.alt = alt;
+        fig.appendChild(img);
+        parent.appendChild(fig);
+      };
+      rcRows(box, rc.facts);
       if (rc.hypotheses && rc.hypotheses.length) {
         var hul = el('ul', 'light-list');
         for (var hi = 0; hi < rc.hypotheses.length; hi++) {
           var hy = rc.hypotheses[hi];
-          hul.appendChild(el('li', '', '#' + hy.rank + ' ' + hy.title + (hy.detail ? ' — ' + hy.detail : '')));
+          var hli = el('li');
+          hli.appendChild(el('strong', '', '#' + hy.rank + ' ' + hy.title + (hy.strength ? ' (' + hy.strength + ')' : '')));
+          rcRows(hli, hy.rows);
+          rcChart(hli, hy.chart, 'Cause against symptom: ' + hy.title);
+          hul.appendChild(hli);
         }
         box.appendChild(hul);
+      }
+      rcChart(box, rc.chart, 'Not explained: what changed');
+      for (var gi = 0; rc.groups && gi < rc.groups.length; gi++) {
+        var group = rc.groups[gi];
+        if (group.title) box.appendChild(el('h4', '', group.title));
+        var gul = group.title ? el('ul', 'light-list') : box;
+        for (var ii3 = 0; ii3 < group.items.length; ii3++) {
+          var gli = el(group.title ? 'li' : 'p', group.title ? '' : 'light-muted', group.items[ii3].text);
+          rcLines(gli, group.items[ii3].details);
+          gul.appendChild(gli);
+        }
+        if (gul !== box) box.appendChild(gul);
       }
       return box;
     }
@@ -1434,7 +1474,7 @@ const lightDashboardScript = `(function () {
       if (payload.scalability) {
         var sc = payload.scalability;
         var info = [];
-        if (sc.knee_at_vusers) info.push('Throughput knee at ' + sc.knee_at_vusers + ' VUsers');
+        if (sc.knee_at_vusers) info.push('Throughput knee ' + (sc.knee_last_good_vusers ? 'between ' + sc.knee_last_good_vusers + ' and ' : 'at ') + sc.knee_at_vusers + ' VUsers');
         if (sc.sla_crossed_at_vusers) info.push('SLA crossed at ' + sc.sla_crossed_at_vusers + ' VUsers');
         if (info.length) box.appendChild(el('p', '', info.join(' · ')));
         if (sc.points && sc.points.length) {

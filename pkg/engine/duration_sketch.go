@@ -227,6 +227,22 @@ func (s *DurationSketch) valueAtRank(rank uint64) float64 {
 	return s.max
 }
 
+// Buckets gives each value the sketch holds, within the relative accuracy, and
+// how many durations it stands for, from the lowest.
+func (s *DurationSketch) Buckets(yield func(value float64, count uint64) bool) {
+	if s == nil || s.count == 0 {
+		return
+	}
+	if s.zero > 0 && !yield(0, s.zero) {
+		return
+	}
+	for i, n := range s.bins {
+		if n > 0 && !yield(math.Min(s.max, math.Max(s.min, durationSketchValue(s.offset+i))), n) {
+			return
+		}
+	}
+}
+
 // Merge adds other's values to s. It is exact: merging in any order gives the
 // same sketch.
 func (s *DurationSketch) Merge(other *DurationSketch) {

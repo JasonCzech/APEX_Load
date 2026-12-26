@@ -16,6 +16,7 @@ kept for planning or audit context only.
 | [REPORT_BUILDER_GUIDE.md](REPORT_BUILDER_GUIDE.md) | Current | Run report builder: captured vs server-rendered blocks, drafts, project templates, HTML/PDF/Word/PowerPoint exports, `apexctl report`, run-end generation, limits and permissions |
 | [Browser intelligence workflows](guides/BROWSER_INTELLIGENCE_WORKFLOWS.md) | Current | Consolidated browser document/resource/interaction evidence, HAR downloads/exports, findings, scores, journeys, heatmaps, CLI and MCP |
 | [HTTP/3 and QUIC](guides/HTTP3_AND_QUIC.md) | Preview | Version policies, QUIC settings, import mapping, results, operator enablement, egress and UDP buffers |
+| [Device provider capabilities](guides/DEVICE_PROVIDER_CAPABILITIES.md) | Reference | What BrowserStack, Kobiton and AWS Device Farm document for Appium device observers, the two unverified adapters, and what a live account must confirm |
 | [Telemetry budget policy receipts](guides/TELEMETRY_POLICY_RECEIPTS.md) | Current | Immutable run budgets, multi-segment transitions, digest verification, live/archive inspection and diagnostic limits |
 | [Scenario and queued-run authoring fidelity](guides/AUTHORING_SCENARIO_FIDELITY.md) | Current | Whole-section settings, `ETag`/`If-Match` CAS, Contract v2 receipts, `ScenarioValidationContext`, and revised queued copies |
 | [ADMIN_USER_GUIDE.md](ADMIN_USER_GUIDE.md) | Current | Administrator tasks, library assignments, and project secrets |
@@ -29,7 +30,7 @@ kept for planning or audit context only.
 | [HELP_DSL_OPERATOR_GUIDE.md](HELP_DSL_OPERATOR_GUIDE.md) | Current | Canonical DSL templating, execution, examples, and migration guidance for LoadRunner and JMeter operators |
 | [RECORDING_PROFILES.md](RECORDING_PROFILES.md) | Current | Project recording profiles and VuGen recording-option mappings |
 | [AI_ASSISTED_WORKFLOWS.md](AI_ASSISTED_WORKFLOWS.md) | Current | Governed deterministic assisted-authoring workflows, MCP server integration, and API contract |
-| [LLM_PERFORMANCE_TESTING.md](LLM_PERFORMANCE_TESTING.md) | Current | LLM inference benchmarking (`llm_request`), TTFT/TPOT/ITL telemetry, capacity sweeps, latency decomposition, A/B comparisons, and `signatures.v2` RCA |
+| [LLM_PERFORMANCE_TESTING.md](LLM_PERFORMANCE_TESTING.md) | Current | LLM inference benchmarking (`llm_request`), TTFT/TPOT/ITL telemetry, capacity sweeps, latency decomposition, A/B comparisons, and the inference root-cause signatures |
 | [recording-agent.md](recording-agent.md) | Current | Local browser Recording Agent |
 
 ## Operations and deployment

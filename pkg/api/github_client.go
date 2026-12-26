@@ -137,7 +137,7 @@ func (c *githubClient) doJSON(ctx context.Context, method, apiPath string, query
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return &githubAPIError{StatusCode: resp.StatusCode, Message: strings.TrimSpace(string(snippet)), URL: redactURL(endpoint)}
+		return &githubAPIError{StatusCode: resp.StatusCode, Message: strings.TrimSpace(string(snippet)), URL: redactURL(endpoint), RetryAfter: githubRetryAfter(resp, string(snippet), time.Now())}
 	}
 	if out != nil {
 		payload, err := io.ReadAll(io.LimitReader(resp.Body, githubRemoteJSONMaxBytes+1))
@@ -158,6 +158,36 @@ type githubAPIError struct {
 	StatusCode int
 	Message    string
 	URL        string
+	// RetryAfter is how long GitHub asks its caller to wait; zero unless a rate
+	// limit refused the request.
+	RetryAfter time.Duration
+}
+
+const (
+	// githubRateLimitWait is the least GitHub asks for after a secondary rate
+	// limit that names no time, and githubRateLimitMaxWait the window of the
+	// primary one.
+	githubRateLimitWait    = time.Minute
+	githubRateLimitMaxWait = time.Hour
+)
+
+// githubRetryAfter is how long a refused request says to wait, zero when no rate
+// limit refused it. A secondary limit may say so in its message alone.
+func githubRetryAfter(resp *http.Response, message string, now time.Time) time.Duration {
+	if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusForbidden {
+		return 0
+	}
+	wait := time.Duration(0)
+	if seconds, err := strconv.ParseInt(strings.TrimSpace(resp.Header.Get("Retry-After")), 10, 32); err == nil && seconds > 0 {
+		wait = time.Duration(seconds) * time.Second
+	} else if resp.Header.Get("X-RateLimit-Remaining") == "0" {
+		if reset, err := strconv.ParseInt(strings.TrimSpace(resp.Header.Get("X-RateLimit-Reset")), 10, 64); err == nil {
+			wait = time.Unix(reset, 0).Sub(now)
+		}
+	} else if resp.StatusCode == http.StatusForbidden && !strings.Contains(strings.ToLower(message), "rate limit") {
+		return 0 // A permission it lacks.
+	}
+	return min(max(wait, githubRateLimitWait), githubRateLimitMaxWait)
 }
 
 func (e *githubAPIError) Error() string {
@@ -482,7 +512,10 @@ type githubCheckRun struct {
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
 	ExternalID string `json:"external_id"`
-	App        struct {
+	Output     struct {
+		Summary string `json:"summary"`
+	} `json:"output"`
+	App struct {
 		ID int64 `json:"id"`
 	} `json:"app"`
 }
@@ -651,6 +684,21 @@ func (c *githubClient) FindCheckRunByExternalID(ctx context.Context, owner, repo
 		}
 	}
 	return nil, fmt.Errorf("github check recovery exceeded %d pages", maxRecoveryPages)
+}
+
+// GetCheckRun reads a Check, with the summary it shows.
+func (c *githubClient) GetCheckRun(ctx context.Context, owner, repo string, checkRunID int64) (*githubCheckRun, error) {
+	if err := validateGitHubRepositoryCoordinates(owner, repo); err != nil {
+		return nil, err
+	}
+	if checkRunID <= 0 {
+		return nil, fmt.Errorf("github check run id is required")
+	}
+	var result githubCheckRun
+	if err := c.doJSON(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/%s/check-runs/%d", url.PathEscape(owner), url.PathEscape(repo), checkRunID), nil, nil, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 func (c *githubClient) UpdateCheckRun(ctx context.Context, owner, repo string, checkRunID int64, name, status, conclusion, summary, detailsURL string) (*githubCheckRun, error) {

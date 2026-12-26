@@ -47,7 +47,7 @@ import type { GeneratorAssignmentSettings } from '../../types/testConfiguration'
 import type { RuntimeSettingsOverride } from '../../types/runtimeSettings'
 import type { ScheduleClockChange } from '../../types/executionPlans'
 import type { PowerBIPublishResponse, PowerBIPublishStatusResponse } from '../../types/settings'
-import type { ExemplarPage, LiveTraceLinksRequest, LiveTraceLinksResponse, RcaAnalysisResponse, RcaCritique, RcaWindowLinks } from '../../types/rca'
+import type { ExemplarPage, LiveTraceLinksRequest, LiveTraceLinksResponse, RcaAnalysisRequest, RcaAnalysisResponse, RcaCritique, RcaHistory, RcaHypothesisCharts, RcaRevisionDiff, RcaWindowLinks } from '../../types/rca'
 import type { ArchiveTransactionWaterfall, ArchiveTransactionWaterfallParams } from '../../types/timeAnatomy'
 import type { ArchiveIterationWaterfall, ArchiveIterationWaterfallParams } from '../../types/iterationReplay'
 import type { ArchiveLatencyDistribution, ArchiveLatencyDistributionQuery } from '../../types/latencyDistribution'
@@ -833,14 +833,52 @@ export function useTestApi() {
   )
 
   const requestRootCauseAnalysis = useCallback(
-    (id: string, body: { enrich?: boolean; baseline_test_id?: string } = {}, options?: ApiCallOptions) =>
+    (id: string, body: RcaAnalysisRequest = {}, options?: ApiCallOptions) =>
       request<RcaAnalysisResponse>(`/tests/${encodeURIComponent(id)}/archive/root-cause/analyses`, withCallOptions({ method: 'POST', body: JSON.stringify(body) }, options)),
+    [],
+  )
+
+  const cancelRootCauseAnalysis = useCallback(
+    (id: string, analysisId: string, options?: ApiCallOptions) =>
+      request<RcaAnalysisResponse>(`/tests/${encodeURIComponent(id)}/archive/root-cause/analyses/${encodeURIComponent(analysisId)}/cancel`, withCallOptions({ method: 'POST' }, options)),
     [],
   )
 
   const getRootCauseCritiques = useCallback(
     (id: string, analysisId: string, options?: ApiCallOptions) =>
       request<{ critiques: RcaCritique[] }>(`/tests/${encodeURIComponent(id)}/archive/root-cause/analyses/${encodeURIComponent(analysisId)}/critiques`, withCallOptions(undefined, options)),
+    [],
+  )
+
+  const getRootCauseCharts = useCallback(
+    (id: string, analysisId: string, hypothesis: string, options?: ApiCallOptions) =>
+      request<RcaHypothesisCharts>(`/tests/${encodeURIComponent(id)}/archive/root-cause/analyses/${encodeURIComponent(analysisId)}/charts${buildQuery({ hypothesis })}`, withCallOptions(undefined, options)),
+    [],
+  )
+
+  // getRootCauseHandoff is one hypothesis as a ticket, in Markdown.
+  const getRootCauseHandoff = useCallback(async (id: string, analysisId: string, hypothesis: string): Promise<string> => {
+    const response = await apiFetch(`/tests/${encodeURIComponent(id)}/archive/root-cause/analyses/${encodeURIComponent(analysisId)}/handoff${buildQuery({ hypothesis, format: 'markdown' })}`)
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null)
+      throw new Error(typeof payload?.error === 'string' ? payload.error : response.statusText || 'The ticket could not be read')
+    }
+    return response.text()
+  }, [])
+
+  // getRootCauseHistory is what the analyses of a scenario's runs found, as it
+  // was known at run.
+  const getRootCauseHistory = useCallback(
+    (projectId: string, scenarioId: string, query: { run?: string; limit?: number }, options?: ApiCallOptions) =>
+      request<RcaHistory>(`/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/root-cause/history${buildQuery(query)}`, withCallOptions(undefined, options)),
+    [],
+  )
+
+  // getRootCauseRevisionDiff compares an analysis with another of the run, or
+  // with the one before it.
+  const getRootCauseRevisionDiff = useCallback(
+    (id: string, analysisId: string, options?: ApiCallOptions, against?: string) =>
+      request<RcaRevisionDiff>(`/tests/${encodeURIComponent(id)}/archive/root-cause/analyses/${encodeURIComponent(analysisId)}/diff${buildQuery({ against })}`, withCallOptions(undefined, options)),
     [],
   )
 
@@ -1137,12 +1175,17 @@ export function useTestApi() {
       getRootCauseAssessment,
       getRootCauseAnalysis,
       requestRootCauseAnalysis,
+      cancelRootCauseAnalysis,
       getTestArchiveExemplars,
       getTestArchiveLatencyDistribution,
       getLiveTraceLinks,
       getTestArchiveTransactionWaterfall,
       getTestArchiveIterationWaterfall,
       getRootCauseCritiques,
+      getRootCauseCharts,
+      getRootCauseHandoff,
+      getRootCauseHistory,
+      getRootCauseRevisionDiff,
       getRootCauseWindowLinks,
       listTestNotes,
       createTestNote,
@@ -1247,12 +1290,17 @@ export function useTestApi() {
       getRootCauseAssessment,
       getRootCauseAnalysis,
       requestRootCauseAnalysis,
+      cancelRootCauseAnalysis,
       getTestArchiveExemplars,
       getTestArchiveLatencyDistribution,
       getLiveTraceLinks,
       getTestArchiveTransactionWaterfall,
       getTestArchiveIterationWaterfall,
       getRootCauseCritiques,
+      getRootCauseCharts,
+      getRootCauseHandoff,
+      getRootCauseHistory,
+      getRootCauseRevisionDiff,
       getRootCauseWindowLinks,
       listTestNotes,
       createTestNote,

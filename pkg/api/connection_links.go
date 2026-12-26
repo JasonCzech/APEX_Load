@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -52,6 +51,10 @@ type ConnectionLinkSettings struct {
 	// WindowTemplate opens a time window of a run in the product, without a
 	// trace or an entity: {from_utc} and {to_utc} only.
 	WindowTemplate string `json:"window_template,omitempty"`
+	// EntityTemplate opens a monitored entity in the product, optionally at a
+	// time: {entity_id}, and {from_utc} and {to_utc}. It has no default, and
+	// without it there are no entity links.
+	EntityTemplate string `json:"entity_template,omitempty"`
 }
 
 // connectionLinkTarget is a connection's hosts and default trace template,
@@ -170,37 +173,69 @@ func (t *connectionLinkTarget) windowTemplate(settings ConnectionLinkSettings) s
 	return t.defaultWindow(settings)
 }
 
-// validateConnectionLinkSettings checks the UI URL and the templates in
-// effect, which are the connection's defaults when none is saved.
+// Settings a link problem names.
+const (
+	linkSettingUIURL          = "ui_url"
+	linkSettingTraceTemplate  = "trace_template"
+	linkSettingWindowTemplate = "window_template"
+	linkSettingEntityTemplate = "entity_template"
+)
+
+// connectionLinkFault is a link setting that does not fit its connection. The
+// links of the others are still made.
+type connectionLinkFault struct{ setting, reason string }
+
+// validateConnectionLinkSettings is the first of connectionLinkFaults as an error.
 func validateConnectionLinkSettings(target *connectionLinkTarget, settings ConnectionLinkSettings) error {
+	faults := connectionLinkFaults(target, settings)
+	if len(faults) == 0 {
+		return nil
+	}
+	return errors.New(faults[0].setting + ": " + faults[0].reason)
+}
+
+// connectionLinkFaults checks the UI URL and the templates in effect, which are
+// the connection's defaults when none is saved.
+func connectionLinkFaults(target *connectionLinkTarget, settings ConnectionLinkSettings) []connectionLinkFault {
+	var out []connectionLinkFault
+	fault := func(setting, reason string) { out = append(out, connectionLinkFault{setting, reason}) }
+	// check reports a template that names one of the refused placeholders or is no
+	// valid link to the connection.
+	check := func(setting, template string, refused ...string) {
+		for _, name := range refused {
+			if strings.Contains(template, "{"+name+"}") {
+				fault(setting, "it cannot use {"+name+"}")
+				return
+			}
+		}
+		if err := deeplink.Validate(template, target.allowedHosts(settings)); err != nil {
+			fault(setting, err.Error())
+		}
+	}
 	if raw := strings.TrimSpace(settings.UIURL); raw != "" {
 		if !target.acceptsUIURL {
-			return errors.New("ui_url applies only to Elasticsearch (Kibana) connections")
-		}
-		// Braces would put placeholders into the default template's path.
-		u, err := url.Parse(raw)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(raw) > 2048 || strings.ContainsAny(raw, "{} \t\r\n") {
-			return errors.New("ui_url must be an https origin with an optional path")
+			fault(linkSettingUIURL, "it applies only to Elasticsearch (Kibana) connections")
+		} else if u, err := url.Parse(raw); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(raw) > 2048 || strings.ContainsAny(raw, "{} \t\r\n") {
+			// Braces would put placeholders into the default template's path.
+			fault(linkSettingUIURL, "it must be an https origin with an optional path")
 		}
 	}
 	if template := target.traceTemplate(settings); template != "" {
-		if err := deeplink.Validate(template, target.allowedHosts(settings)); err != nil {
-			return err
-		}
+		check(linkSettingTraceTemplate, template)
 	}
 	if template := target.windowTemplate(settings); template != "" {
 		// A window link opens a time range; a run's windows name no trace
 		// and no entity, so a template that needs one would never expand.
-		for _, name := range []string{deeplink.TraceID, deeplink.EntityID} {
-			if strings.Contains(template, "{"+name+"}") {
-				return fmt.Errorf("window_template cannot use {%s}", name)
-			}
-		}
-		if err := deeplink.Validate(template, target.allowedHosts(settings)); err != nil {
-			return err
+		check(linkSettingWindowTemplate, template, deeplink.TraceID, deeplink.EntityID)
+	}
+	if template := settings.EntityTemplate; template != "" {
+		if !strings.Contains(template, "{"+deeplink.EntityID+"}") {
+			fault(linkSettingEntityTemplate, "it must use {entity_id}")
+		} else {
+			check(linkSettingEntityTemplate, template, deeplink.TraceID)
 		}
 	}
-	return nil
+	return out
 }
 
 // loadConnectionLinkSettings reads the latest saved settings and revision;
@@ -240,6 +275,9 @@ type ConnectionLinksResponse struct {
 	TraceTemplate string                 `json:"effective_trace_template,omitempty"`
 	// WindowTemplate is the window template in effect, if any.
 	WindowTemplate string `json:"effective_window_template,omitempty"`
+	// Problem says why a template in effect no longer fits the connection, as
+	// after its address changed: reports have no such links until it is fixed.
+	Problem string `json:"problem,omitempty"`
 }
 
 // connectionLinksRequest is a PUT body; Revision is the one being replaced.
@@ -270,7 +308,7 @@ func (s *Server) handleConnectionLinks(w http.ResponseWriter, r *http.Request) {
 		if !decodeJSONBody(w, r, &request) {
 			return
 		}
-		next := ConnectionLinkSettings{UIURL: strings.TrimSpace(request.UIURL), TraceTemplate: strings.TrimSpace(request.TraceTemplate), WindowTemplate: strings.TrimSpace(request.WindowTemplate)}
+		next := ConnectionLinkSettings{UIURL: strings.TrimSpace(request.UIURL), TraceTemplate: strings.TrimSpace(request.TraceTemplate), WindowTemplate: strings.TrimSpace(request.WindowTemplate), EntityTemplate: strings.TrimSpace(request.EntityTemplate)}
 		if err := validateConnectionLinkSettings(target, next); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -288,7 +326,11 @@ func (s *Server) handleConnectionLinks(w http.ResponseWriter, r *http.Request) {
 		s.recordAuditEvent(r, "connection_links.save", "success", "connection_links", saved.ID, project, map[string]any{"revision": saved.Revision, "kind": kind})
 		settings, revision = next, saved.Revision
 	}
-	writeJSON(w, http.StatusOK, ConnectionLinksResponse{Kind: kind, ConnectionID: connectionID, Revision: revision, Settings: settings, TraceTemplate: target.traceTemplate(settings), WindowTemplate: target.windowTemplate(settings)})
+	response := ConnectionLinksResponse{Kind: kind, ConnectionID: connectionID, Revision: revision, Settings: settings, TraceTemplate: target.traceTemplate(settings), WindowTemplate: target.windowTemplate(settings)}
+	if err := validateConnectionLinkSettings(target, settings); err != nil {
+		response.Problem = err.Error()
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 // ExemplarLink opens one exemplar's trace in a provider.
@@ -388,9 +430,31 @@ func (s *Server) runLinkConnections(test *ManagedTest) ([]runLinkConnection, err
 	return out, nil
 }
 
+// RunLinkProblem says why a run's connection has fewer links than it is set up
+// for: a link setting that no longer fits it, whose links alone are missing.
+type RunLinkProblem struct {
+	Provider     string `json:"provider"`
+	ConnectionID string `json:"connection_id"`
+	// Setting is ui_url, trace_template, window_template or entity_template.
+	Setting string `json:"setting"`
+	Reason  string `json:"reason"`
+}
+
+// runLinkProblems are the connections' link settings that no longer fit them, whose
+// templates compileRunLinkTargets leaves out.
+func runLinkProblems(connections []runLinkConnection) []RunLinkProblem {
+	var out []RunLinkProblem
+	for _, c := range connections {
+		for _, f := range connectionLinkFaults(c.target, c.settings) {
+			out = append(out, RunLinkProblem{Provider: c.provider, ConnectionID: c.connectionID, Setting: f.setting, Reason: f.reason})
+		}
+	}
+	return out
+}
+
 // compileRunLinkTargets compiles one template of each of a run's
 // connections; a connection without that template, or whose saved template
-// no longer fits its hosts, has no links.
+// no longer fits its hosts, has no links (runLinkProblems).
 func compileRunLinkTargets(connections []runLinkConnection, template func(runLinkConnection) string) []traceLinkTarget {
 	var out []traceLinkTarget
 	for _, connection := range connections {
@@ -466,6 +530,40 @@ func (s *Server) handleGetRCAWindowLinks(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, out)
 }
 
+var errArchivedExemplarInvalid = errors.New("archived exemplar is invalid")
+
+// forEachArchivedExemplar calls visit for each exemplar of a run, with its place
+// in the archive's file order. The manifest must name an exemplars file.
+func forEachArchivedExemplar(record *storage.RunArchiveRecord, manifest *RunArchiveManifest, visit func(seq int, exemplar ArchiveExemplar)) error {
+	file, _, err := openArchiveArtifactForRead(record.ArchivePath, manifest.ExemplarsFile)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	for seq := 0; scanner.Scan(); seq++ {
+		var exemplar ArchiveExemplar
+		if err := json.Unmarshal(scanner.Bytes(), &exemplar); err != nil {
+			return errArchivedExemplarInvalid
+		}
+		visit(seq, exemplar)
+	}
+	return scanner.Err()
+}
+
+// linkExemplar adds the links that open an exemplar's trace in each target.
+func linkExemplar(exemplar ArchiveExemplar, targets []traceLinkTarget) LinkedExemplar {
+	linked := LinkedExemplar{ArchiveExemplar: exemplar, Links: []ExemplarLink{}}
+	values := deeplink.Values{TraceID: exemplar.TraceID, From: exemplar.Timestamp.Add(-exemplarLinkWindow), To: exemplar.Timestamp.Add(exemplarLinkWindow)}
+	for _, t := range targets {
+		if link, err := t.template.Expand(values); err == nil {
+			linked.Links = append(linked.Links, ExemplarLink{Provider: t.provider, ConnectionID: t.connectionID, URL: link})
+		}
+	}
+	return linked
+}
+
 // handleGetRunArchiveExemplars pages through a run's post-run exemplars,
 // optionally for one group, transaction name, population, reason and time
 // window, each with deep links into the run's trace providers. sort is
@@ -527,28 +625,12 @@ func (s *Server) handleGetRunArchiveExemplars(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	file, _, err := openArchiveArtifactForRead(record.ArchivePath, manifest.ExemplarsFile)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to read archive exemplars")
-		return
-	}
-	defer file.Close()
 	// Exemplars are read from the archive; links are secondary, so a link
 	// settings failure leaves them unlinked rather than failing the page.
 	targets, err := s.runTraceLinkTargets(test)
 	if err != nil {
 		slog.Warn("exemplar trace links unavailable", "test_id", test.ID, "error", err)
 		out.LinksUnavailable, targets = true, nil
-	}
-	link := func(exemplar ArchiveExemplar) LinkedExemplar {
-		linked := LinkedExemplar{ArchiveExemplar: exemplar, Links: []ExemplarLink{}}
-		values := deeplink.Values{TraceID: exemplar.TraceID, From: exemplar.Timestamp.Add(-exemplarLinkWindow), To: exemplar.Timestamp.Add(exemplarLinkWindow)}
-		for _, t := range targets {
-			if link, err := t.template.Expand(values); err == nil {
-				linked.Links = append(linked.Links, ExemplarLink{Provider: t.provider, ConnectionID: t.connectionID, URL: link})
-			}
-		}
-		return linked
 	}
 	// The default order ranks the whole file but keeps only the page's
 	// offset+limit best, so memory follows the page, not the archive.
@@ -559,43 +641,40 @@ func (s *Server) handleGetRunArchiveExemplars(w http.ResponseWriter, r *http.Req
 		keep = math.MaxInt
 	}
 	top := &exemplarTopK{k: keep}
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
-	for seq := 0; scanner.Scan(); seq++ {
-		var exemplar ArchiveExemplar
-		if err := json.Unmarshal(scanner.Bytes(), &exemplar); err != nil {
-			writeError(w, http.StatusInternalServerError, "archived exemplar is invalid")
-			return
-		}
+	err = forEachArchivedExemplar(record, manifest, func(seq int, exemplar ArchiveExemplar) {
 		if len(nameSet) > 0 {
 			if _, ok := nameSet[exemplar.Name]; !ok {
-				continue
+				return
 			}
 		}
 		if group != "" && exemplar.Group != group || population != "" && exemplar.Population != population ||
 			reason != "" && exemplar.Reason != reason ||
 			!scope.matchesTimestamp(exemplar.Timestamp) ||
 			(matcher != nil && !matcher.matchesTimestamp(exemplar.Timestamp.UTC())) {
-			continue
+			return
 		}
 		out.Total++
 		if order == exemplarSortDuration {
 			top.offer(rankedExemplar{ArchiveExemplar: exemplar, seq: seq})
-			continue
+			return
 		}
 		if out.Total <= page.Offset || len(out.Exemplars) >= page.Limit {
-			continue
+			return
 		}
-		out.Exemplars = append(out.Exemplars, link(exemplar))
+		out.Exemplars = append(out.Exemplars, linkExemplar(exemplar, targets))
+	})
+	if errors.Is(err, errArchivedExemplarInvalid) {
+		writeError(w, http.StatusInternalServerError, errArchivedExemplarInvalid.Error())
+		return
 	}
-	if err := scanner.Err(); err != nil {
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to read archive exemplars")
 		return
 	}
 	if order == exemplarSortDuration {
 		ranked := top.ranked()
 		for index := page.Offset; index < len(ranked) && len(out.Exemplars) < page.Limit; index++ {
-			out.Exemplars = append(out.Exemplars, link(ranked[index].ArchiveExemplar))
+			out.Exemplars = append(out.Exemplars, linkExemplar(ranked[index].ArchiveExemplar, targets))
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

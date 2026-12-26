@@ -154,6 +154,8 @@ import { useSectionListKeys } from './ux/useSectionListKeys'
 // Loaded only when a system administrator opens it, to keep it out of the Settings chunk.
 const DatabaseBrowserPage = lazy(() => import('./DatabaseBrowserPage'))
 const ControllersPage = lazy(() => import('./ControllersPage'))
+const RcaMappings = lazy(() => import('./rca/RcaMappings'))
+const RcaMetricKinds = lazy(() => import('./rca/RcaMetricKinds'))
 const AdminSupportSettingsPanel = lazy(() => import('./AdminSupportSettingsPanel'))
 
 const NOTIFICATION_FORMAT_OPTIONS = [
@@ -1432,6 +1434,7 @@ export default function SettingsPage({
     analysis: selectedProject?.settings?.analysis?.revision ? `Revision ${selectedProject.settings.analysis.revision}` : 'Not set',
     redaction: `${customRuleCount} rule${customRuleCount === 1 ? '' : 's'}`,
     'analysis-policies': selectedProject ? selectedProject.name : 'Select project',
+    'rca-mappings': selectedProject ? selectedProject.name : 'Select project',
   }), [customRuleCount, projectDraftGitHubEnabled, projects.length, selectedProject])
   const integrationSubsectionSummaries = useMemo<Record<IntegrationSettingsSubsectionId, string>>(() => ({
     'elk-capture': activeProject?.name || 'Project scoped',
@@ -1934,7 +1937,7 @@ export default function SettingsPage({
         ...prev,
         archive_retention: { ...prev.archive_retention, enabled: Boolean(value) },
       }))
-    } else if (key === 'default_retention_days' || key === 'har_retention_days') {
+    } else if (key === 'default_retention_days' || key === 'har_retention_days' || key === 'device_evidence_retention_days') {
       const field = `archive_retention.${key}`
       updateCapacityDraftNumber(field, String(value), parsed => {
         setSettings(prev => ({
@@ -5659,6 +5662,19 @@ export default function SettingsPage({
               {renderFieldIssues('archive_retention.har_retention_days')}
               <div className="setting-row">
                 <div className="setting-info">
+                  <label className="setting-label" htmlFor={fieldDomId('archive_retention.device_evidence_retention_days')}>Device evidence retention days</label>
+                  <span id={fieldDescId('archive_retention.device_evidence_retention_days')} className="setting-desc">Device screen recordings and screenshots can show personal data, so they are served for this many days after a run (7 by default).</span>
+                </div>
+                <input id={fieldDomId('archive_retention.device_evidence_retention_days')} {...fieldAccessibility('archive_retention.device_evidence_retention_days', fieldDescId('archive_retention.device_evidence_retention_days'))} aria-label="Device evidence retention days"
+                  className="settings-input settings-input-number"
+                  inputMode="numeric"
+                  value={capacityFieldDrafts['archive_retention.device_evidence_retention_days'] ?? String(settings.archive_retention.device_evidence_retention_days ?? 7)}
+                  onChange={event => updateArchiveRetention('device_evidence_retention_days', event.target.value)}
+                />
+              </div>
+              {renderFieldIssues('archive_retention.device_evidence_retention_days')}
+              <div className="setting-row">
+                <div className="setting-info">
                   <label className="setting-label" htmlFor={fieldDomId('archive_retention.har_artifact_dir')}>HAR Artifact Directory</label>
                   <span id={fieldDescId('archive_retention.har_artifact_dir')} className="setting-desc">Optional runtime directory swept for retained browser HAR artifacts. Leave blank to use the controller default.</span>
                 </div>
@@ -6644,7 +6660,25 @@ export default function SettingsPage({
                   <AnalysisPoliciesPanel key={selectedProject.id} projectId={selectedProject.id} canEdit={canManageScripts || canManageProjects || canManageSystem} />
                 </section>
 
-                {activeProjectSubsection !== 'catalog' && activeProjectSubsection !== 'analysis-policies' && activeProjectSubsection !== 'analysis' && (
+                <section
+                  id="settings-projects-panel-rca-mappings"
+                  className="settings-subpanel"
+                  role="tabpanel"
+                  aria-labelledby="settings-projects-tab-rca-mappings"
+                  hidden={activeProjectSubsection !== 'rca-mappings'}
+                >
+                  {activeSection === 'projects' && activeProjectSubsection === 'rca-mappings' && (
+                    <LazyLoadBoundary title="The root-cause mappings could not be loaded.">
+                      <Suspense fallback={<LoadingState what="root-cause mappings" inline />}>
+                        <RcaMappings key={selectedProject.id} projectId={selectedProject.id} canEdit={canManageScripts || canManageProjects || canManageSystem} />
+                        <h3>What metrics measure</h3>
+                        <RcaMetricKinds key={`${selectedProject.id}-metrics`} projectId={selectedProject.id} canEdit={canManageScripts || canManageProjects || canManageSystem} />
+                      </Suspense>
+                    </LazyLoadBoundary>
+                  )}
+                </section>
+
+                {activeProjectSubsection !== 'catalog' && activeProjectSubsection !== 'analysis-policies' && activeProjectSubsection !== 'rca-mappings' && activeProjectSubsection !== 'analysis' && (
                   <div className="settings-subsection settings-subsection-actions">
                     {projectDraftValidationError && <p className="settings-error-inline">{projectDraftValidationError}</p>}
                     {!canManageProjects && <p className="settings-error-inline">Current session can view this project but cannot change project governance.</p>}

@@ -387,12 +387,12 @@ func TestGraphsHonourTheTimelineCardWindow(t *testing.T) {
 	}
 	def, _ := normalizeReportDefinitionShape(ReportDefinition{Name: "W", BaseProfile: "engineer", Blocks: []ReportBlockRef{{ID: "b1", Block: "card.run_shape", View: steadyView()}}})
 	profile, _ := reportProfileForDefinition(def)
-	for _, spec := range reportSectionChartSpecs("graphs", report, profile.definition) {
+	for _, spec := range reportSectionChartSpecs("graphs", report, profile) {
 		if len(spec.Series) > 0 && len(spec.Series[0].Values) != 3 {
 			t.Fatalf("%s draws %d points, want the 3 steady intervals", spec.ID, len(spec.Series[0].Values))
 		}
 	}
-	whole := reportSectionChartSpecs("graphs", report, nil)
+	whole := reportSectionChartSpecs("graphs", report, RunArchiveReportProfile{})
 	if len(whole) == 0 || len(whole[0].Series[0].Values) != 6 {
 		t.Fatalf("whole-run graphs = %+v", whole)
 	}

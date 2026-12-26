@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-
+	"strconv"
 	"strings"
 	"time"
 
@@ -179,7 +179,7 @@ func loadCanonicalMonitorData(ctx context.Context, store storage.RunMonitorStore
 					}
 					first = firstDiagnostic.TimestampUTC
 				}
-				d = projectPrometheusDiagnostic(d, first, job)
+				d = projectPrometheusDiagnostic(d, first, job, h.Key)
 			}
 			out.Evidence = append(out.Evidence, d)
 			out.EvidenceSources = append(out.EvidenceSources, sources[h.JobID])
@@ -189,16 +189,34 @@ func loadCanonicalMonitorData(ctx context.Context, store storage.RunMonitorStore
 	return out, nil
 }
 
+// Properties of an archived alert or target that fired or was down: when those
+// times began (the first and the latest, comma-separated) and how many there
+// were.
+const (
+	diagnosticFaultStarts = "fault_starts_utc"
+	diagnosticFaultCount  = "fault_count"
+)
+
 // Successful current-state snapshots establish absence, not historical resolution.
 // Derive this projection from durable receipts without altering retry content.
-func projectPrometheusDiagnostic(d monitorprovider.Diagnostic, first time.Time, job storage.RunMonitorJob) monitorprovider.Diagnostic {
+func projectPrometheusDiagnostic(d monitorprovider.Diagnostic, first time.Time, job storage.RunMonitorJob, key string) monitorprovider.Diagnostic {
 	properties := make(map[string]string, len(d.Properties)+3)
 	for key, value := range d.Properties {
 		properties[key] = value
 	}
 	properties["first_observed_utc"] = first.UTC().Format(time.RFC3339Nano)
 	properties["last_observed_utc"] = d.TimestampUTC.UTC().Format(time.RFC3339Nano)
-	key := "targets"
+	if times, known := job.PrometheusDiagnosticTimes[key]; known {
+		starts := make([]string, 0, len(times.Faults))
+		for _, at := range times.Faults {
+			starts = append(starts, at.UTC().Format(time.RFC3339Nano))
+		}
+		if len(starts) > 0 {
+			properties[diagnosticFaultStarts] = strings.Join(starts, ",")
+		}
+		properties[diagnosticFaultCount] = strconv.Itoa(times.FaultCount)
+	}
+	key = "targets"
 	if d.Kind == "alert" {
 		key = "alerts"
 	}
@@ -285,7 +303,7 @@ func (s *Server) persistProviderMonitorBatch(ctx context.Context, job storage.Ru
 func scrubTextBounded(value string, limit int) string {
 	value = scrub.Value(value, scrub.Policy{})
 	if len(value) > limit {
-		value = value[:limit]
+		value = strings.ToValidUTF8(value[:limit], "")
 	}
 	return value
 }

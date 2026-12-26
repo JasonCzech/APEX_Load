@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/scriptdisclosure"
 )
 
@@ -28,14 +29,18 @@ func captureBaselineComparisonMetadata(p *RunArchiveProvenance, test *ManagedTes
 		g.RuntimeState = ""
 		g.EndedAt = nil
 		g.EffectiveEndAt = nil
+		// Neither the app build nor how the run was given it is setup.
+		g.DeviceApp = nil
+		g.RuntimeSettings = runtimeSettingsWithoutDeviceApp(g.RuntimeSettings)
 		groups = append(groups, g)
 	}
-	scripts := map[string]string{}
+	scripts, flows := map[string]string{}, map[string]string{}
 	for _, g := range test.Groups {
 		if g.script != nil {
 			if projected, err := scriptdisclosure.Project(g.script); err == nil {
 				projected.ID, projected.Name, projected.ProjectID = "", "", ""
-				scripts[g.Name] = comparisonDigest(projected)
+				projected.Config.Appium.App = dsl.AppiumAppConfig{}
+				scripts[g.Name], flows[g.Name] = comparisonDigest(projected), workloadFlowDigest(projected)
 			}
 		}
 	}
@@ -44,8 +49,12 @@ func captureBaselineComparisonMetadata(p *RunArchiveProvenance, test *ManagedTes
 		Groups  []TestGroup
 		Runtime any
 		Scripts map[string]string
-	}{groups, p.RuntimeSettings, scripts})
+	}{groups, runtimeSettingsWithoutDeviceApp(p.RuntimeSettings), scripts})
 	p.Workload = frozenWorkloadKey(p, test, scripts)
+	for name, group := range p.Workload.Groups {
+		group.FlowDigest = flows[name]
+		p.Workload.Groups[name] = group
+	}
 	p.ComparisonMetrics = map[string]BaselineMetricDefinition{}
 	for _, target := range externalMetricTargetsForTest(test) {
 		parsed, err := url.Parse(target.URL)

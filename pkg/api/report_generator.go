@@ -219,12 +219,9 @@ var profileHTMLFuncMap = template.FuncMap{
 	"signedPct": func(value float64) string {
 		return fmt.Sprintf("%+.2f%%", value)
 	},
-	"rootCauseSource":    reportRootCauseSourceLabel,
 	"sectionTitle":       reportSectionTitle,
 	"telemetryExclusion": telemetryExclusionText,
 	"telemetryLabel":     telemetryReportLabel,
-	"rootCauseOutcome":   rcaHumanize,
-	"sub":                func(a, b int) int { return a - b },
 	"sevPill": func(severity string) string {
 		if strings.EqualFold(severity, "major") {
 			return "warn"
@@ -349,13 +346,21 @@ func buildRunArchiveReportRenderData(report *RunArchiveReport, profile RunArchiv
 		findings = normalizeReportFindings(findings)
 	}
 	inventoryRows, inventoryOverflow := manifestInventoryRows(manifest, 50)
-	// A report without an attached root cause renders the v1 summary, so the
+	// A report without an attached root cause renders the run summary, so the
 	// rca section is never blank.
 	rootCause := report.RootCauseView
 	if rootCause == nil && slices.Contains(profile.IncludedSections, "rca") {
-		v1 := reportRootCauseFromV1(buildRunRootCauseSummary(testID, report))
-		rootCause = &v1
+		rootCause = resolvedRootCauseOf(testID, report).View
 	}
+	if finding, ok := reportRootCauseFinding(rootCause, profile); ok && len(annotations.Findings) == 0 {
+		// After a breach, which the verdict rests on.
+		at := 0
+		if assessReportSLA(report).breached {
+			at = min(1, len(findings))
+		}
+		findings = slices.Insert(slices.Clone(findings), at, finding)
+	}
+	rootCause = reportRootCauseForProfile(rootCause, profile)
 
 	return runArchiveHTMLReportData{
 		GeneratedAt:                       reportGeneratedAt(),
@@ -395,7 +400,11 @@ func reportPresentationEvidenceGaps(report *RunArchiveReport, profileID string, 
 	}
 	var gaps []string
 	if verdict.Status == reportVerdictNotAssessed {
-		gaps = append(gaps, "Acceptance criteria were not configured; a pass/fail decision is unavailable.")
+		if archiveSLAState(report.Manifest) == archiveSLAUnknown {
+			gaps = append(gaps, "Whether acceptance criteria were configured is not recorded; a pass/fail decision is unavailable.")
+		} else {
+			gaps = append(gaps, "Acceptance criteria were not configured; a pass/fail decision is unavailable.")
+		}
 	}
 	if report.Completeness.ScorePct < 100 {
 		gaps = append(gaps, fmt.Sprintf("Archive evidence completeness is %.0f%%; review the completeness section before relying on missing signals.", report.Completeness.ScorePct))

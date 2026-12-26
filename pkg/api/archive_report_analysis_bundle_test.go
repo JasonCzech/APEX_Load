@@ -79,3 +79,44 @@ func TestRunArchiveAnalysisBundleRejectsIncompleteReportAndUnknownProfile(t *tes
 		t.Fatalf("unknown profile error = %v", err)
 	}
 }
+
+// A name from the system under test is text in every table, not a formula.
+func TestRunArchiveAnalysisBundleCellsAreNotFormulas(t *testing.T) {
+	formula := `=HYPERLINK("https://evil.example")`
+	report := samplePDFRunArchiveReport()
+	view := reportRootCauseFromV2(reportOnsetTestAssessment(), nil)
+	view.Hypotheses[0].Title, view.Hypotheses[0].Falsification = formula, "@"+formula
+	view.Causes = []ReportRootCauseCause{{Signature: "slow_query", Title: formula, Reason: "+1+1"}}
+	report.RootCauseView = &view
+	var output bytes.Buffer
+	if err := writeRunArchiveAnalysisBundle(report, &output, "engineer", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(output.Bytes()), int64(output.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	escaped := 0
+	for _, file := range archive.File {
+		if !strings.HasSuffix(file.Name, ".csv") {
+			continue
+		}
+		rows, err := csv.NewReader(bytes.NewReader(readDOCXTestPart(t, archive, file.Name))).ReadAll()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			for _, cell := range row {
+				if reportCSVSafeCell(cell) != cell {
+					t.Errorf("%s: %q", file.Name, cell)
+				}
+				if strings.HasPrefix(cell, "'") {
+					escaped++
+				}
+			}
+		}
+	}
+	if escaped < 4 {
+		t.Errorf("%d cells escaped", escaped)
+	}
+}

@@ -8,11 +8,13 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jasonczech/apexload/pkg/collectoragent"
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
 )
 
@@ -195,6 +197,11 @@ func TestEveryGovernedProviderHasAQualificationRecord(t *testing.T) {
 		}
 	}
 	for key, record := range records {
+		// A collector's management pack is not a governed provider, and may
+		// have a record too.
+		if slices.Contains(collectoragent.ManagementPacks(), record.Pack) {
+			continue
+		}
 		d, ok := monitorprovider.Lookup(record.Pack)
 		if !ok || !d.AcceptsProvider(record.Provider) {
 			t.Errorf("qualification record %s names an unknown provider/pack: %s/%s", key, record.Provider, record.Pack)
@@ -275,6 +282,9 @@ func qualificationTable(records map[string]qualificationRecord) string {
 	for _, provider := range providers {
 		record := records[provider]
 		label := provider
+		if provider == "ibm-mq" {
+			label = "IBM MQ"
+		}
 		if d, ok := monitorprovider.Lookup(record.Pack); ok {
 			label = d.Label
 			if len(d.AlternateProviderNames) > 0 {

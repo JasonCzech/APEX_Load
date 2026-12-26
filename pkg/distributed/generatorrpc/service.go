@@ -307,15 +307,21 @@ func assignedTestDuration(assignment assignedTest) time.Duration {
 }
 
 type transactionBuffer struct {
-	mu           sync.Mutex
-	slaJudge     *dsl.TransactionSLAJudge
+	mu       sync.Mutex
+	slaJudge *dsl.TransactionSLAJudge
+	// slaJudged: slaJudge has judged a sample. A judge with only the Appium
+	// built-in reports fleet SLA counts from then on, as the engine does.
+	slaJudged    bool
 	transactions []TransactionMetric
 	window       *transactionWindowAggregate
 	lastDrainAt  time.Time
 }
 
 type metricsAggregateSet struct {
-	BrowserDocuments  *protocol.BrowserDocumentSummary
+	BrowserDocuments *protocol.BrowserDocumentSummary
+	// Device is the window's device observer summary (engine
+	// MetricsSnapshot.Device), merged across the generator's groups.
+	Device            *protocol.DeviceSummary
 	MessagingProgress *protocol.MessagingProgressSnapshot
 	NativeVersion     uint32
 	Fleet             *MetricAggregate
@@ -517,10 +523,12 @@ func (a *transactionWindowAggregate) addWithSLA(tx TransactionMetric, fleetSLAAc
 		}
 		transactionName = acc.name
 	}
-	if target := strings.TrimSpace(tx.DependencyTarget); target != "" {
-		acc := boundedWindowAccumulator(a.dependencies, target)
+	if key := engine.DependencyMetricKey(tx.DependencyType, tx.DependencyTarget); key != "" {
+		acc := boundedWindowAccumulator(a.dependencies, key)
 		if acc.dependencyTarget == "" {
-			acc.dependencyTarget = acc.name
+			if acc.dependencyTarget = acc.name; acc.name == key {
+				acc.dependencyTarget = strings.TrimSpace(tx.DependencyTarget)
+			}
 		}
 		acc.add(tx)
 	}
@@ -878,11 +886,12 @@ func (b *transactionBuffer) RecordTransaction(result *protocol.Result) error {
 		ServerTelemetry:  cloneServerTelemetry(result.ServerTelemetry),
 		Snapshot:         cloneErrorSnapshot(result.Snapshot),
 	}
-	fleetSLAActive := b.slaJudge != nil && b.slaJudge.HasActiveTarget()
+	judging := b.slaJudge != nil && b.slaJudge.HasActiveTarget()
 	txSLAActive := false
+	judgedSample := false
 	var slaEligible, slaMissed int64
-	if fleetSLAActive {
-		txSLAActive = b.slaJudge.HasTargetFor(result.ActionName)
+	if judging {
+		txSLAActive = b.slaJudge.HasTargetForSample(result.ActionName, result.PropertyDimensions)
 		decision := b.slaJudge.JudgeResult(result)
 		switch decision.Judgement {
 		case dsl.TransactionSLAMet:
@@ -891,9 +900,16 @@ func (b *transactionBuffer) RecordTransaction(result *protocol.Result) error {
 			slaEligible = 1
 			slaMissed = 1
 		}
+		judgedSample = decision.Judgement == dsl.TransactionSLAExcludedError ||
+			decision.Judgement == dsl.TransactionSLAMet ||
+			decision.Judgement == dsl.TransactionSLAMissed
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if judgedSample {
+		b.slaJudged = true
+	}
+	fleetSLAActive := judging && (b.slaJudge.HasCriterionBeforeJudging() || b.slaJudged)
 	if b.window == nil {
 		b.window = newTransactionWindowAggregate()
 	}
@@ -905,6 +921,21 @@ func (b *transactionBuffer) RecordTransaction(result *protocol.Result) error {
 		b.transactions = b.transactions[:1024]
 	}
 	return nil
+}
+
+// fleetSLAActive reports whether the buffer's windows carry fleet SLA
+// counts: its judge has an authored target, or it has judged a sample under
+// the Appium built-in (an idle window then reports 0/0, not no SLA).
+func (b *transactionBuffer) fleetSLAActive() bool {
+	if b == nil || b.slaJudge == nil || !b.slaJudge.HasActiveTarget() {
+		return false
+	}
+	if b.slaJudge.HasCriterionBeforeJudging() {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.slaJudged
 }
 
 func (b *transactionBuffer) RecordLiveBrowserDocumentEvidence(evidence *protocol.BrowserDocumentEvidence) error {
@@ -1091,6 +1122,7 @@ type Service struct {
 	metricsBroker        *metricsBroker
 	archiveManager       *archiveManager
 	cleanFinalizing      map[terminalBatchKey]bool
+	deviceVideoWaits     deviceVideoWaits
 }
 
 func (s *Service) SetDraining(draining bool) {
@@ -1352,6 +1384,7 @@ func (s *Service) Shutdown(ctx context.Context) error {
 		ctx = context.Background()
 	}
 	s.SetDraining(true)
+	s.deviceVideoWaits.close()
 	var failures []error
 	epochQuiesced := true
 	s.mu.RLock()
@@ -1517,6 +1550,8 @@ func (s *Service) finishStoppedTest(testID string, assignment assignedTest, writ
 // every one of its executions ended; each caller guarantees both. Until the
 // terminal outcome is published the run is therefore marked finalizing.
 func (s *Service) finishStoppedTestWithState(testID string, assignment assignedTest, writer *archiveRecorder, finalState string, finalError string) (string, string) {
+	// Runs after completeStoppingTest: no stop can be noted for the run then.
+	defer s.deviceVideoWaits.forget(testID, assignment.executionGeneration)
 	defer s.completeStoppingTest(testID, assignment.executionGeneration)
 	s.mu.Lock()
 	s.markRunFinalizingLocked(testID, assignment)
@@ -1526,6 +1561,9 @@ func (s *Service) finishStoppedTestWithState(testID string, assignment assignedT
 		gate(testID)
 	}
 	archiveFinalized := true
+	// The load is over; what the archive still waits for is not part of it.
+	completedAt := time.Now()
+	loadEndedUnixMs := int64(0)
 	assignment = s.lifecycleCoordinator.finish(assignment)
 	finalState = strings.ToUpper(strings.TrimSpace(finalState))
 	if finalState == "" {
@@ -1541,8 +1579,11 @@ func (s *Service) finishStoppedTestWithState(testID string, assignment assignedT
 		// Retain this explicit phase for subscribers/reconnects so the final
 		// collection is not mistaken for a stalled running generator while
 		// archive finalization is pending. Its collection identity is unchanged.
-		s.metricsBroker.publishFinalizing(s.metricsBatchForAssignment(testID, assignment, MetricsLifecycleFinalizing, ""), s.metricsBatchIsCurrent)
-		err := s.finalizeArchiveWriter(writer, finalState, time.Now(), finalError)
+		finalizing := s.metricsBatchForAssignment(testID, assignment, MetricsLifecycleFinalizing, "")
+		loadEndedUnixMs = finalizing.GetTimestampUnixMs()
+		s.metricsBroker.publishFinalizing(finalizing, s.metricsBatchIsCurrent)
+		s.collectDeviceVideos(testID, assignment, finalState)
+		err := s.finalizeArchiveWriter(writer, finalState, completedAt, finalError)
 		if err != nil {
 			archiveFinalized = false
 			finalState = "FAILED"
@@ -1554,6 +1595,11 @@ func (s *Service) finishStoppedTestWithState(testID string, assignment assignedT
 		}
 	}
 	batch = s.metricsBatchForAssignment(testID, assignment, finalState, finalError)
+	if loadEndedUnixMs > 0 {
+		// The terminal batch repeats the last collection. It is a point of
+		// the load's end, not of the moment the archive was closed.
+		batch.TimestampUnixMs = loadEndedUnixMs + 1
+	}
 	key := terminalBatchKey{testID: testID, generation: assignment.executionGeneration}
 	s.metricsBroker.lockPublication()
 	s.mu.Lock()
@@ -1959,7 +2005,7 @@ func runtimeAdvertisementWithCapacities(ctx context.Context, requireHealthy bool
 	names := protocol.List()
 	sort.Strings(names)
 	available := make([]string, 0, len(names))
-	features := []string{dsl.FeatureParallelLoopControlV1, dsl.FeatureOpenArrivalV2, dsl.FeatureDataJSONLV1, dsl.FeatureLLMInferenceV1, dsl.FeaturePropertyAnalyticsV1, dsl.FeatureTransactionSLAV1, FeaturePreparationV1, FeaturePreparationReadinessV1, dsl.FeatureLRFidelityV1, FeatureEvacuationAssignmentStateV1, FeatureSecretBundleV1, FeatureSecretBundleRequiredOnlyV1, FeatureSecretBundleBoundValuesV1, FeatureRunSupervisionV1, FeatureMessageDetailCaptureV1, FeatureControlParallelV1, FeatureMessageDetailControlParallelV1}
+	features := []string{dsl.FeatureParallelLoopControlV1, dsl.FeatureOpenArrivalV2, dsl.FeatureDataJSONLV1, dsl.FeatureLLMInferenceV1, dsl.FeaturePropertyAnalyticsV1, dsl.FeatureTransactionSLAV1, dsl.FeatureDeviceTransitionSLAV1, FeaturePreparationV1, FeaturePreparationReadinessV1, dsl.FeatureLRFidelityV1, FeatureEvacuationAssignmentStateV1, FeatureSecretBundleV1, FeatureSecretBundleRequiredOnlyV1, FeatureSecretBundleBoundValuesV1, FeatureRunSupervisionV1, FeatureMessageDetailCaptureV1, FeatureControlParallelV1, FeatureMessageDetailControlParallelV1}
 	if http3ExecutionError() == nil {
 		// Only a generator whose operator enabled HTTP/3 and whose build
 		// carries the transport may receive exact-3 work.
@@ -2415,6 +2461,7 @@ func (s *Service) recordMetricsBatch(testID string, writer *archiveRecorder, bat
 		JavaHTTP:            archiveJavaHTTPFromBatch(batch),
 		Messaging:           archiveMessagingFromBatch(batch),
 		BrowserDocuments:    browserDocumentsFromJSON(batch.GetBrowserDocumentSummaryJson(), batch.GetBrowserDocumentSummaryVersion()),
+		Device:              protocol.DecodeDeviceSummary(batch.GetDeviceSummaryJson(), batch.GetDeviceSummaryVersion()),
 		MessagingProgress:   messagingProgressFromJSON(batch.GetMessagingProgressJson(), batch.GetMessagingProgressVersion()),
 		CompletedIterations: batch.GetStats().GetCompletedIterations(),
 		Timestamp:           time.UnixMilli(batch.TimestampUnixMs),
@@ -3022,7 +3069,10 @@ func (s *Service) metricsBatchForMetrics(testID string, executionGeneration uint
 		testDropped := s.metricsBroker.droppedCountForTest(testID)
 		protoTelemetry.TestDroppedSubscriberBatches = &testDropped
 	}
+	deviceSummaryJSON, deviceSummaryVersion := protocol.EncodeDeviceSummary(aggregates.Device)
 	return &pb.MetricsBatch{
+		DeviceSummaryJson:             deviceSummaryJSON,
+		DeviceSummaryVersion:          deviceSummaryVersion,
 		BrowserDocumentSummaryJson:    browserDocumentsJSON(aggregates.BrowserDocuments),
 		BrowserDocumentSummaryVersion: browserDocumentsVersion(aggregates.BrowserDocuments),
 		MessagingProgressJson:         messagingProgressJSON(aggregates.MessagingProgress),
@@ -3224,6 +3274,9 @@ func (s *Service) completeExecutionCallbacks(testID string, groupName string, ex
 		<-exec.publisherDone
 	}
 	s.publishExecutionSnapshot(testID, groupName, exec)
+	s.mu.Lock()
+	s.deviceVideoWaits.add(testID, exec)
+	s.mu.Unlock()
 	s.finishExecutionInstance(testID, groupName, exec, err)
 	// done is the reuse barrier: every callback holding this execution identity
 	// has completed before stop/fence waiters are allowed to clear stoppingTests.
@@ -3354,7 +3407,16 @@ func (s *Service) collectExecutionMetricsWithIdle(exec *groupExecution, includeI
 	var snapshot engine.MetricsSnapshot
 	snapshotOK := false
 	if exec.engine != nil {
-		snapshot, snapshotOK = exec.engine.LatestSnapshot()
+		if exec.owner == nil {
+			// This collection is the execution's one metrics publisher: its
+			// snapshot's Device covers every collection window since the
+			// previous one (a publish interval spans several), so each
+			// device sample reaches exactly one batch. A shared source-plan
+			// engine's group snapshots carry no device series.
+			snapshot, snapshotOK = exec.engine.LatestSnapshotTakingDevice()
+		} else {
+			snapshot, snapshotOK = exec.engine.LatestSnapshot()
+		}
 		if exec.owner != nil && snapshotOK {
 			snapshot = exec.owner.groupSnapshot(snapshot, exec.groupName)
 		}
@@ -3391,7 +3453,7 @@ func (s *Service) collectExecutionMetricsWithIdle(exec *groupExecution, includeI
 	if !changes.shouldPublish(includeIdle, previous != nil) {
 		return executionMetricsSnapshot{}, false
 	}
-	hasSLA := exec.results != nil && exec.results.slaJudge != nil && exec.results.slaJudge.HasActiveTarget()
+	hasSLA := exec.results.fleetSLAActive()
 	if !changes.sourceSnapshot && !hasWindowEvidence {
 		idle := *previous
 		idle.collectionWindow = observed
@@ -3538,6 +3600,7 @@ func storeExecutionMetrics(exec *groupExecution, metrics executionMetricsSnapsho
 	exec.metricsMu.Lock()
 	stored := metrics
 	stored.aggregates.BrowserDocuments = metrics.aggregates.BrowserDocuments.Clone()
+	stored.aggregates.Device = metrics.aggregates.Device.Clone()
 	stored.aggregates.MessagingProgress = metrics.aggregates.MessagingProgress.Clone()
 	stored.aggregates.LiveBrowserDocumentsJSON = append([]string(nil), metrics.aggregates.LiveBrowserDocumentsJSON...)
 	stored.aggregates.LiveBrowserInteractionsJSON = append([]string(nil), metrics.aggregates.LiveBrowserInteractionsJSON...)
@@ -3554,7 +3617,7 @@ func storeExecutionMetrics(exec *groupExecution, metrics executionMetricsSnapsho
 }
 
 func metricsAggregateSetHasEvidence(aggregates metricsAggregateSet) bool {
-	return aggregates.BrowserDocuments != nil || aggregates.MessagingProgress != nil || aggregates.Fleet != nil || aggregates.Requests > 0 || len(aggregates.Transactions) > 0 || len(aggregates.Dependencies) > 0 || len(aggregates.SOAP) > 0 || len(aggregates.NetworkProfiles) > 0 || len(aggregates.Actions) > 0 || len(aggregates.ActionDimensions) > 0 || len(aggregates.ActionProperties) > 0 || len(aggregates.Properties) > 0 || len(aggregates.Regions) > 0 || aggregates.Browser != nil || len(aggregates.BrowserByDevice) > 0 || len(aggregates.Groups) > 0 || len(aggregates.LiveBrowserDocumentsJSON) > 0 || len(aggregates.LiveBrowserInteractionsJSON) > 0 || len(aggregates.LiveJourneyEvents) > 0 || aggregates.LiveBrowserTruncation != nil
+	return aggregates.BrowserDocuments != nil || !aggregates.Device.Empty() || aggregates.MessagingProgress != nil || aggregates.Fleet != nil || aggregates.Requests > 0 || len(aggregates.Transactions) > 0 || len(aggregates.Dependencies) > 0 || len(aggregates.SOAP) > 0 || len(aggregates.NetworkProfiles) > 0 || len(aggregates.Actions) > 0 || len(aggregates.ActionDimensions) > 0 || len(aggregates.ActionProperties) > 0 || len(aggregates.Properties) > 0 || len(aggregates.Regions) > 0 || aggregates.Browser != nil || len(aggregates.BrowserByDevice) > 0 || len(aggregates.Groups) > 0 || len(aggregates.LiveBrowserDocumentsJSON) > 0 || len(aggregates.LiveBrowserInteractionsJSON) > 0 || len(aggregates.LiveJourneyEvents) > 0 || aggregates.LiveBrowserTruncation != nil
 }
 
 func applyExecutionMetricsToAssignment(assignment *assignedTest, groupName string, metrics executionMetricsSnapshot) {
@@ -3908,6 +3971,7 @@ func mergeSnapshotSideChannelAggregates(out *metricsAggregateSet, snapshot engin
 		return
 	}
 	out.BrowserDocuments = snapshot.BrowserDocuments.Clone()
+	out.Device = snapshot.Device.Clone()
 	out.MessagingProgress = snapshot.MessagingProgress.Clone()
 	out.NetworkProfiles = engineActionMetricsToAggregates(snapshot.ByNetworkProfile)
 	if snapshot.ByAction != nil {
@@ -4114,6 +4178,7 @@ func mergeMetricsAggregateSets(values map[string]metricsAggregateSet) metricsAgg
 		jointParts = append(jointParts, value.Joint)
 		jointInfos = append(jointInfos, value.JointInfo)
 		protocol.MergeBrowserDocumentSummaries(&out.BrowserDocuments, value.BrowserDocuments)
+		protocol.MergeDeviceSummaries(&out.Device, value.Device)
 		if value.MessagingProgress != nil {
 			protocol.MergeMessagingProgress(&out.MessagingProgress, value.MessagingProgress)
 		}
@@ -4680,6 +4745,31 @@ func (s *combinedSink) RecordBrowserHARArtifact(artifact protocol.BrowserHARArti
 		}
 	}
 	return fmt.Errorf("browser HAR archive sink is unavailable")
+}
+
+// RecordDeviceArtifact hands a device artifact to the first sink that
+// keeps device evidence; the artifact is copied once. Without one the run
+// has no archive for it: the refusal is no_archive, which stops the
+// virtual user's recording.
+func (s *combinedSink) RecordDeviceArtifact(artifact protocol.DeviceArtifact) error {
+	for _, sink := range s.sinks {
+		if target, ok := sink.(engine.DeviceArtifactSink); ok {
+			return target.RecordDeviceArtifact(artifact)
+		}
+	}
+	return &protocol.DeviceEvidenceOmissionError{Reason: protocol.DeviceEvidenceOmittedNoArchive}
+}
+
+// RecordDeviceLogArtifact hands a device session's scrubbed log to the
+// first sink that keeps device evidence. Without one the run has no
+// archive for it.
+func (s *combinedSink) RecordDeviceLogArtifact(log engine.ScrubbedDeviceLog) error {
+	for _, sink := range s.sinks {
+		if target, ok := sink.(engine.DeviceLogArtifactSink); ok {
+			return target.RecordDeviceLogArtifact(log)
+		}
+	}
+	return &protocol.DeviceEvidenceOmissionError{Reason: protocol.DeviceEvidenceOmittedNoArchive}
 }
 
 // RecordBrowserInteractionEvidence hands interaction evidence to the first

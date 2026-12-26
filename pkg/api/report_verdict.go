@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/dsl"
 )
 
 // Report verdict labels rendered in the report's headline verdict bar.
@@ -106,6 +107,9 @@ func deriveReportVerdict(report *RunArchiveReport) ReportVerdict {
 		if scoped && wholeRunOnlyCriteria {
 			return ReportVerdict{Status: reportVerdictConditional, Conditional: true, Explanation: "Configured acceptance criteria apply to the whole run and cannot be evaluated on a filtered window."}
 		}
+		if archiveSLAState(report.Manifest) == archiveSLAUnknown {
+			return ReportVerdict{Status: reportVerdictNotAssessed, Conditional: true, Explanation: "Whether acceptance criteria were configured is not recorded. Performance acceptance has not been assessed."}
+		}
 		return ReportVerdict{Status: reportVerdictNotAssessed, Conditional: true, Explanation: "No acceptance criteria were configured. Performance acceptance has not been assessed."}
 	}
 	if !evaluated {
@@ -197,12 +201,16 @@ func manifestHasTransactionResponseTimeSLACriteria(manifest *RunArchiveManifest)
 		return false
 	}
 	for _, row := range manifest.TransactionResponseTimeSLAResults {
-		if row.ThresholdMs > 0 {
+		// A built-in target that judged nothing is no criterion, as the
+		// built-in default is not (HasCriterionBeforeJudging).
+		if row.ThresholdMs > 0 && (row.TotalCount > 0 || row.ThresholdSource != dsl.TransactionSLASourceBuiltin) {
 			return true
 		}
 	}
 	for _, policy := range effectiveTransactionResponseTimeSLAPolicies(manifest) {
-		if policy.HasJudgedTarget() {
+		// The Appium built-in alone is a criterion only through the rows it
+		// judged (above).
+		if policy.HasCriterionBeforeJudging() {
 			return true
 		}
 	}

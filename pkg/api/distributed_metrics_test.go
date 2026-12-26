@@ -245,7 +245,7 @@ func TestAggregateDistributedMetricsBatchesFallsBackPerMissingMetricFamily(t *te
 	if transaction.Count != 8 || transaction.TPS != 4 {
 		t.Fatalf("transaction aggregate = %#v, raw exemplar must not double count authoritative transaction metrics", transaction)
 	}
-	if len(combined.DependencyMetrics) != 1 || combined.DependencyMetrics[0].Name != "orders-db" || combined.DependencyMetrics[0].Count != 1 || combined.DependencyMetrics[0].TPS != 0.5 {
+	if len(combined.DependencyMetrics) != 1 || combined.DependencyMetrics[0].Name != "database:orders-db" || combined.DependencyMetrics[0].Count != 1 || combined.DependencyMetrics[0].TPS != 0.5 {
 		t.Fatalf("dependency fallback = %#v, want one reconstructed orders-db sample", combined.DependencyMetrics)
 	}
 	if len(combined.SOAPMetrics) != 1 || combined.SOAPMetrics[0].Name != "SubmitOrder" || combined.SOAPMetrics[0].Count != 1 || combined.SOAPMetrics[0].TPS != 0.5 {

@@ -3,6 +3,7 @@ package engine
 import (
 	"strings"
 
+	"github.com/jasonczech/apexload/pkg/deviceprovider"
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/dslwalk"
 	"github.com/jasonczech/apexload/pkg/protocol"
@@ -479,6 +480,68 @@ func appendAppiumConfig(cfg map[string]any, script *dsl.Script) {
 	}
 	if appiumCfg.ElementTimeoutMs > 0 {
 		cfg["appium_element_timeout_ms"] = float64(appiumCfg.ElementTimeoutMs)
+	}
+	if appiumCfg.Provider.Name != "" {
+		cfg["appium_provider"] = appiumCfg.Provider.Name
+	}
+	if len(appiumCfg.Provider.Options) > 0 {
+		// Resolved like the capabilities.
+		cfg[deviceprovider.ConfigOptionsKey] = appiumCfg.Provider.Options
+	}
+	if app := appiumCfg.App; !app.IsZero() {
+		fields := map[string]any{}
+		for key, value := range map[string]string{"ref": app.Ref, "id": app.ID, "version": app.Version, "build": app.Build} {
+			if value != "" {
+				fields[key] = value
+			}
+		}
+		if !app.File.IsZero() {
+			// The controller replaces a file by its uploaded reference; the
+			// protocol refuses one that is left.
+			fields["file"] = app.File.FileName
+		}
+		cfg[deviceprovider.ConfigAppKey] = fields
+	}
+	timing := appiumCfg.Timing
+	if timing.Settle != "" {
+		cfg["appium_timing_settle"] = timing.Settle
+	}
+	if timing.StableMs > 0 {
+		cfg["appium_timing_stable_ms"] = float64(timing.StableMs)
+	}
+	if timing.Probe != "" {
+		cfg["appium_timing_probe"] = timing.Probe
+	}
+	if timing.HubCorrection != nil {
+		cfg["appium_timing_hub_correction"] = *timing.HubCorrection
+	}
+	if dsl.AppiumScriptLaunchesApp(script) {
+		// An app-only session (appium:app) finds the app it opened with
+		// only for a script that launches it.
+		cfg["appium_launch_steps"] = true
+	}
+	metrics := appiumCfg.Metrics
+	if metrics.Enabled != nil {
+		cfg["appium_metrics_enabled"] = *metrics.Enabled
+	}
+	if metrics.IntervalMs > 0 {
+		cfg["appium_metrics_interval_ms"] = float64(metrics.IntervalMs)
+	}
+	evidence := appiumCfg.Evidence
+	if evidence.RelaunchAfterCrash != nil {
+		cfg["appium_evidence_relaunch_after_crash"] = *evidence.RelaunchAfterCrash
+	}
+	if evidence.Video != nil {
+		cfg["appium_evidence_video"] = *evidence.Video
+	}
+	if evidence.VideoSegmentSeconds > 0 {
+		cfg["appium_evidence_video_segment_seconds"] = float64(evidence.VideoSegmentSeconds)
+	}
+	if evidence.KeepPixelsAfterSecret != nil {
+		cfg["appium_evidence_keep_pixels_after_sensitive_input"] = *evidence.KeepPixelsAfterSecret
+	}
+	if evidence.DeviceLog != nil {
+		cfg["appium_evidence_device_log"] = *evidence.DeviceLog
 	}
 }
 

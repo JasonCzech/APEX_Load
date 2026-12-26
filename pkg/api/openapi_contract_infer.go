@@ -178,6 +178,7 @@ func inferRouteContracts(serverGoPath string, routes []discoveredRoute) (map[str
 		applyScenarioAuthoringContract(route, &contract, typeDefinitions)
 		applyAuthoringIdempotencyContract(route, &contract)
 		applyAnalysisProjectContract(route, &contract)
+		applyRCADefinitionContract(route, &contract, typeDefinitions)
 		applyScenarioSavePolicyAvailabilityContract(route, &contract)
 		applyDataPoolImportExportContract(route, &contract)
 		applyGenericImportBatchContract(route, &contract)
@@ -1384,6 +1385,17 @@ func inspectHandlerContract(name string, functions map[string]*ast.FuncDecl, fun
 			analysis.jsonResponse = true
 			analysis.statuses[http.StatusConflict] = true
 			analysis.statuses[http.StatusServiceUnavailable] = true
+		case "rcaAnalysisForRequest", "rcaBundleForRequest":
+			// The request's analysis or its bundle, or the answer that there is
+			// none; the call-graph walk does not follow resolvers.
+			analysis.statuses[http.StatusNotFound] = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
+			if callName == "rcaBundleForRequest" {
+				analysis.statuses[http.StatusConflict] = true
+			}
+		case "rcaStore":
+			analysis.jsonResponse = true
+			analysis.statuses[http.StatusServiceUnavailable] = true
 		case "writeNoUsableGenerator", "writeStartAdmissionTemporarilyUnavailable", "writePreparationStoreUnavailable", "writeExecutionTermEnded", "writeNotExecutionLeader", "requireExecutionLeader":
 			// Write a retryable refusal (503 with Retry-After: a start refused
 			// for now, or a replica that is not the execution leader) without
@@ -1833,6 +1845,14 @@ func explicitRequestRequiredFields(method, path string, properties map[string]oa
 		"POST /api/v1/correlation-rulesets/discover-from-script":                                        {"script_id"},
 		"POST /api/v1/correlation-rulesets/{id}/apply-to-script":                                        {"script_id"},
 		"POST /api/v1/scripts/browser-replay/sessions":                                                  {"script"},
+		"POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/verdicts":                    {"verdict"},
+		"POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/narration-check":             {"narrative"},
+		"POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/critiques":                   {"narrative"},
+		"PUT /api/v1/projects/{id}/root-cause/accepted-causes":                                          {"cause_key", "expires_at", "reason"},
+		"POST /api/v1/analysis/rca-mappings":                                                            {"definition"},
+		"PUT /api/v1/analysis/rca-mappings/{id}":                                                        {"definition", "revision"},
+		"POST /api/v1/analysis/rca-metric-kinds":                                                        {"definition"},
+		"PUT /api/v1/analysis/rca-metric-kinds/{id}":                                                    {"definition", "revision"},
 		"POST /api/v1/scripts/debug/concurrency/preflight":                                              {"concurrency", "script"},
 		"POST /api/v1/scripts/{id}/debug/concurrency/preflight":                                         {"concurrency"},
 	}
@@ -2034,6 +2054,7 @@ func openAPISchemaForASTTypeInPackage(expr ast.Expr, typeDefinitions map[string]
 		applyBrowserEvidenceWireNullability(currentPackage, value.Name, &schema)
 		applyScriptDebugRequestDocs(currentPackage, value.Name, &schema)
 		applyRuntimeSettingsOverrideDocs(currentPackage, value.Name, &schema)
+		applyRCAEnums(currentPackage, value.Name, &schema)
 		delete(visiting, definitionKey)
 		return schema
 	case *ast.StarExpr:
@@ -2100,6 +2121,7 @@ func openAPISchemaForASTTypeInPackage(expr ast.Expr, typeDefinitions map[string]
 				}
 				schema := openAPISchemaForASTTypeInPackage(definition, typeDefinitions, visiting, modelDepth, pkg.Name)
 				applyBrowserEvidenceWireNullability(pkg.Name, value.Sel.Name, &schema)
+				applyRCAEnums(pkg.Name, value.Sel.Name, &schema)
 				delete(visiting, definitionKey)
 				return schema
 			}
@@ -2398,6 +2420,15 @@ func inferredResponses(route discoveredRoute, analysis *handlerContractAnalysis)
 func inferredSuccessResponseContent(route discoveredRoute, analysis *handlerContractAnalysis, status int) map[string]oasMediaType {
 	if route.Method == http.MethodGet && route.Path == "/api/v1/system/database/tables/{table}/export.csv" && status == http.StatusOK {
 		return map[string]oasMediaType{"text/csv": {Schema: oasSchema{Type: "string"}}}
+	}
+	// A device artifact is a video segment, a screenshot or a device log,
+	// served whole or by range; its type comes from the artifact's kind.
+	if route.Method == http.MethodGet && route.Path == "/api/v1/tests/{id}/archive/device/artifacts/{artifact}" {
+		return map[string]oasMediaType{
+			"video/mp4":  {Schema: oasSchema{Type: "string", Format: "binary"}},
+			"image/png":  {Schema: oasSchema{Type: "string", Format: "binary"}},
+			"text/plain": {Schema: oasSchema{Type: "string"}},
+		}
 	}
 	content := map[string]oasMediaType{}
 	if analysis.jsonResponse {

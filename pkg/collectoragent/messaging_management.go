@@ -27,9 +27,11 @@ type ManagementTarget struct {
 	Kafka              *KafkaManagementSettings      `json:"kafka,omitempty"`
 	ServiceBus         *ServiceBusManagementSettings `json:"service_bus,omitempty"`
 	Solace             *SolaceManagementSettings     `json:"solace,omitempty"`
+	IBMMQ              *IBMMQManagementSettings      `json:"ibm_mq,omitempty"`
 	kafkaApproval      *kafkaManagementApproval
 	serviceBusApproval *serviceBusManagementApproval
 	solaceApproval     *solaceManagementApproval
+	ibmMQApproval      *ibmMQManagementApproval
 }
 
 func (t ManagementTarget) clone() ManagementTarget {
@@ -41,6 +43,8 @@ func (t ManagementTarget) clone() ManagementTarget {
 	t.serviceBusApproval = t.serviceBusApproval.clone()
 	t.Solace = t.Solace.clone()
 	t.solaceApproval = t.solaceApproval.clone()
+	t.IBMMQ = t.IBMMQ.clone()
+	t.ibmMQApproval = t.ibmMQApproval.clone()
 	return t
 }
 func managementKind(pack string) string {
@@ -51,6 +55,8 @@ func managementKind(pack string) string {
 		return "servicebus_runtime"
 	case "solace-semp":
 		return "solace_semp"
+	case ibmMQPack:
+		return analysis.ManagementKindIBMMQ
 	}
 	return ""
 }
@@ -94,7 +100,7 @@ func validateManagementTarget(pack string, t *ManagementTarget) error {
 }
 func managementMinimumInterval(pack string, t ManagementTarget) int {
 	minimum := 10
-	if pack == "solace-semp" || pack == "servicebus-runtime" {
+	if pack == "solace-semp" || pack == "servicebus-runtime" || pack == ibmMQPack {
 		minimum = 30
 	}
 	return max(minimum, t.MinIntervalSeconds)
@@ -117,7 +123,7 @@ type managementObserver interface {
 }
 
 func registeredManagementObservers() map[string]managementObserver {
-	return map[string]managementObserver{"kafka-offsets": kafkaManagementObserver{}, "servicebus-runtime": serviceBusManagementObserver{}, "solace-semp": solaceManagementObserver{}}
+	return map[string]managementObserver{"kafka-offsets": kafkaManagementObserver{}, "servicebus-runtime": serviceBusManagementObserver{}, "solace-semp": solaceManagementObserver{}, ibmMQPack: ibmMQManagementObserver{}}
 }
 func ManagementPacks() []string {
 	packs := []string{}

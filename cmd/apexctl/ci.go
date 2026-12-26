@@ -683,7 +683,7 @@ func executeLocalCI(ctx context.Context, args ciArgs, variables map[string]strin
 		return CIResult{SchemaVersion: ciSchemaVersion, Outcome: ciOutcomeConfigurationError, Status: "INVALID"}, scrubLocalCIError(fmt.Errorf("prepare script: %w", err), cliRedaction)
 	}
 	localGoals := resolveGoalConfig(script, run)
-	hasScriptSLA := script != nil && dsl.TransactionSLAConfigHasJudgedTarget(script.Config.TransactionSLA)
+	hasScriptSLA := dsl.ScriptHasTransactionSLATarget(script)
 	if args.requireSLA && !hasScriptSLA && (localGoals == nil ||
 		(localGoals.P95LatencyMs == nil &&
 			localGoals.MaxErrorPct == nil &&
@@ -1919,12 +1919,12 @@ func writeCIOutputs(path string, args ciArgs, result CIResult) error {
 		"transactions": strconv.FormatInt(result.Transactions, 10), "errors": strconv.FormatInt(result.Errors, 10),
 		"tps": strconv.FormatFloat(result.TPS, 'f', -1, 64), "duration-ms": strconv.FormatInt(result.DurationMS, 10),
 		"report-url": result.ReportURL, "check-url": result.CheckURL, "telemetry-verdict": telemetryVerdictOutcome(result.TelemetryVerdict),
-		"validity": ciValidityVerdict(result.Validity), "root-cause": result.RootCause.text(),
+		"validity": ciValidityVerdict(result.Validity), "root-cause": result.RootCause.text(), "root-cause-url": result.RootCause.hypothesisURL(),
 		"json-path": absoluteOutputPath(args.jsonPath), "junit-path": absoluteOutputPath(args.junitPath),
 		"apexload-evidence-complete": "true",
 	}
 	var builder strings.Builder
-	for _, key := range []string{"outcome", "test-id", "status", "sla-evaluated", "sla-breached", "transactions", "errors", "tps", "duration-ms", "report-url", "check-url", "telemetry-verdict", "validity", "root-cause", "json-path", "junit-path", "apexload-evidence-complete"} {
+	for _, key := range []string{"outcome", "test-id", "status", "sla-evaluated", "sla-breached", "transactions", "errors", "tps", "duration-ms", "report-url", "check-url", "telemetry-verdict", "validity", "root-cause", "root-cause-url", "json-path", "junit-path", "apexload-evidence-complete"} {
 		appendGitHubOutput(&builder, key, values[key])
 	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
@@ -1953,7 +1953,17 @@ func writeCISummary(path string, result CIResult) error {
 		text += fmt.Sprintf("| Telemetry budgets | chosen by the run (%s) |\n", markdownCell(result.TelemetryBudgetPolicyID))
 	}
 	if rootCause := result.RootCause.text(); rootCause != "" {
-		text += fmt.Sprintf("| Root cause | %s |\n", markdownCell(rootCause))
+		text += fmt.Sprintf("| Root cause | %s |\n", markdownLiteral(rootCause))
+	}
+	if rootCause := result.RootCause; rootCause != nil && len(rootCause.Impact) > 0 {
+		text += "\n### Root-cause impact\n"
+		for _, line := range rootCause.Impact {
+			text += "\n- " + markdownLiteral(line)
+		}
+		text += "\n"
+	}
+	if link := result.RootCause.hypothesisURL(); link != "" {
+		text += "\n[Open the root cause](" + strings.NewReplacer("\r", "", "\n", "", "(", "%28", ")", "%29").Replace(link) + ")\n"
 	}
 	if result.ReportURL != "" {
 		reportURL := strings.ReplaceAll(strings.ReplaceAll(result.ReportURL, "\r", ""), "\n", "")

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -136,6 +137,14 @@ func TestRCAEnrichmentAndBaselineMakeNewAnalyses(t *testing.T) {
 	withBaseline := decodeRCAResponse(t, timeslotRequest(t, server, http.MethodPost, rcaRunPath+"/analyses", map[string]any{"baseline_test_id": "rca-baseline"}).Body.Bytes())
 	if withBaseline.Inputs.Baseline == "" || withBaseline.Revision != 3 {
 		t.Fatalf("baseline inputs: %+v", withBaseline)
+	}
+	// The verify route states what a trial pins: the digests an analysis read.
+	for run, read := range map[string]string{"rca-run": withBaseline.Inputs.Archive, "rca-baseline": withBaseline.Inputs.Baseline} {
+		var report RunArchiveIntegrityReport
+		reply := timeslotRequest(t, server, http.MethodGet, "/api/v1/tests/"+run+"/archive/verify", nil)
+		if err := json.Unmarshal(reply.Body.Bytes(), &report); err != nil || report.EvidenceDigest != read || slices.Contains(report.EarlierEvidenceDigests, read) {
+			t.Fatalf("%s: analysis read %s, verify says %s", run, read, reply.Body.String())
+		}
 	}
 	for i := 0; i < 3; i++ {
 		if _, err := server.runNextRCAAnalysis(context.Background(), nil); err != nil {
@@ -299,7 +308,7 @@ func TestRCAAnalysisWaitsForArchiveFinalization(t *testing.T) {
 	if err := store.SaveArchiveFinalizationJob(&storage.ArchiveFinalizationJob{TestID: "rca-run", ProjectID: storage.DefaultProjectID, ArchiveRecord: *record, PersistArtifacts: true}); err != nil {
 		t.Fatal(err)
 	}
-	if reply := timeslotRequest(t, server, http.MethodPost, rcaRunPath+"/analyses", map[string]any{}); reply.Code != http.StatusConflict || !strings.Contains(reply.Body.String(), "finalized") {
+	if reply := timeslotRequest(t, server, http.MethodPost, rcaRunPath+"/analyses", map[string]any{}); reply.Code != http.StatusConflict || !strings.Contains(reply.Body.String(), "still being finalized") {
 		t.Fatalf("finalizing archive: %d %s", reply.Code, reply.Body.String())
 	}
 	// A finalization that has failed an attempt may never succeed; the
@@ -559,7 +568,7 @@ func TestRCAWorkerRunsQueuedAnalyses(t *testing.T) {
 func TestRCABrowserQualificationVersionPreservesHistoricalAssessment(t *testing.T) {
 	server, store := rcaTestServer(t)
 	currentVersion := rcaEngineVersion
-	historicalVersion := strings.Replace(currentVersion, "apexload.rca.engine.v9+", "apexload.rca.engine.v8+", 1)
+	historicalVersion := strings.Replace(currentVersion, "apexload.rca.engine.v18+", "apexload.rca.engine.v17+", 1)
 	if currentVersion == historicalVersion {
 		t.Fatal("qualification change did not advance engine identity")
 	}

@@ -275,20 +275,14 @@ func (b *distributedExecutionBackend) stageRemoteArchiveUnderSourceFence(sourceC
 	if err := writeMergedRemoteArchiveFilesWithBudget(workingDir, &manifest, bundles, targetHistory, mergeOutput, test); err != nil {
 		return nil, err
 	}
-	evidenceTargets := map[string]string{}
-	for _, bundle := range bundles {
-		for _, har := range bundle.hars {
-			evidenceTargets[har.entry.SourceIdentity] = bundle.target
-		}
-		if bundle.interactions != nil {
-			evidenceTargets[bundle.interactions.entry.SourceIdentity] = bundle.target
-		}
-	}
-	acceptor := fenceReceiptAcceptor(sourceCtx, tr.acceptRemoteHARReceipt(test, evidenceTargets))
+	acceptor := fenceReceiptAcceptor(sourceCtx, tr.acceptRemoteHARReceipt(test, remoteEvidenceTargets(bundles)))
 	if err := mergeRemoteHARArtifacts(workingDir, &manifest, bundles, acceptor, mergeOutput); err != nil {
 		return nil, err
 	}
 	if err := mergeRemoteInteractions(workingDir, &manifest, bundles, acceptor, mergeOutput); err != nil {
+		return nil, err
+	}
+	if err := mergeRemoteDeviceArtifacts(workingDir, &manifest, bundles, acceptor, mergeOutput); err != nil {
 		return nil, err
 	}
 	if err := writeDistributedELKEvidence(workingDir, &manifest, tr, test, completedAt, mergeOutput); err != nil {
@@ -538,6 +532,31 @@ func writeDistributedDynatraceEvidence(root string, manifest *RunArchiveManifest
 	return nil
 }
 
+// remoteEvidenceTargets maps each source identity whose evidence the
+// merge may receipt to the generator target holding it, so the published
+// archive's acknowledgement reaches that generator. A source's device
+// sessions sidecar counts too: a generator whose every device file was
+// omitted (pixels withheld after a secret, say) still has its sidecar
+// receipted, and must be told to delete it.
+func remoteEvidenceTargets(bundles []remoteArchiveBundle) map[string]string {
+	targets := map[string]string{}
+	for _, bundle := range bundles {
+		for _, har := range bundle.hars {
+			targets[har.entry.SourceIdentity] = bundle.target
+		}
+		if bundle.interactions != nil {
+			targets[bundle.interactions.entry.SourceIdentity] = bundle.target
+		}
+		for _, device := range bundle.deviceArtifacts {
+			targets[device.entry.SourceIdentity] = bundle.target
+		}
+		if bundle.deviceSessions != nil {
+			targets[bundle.deviceSessions.entry.SourceIdentity] = bundle.target
+		}
+	}
+	return targets
+}
+
 type remoteArchiveBundle struct {
 	// Set only from controller-owned admission provenance, never the remote manifest.
 	processorProgressExpected bool
@@ -558,8 +577,25 @@ type remoteArchiveBundle struct {
 	// interactionsUnavailable says why a declared one could not be fetched.
 	interactions            *stagedRemoteHAR
 	interactionsUnavailable string
-	transferStageRoot       string
-	transferLease           *archiveTransferLease
+	// deviceArtifacts are the source's fetched, verified device artifacts;
+	// deviceOmitted counts the declared ones left out, deviceOmittedNames
+	// says why per artifact, and deviceSource is the source identity its
+	// sessions came from.
+	deviceArtifacts    []stagedRemoteHAR
+	deviceOmitted      map[string]int64
+	deviceOmittedNames map[string]string
+	deviceSource       string
+	// deviceSessions are the sessions the source's sidecar lists;
+	// deviceSessionsUnavailable marks a declared sidecar that could not be
+	// fetched or read.
+	deviceSessions            *remoteDeviceSessions
+	deviceSessionsUnavailable bool
+	// deviceUnlisted are the recordings of deviceSessions that got no
+	// session slot (remoteDeviceSessionSlots): not listed, their files not
+	// fetched.
+	deviceUnlisted    map[string]bool
+	transferStageRoot string
+	transferLease     *archiveTransferLease
 }
 
 func cleanupRemoteArchiveBundles(bundles []remoteArchiveBundle) {
@@ -630,6 +666,10 @@ type remoteArchiveTransferBudget struct {
 // allowance's lock) each time a replaced share's reservation starts waiting
 // for room.
 var replacedReservationWaitTestHook func()
+
+// remoteDeviceSessionSlotsTestHook, when set, is given each collection
+// attempt's device session slots (tests).
+var remoteDeviceSessionSlotsTestHook func(*remoteDeviceSessionSlots)
 
 // errRemoteArchiveTotalExceeded is the refusal of a transfer allowance.
 var errRemoteArchiveTotalExceeded = fmt.Errorf("remote archive total size limit of %d bytes was exceeded", remoteArchiveTotalMaxBytes)
@@ -1151,6 +1191,23 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 	// One run-wide allowance for every source's interactions, so the merged
 	// sidecar stays within what its reader accepts.
 	interactionsTransfer := &remoteArchiveTransferBudget{remaining: maxRunArchiveInteractionsBytes, lease: lease}
+	deviceBudget := newRemoteDeviceBudget()
+	deviceTransfer := &remoteArchiveTransferBudget{remaining: protocol.MaxDeviceEvidenceRunBytes, lease: lease}
+	deviceSessionsTransfer := &remoteArchiveTransferBudget{remaining: maxRunDeviceSessionsTransferBytes, lease: lease}
+	deviceSessionSlots := newRemoteDeviceSessionSlots()
+	if remoteDeviceSessionSlotsTestHook != nil {
+		remoteDeviceSessionSlotsTestHook(deviceSessionSlots)
+	}
+	// Required sources claim the session slots in target order, whatever
+	// order their sessions are read in, so which sessions an archive near
+	// the limit lists is the same on every attempt: a source's turn ends
+	// (slotTurns[index] closes) once it claimed, or once it has nothing to
+	// claim. Replaced sources claim after every required one, one at a time
+	// (optionalSlot), in the order they reach that step.
+	slotTurns := make([]chan struct{}, len(targets))
+	for index := range slotTurns {
+		slotTurns[index] = make(chan struct{})
+	}
 	var workers sync.WaitGroup
 	// A replaced source is fetched only once every required source is done,
 	// so its bytes can never take the shared transfer allowance that a
@@ -1179,6 +1236,9 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 		workers.Add(1)
 		go func(index int, target string) {
 			defer workers.Done()
+			var slotTurnOnce sync.Once
+			endSlotTurn := func() { slotTurnOnce.Do(func() { close(slotTurns[index]) }) }
+			defer endSlotTurn()
 			isReplaced := replaced[strings.TrimSpace(target)]
 			send := func(result remoteArchiveFetchResult) { results <- result }
 			fetchCtx := ctx
@@ -1204,6 +1264,7 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 			// A replaced source charges per-source shares of every allowance,
 			// required and optional, so dropping it hands all of them back.
 			sourceBudget, sourceHARs, sourceHARTransfer, sourceInteractions := budget, harBudget, harTransfer, interactionsTransfer
+			sourceDevice, sourceDeviceTransfer, sourceDeviceSessions, sourceDeviceSlots := deviceBudget, deviceTransfer, deviceSessionsTransfer, deviceSessionSlots
 			if isReplaced {
 				sourceBudget = budget.replacedSourceShare(fetchCtx)
 				// Whatever ends this fetch, a refusal that doomed the share
@@ -1212,6 +1273,10 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 				sourceHARs = harBudget.share()
 				sourceHARTransfer = harTransfer.sourceShare()
 				sourceInteractions = interactionsTransfer.sourceShare()
+				sourceDevice = deviceBudget.share()
+				sourceDeviceTransfer = deviceTransfer.sourceShare()
+				sourceDeviceSessions = deviceSessionsTransfer.sourceShare()
+				sourceDeviceSlots = deviceSessionSlots.share()
 			}
 			// dropReplaced decides a replaced source's failure while the
 			// collection itself goes on. The run fenced this generator and
@@ -1231,6 +1296,10 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 					sourceHARs.refund()
 					sourceHARTransfer.refund()
 					sourceInteractions.refund()
+					sourceDevice.refund()
+					sourceDeviceTransfer.refund()
+					sourceDeviceSessions.refund()
+					sourceDeviceSlots.refund()
 				} else {
 					slog.Warn("partial archive of a replaced generator stays charged until collection ends", "test_id", test.ID, "target", target, "error", removeErr)
 				}
@@ -1258,6 +1327,33 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 				}
 			}
 			defer releaseTransferSlot()
+			// awaitSlotTurn waits until every earlier required source has
+			// claimed its session slots (or has none to claim). It holds no
+			// transfer slot while it waits, so an earlier source that still
+			// needs one is never kept from finishing; it takes one again
+			// before the source's files are fetched.
+			awaitSlotTurn := func() error {
+				for earlier := 0; earlier < index; earlier++ {
+					if replaced[strings.TrimSpace(targets[earlier])] {
+						continue
+					}
+					select {
+					case <-slotTurns[earlier]:
+						continue
+					default:
+					}
+					releaseTransferSlot()
+					select {
+					case <-slotTurns[earlier]:
+					case <-fetchCtx.Done():
+						return fetchCtx.Err()
+					}
+				}
+				if holdsSlot {
+					return nil
+				}
+				return acquireTransferSlot(fetchCtx)
+			}
 			// A required source holds its transfer slot from its manifest on.
 			// A replaced source asks for its manifest without one and takes a
 			// slot only for its archive transfer (beforeTransfer), so replaced
@@ -1343,8 +1439,42 @@ func (b *distributedExecutionBackend) fetchRemoteArchiveBundlesWithCache(ctx con
 				client: clients[target],
 				cached: cached,
 			}
+			hasDeviceEvidence := err == nil && !missing && (len(bundle.manifest.DeviceArtifacts) > 0 || bundle.manifest.DeviceEvidenceArtifact != nil || bundle.manifest.DeviceEvidenceSessionCount > 0)
+			if !hasDeviceEvidence {
+				endSlotTurn()
+			}
 			if err == nil && !missing && len(bundle.manifest.BrowserHARArtifacts) > 0 {
 				bundle.hars, bundle.harOmitted = fetchRemoteHARArtifacts(fetchCtx, live, test.ID, sourceIdentities[target], filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index)), bundle.manifest.BrowserHARArtifacts, sourceHARs, sourceHARTransfer)
+			}
+			if hasDeviceEvidence {
+				bundle.deviceSource = sourceIdentities[target]
+				stage := filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index))
+				// The sessions first, on their own allowance: pixels never
+				// crowd them out.
+				bundle.deviceSessions, bundle.deviceSessionsUnavailable = fetchRemoteDeviceSessions(fetchCtx, live, test.ID, sourceIdentities[target], stage, bundle.manifest.DeviceEvidenceArtifact, bundle.manifest.DeviceEvidenceSessionCount, sourceDeviceSessions)
+				if bundle.deviceSessionsUnavailable {
+					// Files without their sessions could not be listed:
+					// they are not fetched, and counted.
+					endSlotTurn()
+					bundle.deviceOmitted, bundle.deviceOmittedNames = sessionsUnavailableOmissions(bundle.manifest.DeviceArtifacts)
+				} else if turnErr := func() error {
+					if isReplaced {
+						return nil
+					}
+					return awaitSlotTurn()
+				}(); turnErr != nil {
+					// The attempt ended while an earlier source was still
+					// reading its sessions.
+					err = turnErr
+				} else {
+					// The sessions take the merged archive's session slots
+					// (required sources in target order); the files of one
+					// that got none could not be listed, so they are not
+					// fetched.
+					bundle.deviceUnlisted = unlistedDeviceSessions(bundle.deviceSessions, sourceDeviceSlots)
+					endSlotTurn()
+					bundle.deviceArtifacts, bundle.deviceOmitted, bundle.deviceOmittedNames = fetchRemoteDeviceArtifacts(fetchCtx, live, test.ID, sourceIdentities[target], stage, bundle.manifest.DeviceArtifacts, bundle.deviceUnlisted, sourceDevice, sourceDeviceTransfer)
+				}
 			}
 			if err == nil && !missing && bundle.manifest.BrowserInteractionsArtifact != nil {
 				bundle.interactions, bundle.interactionsUnavailable = fetchRemoteInteractions(fetchCtx, live, test.ID, sourceIdentities[target], filepath.Join(transferStageRoot, fmt.Sprintf("target-%03d", index)), bundle.manifest.BrowserInteractionsArtifact, bundle.manifest.BrowserInteractionRecordCount, sourceInteractions)
@@ -2296,6 +2426,15 @@ func messageDetailBudgetsForTest(test *ManagedTest) map[string]*controllerMessag
 	return budgets
 }
 
+// groupRetainsRunEvidence reports whether the group's script leaves
+// config.log.redact_run_evidence off, also once the run ended and dropped it.
+func groupRetainsRunEvidence(group TestGroup) bool {
+	if group.script == nil {
+		return group.retainsRunEvidence
+	}
+	return !engine.ScriptRedactsRunEvidence(group.script)
+}
+
 // authoredRequestRetentionForTest maps each group of test to whether its
 // staged script leaves config.log.redact_run_evidence off. Groups sharing a
 // name retain authored requests only when every such script does.
@@ -2306,7 +2445,7 @@ func authoredRequestRetentionForTest(test *ManagedTest) map[string]bool {
 	out := make(map[string]bool, len(test.Groups))
 	for _, group := range test.Groups {
 		name := strings.TrimSpace(group.Name)
-		retains := group.script != nil && !engine.ScriptRedactsRunEvidence(group.script)
+		retains := groupRetainsRunEvidence(group)
 		if previous, ok := out[name]; ok {
 			retains = retains && previous
 		}
@@ -2616,20 +2755,33 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 	slaJudges := transactionSLAJudgesFromManifest(manifest)
 	bundleHasSLA := make([]bool, len(bundles))
 	bundleSLAUnknown := make([]bool, len(bundles))
+	// A judge with only the Appium built-in leaves a generator's windows
+	// without SLA counts until it judges a transition (as the engine's
+	// snapshots), so such a window is no SLA yet, not a missing count.
+	builtinOnly := false
+	for _, judge := range slaJudges {
+		if judge.HasCriterionBeforeJudging() {
+			builtinOnly = false
+			break
+		}
+		if judge.HasActiveTarget() {
+			builtinOnly = true
+		}
+	}
 	for i, bundle := range bundles {
 		if execGroups := remoteArchiveBundleExecutionGroups(bundle); len(execGroups) > 0 {
 			for _, g := range execGroups {
-				if slaJudges[strings.TrimSpace(g)].HasActiveTarget() {
+				if slaJudges[strings.TrimSpace(g)].HasCriterionBeforeJudging() {
 					bundleHasSLA[i] = true
 					break
 				}
 			}
 		} else {
-			if len(slaJudges) > 0 {
+			if len(slaJudges) > 0 && !builtinOnly {
 				bundleSLAUnknown[i] = true
 			}
 			for _, judge := range slaJudges {
-				if judge.HasActiveTarget() {
+				if judge.HasCriterionBeforeJudging() {
 					bundleHasSLA[i] = true
 					break
 				}
@@ -2652,6 +2804,7 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 	collectWindowSLACoverages := true
 	anyWindowSLAMissing := false
 	anyWindowSLACovered := false
+	firstCoveredWindow := int64(-1)
 	sourceWindows := make([][]remoteArchiveSourceWindow, len(bundles))
 	collectSourceWindows := true
 	sourceWindowCount := 0
@@ -2774,10 +2927,10 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 					windowHasSLA = true
 					windowSLAEligibleSum += *record.SLAEligible
 					windowSLAMissedSum += *record.SLAMissed
-				} else if bundleHasSLA[bundleIdx] {
+				} else if bundleHasSLA[bundleIdx] && remoteArchiveRowExpectsSLA(record, slaJudges) {
 					windowSLAMissing = true
 					break
-				} else if record.TotalTx+record.TotalErrors > 0 && bundleSLAUnknown[bundleIdx] {
+				} else if !bundleHasSLA[bundleIdx] && record.TotalTx+record.TotalErrors > 0 && bundleSLAUnknown[bundleIdx] {
 					windowSLAMissing = true
 					break
 				}
@@ -2832,6 +2985,7 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 			aggregate.Browser = mergeRemoteArchiveSummaryBrowser(aggregate.Browser, record.Browser)
 			protocol.MergeBrowserDocumentSummaries(&aggregate.BrowserDocuments, browserDocumentsForLive(record.BrowserDocuments, record.Browser != nil || len(record.BrowserByDevice) > 0))
 			aggregate.BrowserByDevice = mergeRemoteArchiveSummaryBrowserByDevice(aggregate.BrowserByDevice, record.BrowserByDevice)
+			protocol.MergeDeviceSummaries(&aggregate.Device, record.Device)
 			aggregate.Telemetry = mergeRemoteArchiveSummaryTelemetry(aggregate.Telemetry, record.Telemetry)
 			aggregate.TelemetryStatus = mergeRemoteArchiveSummaryTelemetryStatus(aggregate.TelemetryStatus, record.TelemetryStatus)
 			// No latency probe is merged: generators do not probe today (their
@@ -2927,6 +3081,9 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 			winCov = archiveWindowSLAMissing
 		} else if windowHasSLA {
 			winCov = archiveWindowSLACovered
+			if firstCoveredWindow < 0 {
+				firstCoveredWindow = count
+			}
 		}
 		for _, iterations := range sourceIterations {
 			aggregate.CompletedIterations += iterations
@@ -2998,6 +3155,28 @@ func mergeRemoteArchiveIntervalSummariesWithCoverageAndManifest(destinationPath 
 			hasLegacyMissing: anyWindowSLAMissing,
 			hasAnyCovered:    anyWindowSLACovered,
 			perWindow:        windowSLACoverages,
+		}
+		if builtinOnly {
+			// Generators count a sample in the window it completes; the
+			// exact series re-buckets transactions by start, which can be
+			// an earlier window than the first one with counts (earlier by
+			// up to the transition's duration, several 1 s windows for a
+			// slow transition). Report SLA from whichever comes first, so
+			// no judged sample is dropped.
+			noSLABefore := firstCoveredWindow
+			if exact {
+				for index := range intervals {
+					if intervals[index].slaJudged {
+						if noSLABefore < 0 || int64(index) < noSLABefore {
+							noSLABefore = int64(index)
+						}
+						break
+					}
+				}
+			}
+			if noSLABefore > 0 {
+				coverageHint.noSLABefore = noSLABefore
+			}
 		}
 	}
 	written, err := writeRemoteArchiveFleetSummariesWithManifest(destinationPath, provisionalPath, intervals, exact, targetHistory, slaJudges, coverageHint, outputBudget)
@@ -3398,6 +3577,34 @@ func controllerApprovedIntervalRegion(in map[string]*IntervalTransactionMetrics,
 	return out
 }
 
+// remoteArchiveRowExpectsSLA reports whether a generator row without SLA
+// counts, from a bundle whose groups include one with an SLA criterion, is a
+// missing count. A generator publishes one group's window at a time and the
+// row lists every group it runs, so only the groups with work in the row
+// produced it: the row is missing counts when one of them has a criterion
+// before judging (a group with no SLA, or with only the Appium built-in that
+// has not judged a transition yet, reports none), and a row in which no
+// group did work and that has no attempts is an idle window, which a group
+// with a criterion reports as 0/0. A row with no groups at all, or with
+// attempts that no listed group shows (a generator that does not split its
+// rows by group), keeps the bundle's answer.
+func remoteArchiveRowExpectsSLA(record IntervalSummaryRecord, slaJudges map[string]*dsl.TransactionSLAJudge) bool {
+	if len(record.Groups) == 0 {
+		return true
+	}
+	groupDidWork := false
+	for name, group := range record.Groups {
+		if group == nil || group.Transactions+group.Errors <= 0 {
+			continue
+		}
+		groupDidWork = true
+		if slaJudges[strings.TrimSpace(name)].HasCriterionBeforeJudging() {
+			return true
+		}
+	}
+	return !groupDidWork && record.TotalTx+record.TotalErrors > 0
+}
+
 // remoteArchiveFleetIntervalMetrics recomputes interval evidence only while the
 // source data stays inside the same explicit bounds used by archive analysis.
 // This keeps finalization memory predictable. Returning exact=false is a normal
@@ -3407,6 +3614,12 @@ type remoteArchiveSLACoverageHint struct {
 	hasLegacyMissing bool
 	hasAnyCovered    bool
 	perWindow        []archiveWindowSLACoverage
+	// noSLABefore is the number of leading windows that report no SLA: every
+	// judge has only the Appium built-in, which gives the run an SLA from its
+	// first judged sample on, as the engine's snapshots and local archives
+	// do. It is the first covered window, or the first exact window holding
+	// a judged sample when that is earlier. Zero otherwise.
+	noSLABefore int64
 }
 
 type remoteArchiveFleetIntervalMetric struct {
@@ -3424,6 +3637,9 @@ type remoteArchiveFleetIntervalMetric struct {
 	groups            map[string]*remoteArchiveFleetGroupMetric
 	transactions      map[string]*intervalTransactionAccumulator
 	phases            archiveRawPhaseSums
+	// slaJudged: a judge judged a sample re-bucketed into this window (met,
+	// missed or an excluded error).
+	slaJudged bool
 }
 
 type remoteArchiveFleetGroupMetric struct {
@@ -3443,6 +3659,7 @@ type remoteArchiveFleetRawMetric struct {
 	errors          int64
 	slaEligible     int64
 	slaMissed       int64
+	slaJudged       bool
 	totalDurationMs float64
 	durations       []float64
 	groups          map[string]*remoteArchiveFleetGroupMetric
@@ -3474,6 +3691,10 @@ func addRemoteArchiveFleetRawMetricWithJudge(metric *remoteArchiveFleetRawMetric
 			metric.slaEligible++
 			metric.slaMissed++
 		}
+		switch decision.Judgement {
+		case dsl.TransactionSLAMet, dsl.TransactionSLAMissed, dsl.TransactionSLAExcludedError:
+			metric.slaJudged = true
+		}
 	}
 	groupName := strings.TrimSpace(transaction.Group)
 	if groupName == "" {
@@ -3504,6 +3725,7 @@ func mergeRemoteArchiveFleetRawMetric(interval *remoteArchiveFleetIntervalMetric
 	interval.errors += incoming.errors
 	interval.slaEligible += incoming.slaEligible
 	interval.slaMissed += incoming.slaMissed
+	interval.slaJudged = interval.slaJudged || incoming.slaJudged
 	interval.totalDurationMs += incoming.totalDurationMs
 	interval.phases.add(incoming.phases)
 	*durations = append(*durations, incoming.durations...)
@@ -3637,7 +3859,7 @@ func remoteArchiveFleetIntervalMetricsWithManifest(bundles []remoteArchiveBundle
 					transactionMetric.sourceTPS += 1 / windows[sourceIndex].seconds
 				}
 				transactionMetric.totalDurationMs += transaction.DurationMs
-				if transaction.BusinessTransaction && txJudge != nil && txJudge.HasTargetFor(transaction.ActionName) {
+				if transaction.BusinessTransaction && txJudge != nil && txJudge.HasTargetForSample(transaction.ActionName, transaction.PropertyDimensions) {
 					transactionMetric.slaActive = true
 					decision := txJudge.JudgeSample(transaction.BusinessTransaction, transaction.ActionName, transaction.Success, transaction.DurationMs, transaction.PropertyDimensions)
 					switch decision.Judgement {
@@ -3855,6 +4077,9 @@ func writeRemoteArchiveFleetSummariesWithManifest(destinationPath, provisionalPa
 			if coverageHint != nil && int(count) < len(coverageHint.perWindow) {
 				windowCovered = windowCovered && (coverageHint.hasAnyCovered || coverageHint.perWindow[count] == archiveWindowSLACovered || interval.hasTransactionSLA)
 			}
+			if coverageHint != nil && count < coverageHint.noSLABefore {
+				windowCovered = false
+			}
 			if windowCovered {
 				eligible, missed := interval.slaEligible, interval.slaMissed
 				record.SLAEligible = &eligible
@@ -3864,7 +4089,7 @@ func writeRemoteArchiveFleetSummariesWithManifest(destinationPath, provisionalPa
 				record.SLAMissed = nil
 				clearIntervalTransactionSLACounts(record.Transactions)
 			}
-		} else if coverageHint != nil && coverageHint.hasLegacyMissing {
+		} else if coverageHint != nil && (coverageHint.hasLegacyMissing || count < coverageHint.noSLABefore) {
 			record.SLAEligible = nil
 			record.SLAMissed = nil
 			clearIntervalTransactionSLACounts(record.Transactions)

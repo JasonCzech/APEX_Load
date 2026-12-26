@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,20 +37,31 @@ type ReportRootCauseSummary struct {
 	AutoAnalyze     bool `json:"auto_analyze,omitempty"`
 	// The verdict fields describe the newest completed analysis, which may be
 	// older than a queued, running or failed newest analysis.
-	AnalysisID      string                     `json:"analysis_id,omitempty"`
-	Revision        int64                      `json:"revision,omitempty"`
-	Origin          string                     `json:"origin,omitempty"`
-	Outcome         string                     `json:"outcome,omitempty"`
-	Validity        string                     `json:"validity,omitempty"`
-	TopHypothesis   *ReportRootCauseHypothesis `json:"top_hypothesis,omitempty"`
-	HypothesisCount int                        `json:"hypothesis_count"`
-	AnomalyCount    int                        `json:"anomaly_count"`
-	CompletedAt     *time.Time                 `json:"completed_at,omitempty"`
+	AnalysisID string `json:"analysis_id,omitempty"`
+	Revision   int64  `json:"revision,omitempty"`
+	Origin     string `json:"origin,omitempty"`
+	Outcome    string `json:"outcome,omitempty"`
+	Validity   string `json:"validity,omitempty"`
+	// Headline is the completed analysis's narrative headline.
+	Headline      string                     `json:"headline,omitempty"`
+	TopHypothesis *ReportRootCauseHypothesis `json:"top_hypothesis,omitempty"`
+	// AttentionHypothesis is the hypothesis that leads those whose cause the project
+	// does not accept, given only when it accepts TopHypothesis's.
+	AttentionHypothesis *ReportRootCauseHypothesis `json:"attention_hypothesis,omitempty"`
+	HypothesisCount     int                        `json:"hypothesis_count"`
+	AnomalyCount        int                        `json:"anomaly_count"`
+	// UnexplainedTargetCount is how many targets the run failed without a
+	// change that says when.
+	UnexplainedTargetCount int        `json:"unexplained_target_count,omitempty"`
+	CompletedAt            *time.Time `json:"completed_at,omitempty"`
 	// ArchiveChanged says the run's archive evidence changed after the
 	// completed analysis read it.
 	ArchiveChanged bool `json:"archive_changed,omitempty"`
 	// Latest is the newest analysis when it is not the completed one.
 	Latest *ReportRootCauseLatest `json:"latest,omitempty"`
+	// line and impact are the verdict's, for the CI record.
+	line   string
+	impact []string
 }
 
 // ReportRootCauseLatest is a run's newest analysis when it has not completed.
@@ -64,11 +76,20 @@ type ReportRootCauseLatest struct {
 // rcaVerdict is what a summary takes from a completed analysis's assessment.
 // A completed analysis never changes, so it is cached by analysis ID.
 type rcaVerdict struct {
-	Outcome         string
-	Validity        string
-	Top             *ReportRootCauseHypothesis
+	Outcome  string
+	Validity string
+	Headline string
+	// Line is the answer in one short line, empty when only the headline says
+	// it, and Impact what the leading hypothesis cost the run.
+	Line   string
+	Impact []string
+	// ranked are the hypotheses as the choice of a leading one reads them, and
+	// Hypotheses are in brief, the leading one first and then by rank.
+	ranked          []rca.Hypothesis
+	Hypotheses      []ReportRootCauseHypothesis
 	HypothesisCount int
 	AnomalyCount    int
+	FailedTargets   int
 	Payload         rcaAnalysisPayload
 }
 
@@ -77,6 +98,18 @@ var (
 	rcaVerdictCount      atomic.Int64
 	rcaVerdictCacheLimit = int64(2048)
 )
+
+// rcaChangeCount counts the anomalies a conclusion can rest on, without the
+// detail that only describes them and the changes that chance explains.
+func rcaChangeCount(anomalies []rca.Anomaly) int {
+	n := 0
+	for _, a := range anomalies {
+		if rcaRoleRank(a.Role) < 2 && !a.FDRRejected {
+			n++
+		}
+	}
+	return n
+}
 
 // rcaCompletedVerdict reads a completed analysis's verdict, from the cache
 // when it has been read before.
@@ -92,8 +125,13 @@ func rcaCompletedVerdict(store storage.RCAStore, analysis *storage.RCAAnalysis) 
 	if payload.Assessment == nil {
 		return nil, false
 	}
-	verdict := &rcaVerdict{Outcome: payload.Assessment.Outcome, Validity: payload.Assessment.Validity.Verdict, Top: rcaSummaryTop(payload.Assessment),
-		HypothesisCount: len(payload.Assessment.Hypotheses), AnomalyCount: len(payload.Assessment.Anomalies)}
+	view := reportRootCauseFromV2(payload.Assessment, nil)
+	headline, hypotheses := rcaBriefAnswer(&view)
+	verdict := &rcaVerdict{Line: rcaAnswerLine(payload.Assessment, full.CompletedAt), Outcome: payload.Assessment.Outcome, Validity: payload.Assessment.Validity.Verdict, Headline: headline, Hypotheses: hypotheses, ranked: view.ranked,
+		HypothesisCount: len(payload.Assessment.Hypotheses), AnomalyCount: rcaChangeCount(payload.Assessment.Anomalies), FailedTargets: len(rcaFailedStates(payload.Assessment))}
+	if len(view.Hypotheses) > 0 {
+		verdict.Impact = view.Hypotheses[0].Impact
+	}
 	// Keep only what the archive-changed check reads.
 	verdict.Payload = rcaAnalysisPayload{Inputs: payload.Inputs, ArchiveManifest: payload.ArchiveManifest}
 	if rcaVerdictCount.Add(1) > rcaVerdictCacheLimit {
@@ -126,6 +164,7 @@ func (s *Server) rootCauseSummaries(ctx context.Context, project string, testIDs
 		slog.Warn("archive report: root-cause summaries unavailable", "project", project, "runs", len(testIDs), "err", err)
 		return out
 	}
+	accepted := s.rcaAcceptedCauses(project, time.Now())
 	for _, id := range testIDs {
 		summary := gated
 		entry := analyses[id]
@@ -135,8 +174,11 @@ func (s *Server) rootCauseSummaries(ctx context.Context, project string, testIDs
 		if completed := entry.Completed; completed != nil {
 			if verdict, ok := rcaCompletedVerdict(store, completed); ok {
 				summary.AnalysisID, summary.Revision, summary.Origin, summary.CompletedAt = completed.ID, completed.Revision, completed.Origin, completed.CompletedAt
-				summary.Outcome, summary.Validity, summary.TopHypothesis = verdict.Outcome, verdict.Validity, verdict.Top
+				summary.Outcome, summary.Validity = verdict.Outcome, verdict.Validity
+				summary.TopHypothesis, summary.AttentionHypothesis = verdict.leading(accepted)
+				summary.Headline, summary.line, summary.impact = verdict.Headline, verdict.Line, verdict.Impact
 				summary.HypothesisCount, summary.AnomalyCount = verdict.HypothesisCount, verdict.AnomalyCount
+				summary.UnexplainedTargetCount = verdict.FailedTargets
 				summary.ArchiveChanged = s.rcaArchiveChanged(ctx, id, verdict.Payload)
 			}
 		}
@@ -157,16 +199,39 @@ func (s *Server) attachRootCauseSummary(ctx context.Context, report *RunArchiveR
 	report.RootCauseSummary = s.rootCauseSummaries(ctx, normalizeProjectID(report.Manifest.Provenance.ProjectID), []string{testID})[testID]
 }
 
-// rcaSummaryTop is an assessment's leading hypothesis as the reports name
-// it, or nil when it has none.
-func rcaSummaryTop(a *rca.Assessment) *ReportRootCauseHypothesis {
-	if a == nil {
-		return nil
-	}
+// rcaSummaryAnswer is an assessment's headline and its hypotheses in brief, as the
+// reports name them.
+func rcaSummaryAnswer(a *rca.Assessment) (string, []ReportRootCauseHypothesis) {
 	view := reportRootCauseFromV2(a, nil)
-	if len(view.Hypotheses) == 0 {
-		return nil
+	return rcaBriefAnswer(&view)
+}
+
+func rcaBriefAnswer(view *ReportRootCause) (string, []ReportRootCauseHypothesis) {
+	var brief []ReportRootCauseHypothesis
+	for _, h := range view.Hypotheses {
+		brief = append(brief, ReportRootCauseHypothesis{ID: h.ID, CauseKey: h.CauseKey, Rank: h.Rank, Title: h.Title, Confidence: h.Confidence, Severity: h.Severity, Explains: h.Explains,
+			Onset: h.Onset, OnsetUncertaintyMs: h.OnsetUncertaintyMs, WindowEnd: h.WindowEnd, ChangedThroughout: h.ChangedThroughout})
 	}
-	top := view.Hypotheses[0]
-	return &ReportRootCauseHypothesis{ID: top.ID, Rank: top.Rank, Title: top.Title, Confidence: top.Confidence, Explains: top.Explains}
+	return view.Summary, brief
+}
+
+// leading are the leading hypothesis and, when its cause is accepted, the one that
+// leads those whose is not. The verdict is shared, so both are copies.
+func (v *rcaVerdict) leading(accepted map[string]*ReportAcceptedCause) (top, attention *ReportRootCauseHypothesis) {
+	named := func(id string) *ReportRootCauseHypothesis {
+		at := slices.IndexFunc(v.Hypotheses, func(h ReportRootCauseHypothesis) bool { return h.ID == id })
+		if at < 0 {
+			return nil
+		}
+		h := v.Hypotheses[at]
+		h.Accepted = accepted[h.CauseKey]
+		return &h
+	}
+	if len(v.Hypotheses) == 0 {
+		return nil, nil
+	}
+	return named(v.Hypotheses[0].ID), named(rcaAttention(v.ranked, func(id string) bool {
+		h := named(id)
+		return h != nil && h.Accepted != nil
+	}))
 }

@@ -33,4 +33,4 @@ func FixedPackMetrics() map[string][]analysis.MetricSLACatalogEntry {
 
 // DynamicMetricPacks are collector packs whose metric names depend on the
 // monitored target, so SLAs on them are matched against reported evidence.
-var DynamicMetricPacks = []string{"jmx", "jdbc", "prometheus", "otel-metrics", "cloudwatch", "azure-monitor", "kafka-offsets", "servicebus-runtime", "solace-semp"}
+var DynamicMetricPacks = []string{"jmx", "jdbc", "prometheus", "otel-metrics", "cloudwatch", "azure-monitor", "kafka-offsets", "servicebus-runtime", "solace-semp", "ibmmq-queues"}

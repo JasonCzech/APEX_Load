@@ -953,6 +953,10 @@ func (tr *TestRunner) persistTestManifestArtifactWithPreparation(test *ManagedTe
 	if err := tr.persistRunMetricSLAs(metricSLACtx, record, archiveManifest); err != nil {
 		return err
 	}
+	if err := recordRunDeviceApps(metricSLACtx, record, archiveManifest); err != nil {
+		// The declared apps stay; a later refresh reads the sessions again.
+		slog.Warn("failed to record the devices' app builds", "test_id", test.ID, "error", err)
+	}
 	if err := tr.persistIntervalDistributionArchive(context.Background(), test.ID, record, archiveManifest); err != nil {
 		// The sidecar is additive evidence; a later adjunct refresh retries it.
 		// Exemplars wait for it: they read its medians and are written once.

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/dsl"
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -28,6 +31,23 @@ type rcaE2E struct {
 	// slowFrom, when set, is the time from which the target answers in
 	// 60 ms instead of 4 ms.
 	slowFrom atomic.Int64
+	// failFrom, when set, is the time from which the target refuses every
+	// other request with a 503 in recurring bursts.
+	failFrom atomic.Int64
+	requests atomic.Int64
+}
+
+// The target's 503 bursts: how long each lasts and how far apart they start.
+const (
+	rcaE2EBurstLength = 12 * time.Second
+	rcaE2EBurstPeriod = 30 * time.Second
+)
+
+// refuses reports whether the target answers a request with a 503.
+func (h *rcaE2E) refuses() bool {
+	from := h.failFrom.Load()
+	since := time.Duration(time.Now().UnixNano() - from)
+	return from != 0 && since >= 0 && since%rcaE2EBurstPeriod < rcaE2EBurstLength && h.requests.Add(1)%2 == 0
 }
 
 func newRCAE2E(t *testing.T) *rcaE2E {
@@ -46,6 +66,10 @@ func newRCAE2E(t *testing.T) *rcaE2E {
 			delay = 60 * time.Millisecond
 		}
 		time.Sleep(delay)
+		if h.refuses() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(target.Close)
@@ -186,7 +210,8 @@ func TestRCAEndToEndFromARealRun(t *testing.T) {
 		t.Fatalf("levels %+v, %d series evaluated, validity %s, archive changed %t", a.Detection.Levels, a.Detection.SeriesEvaluated, a.Validity.Verdict, done.ArchiveChanged)
 	}
 	for _, c := range a.Coverage {
-		if c.Evidence == "phase_events" && c.Status != rca.CoverageComplete {
+		// Archived, but the analysis does not read them.
+		if c.Evidence == "phase_events" && c.Status != rca.CoverageNotUsed {
 			t.Fatalf("phase event coverage %+v", c)
 		}
 	}
@@ -266,7 +291,66 @@ func TestRCAEndToEndFromARealRun(t *testing.T) {
 	}
 	if !qualified || !loadScoped || b.Inputs.Baseline == "" {
 		logAssessment(t, b)
-		t.Fatalf("against the baseline: qualified %t, load-scoped %t", qualified, loadScoped)
+		t.Fatalf("against the baseline: qualified %t, load-scoped %t; the baseline run's interval breaks (a busy host drops intervals, and a break ends a steady level): %v", qualified, loadScoped, h.intervalBreaks(baselineRun.ID))
+	}
+}
+
+// intervalBreaks lists where a run's archived intervals do not follow one
+// another, or their VUsers change.
+func (h *rcaE2E) intervalBreaks(testID string) []string {
+	h.t.Helper()
+	record, err := h.store.GetRunArchive(testID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	summaries, err := readAllArchiveSummaries(record)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var breaks []string
+	for i := 1; i < len(summaries); i++ {
+		step, window := summaries[i].Timestamp.Sub(summaries[i-1].Timestamp).Seconds(), summaries[i].SampleWindowSeconds
+		if math.Abs(step-window) > window*stableWindowContiguity || summaries[i].ActiveVUsers != summaries[i-1].ActiveVUsers {
+			breaks = append(breaks, fmt.Sprintf("interval %d: %.2f s after the last for a %.2f s window, %d VUsers", i, step, window, summaries[i].ActiveVUsers))
+		}
+	}
+	return breaks
+}
+
+// TestRCAEndToEndIntermittentErrors: a run whose target refuses half its
+// requests in two bursts. Each burst is an error-rate anomaly of its own
+// that starts with the burst and recovers after it. Nothing measured the
+// target, so all that is said is that it failed, and not with high confidence.
+// It takes about two minutes.
+func TestRCAEndToEndIntermittentErrors(t *testing.T) {
+	h := newRCAE2E(t)
+	var firstBurst time.Time
+	run, _ := h.run(CreateTestRequest{Name: "RCA intermittent 503s", VUsers: 4, Duration: "115s"}, func() {
+		firstBurst = time.Now().Add(60 * time.Second)
+		h.failFrom.Store(firstBurst.UnixNano())
+	})
+	a := h.analyze(run.ID, map[string]any{}).Assessment
+	logAssessment(t, a)
+	if len(a.Detection.Levels) != 1 || a.Validity.Verdict != rca.ValidityValid {
+		t.Fatalf("levels %+v, validity %s; interval breaks (a busy host drops intervals, and a break ends a steady level): %v", a.Detection.Levels, a.Validity.Verdict, h.intervalBreaks(run.ID))
+	}
+	for burst := 0; burst < 2; burst++ {
+		start := firstBurst.Add(time.Duration(burst) * rcaE2EBurstPeriod)
+		found := false
+		for _, anomaly := range a.Anomalies {
+			if anomaly.Series != "action/orders/error_rate" || anomaly.Direction != rca.DirectionIncrease {
+				continue
+			}
+			gap, length := anomaly.Onset.Sub(start), anomaly.End.Sub(anomaly.Onset)
+			found = found || gap.Abs() <= 5*time.Second && anomaly.Recovered && anomaly.Effect > 25 && (length-rcaE2EBurstLength).Abs() <= 5*time.Second
+		}
+		if !found {
+			t.Fatalf("burst %d at %s has no error-rate anomaly of its own", burst+1, start)
+		}
+	}
+	// The errors say where it failed, and nothing says why.
+	if len(a.Hypotheses) != 1 || a.Hypotheses[0].Signature != signatures.DownstreamErrors.Name || a.Hypotheses[0].Confidence == rca.ConfidenceHigh {
+		t.Fatalf("want only that the target failed, and not with high confidence: %+v", a.Hypotheses)
 	}
 }
 
@@ -309,11 +393,129 @@ func TestRCAEndToEndStagedRun(t *testing.T) {
 		t.Fatalf("levels %+v", a.Detection.Levels)
 	}
 	// Every interval at a level is compared only with earlier intervals at
-	// the same load, so stepping up is not an onset.
+	// the same load, so stepping up is not an onset. A rise dated inside one
+	// level is another matter: on a busy machine the local target can speed up
+	// while the load holds, and that is a change of its own.
+	stepFrom, stepTo := a.Detection.Levels[0].End, a.Detection.Levels[1].Start.Add(a.Detection.Params.LevelSettle)
 	for _, anomaly := range a.Anomalies {
-		if anomaly.Scope == rca.ScopeTime && strings.HasSuffix(anomaly.Series, "/throughput") && anomaly.Direction == rca.DirectionIncrease {
-			t.Fatalf("the load step was reported as an onset: %+v", anomaly)
+		if anomaly.Scope != rca.ScopeTime || !strings.HasSuffix(anomaly.Series, "/throughput") || anomaly.Direction != rca.DirectionIncrease {
+			continue
 		}
+		if anomaly.Onset.Add(anomaly.OnsetUncertainty).Before(stepFrom) || anomaly.Onset.Add(-anomaly.OnsetUncertainty).After(stepTo) {
+			t.Logf("throughput rose within a load level, away from the step: %s at %s (level %s)", anomaly.Series, anomaly.Onset.Format(time.RFC3339), anomaly.Level)
+			continue
+		}
+		t.Fatalf("the load step was reported as an onset: %+v", anomaly)
+	}
+}
+
+// TestRCAEndToEndProvisionalReading: a run that slows within its first load
+// level. When the load steps up, the controller's own worker reads the ended
+// level while the run is still under way, in guarded words and with low
+// confidence at most. Neither the run's record nor its archive names the
+// reading, and the archive's analysis replaces it. It takes about four minutes.
+func TestRCAEndToEndProvisionalReading(t *testing.T) {
+	h := newRCAE2E(t)
+	h.server.startRCAProvisionalWorker()
+	stages := []storage.LoadStage{
+		{Type: "ramp_up", Duration: "2s", TargetVUsers: 2}, {Type: "hold", Duration: "140s", TargetVUsers: 2},
+		{Type: "ramp_up", Duration: "2s", TargetVUsers: 4}, {Type: "hold", Duration: "60s", TargetVUsers: 4},
+	}
+	var stepAt time.Time
+	var live RCAProvisionalResponse
+	get := func(id string) (out RCAProvisionalResponse) {
+		h.call(http.MethodGet, "/api/v1/tests/"+id+"/provisional-analysis", nil, http.StatusOK, &out)
+		return out
+	}
+	run, _ := h.run(CreateTestRequest{Name: "RCA provisional", Duration: "204s", Groups: []CreateGroupEntry{{Name: "buyers", ScriptID: "rca-e2e", VUsers: 4, Stages: stages}}}, func() {
+		stepAt = time.Now().Add(85 * time.Second)
+		h.slowFrom.Store(stepAt.UnixNano())
+		var id string
+		h.server.runner.mu.RLock()
+		for id = range h.server.runner.tests {
+		}
+		h.server.runner.mu.RUnlock()
+		for deadline := time.Now().Add(190 * time.Second); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+			if live = get(id); live.Available {
+				break
+			}
+			if live.Reason != rcaProvisionalNoneYet {
+				t.Fatalf("before a level ended: %+v", live)
+			}
+		}
+		if test, ok := h.server.runner.GetTest(id); !ok || test.Status != "RUNNING" {
+			t.Fatal("the run was over before a level of it was read")
+		}
+	})
+	encoded, _ := json.MarshalIndent(live, "", "  ")
+	t.Logf("provisional readings of the run in progress:\n%s", encoded)
+	if !live.Available || live.Reason != "" || len(live.Readings) != 1 {
+		t.Fatalf("no reading of the ended level; interval breaks (a busy host drops intervals, and a break ends a steady level): %v", h.intervalBreaks(run.ID))
+	}
+	reading := live.Readings[0]
+	assertNoRootCause(t, reading)
+	if reading.State != rcaProvisionalReadingState || reading.Label != "Provisional" || reading.Level.VUsers != 2 || reading.TestID != run.ID || len(reading.MissingEvidence) < len(rcaProvisionalAlwaysMissing) {
+		t.Fatalf("reading %+v", reading)
+	}
+	slowed := false
+	for _, change := range reading.Changes {
+		slowed = slowed || strings.HasSuffix(change.Title, "p95 latency") && change.Direction == rca.DirectionIncrease && change.Onset.Sub(stepAt).Abs() <= 15*time.Second
+	}
+	if !slowed {
+		t.Fatalf("the slowdown at %s is not among the changes", stepAt)
+	}
+	for _, explanation := range reading.PossibleExplanations {
+		if explanation.Confidence != rca.ConfidenceLow {
+			t.Fatalf("a provisional explanation is stated with more than low confidence: %+v", explanation)
+		}
+	}
+
+	// The run ended: its viewers may still see the reading, but no file or
+	// report of the run names it.
+	if ended := get(run.ID); !ended.Available || ended.Reason != rcaProvisionalEnded {
+		t.Fatalf("after the run: %+v", ended)
+	}
+	record, err := h.store.GetRunArchive(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unnamed := func(what string, data []byte) {
+		for _, name := range []string{rcaProvisionalSchema, rcaProvisionalMessage} {
+			if bytes.Contains(data, []byte(name)) {
+				t.Errorf("%s names a provisional reading", what)
+			}
+		}
+	}
+	files := 0
+	if err := filepath.WalkDir(record.ArchivePath, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		files++
+		unnamed(filepath.Base(path), data)
+		return err
+	}); err != nil || files == 0 {
+		t.Fatalf("read %d archive files: %v", files, err)
+	}
+	for _, path := range []string{"", "/archive/report", "/sla-status"} {
+		var body json.RawMessage
+		h.call(http.MethodGet, "/api/v1/tests/"+run.ID+path, nil, http.StatusOK, &body)
+		unnamed("GET "+path, body)
+	}
+
+	// The archive's analysis finds the same slowdown and replaces the reading.
+	a := h.analyze(run.ID, map[string]any{}).Assessment
+	found := false
+	for _, anomaly := range a.Anomalies {
+		found = found || strings.HasSuffix(anomaly.Series, "/p95_ms") && anomaly.Direction == rca.DirectionIncrease && anomaly.Onset.Sub(stepAt).Abs() <= 15*time.Second
+	}
+	if !found {
+		logAssessment(t, a)
+		t.Fatal("the archive's analysis did not find the slowdown the reading showed")
+	}
+	if replaced := get(run.ID); replaced.Available || replaced.Reason != rcaProvisionalReplaced {
+		t.Fatalf("after the analysis: %+v", replaced)
 	}
 }
 

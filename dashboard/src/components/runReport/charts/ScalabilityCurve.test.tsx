@@ -34,6 +34,8 @@ describe('scalabilityCurveModel', () => {
       { kind: 'sla', vusers: 16, label: 'SLA crossed at 16 VUsers', detail: undefined },
     ])
     expect(scalabilityMarks({ points: [], throughput_basis: 'script_transactions', knee_at_vusers: null })).toEqual([])
+    expect(scalabilityMarks({ points: [], throughput_basis: 'script_transactions', knee_at_vusers: 14, knee_last_good_vusers: 12, knee_marginal_throughput: 0.2, median_marginal_throughput: 1.5 }))
+      .toEqual([{ kind: 'knee', vusers: 14, label: 'Knee between 12 and 14 VUsers', detail: 'Throughput gained 0.2/s per added VUser past it, against 1.5/s per added VUser before it.' }])
   })
 
   it('reads report.scalability, and a stage with no percentile as a missing P95', () => {

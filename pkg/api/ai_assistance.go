@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -184,18 +185,20 @@ type AIExplainRequest struct {
 }
 
 type AIExplainResponse struct {
-	SchemaVersion string                   `json:"schema_version"`
-	GeneratedAt   time.Time                `json:"generated_at"`
-	Provider      string                   `json:"provider"`
-	ProjectID     string                   `json:"project_id,omitempty"`
-	TargetType    string                   `json:"target_type"`
-	TargetID      string                   `json:"target_id,omitempty"`
-	Summary       string                   `json:"summary"`
-	Sections      []AIExplainSection       `json:"sections"`
-	Citations     []AICitation             `json:"citations,omitempty"`
-	Limitations   []string                 `json:"limitations,omitempty"`
-	NextActions   []string                 `json:"next_actions,omitempty"`
-	Determinism   AIDeterminismDeclaration `json:"determinism"`
+	SchemaVersion string             `json:"schema_version"`
+	GeneratedAt   time.Time          `json:"generated_at"`
+	Provider      string             `json:"provider"`
+	ProjectID     string             `json:"project_id,omitempty"`
+	TargetType    string             `json:"target_type"`
+	TargetID      string             `json:"target_id,omitempty"`
+	Summary       string             `json:"summary"`
+	Sections      []AIExplainSection `json:"sections"`
+	Citations     []AICitation       `json:"citations,omitempty"`
+	Limitations   []string           `json:"limitations,omitempty"`
+	NextActions   []string           `json:"next_actions,omitempty"`
+	// Resolved is the root-cause answer of an explained report's run.
+	Resolved    *ResolvedRootCause       `json:"resolved,omitempty"`
+	Determinism AIDeterminismDeclaration `json:"determinism"`
 }
 
 type AIExplainSection struct {
@@ -220,6 +223,7 @@ type AIRootCauseResponse struct {
 	Summary       string                   `json:"summary"`
 	EvidenceBound bool                     `json:"evidence_bound"`
 	RootCause     RunRootCauseSummary      `json:"root_cause"`
+	Resolved      *ResolvedRootCause       `json:"resolved,omitempty"`
 	Citations     []AICitation             `json:"citations,omitempty"`
 	NextActions   []string                 `json:"next_actions,omitempty"`
 	Limitations   []string                 `json:"limitations,omitempty"`
@@ -290,7 +294,7 @@ func buildAIAuthoringContract(now time.Time) AIAuthoringContractResponse {
 			{Method: http.MethodPost, Path: "/api/v1/ai/repairs", Purpose: "Suggest deterministic repairs for validation, correlation, data, assertions, waits, and runtime parity.", Evidence: []string{"pkg/api/ai_assistance_test.go"}},
 			{Method: http.MethodPost, Path: "/api/v1/ai/explain", Purpose: "Explain scripts, scenarios, runtime settings, and reports with citations.", Evidence: []string{"pkg/api/ai_assistance_test.go"}},
 			{Method: http.MethodGet, Path: "/api/v1/ai/review-queue", Purpose: "List AI-generated or AI-repaired drafts waiting for gated promotion.", Evidence: []string{"pkg/api/ai_assistance_test.go"}},
-			{Method: http.MethodGet, Path: "/api/v1/tests/{id}/archive/ai-root-cause", Purpose: "Wrap archived root-cause evidence in an AI-assistance response.", Evidence: []string{"pkg/api/root_cause_analysis.go"}},
+			{Method: http.MethodGet, Path: "/api/v1/tests/{id}/archive/ai-root-cause", Purpose: "Wrap the run summary and the run's resolved root cause in an AI-assistance response.", Evidence: []string{"pkg/api/root_cause_analysis.go"}},
 		},
 		PromotionRule:       "AI assistance cannot directly create reusable scripts; promotion must pass authoring session approval.",
 		DeterminismContract: "The local provider is deterministic and fixture-backed so tests can verify stable output without external network calls.",
@@ -590,46 +594,59 @@ func (s *Server) handleGetRunArchiveAIRootCause(w http.ResponseWriter, r *http.R
 	defer lease.Release()
 	report, err := s.archiveReadCaches().cachedRunArchiveReport(record)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to build AI root-cause summary: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "failed to build AI run summary: "+err.Error())
 		return
 	}
 	testID := strings.TrimSpace(r.PathValue("id"))
-	rootCause := buildRunRootCauseSummary(testID, report)
-	provider := normalizeAIProvider(r.URL.Query().Get("provider"))
-	response := buildAIRootCauseResponse(testID, provider, rootCause)
-	s.recordAuditEvent(r, "ai.root_cause.summarize", "success", "test", testID, "", map[string]any{
-		"provider": provider,
-		"status":   response.Status,
-	})
+	response := buildAIRootCauseResponse(testID, s.resolveRootCause(testID, report))
+	details := map[string]any{"provider": response.Provider, "status": response.Status, "source": response.Resolved.Source}
+	if requested := normalizeAIProvider(r.URL.Query().Get("provider")); requested != response.Provider {
+		details["requested_provider"] = requested
+	}
+	s.recordAuditEvent(r, "ai.root_cause.summarize", "success", "test", testID, "", details)
 	writeJSON(w, http.StatusOK, response)
 }
 
-func buildAIRootCauseResponse(testID string, provider string, rootCause RunRootCauseSummary) AIRootCauseResponse {
+// buildAIRootCauseResponse words a run's answer. No provider writes any of it, so
+// it names the deterministic one whichever was asked for.
+func buildAIRootCauseResponse(testID string, answer rootCauseAnswer) AIRootCauseResponse {
+	rootCause, resolved := answer.Summary, answer.resolved()
 	actions := append([]string(nil), rootCause.NextActions...)
 	if len(actions) == 0 {
 		actions = []string{"Review the archive engineer profile before accepting the run outcome."}
 	}
+	citations := []AICitation{
+		{Label: "Archive report", Path: "/api/v1/tests/" + strings.TrimSpace(testID) + "/archive/report"},
+		{Label: "Deterministic root-cause engine", Path: "pkg/api/root_cause_analysis.go"},
+		{Label: "AI workflow contract", Path: "/api/v1/ai/authoring/contract"},
+	}
+	limitations := []string{
+		"This summary is constrained to archived metrics, errors, resource, browser, and imported telemetry evidence.",
+		"It does not infer causes outside local artifacts.",
+		"status, summary and root_cause are the run's health and name no cause; resolved is the run's root-cause answer.",
+	}
+	if resolved.AnalysisID != "" {
+		citations = append(citations, aiRootCauseCitation(testID, resolved.AnalysisID))
+	}
 	return AIRootCauseResponse{
 		SchemaVersion: aiRootCauseSchemaVersion,
 		GeneratedAt:   time.Now().UTC(),
-		Provider:      normalizeAIProvider(provider),
+		Provider:      defaultAIProvider,
 		TestID:        strings.TrimSpace(testID),
 		Status:        rootCause.Status,
 		Summary:       rootCause.Summary,
 		EvidenceBound: true,
 		RootCause:     rootCause,
-		Citations: []AICitation{
-			{Label: "Archive report", Path: "/api/v1/tests/" + strings.TrimSpace(testID) + "/archive/report"},
-			{Label: "Deterministic root-cause engine", Path: "pkg/api/root_cause_analysis.go"},
-			{Label: "AI workflow contract", Path: "/api/v1/ai/authoring/contract"},
-		},
-		NextActions: actions,
-		Limitations: []string{
-			"This summary is constrained to archived metrics, errors, resource, browser, and imported telemetry evidence.",
-			"It does not infer causes outside local artifacts.",
-		},
-		Determinism: aiDeterminism("root_cause", []string{"archive_report", "root_cause_summary"}),
+		Resolved:      resolved,
+		Citations:     citations,
+		NextActions:   actions,
+		Limitations:   limitations,
+		Determinism:   aiDeterminism("root_cause", []string{"archive_report", "root_cause_summary"}),
 	}
+}
+
+func aiRootCauseCitation(testID, analysisID string) AICitation {
+	return AICitation{Label: "Root-cause analysis", Path: "/api/v1/tests/" + strings.TrimSpace(testID) + "/archive/root-cause/analyses/" + url.PathEscape(analysisID)}
 }
 
 func aiReviewQueueItemFromSession(session *storage.AuthoringSession) AIReviewQueueItem {

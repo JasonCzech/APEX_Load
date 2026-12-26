@@ -60,6 +60,10 @@ func TestRCABrowserPinnedBaselineAdmission(t *testing.T) {
 	if explicit.Code != http.StatusOK || decodeRCAResponse(t, explicit.Body.Bytes()).AnalysisID != queued.AnalysisID {
 		t.Fatalf("equivalent explicit request: %d %s", explicit.Code, explicit.Body)
 	}
+	// The policy names the run, so asking again may name it too.
+	if queued.BaselineAutomatic || queued.Request == nil || queued.Request.BaselineTestID != "rca-baseline" {
+		t.Fatalf("pinned baseline reported as chosen: %v %+v", queued.BaselineAutomatic, queued.Request)
+	}
 	if ran, err := server.runNextRCAAnalysis(context.Background(), nil); err != nil || !ran {
 		t.Fatal(ran, err)
 	}

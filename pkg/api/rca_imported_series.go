@@ -17,7 +17,6 @@ import (
 	"github.com/jasonczech/apexload/pkg/analysis"
 	analytics "github.com/jasonczech/apexload/pkg/analysis/duckdb"
 	"github.com/jasonczech/apexload/pkg/rca"
-	"github.com/jasonczech/apexload/pkg/rca/signatures"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -192,13 +191,13 @@ func rcaImportedWindow(summaries []IntervalSummaryRecord) (time.Time, time.Time,
 // 0 means unbounded), each one bounded native query, within readBudget of
 // wall time (0 means the analysis budget alone) and rcaMaxImportedQueries
 // queries. A dataset that changed while it was read is dropped. What cannot
-// be read is a limitation; only cancellation, or a native-analysis slot that
-// stays busy past the read budget, fails the read.
-func (s *Server) rcaImportedSeries(ctx context.Context, project, testID string, frozen []rcaEvidenceDataset, summaries []IntervalSummaryRecord, limit int, budgeter *rca.Budgeter, readBudget time.Duration) ([]rca.Series, []rca.Limitation, error) {
+// be read is a limitation, and leftOut are the series a budget left unread;
+// only cancellation, or a native-analysis slot that stays busy past the read
+// budget, fails the read.
+func (s *Server) rcaImportedSeries(ctx context.Context, project, testID string, frozen []rcaEvidenceDataset, summaries []IntervalSummaryRecord, limit int, budgeter *rca.Budgeter, readBudget time.Duration, semantics *rcaMetricSemantics) (series, leftOut []rca.Series, limitations []rca.Limitation, err error) {
 	if len(frozen) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
-	var limitations []rca.Limitation
 	note := func(code, detail string) {
 		limitations = append(limitations, rca.Limitation{Code: code, Detail: detail})
 	}
@@ -207,10 +206,10 @@ func (s *Server) rcaImportedSeries(ctx context.Context, project, testID string, 
 	switch {
 	case !ok:
 		note(limitationImportedDatasetUnavailable, "the run recorded no intervals to align associated datasets with")
-		return nil, limitations, nil
+		return nil, nil, limitations, nil
 	case !stored || !rcaNativeAnalysisAvailable() || ensureAnalysisBackend(s.store) != nil || !analysisProjectEnabled(project):
 		note(limitationImportedDatasetUnavailable, fmt.Sprintf("native analysis is unavailable, so %d associated datasets were not judged", len(frozen)))
-		return nil, limitations, nil //nolint:nilerr // an unavailable native backend is a limitation; only cancellation fails the read
+		return nil, nil, limitations, nil //nolint:nilerr // an unavailable native backend is a limitation; only cancellation fails the read
 	}
 	var deadline time.Time
 	if readBudget > 0 {
@@ -227,12 +226,15 @@ func (s *Server) rcaImportedSeries(ctx context.Context, project, testID string, 
 		}
 		return in, true
 	}
-	var series []rca.Series
-	dropped, longest, queries, unread := 0, 0, 0, 0
+	longest, queries, unread, late := 0, 0, 0, 0
+	drop := func(dataset string, key rcaImportedSeriesKey) {
+		leftOut = append(leftOut, rca.Series{ID: "imported/" + dataset + "/" + key.sortKey(), Kind: rca.SeriesImported,
+			Role: semantics.importedRole(key.identity.Source, key.metric, key.identity.Dimensions)})
+	}
 datasets:
 	for _, want := range frozen {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		in, current := unchanged(want)
 		if !current {
@@ -255,7 +257,12 @@ datasets:
 				continue
 			}
 			if limit >= 0 && len(series)+len(datasetSeries) >= limit || queries >= rcaMaxImportedQueries || outOfBudget() {
-				dropped++
+				if budgeter.Exhausted() || !outOfBudget() {
+					drop(want.DatasetID, key)
+					continue
+				}
+				late++
+				drop(want.DatasetID, key)
 				continue
 			}
 			readCtx, cancel := ctx, context.CancelFunc(func() {})
@@ -270,12 +277,12 @@ datasets:
 					return nil, errRCAImportedEvidenceBusy
 				}
 				defer func() { <-readGate }()
-				return s.readImportedSeries(readCtx, snapshot, key, from, to, bucket)
+				return s.readImportedSeries(readCtx, snapshot, key, from, to, bucket, semantics)
 			})
 			expired := readCtx.Err() != nil
 			cancel()
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, nil, ctxErr
+				return nil, nil, nil, ctxErr
 			}
 			// Only an admitted read is a query; refused attempts cost nothing.
 			if !errors.Is(err, errRCAImportedEvidenceBusy) {
@@ -285,12 +292,13 @@ datasets:
 				// A slot still busy at the read budget before any imported
 				// series was read fails the analysis, which can be retried.
 				// A busy slot after some were read, or a read still running
-				// at the budget, is a budget cut: retrying cannot make a slow
-				// read faster.
+				// at the budget, costs those series, and says that an
+				// identical request may read them.
 				if len(series) == 0 && len(datasetSeries) == 0 && errors.Is(err, errRCAImportedEvidenceBusy) {
-					return nil, nil, errRCAImportedEvidenceBusy
+					return nil, nil, nil, errRCAImportedEvidenceBusy
 				}
-				dropped++
+				late++
+				drop(want.DatasetID, key)
 				continue
 			}
 			var refused *analyticalAdmissionError
@@ -323,10 +331,15 @@ datasets:
 	if unread > 0 {
 		note(limitationImportedSeriesUnenumerated, fmt.Sprintf("%d histogram or summary measures of associated datasets are not read as series", unread))
 	}
-	if dropped > 0 {
-		note(limitationDetectionEvidenceCut, fmt.Sprintf("the series budget, the analysis budget or the imported read budget left out %d imported series", dropped))
+	if len(leftOut) > 0 {
+		note(limitationDetectionEvidenceCut, fmt.Sprintf("the series budget, the analysis budget or the imported read budget left out %d imported series", len(leftOut)))
 	}
-	return series, limitations, nil
+	if late > 0 {
+		// How busy the controller was decided this, not the evidence, so as a
+		// stage the budget skipped it does not answer an identical request.
+		note(rca.LimitationStageSkipped, fmt.Sprintf(detailImportedSeries+"the time to read them ended before %d of their series were read", late))
+	}
+	return series, leftOut, limitations, nil
 }
 
 // rcaReadWithAdmission runs read, retrying while the single native-analysis
@@ -353,7 +366,7 @@ func rcaReadWithAdmission(ctx context.Context, deadline time.Time, wait time.Dur
 
 // readImportedSeries runs one bounded native query for a dataset series. A
 // counter is read as its per-second rate; other kinds as the bucket mean.
-func (s *Server) readImportedSeries(ctx context.Context, in *storage.AnalysisImport, key rcaImportedSeriesKey, from, to time.Time, bucket time.Duration) (*rca.Series, error) {
+func (s *Server) readImportedSeries(ctx context.Context, in *storage.AnalysisImport, key rcaImportedSeriesKey, from, to time.Time, bucket time.Duration, metrics *rcaMetricSemantics) (*rca.Series, error) {
 	aggregation := "avg"
 	switch key.kind {
 	case analysis.KindCounter:
@@ -387,9 +400,10 @@ func (s *Server) readImportedSeries(ctx context.Context, in *storage.AnalysisImp
 		return nil, err
 	}
 	id := "imported/" + in.ID + "/" + key.metric + "/" + identity.SHA256[:12]
+	semantics, role := metrics.imported(key.identity.Source, key.metric, sample.Unit, key.identity.Dimensions)
 	out := &rca.Series{ID: id, Kind: rca.SeriesImported, Unit: sample.Unit, Observation: rca.ObservationInterval, Bucket: bucket, Identity: identity.SHA256, Points: seriesPoints,
 		Evidence: rca.EvidenceRef{Kind: "imported_series", Locator: fmt.Sprintf("dataset:%s@%d#%s", in.ID, in.Revision, id)},
-		Measures: signatures.Classify(key.metric), Nodes: importedSeriesNodes(sample)}
+		Measures: semantics.Kind, Semantics: semantics, Role: role, Nodes: importedSeriesNodes(sample)}
 	return out, nil
 }
 
@@ -449,8 +463,8 @@ func importedSeriesNodes(point analysis.MetricPoint) []string {
 	}
 	slices.Sort(nodes)
 	nodes = slices.Compact(nodes)
-	if len(nodes) > maxProviderSeriesNodes {
-		nodes = nodes[:maxProviderSeriesNodes]
+	if len(nodes) > maxProviderSeriesNodes+1 {
+		nodes = nodes[:maxProviderSeriesNodes+1]
 	}
 	return nodes
 }

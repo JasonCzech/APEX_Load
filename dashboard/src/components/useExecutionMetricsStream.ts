@@ -7,8 +7,10 @@ import { isCompletedTestStatus } from '../utils/testStatusUtils'
 import { recordClientTelemetryReceipt } from './clientTelemetryReceipt'
 import { goalCalibrationProgressFromMessage } from './goalCalibrationModel'
 import type { GoalCalibrationProgress } from '../types/goals'
+import type { ProvisionalReading } from '../types/provisionalReading'
 import { routeLatencySeriesValuesForTarget } from './latencySeries'
 import { advanceLiveWindowRetention, emptyLiveWindowRetention, type LiveWindowRetention } from './liveWindowRetention'
+import { provisionalReadingFromMessage } from './provisionalReadingModel'
 import { mapExecutionHistory, mapExecutionMetricToHistoryPoint, mergeMetricsHistory } from './testExecutionMetricsModel'
 
 // Upper bound on retained live points. The previous 300-point cap truncated
@@ -65,6 +67,10 @@ export function useExecutionMetricsStream(testId: string, status?: TestStatus) {
   const [localMetricsHistory, setLocalMetricsHistory] = useState<MetricsHistoryPoint[]>([])
   const [latestMetrics, setLatestMetrics] = useState<LiveMetrics>()
   const [calibrationProgress, setCalibrationProgress] = useState<GoalCalibrationProgress>()
+  // The last provisional reading of an ended load level, and how often the
+  // stream opened or lost events, after which earlier readings are fetched.
+  const [provisionalReading, setProvisionalReading] = useState<ProvisionalReading>()
+  const [streamEpoch, setStreamEpoch] = useState(0)
   // Per-window exemplars and the first stable minute's phase averages, which
   // history points do not keep. Bounded; reset on run change.
   const [liveRetention, setLiveRetention] = useState<LiveWindowRetention>(emptyLiveWindowRetention)
@@ -119,6 +125,7 @@ export function useExecutionMetricsStream(testId: string, status?: TestStatus) {
     setLocalMetricsHistory([])
     setLatestMetrics(undefined)
     setCalibrationProgress(undefined)
+    setProvisionalReading(undefined)
     setLiveRetention(emptyLiveWindowRetention())
     lastSeenTimestampRef.current = undefined
     hasConnectedRef.current = false
@@ -133,6 +140,11 @@ export function useExecutionMetricsStream(testId: string, status?: TestStatus) {
     const progress = goalCalibrationProgressFromMessage(msg)
     if (progress) {
       setCalibrationProgress(progress)
+      return
+    }
+    const reading = provisionalReadingFromMessage(msg, activeTestIdRef.current)
+    if (reading) {
+      setProvisionalReading(reading)
       return
     }
     if (msg.type === 'latency_update' && msg.latency) {
@@ -193,6 +205,7 @@ export function useExecutionMetricsStream(testId: string, status?: TestStatus) {
     if (!testId) return
     const isReconnect = hasConnectedRef.current
     hasConnectedRef.current = true
+    setStreamEpoch(epoch => epoch + 1)
     backfillHistory(isReconnect ? lastSeenTimestampRef.current : undefined)
   }, [backfillHistory, testId])
 
@@ -203,7 +216,9 @@ export function useExecutionMetricsStream(testId: string, status?: TestStatus) {
   // server keeps at most 3,600 points), and a hole older than the window
   // (about an hour at one point per second) is not refilled.
   const handleStreamResync = useCallback(() => {
-    if (testId) backfillHistory()
+    if (!testId) return
+    setStreamEpoch(epoch => epoch + 1)
+    backfillHistory()
   }, [backfillHistory, testId])
 
   useResyncingWebSocket({
@@ -214,5 +229,5 @@ export function useExecutionMetricsStream(testId: string, status?: TestStatus) {
     onResync: handleStreamResync,
   })
 
-  return { localMetricsHistory, latestMetrics, liveRetention, calibrationProgress }
+  return { localMetricsHistory, latestMetrics, liveRetention, calibrationProgress, provisionalReading, streamEpoch }
 }

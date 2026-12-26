@@ -1,17 +1,40 @@
-import type { RcaAssessment, RcaHypothesis } from '../../../types/rca'
+import type { RcaAssessment, RcaHypothesis, ReportRootCauseHypothesis } from '../../../types/rca'
 import {
-  formatRcaDuration,
   formatRcaEffect,
+  rcaAnomalyCountText,
+  rcaEvidenceLabel,
+  rcaClaimLabel,
+  rcaClaimText,
+  rcaCauseStatusLabel,
+  rcaOnsetText,
   rcaCollapseLabels,
   rcaConfidenceLabel,
+  rcaAddedTimeText,
+  rcaConfidenceReasons,
+  rcaHypothesisRelations,
+  rcaSymptomLabel,
+  rcaPathText,
   rcaOriginLabel,
+  rcaHypothesisAnomalies,
+  rcaHypothesisTargets,
   rcaOutcomeLabel,
+  rcaRankingSentence,
   rcaSeriesLabel,
   rcaSignatureLabel,
   rcaStatusLabel,
   rcaTone,
   rcaValidityLabel,
+  rcaValidityReasonList,
   type RcaTone,
+  rcaObservationText,
+  rcaScopeText,
+  rcaSentence,
+  rcaServerText,
+  rcaStepTexts,
+  rcaHypothesesInOrder,
+  rcaToldHypothesis,
+  rcaToldOnset,
+  rcaToldRecovery,
 } from '../../rca/rcaModel'
 import { reportTime, reportTimeZone } from '../metricVocabulary'
 import { formatNumber } from '../runReportModel'
@@ -37,33 +60,38 @@ export function presentedAssessment(ctx: Pick<BlockContext, 'rootCause'>): RcaAs
   return response?.presented ? response.assessment : undefined
 }
 
-/** The panel's line under the outcome: how to read it. */
-function explanation(assessment: RcaAssessment): string {
-  const changes = assessment.anomalies.length
-  switch (assessment.outcome) {
-    case 'supported':
-      return `${assessment.hypotheses.length === 1 ? 'One hypothesis is' : `${assessment.hypotheses.length} hypotheses are`} ranked; the first explains the most symptoms. Each says what would disprove it.`
-    case 'no_supported_hypothesis':
-      return changes > 0
-        ? `${changes === 1 ? 'One series' : `${changes.toLocaleString('en-US')} series`} changed, but no signature explains the symptoms.`
-        : 'Nothing changed beyond its own spread, and no signature explains a symptom.'
-    default:
-      return 'Too few series were measured to judge a cause.'
-  }
+/** When what it explains began, as the server says it; for an older answer, its earliest symptom's onset (its earliest cause's when no symptom is left in the assessment), with its uncertainty. A breached target without a change has none (Go setSpan). */
+function hypothesisOnset(assessment: RcaAssessment, hypothesis: RcaHypothesis, told: ReportRootCauseHypothesis | undefined, time: (value: string) => string): string {
+  const onset = rcaToldOnset(told, time)
+  if (onset) return [onset, rcaToldRecovery(told, time)].filter(Boolean).join('. ')
+  const involved = rcaHypothesisAnomalies(hypothesis, assessment.anomalies).filter(item => Number.isFinite(Date.parse(item.anomaly.onset)))
+  const symptoms = involved.filter(item => item.role === 'symptom')
+  if (!symptoms.length && rcaHypothesisTargets(hypothesis, assessment).length) return 'No onset: the target was breached without a detected change'
+  const [first] = (symptoms.length ? symptoms : involved).map(item => item.anomaly).sort((a, b) => Date.parse(a.onset) - Date.parse(b.onset))
+  if (!first) return 'Not recorded'
+  return rcaOnsetText(assessment, first, time)
 }
 
-function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis): string[] {
-  const label = (id: string) => {
-    const anomaly = assessment.anomalies.find(item => item.id === id)
-    return anomaly ? rcaSeriesLabel(anomaly.series) : id
-  }
+function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis, told: ReportRootCauseHypothesis | undefined, time: (value: string) => string): string[] {
+  // A cell is cut when it is too long, so what limits the confidence comes first.
+  const why = rcaConfidenceReasons(assessment, hypothesis, told, time)
+  const limit = why.limit === undefined ? '' : why.reasons[why.limit]
+  const reasons = why.reasons.filter((_reason, i) => i !== why.limit)
   return [
     `#${hypothesis.rank}`,
     rcaSignatureLabel(hypothesis.signature),
     rcaConfidenceLabel(hypothesis.confidence),
-    rcaCollapseLabels(hypothesis.symptoms.map(label)).join('; ') || 'No symptom recorded',
+    [(told?.explains ?? rcaCollapseLabels(hypothesis.symptoms.map(id => rcaSymptomLabel(assessment, id)))).join('; ') || 'No symptom recorded', ...(told ? told.relation ?? [] : rcaHypothesisRelations(hypothesis, assessment))].join('. '),
+    told?.impact?.join(' ') || 'Not recorded',
+    told?.added_time || rcaAddedTimeText(hypothesis) || 'Not known',
+    told?.path?.join(' → ') || rcaPathText(assessment, hypothesis),
     hypothesis.falsification || 'No falsification check is defined for this signature.',
-    hypothesis.contradicting.length ? hypothesis.contradicting.map(ref => ref.locator).join(', ') : 'None found.',
+    (told?.contradicting ?? hypothesis.contradicting.map(rcaEvidenceLabel)).join(', ') || 'None found.',
+    hypothesisOnset(assessment, hypothesis, told, time),
+    [...(limit ? [`Limited: ${limit}`] : []), ...reasons, ...(told?.probability_text ? [told.probability_text] : [])].join('; ') || 'No reason recorded',
+    told?.disproof || 'Not recorded',
+    rcaStepTexts(told).join(' ') || 'None',
+    told?.owner || 'Not known',
   ]
 }
 
@@ -81,11 +109,12 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   if (!assessment) throw new Error('no root-cause analysis is presented for this run')
   const response = ctx.rootCause?.response
   const rcaTime = rcaTimeIn(ctx.timeZone)
-  const leading = assessment.hypotheses[0]
+  const ordered = rcaHypothesesInOrder(response)
+  const [leading] = ordered
   const outcome = assessment.outcome === 'supported' && leading
     ? assessment.hypotheses.length === 1
       ? `One supported hypothesis · ${rcaConfidenceLabel(leading.confidence).toLowerCase()}`
-      : `${assessment.hypotheses.length.toLocaleString('en-US')} supported hypotheses · #1 has ${rcaConfidenceLabel(leading.confidence).toLowerCase()}`
+      : `${assessment.hypotheses.length.toLocaleString('en-US')} supported hypotheses · #${leading.rank} has ${rcaConfidenceLabel(leading.confidence).toLowerCase()}`
     : rcaOutcomeLabel(assessment.outcome || '')
   const detection = assessment.detection
   const judged = detection ? detection.series_evaluated + detection.series_excluded : 0
@@ -94,15 +123,39 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
     snapshotFact('Analysis', `${rcaOriginLabel(response?.origin)} · revision ${response?.revision ?? assessment.revision}`),
     snapshotFact('Run validity', rcaValidityLabel(assessment.validity.verdict), SNAPSHOT_TONE[rcaTone(assessment.validity.verdict)]),
     snapshotFact('Series judged', detection ? `${formatNumber(detection.series_evaluated, 0)} of ${formatNumber(judged, 0)} · ${rcaStatusLabel(detection.status)}` : 'Not run'),
-    snapshotFact('Anomalies', formatNumber(assessment.anomalies.length, 0)),
+    snapshotFact('Anomalies', rcaAnomalyCountText(assessment)),
   ]
-  const notes = [explanation(assessment), ...assessment.validity.reasons]
+  // The analysis in the server's words, as the panel and the exports have it.
+  const narrative = response?.view?.narrative
+  const told = snapshotTable(
+    [{ label: 'Question' }, { label: 'Answer' }],
+    (narrative?.claims ?? []).map(claim => [rcaClaimLabel(claim.kind), rcaClaimText(claim, rcaTime)]),
+    { caption: 'What the analysis found' },
+  )
+  const causes = snapshotTable(
+    [{ label: 'Cause' }, { label: 'Result' }, { label: 'Why' }, { label: 'What would measure it' }],
+    (response?.view?.causes ?? []).map(c => [c.title, rcaCauseStatusLabel(c.status), c.reason, c.measure_with?.join(' ') || '']),
+    { caption: 'Causes considered' },
+  )
+  // A block keeps its first few notes. What the reader must know of the conclusion
+  // comes first; about names each of the rest, for the ones there is no room for.
+  const notes = [...(narrative ? [narrative.headline] : []), ...(response?.view?.decision ? [`Decision needed: ${response.view.decision}`] : [])]
+  const about: { name: string; text: string }[] = []
   const unfiltered = unfilteredNote(ctx, 'the root-cause analysis')
-  if (unfiltered) notes.unshift(unfiltered)
+  const measured = response?.view?.confidence_model || []
+  if (measured.length) about.push({ name: 'how confidence was measured', text: `How confidence was measured: ${measured.join(' ')}` })
+  const tested = response?.view?.change_tests || []
+  if (tested.length) about.push({ name: 'changes tested against chance', text: `Changes tested against chance: ${tested.join(' ')}` })
+  if (response?.view?.causes_summary) about.unshift({ name: 'the count of causes considered', text: `Causes considered: ${response.view.causes_summary}` })
   if (response?.archive_changed) notes.push('This analysis judged an earlier revision of the run\'s archive; evidence archived since is not in it.')
+  if (assessment.validity.reasons.length) notes.push(`${rcaValidityReasonList(assessment.validity.reasons)}.`)
+  const gaps = assessment.coverage.filter(item => item.status !== 'complete' && item.status !== 'not_used')
+  if (gaps.length) notes.push(`Evidence coverage gaps: ${gaps.map(item => `${rcaStatusLabel(item.evidence)} (${rcaStatusLabel(item.status)})`).join(', ')}.`)
+  const unexplained = response?.view?.unexplained || []
+  if (unexplained.length) notes.push(`Not explained: ${unexplained.join('; ')}.`)
   const hypotheses = snapshotTable(
-    [{ label: 'Rank' }, { label: 'Hypothesis' }, { label: 'Confidence' }, { label: 'Explains' }, { label: 'Would disprove it' }, { label: 'Contradicting evidence' }],
-    assessment.hypotheses.map(hypothesis => hypothesisCells(assessment, hypothesis)),
+    [{ label: 'Rank' }, { label: 'Hypothesis' }, { label: 'Confidence' }, { label: 'Explains' }, { label: 'Impact' }, { label: 'Added time' }, { label: 'Path' }, { label: 'Would disprove it' }, { label: 'Contradicting evidence' }, { label: 'Onset' }, { label: 'Confidence reasons' }, { label: 'Disproof check' }, { label: 'Next steps' }, { label: 'Likely owner' }],
+    ordered.map(hypothesis => hypothesisCells(assessment, hypothesis, rcaToldHypothesis(response, hypothesis.id), rcaTime)),
     { caption: 'Hypotheses' },
   )
   if (!assessment.hypotheses.length) {
@@ -111,26 +164,83 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   const anomalies = snapshotTable(
     [{ label: 'Series' }, { label: 'Change' }, { label: 'Onset' }, { label: 'Scope' }, { label: 'Recovered' }],
     assessment.anomalies.map(a => [
-      rcaSeriesLabel(a.series),
+      rcaSeriesLabel(assessment, a.series),
       formatRcaEffect(a),
-      `${rcaTime(a.onset)}${a.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(a.onset_uncertainty_ns)}` : ''}`,
-      a.scope === 'load' ? `Against baseline${a.level ? ` (${a.level})` : ''}` : 'Over time',
-      a.recovered ? 'Yes' : 'No',
+      rcaOnsetText(assessment, a, rcaTime),
+      rcaScopeText(a),
+      a.recovered ? 'Yes' : a.superseded ? 'No, a larger change took over' : 'No',
     ]),
     { caption: 'Anomalies' },
   )
+  // The rest is told in the server's words too, its moments in the report's zone.
+  const view = response?.view
+  const said = (text: string) => rcaServerText(text, rcaTime)
+  const targets = snapshotTable(
+    [{ label: 'Target' }, { label: 'Result' }, { label: 'Change' }],
+    (view?.targets || []).flatMap(t => t.findings.map(finding => [t.target, t.status === 'fail' ? 'Failed' : 'Warning', said(finding)])),
+    { caption: 'Breached targets' },
+  )
+  const loads = snapshotTable([{ label: 'What happened' }], (view?.load_response || []).map(text => [said(text)]), { caption: 'As the load grew' })
+  const limitations = snapshotTable(
+    [{ label: 'About' }, { label: 'Limitation' }],
+    [
+      ...(view?.limitations || []).map(text => ['The analysis', said(text)]),
+      ...(view?.hypotheses || []).flatMap(h => (h.limitations || []).map(text => [`#${h.rank} ${h.title}`, said(text)])),
+    ],
+    { caption: 'Limitations' },
+  )
+  const changes = snapshotTable(
+    [{ label: 'What changed' }],
+    (response?.view?.changes || []).map(change => [change]),
+    { caption: 'Changed since the baseline' },
+  )
+  const observed = response?.view?.observations || []
+  const faults = view?.faults || []
+  const chosen = view?.baseline_selection
+  about.unshift(
+    ...(observed.length ? [{ name: 'what else was observed', text: `Also observed in the run, not ranked as causes: ${observed.map(o => `${rcaObservationText(o)}. ${rcaServerText(o.text, rcaTime)}`).join(' ')}` }] : []),
+    ...(faults.length ? [{ name: 'faults and what follows from them', text: `Faults and what follows from them: ${faults.join('; ')}.` }] : []),
+    ...(chosen ? [{ name: 'how the baseline was chosen', text: chosen }] : []),
+    ...(assessment.hypotheses.length ? [{ name: 'how hypotheses are ranked', text: rcaRankingSentence(assessment.hypotheses.length) }] : []),
+  )
+  // A change is told with what it is against and when it began, which tells two
+  // alike changes of one series apart.
+  const contributions = snapshotTable(
+    [{ label: 'Change' }, { label: 'Step' }],
+    (view?.contributions || []).flatMap(c => c.steps.map(step => [said(c.change), said(step)])),
+    { caption: 'Steps behind each change' },
+  )
+  const attributions = snapshotTable(
+    [{ label: 'Change' }, { label: 'Part' }],
+    (view?.attributions || []).flatMap(a => a.lines.map(line => [said(a.change), said(line)])),
+    { caption: 'Where the added time went' },
+  )
+  const failures = snapshotTable(
+    [{ label: 'Change' }, { label: 'Results' }],
+    (view?.errors || []).flatMap(e => e.details.map(detail => [said(e.change), said(detail)])),
+    { caption: 'Results behind each change' },
+  )
   // Onsets and the completion time are the viewer's clock: the note names the zone.
   const firstTime = assessment.anomalies.find(a => Number.isFinite(Date.parse(a.onset)))?.onset ?? response?.completed_at
-  if (firstTime) notes.push(`Times in ${reportTimeZone(firstTime, ctx.timeZone)}.`)
-  const truncated = hypotheses.truncated + anomalies.truncated
-  if (truncated > 0) notes.push(truncationNote(REPORT_LIMITS.tableRows, truncated))
-  const gaps = assessment.coverage.filter(item => item.status !== 'complete')
-  if (gaps.length) notes.push(`Evidence coverage gaps: ${gaps.map(item => `${rcaStatusLabel(item.evidence)} (${rcaStatusLabel(item.status)})`).join(', ')}.`)
+  const scoped = unfiltered ? [unfiltered] : []
+  if (firstTime) scoped.push(`Times in ${reportTimeZone(firstTime, ctx.timeZone)}.`)
+  const truncated = hypotheses.truncated + causes.truncated + targets.truncated + loads.truncated + changes.truncated + contributions.truncated + attributions.truncated + failures.truncated + limitations.truncated + anomalies.truncated
+  if (truncated > 0) scoped.push(truncationNote(REPORT_LIMITS.tableRows, truncated))
+  // What was found comes before what explains it: a rich analysis has more tables than a block holds.
+  const tables = [hypotheses.table, told.table, causes.table, anomalies.table, targets.table, limitations.table, loads.table, changes.table, contributions.table, attributions.table, failures.table].filter(table => table !== undefined)
+  const dropped = tables.slice(REPORT_LIMITS.tablesPerBlock).map(table => (table.caption || '').toLowerCase())
+  // With every caveat there is, the last of them share a note.
+  while (scoped.length + notes.length >= REPORT_LIMITS.notesPerBlock) notes.splice(-2, 2, notes.slice(-2).map(rcaSentence).join('. ').replace(/\.\. /g, '. '))
+  let room = REPORT_LIMITS.notesPerBlock - scoped.length - notes.length
+  if (dropped.length || about.length > room) room -= 1 // for what is left out
+  notes.push(...about.slice(0, Math.max(0, room)).map(item => item.text))
+  dropped.push(...about.slice(Math.max(0, room)).map(item => item.name))
+  if (dropped.length) scoped.push(`On the page only: ${dropped.join('; ')}, left out.`)
   return finishSnapshot({
     scope: `Whole run · ${rcaOriginLabel(response?.origin).toLowerCase()} analysis, revision ${response?.revision ?? assessment.revision}${response?.completed_at ? ` · ${rcaTime(response.completed_at)}` : ''}`,
     facts,
-    tables: [hypotheses.table, anomalies.table],
-    notes,
+    tables,
+    notes: [...scoped, ...notes],
   })
 }
 

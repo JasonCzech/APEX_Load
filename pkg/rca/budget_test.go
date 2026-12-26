@@ -94,7 +94,7 @@ func TestExhaustedBudgetSkipsValidity(t *testing.T) {
 			skipped++
 		}
 	}
-	if skipped != 3 || got.Detection.Status != DetectionSkipped || got.Outcome != OutcomeInsufficientEvidence {
+	if skipped != 4 || got.Detection.Status != DetectionSkipped || got.Outcome != OutcomeInsufficientEvidence {
 		t.Fatalf("%d skipped stages, %+v", skipped, got.Limitations)
 	}
 }

@@ -24,6 +24,23 @@ export async function copyTextToClipboard(value: string): Promise<boolean> {
   return false
 }
 
+// copyFetchedTextToClipboard copies text that is still being read. Safari lets a
+// page write to the clipboard only while it handles the tap, so the write starts
+// at once with the promise of the text. It rejects as the read does, and resolves
+// to false when the browser refused.
+export async function copyFetchedTextToClipboard(reading: Promise<string>): Promise<boolean> {
+  let written: Promise<boolean> = Promise.resolve(false)
+  if (typeof ClipboardItem === 'function' && typeof navigator !== 'undefined' && typeof navigator.clipboard?.write === 'function') {
+    try {
+      const blob = reading.then(text => new Blob([text], { type: 'text/plain' }))
+      blob.catch(() => undefined) // reported by the read below
+      written = navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]).then(() => true, () => false)
+    } catch { /* a browser whose items take no promise */ }
+  }
+  const text = await reading
+  return await written || copyTextToClipboard(text)
+}
+
 function copyTextWithTextarea(value: string): boolean {
   if (typeof document === 'undefined' || typeof document.execCommand !== 'function') {
     return false

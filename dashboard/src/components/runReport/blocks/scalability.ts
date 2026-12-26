@@ -47,7 +47,7 @@ export async function snapshotScalability(ctx: BlockContext, view: ScalabilityBl
   if (truncated) notes.push(truncationNote(points.length - truncated, truncated))
   for (const mark of marks) if (mark.detail) notes.push(`${mark.label}: ${mark.detail}`)
   const facts = [
-    ...marks.map(mark => snapshotFact(mark.kind === 'knee' ? 'Knee' : 'SLA crossed', `${mark.vusers.toLocaleString('en-US')} VUsers`, mark.kind === 'sla' ? 'bad' : 'warn')),
+    ...marks.map(mark => snapshotFact(mark.kind === 'knee' ? 'Knee' : 'SLA crossed', mark.kind === 'knee' ? mark.label.replace(/^Knee (at )?/, '') : `${mark.vusers.toLocaleString('en-US')} VUsers`, mark.kind === 'sla' ? 'bad' : 'warn')),
     snapshotFact('P95 limit', limit !== undefined ? formatMetric('p95', limit) : 'None'),
   ]
   const description = `${SCALABILITY_TITLE}, ${points.length.toLocaleString('en-US')} load stage${points.length === 1 ? '' : 's'}${marks.length ? `. ${marks.map(mark => [mark.label, mark.detail].filter(Boolean).join(': ')).join('. ')}` : ''}.`

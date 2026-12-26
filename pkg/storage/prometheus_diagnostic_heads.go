@@ -3,15 +3,65 @@ package storage
 import (
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/monitorprovider"
 )
 
+// PrometheusDiagnosticObservationTimes is when an alert or target was first
+// and last seen, and when it fired or was down: only its latest state is kept
+// as evidence, which says neither.
 type PrometheusDiagnosticObservationTimes struct {
 	First time.Time `json:"first"`
 	Last  time.Time `json:"last"`
+	// Faults are when it began to fire or to be down: the first time and the
+	// latest ones, of FaultCount in all. An alert's is its active time, a
+	// target's the poll that first saw it down.
+	Faults     []time.Time `json:"faults,omitempty"`
+	FaultCount int         `json:"fault_count,omitempty"`
+	// Faulty is whether it was at Last.
+	Faulty bool `json:"faulty,omitempty"`
+}
+
+// maxDiagnosticFaults bounds the fault starts one diagnostic keeps.
+const maxDiagnosticFaults = 4
+
+// diagnosticReplicaSpread is how far apart replicas of one Prometheus may say
+// that one alert began: each says when its own evaluation first saw it.
+const diagnosticReplicaSpread = time.Minute
+
+// observe records the state of the latest observation. before is when the one
+// before it was.
+func (t *PrometheusDiagnosticObservationTimes) observe(d monitorprovider.Diagnostic, before time.Time) {
+	if d.Status != "firing" && d.Status != "down" {
+		t.Faulty = false
+		return
+	}
+	start := d.TimestampUTC.UTC()
+	if active, err := time.Parse(time.RFC3339Nano, d.Properties["active_at"]); err == nil && !active.After(start) {
+		start = active.UTC()
+		if slices.ContainsFunc(t.Faults, func(known time.Time) bool { return start.Sub(known).Abs() <= diagnosticReplicaSpread }) {
+			t.Faulty = true
+			return
+		}
+		// It can stop and fire again between two polls. One that says it began
+		// before the last of them, which saw it firing, is another replica's
+		// account of the same fault.
+		if t.Faulty && start.After(before) {
+			t.Faulty = false
+		}
+	}
+	if t.Faulty {
+		return
+	}
+	t.Faulty = true
+	t.FaultCount++
+	t.Faults = append(append([]time.Time(nil), t.Faults...), start)
+	if len(t.Faults) > maxDiagnosticFaults {
+		t.Faults = append(t.Faults[:1], t.Faults[2:]...)
+	}
 }
 
 func retainPrometheusDiagnosticTimes(job *RunMonitorJob, key string, diagnostic monitorprovider.Diagnostic) (first, latest bool, err error) {
@@ -29,7 +79,9 @@ func retainPrometheusDiagnosticTimes(job *RunMonitorJob, key string, diagnostic 
 		previous.First = at
 	}
 	if latest {
+		before := previous.Last
 		previous.Last = at
+		previous.observe(diagnostic, before)
 	}
 	job.PrometheusDiagnosticTimes[key] = previous
 	return first, latest, nil

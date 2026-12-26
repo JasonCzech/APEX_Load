@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // notificationFormatCloudEvents posts each notification as a CloudEvents
@@ -12,6 +13,9 @@ import (
 // building the brief itself reads the archive, which a notification
 // dispatch must not wait on.
 const notificationFormatCloudEvents = "cloudevents"
+
+// agentLinkMaxRunes bounds a condition that is a link.
+const agentLinkMaxRunes = 2048
 
 // AgentCloudEvent is the CloudEvents 1.0 envelope
 // (urn:apexload:contract:agent-v1:event.schema.json).
@@ -53,6 +57,10 @@ type AgentCloudEventLinks struct {
 	Brief  string `json:"brief,omitempty"`
 	Report string `json:"report,omitempty"`
 	UI     string `json:"ui,omitempty"`
+	// RootCause opens the run's root cause, at the hypothesis the event leads
+	// with. Only root-cause and run-validity events have it, and it is absent
+	// when the controller does not know its public URL.
+	RootCause string `json:"root_cause,omitempty"`
 }
 
 // agentCloudEventTypes names the event types; other notifications become
@@ -91,7 +99,14 @@ func buildCloudEventNotificationPayload(webhook NotificationWebhookSettings, eve
 		Conditions: []string{},
 	}
 	for _, condition := range event.Conditions {
-		summary.Conditions = append(summary.Conditions, agentSafeText(condition, agentTitleMaxRunes))
+		limit := agentTitleMaxRunes
+		if strings.HasPrefix(condition, rcaReportCondition) {
+			if utf8.RuneCountInString(condition) > agentLinkMaxRunes {
+				continue // A cut link opens nothing.
+			}
+			limit = agentLinkMaxRunes
+		}
+		summary.Conditions = append(summary.Conditions, agentSafeText(condition, limit))
 	}
 	cloudEvent := AgentCloudEvent{
 		SpecVersion:     "1.0",
@@ -109,6 +124,8 @@ func buildCloudEventNotificationPayload(webhook NotificationWebhookSettings, eve
 			Brief:  ciPublicURL("/api/v1/tests/" + url.PathEscape(testID) + "/archive/agent-brief"),
 			Report: ciPublicURL("/api/v1/tests/" + url.PathEscape(testID) + "/archive/report"),
 			UI:     ciPublicURL("/#/report/" + url.PathEscape(testID) + "?section=summary"),
+
+			RootCause: event.rootCauseLink(),
 		}
 	}
 	return cloudEvent

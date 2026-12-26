@@ -113,6 +113,12 @@ func aggregateDistributedMetricsBatches(testID string, batches map[string]genera
 	for _, target := range targets {
 		batch := batches[target]
 		protocol.MergeBrowserDocumentSummaries(&combined.BrowserDocuments, browserDocumentsForLive(batch.BrowserDocuments, batch.Browser != nil || len(batch.BrowserByDevice) > 0))
+		// Devices merge by label: counts add, averages weigh by sample
+		// count, the latest value wins and the maximum is the larger. The
+		// controller's stored batches carry none: a distributed point takes
+		// the windows accepted since the last one when it is installed
+		// (takePendingRemoteDeviceSummariesLocked).
+		protocol.MergeDeviceSummaries(&combined.Device, batch.Device)
 		// Transport identity, rather than a producer-controlled label, separates
 		// cumulative partition rows emitted by different generator executions.
 		if batch.MessagingProgress != nil {
@@ -845,7 +851,7 @@ func buildRawDistributedMetricFallbacks(transactions []generatorrpc.TransactionM
 		if name := strings.TrimSpace(tx.Name); name != "" {
 			boundedRawMetricAccumulator(transactionsByName, name).add(tx)
 		}
-		if target := strings.TrimSpace(tx.DependencyTarget); target != "" {
+		if target := engine.DependencyMetricKey(tx.DependencyType, tx.DependencyTarget); target != "" {
 			boundedRawMetricAccumulator(dependenciesByName, target).add(tx)
 		}
 		if operation := strings.TrimSpace(tx.SOAPOperation); operation != "" {
@@ -918,6 +924,7 @@ func buildLiveMetricsFromDistributedBatch(test *ManagedTest, batch generatorrpc.
 
 	live := &LiveMetrics{
 		BrowserDocuments:           browserDocumentsForLive(batch.BrowserDocuments, batch.Browser != nil || len(batch.BrowserByDevice) > 0),
+		Device:                     batch.Device.Clone(),
 		MessagingProgress:          batch.MessagingProgress.Clone(),
 		TransactionResponseTimeSLA: remoteTransactionResponseTimeSLAResults(test),
 		HTTPVersions:               buildRunArchiveHTTPVersionMix(remoteHTTPVersionMix(test), nil),
@@ -1063,7 +1070,7 @@ func buildLiveMetricsFromDistributedBatch(test *ManagedTest, batch generatorrpc.
 		}
 		mergeDistributedTransactionMetrics(metrics, tx)
 
-		if dependencyTarget := strings.TrimSpace(tx.DependencyTarget); dependencyTarget != "" {
+		if dependencyTarget := engine.DependencyMetricKey(tx.DependencyType, tx.DependencyTarget); dependencyTarget != "" {
 			durationsByDependencyTarget[dependencyTarget] = append(durationsByDependencyTarget[dependencyTarget], tx.DurationMs)
 			dependencyMetrics := live.DependencyHealth[dependencyTarget]
 			if dependencyMetrics == nil {
@@ -1385,7 +1392,7 @@ func applyDistributedAggregateMetrics(test *ManagedTest, live *LiveMetrics, batc
 	errorBreakdown := make(map[string]int64)
 	for _, tx := range batch.Transactions {
 		mergeDistributedAggregateTransactionDetails(metricForAggregateSeries(live.Transactions, tx.Name), tx)
-		if dependencyTarget := strings.TrimSpace(tx.DependencyTarget); dependencyTarget != "" {
+		if dependencyTarget := engine.DependencyMetricKey(tx.DependencyType, tx.DependencyTarget); dependencyTarget != "" {
 			mergeDistributedAggregateTransactionDetails(metricForAggregateSeries(live.DependencyHealth, dependencyTarget), tx)
 		}
 		if operation := strings.TrimSpace(tx.SOAPOperation); operation != "" {

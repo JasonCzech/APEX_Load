@@ -477,7 +477,9 @@ func runtimeProtocolCredentialLeaves(o *RuntimeSettingsOverride, keys ...string)
 	}
 	if a := o.Appium; a != nil && want("appium") {
 		leaves = append(leaves, stringLeaf("appium.server_url", runtimeCredentialURL, &a.ServerURL, "appium", "server_url"))
+		leaves = append(leaves, stringLeaf("appium.app.ref", runtimeCredentialURL, &a.App.Ref, "appium", "app", "ref"))
 		leaves = append(leaves, anyMapLeaves("appium.capabilities", a.Capabilities, "appium", "capabilities")...)
+		leaves = append(leaves, anyMapLeaves("appium.provider.options", a.Provider.Options, "appium", "provider", "options")...)
 	}
 	return leaves
 }
@@ -551,12 +553,13 @@ func runtimeMetadataNameCarriesCredential(name string) bool {
 // credentialCapabilityTails are the final name parts of the Appium
 // capabilities device clouds read credentials from: BrowserStack's legacy
 // browserstack.key, Sauce/LambdaTest accessKey, TestObject's
-// testobject_api_key, token, secret and password forms, and the Appium device
-// unlock secret (appium:unlockKey).
+// testobject_api_key, token, secret and password forms, the Appium device
+// unlock secret (appium:unlockKey), and Kobiton's device passcode and model
+// key (kobiton:passcodeKey, kobiton:llmApiKey).
 var credentialCapabilityTails = map[string]bool{
 	"key": true, "accesskey": true, "apikey": true, "token": true, "accesstoken": true,
 	"authtoken": true, "secret": true, "password": true, "passwd": true, "pwd": true,
-	"unlockkey": true,
+	"unlockkey": true, "passcodekey": true, "llmapikey": true,
 }
 
 // credentialCapabilityKey reports a capability name whose final dotted or

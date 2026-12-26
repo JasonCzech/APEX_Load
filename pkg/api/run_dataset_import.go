@@ -390,7 +390,7 @@ func (s *Server) importRunDatasetZip(r *http.Request, upload *runDatasetUploadIn
 		return nil, http.StatusBadRequest, err
 	}
 
-	originalEvidenceDigest, _ := rcaEvidenceDigest(manifest)
+	originalEvidenceDigest, _ := rcaEvidenceDigestsOf(manifest)
 	importedFrom := buildImportedFromProvenance(r, s, envelope, manifest, envelopeFormat)
 
 	newTestID := uuid.NewString()
@@ -1454,7 +1454,8 @@ func (s *Server) restoreImportedRunDatasetCompanions(
 	ctx context.Context,
 	candidate *ManagedTest,
 	envelope *RunDatasetEnvelope,
-	origManifestSHA, origEvidenceDigest string,
+	origManifestSHA string,
+	origEvidenceDigest rcaEvidenceDigestPair,
 	newManifestSHA, newEvidenceDigest string,
 ) []string {
 	if s == nil || candidate == nil || s.store == nil || envelope == nil {
@@ -1543,6 +1544,7 @@ func (s *Server) restoreImportedRunDatasetCompanions(
 	}
 
 	if rcaStore, ok := s.store.(runDatasetRCAStore); ok && len(envelope.RCAAnalyses) > 0 {
+		verdictAuthors := rcaVerdictAuthors{}
 		for _, entry := range envelope.RCAAnalyses {
 			payloadRaw := append(json.RawMessage(nil), entry.Payload...)
 			inputDigest := strings.TrimSpace(entry.InputDigest)
@@ -1564,6 +1566,26 @@ func (s *Server) restoreImportedRunDatasetCompanions(
 				CreatedAt:   entry.CreatedAt.UTC(),
 				CompletedAt: cloneTimePtr(entry.CompletedAt),
 				Payload:     payloadRaw,
+			}
+			imported := rcaAnalysisPayloadOf(analysis)
+			analysis.Index = rcaIndexOf(imported)
+			causes, refused := rcaCauseFactsOf(imported).causes, 0
+			for _, v := range entry.Verdicts {
+				// The file is held to what the API takes, and says of the cause what
+				// the analysis does.
+				request := rcaVerdictRequest{HypothesisID: v.HypothesisID, Verdict: v.Verdict, ActualSignature: v.ActualSignature, ActualCause: v.ActualCause, FaultStart: v.FaultStart, FaultEnd: v.FaultEnd, Note: v.Note}
+				if request.refusal(causes, candidate.StartedAt, candidate.EndedAt) != "" || v.AuthorName != "" && !plainText(v.AuthorName, maxRCAVerdictTextBytes) {
+					refused++
+					continue
+				}
+				by, name := verdictAuthors.of(v.CreatedBy, v.AuthorName)
+				verdict := request.stored(causes, imported)
+				verdict.CreatedAt, verdict.SupersededAt = v.CreatedAt, v.SupersededAt
+				verdict.CreatedBy, verdict.AuthorKind, verdict.AuthorName = rcaImportedAuthor+":"+by, rcaImportedAuthor, name
+				analysis.Verdicts = append(analysis.Verdicts, verdict)
+			}
+			if refused > 0 {
+				warnings = append(warnings, fmt.Sprintf("%s of root-cause analyses that this controller would not take", reportCountNoun(int64(refused), "verdict was left out", "verdicts were left out")))
 			}
 			critiques := make([]storage.RCACritique, 0, len(entry.Critiques))
 			for _, critique := range entry.Critiques {
@@ -1599,7 +1621,8 @@ func rebaseImportedRCAPayload(
 	raw json.RawMessage,
 	origInputDigest string,
 	archiveCurrent bool,
-	origManifestSHA, origEvidenceDigest string,
+	origManifestSHA string,
+	origEvidenceDigest rcaEvidenceDigestPair,
 	newManifestSHA, newEvidenceDigest string,
 ) (json.RawMessage, string, bool) {
 	if newManifestSHA == "" || newEvidenceDigest == "" || len(raw) == 0 {
@@ -1613,7 +1636,7 @@ func rebaseImportedRCAPayload(
 	// the source run's archive (or matched the exported archive digest); stale
 	// assessments remain flagged for re-analysis.
 	matchedManifest := origManifestSHA != "" && strings.EqualFold(strings.TrimSpace(payload.ArchiveManifest), strings.TrimSpace(origManifestSHA))
-	matchedArchiveEvidence := origEvidenceDigest != "" && strings.EqualFold(strings.TrimSpace(payload.Inputs.Archive), strings.TrimSpace(origEvidenceDigest))
+	matchedArchiveEvidence := origEvidenceDigest.readBy(payload)
 	if !archiveCurrent && !matchedManifest && !matchedArchiveEvidence {
 		return nil, "", false
 	}

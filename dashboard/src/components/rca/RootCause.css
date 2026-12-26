@@ -127,6 +127,7 @@
 
 .rca-chain,
 .rca-limitations,
+.rca-history,
 .rca-validity-reasons,
 .rca-coverage,
 .rca-evidence-list {
@@ -259,6 +260,7 @@
 
 .rca-timeline-markers [data-role='symptom'] .rca-marker { background: var(--danger); }
 .rca-timeline-markers [data-role='cause'] .rca-marker { background: var(--warning); }
+.rca-timeline-markers [data-role='contradicting'] .rca-marker,
 .rca-timeline-markers [data-role='anomaly'] .rca-marker { background: var(--accent); }
 
 .rca-summary-line {
@@ -322,8 +324,59 @@
   color: var(--text-secondary);
 }
 
+.rca-device-log {
+  max-height: 320px;
+  margin: 8px 0;
+  overflow: auto;
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rca-device-log pre {
+  margin: 0;
+  font-size: inherit;
+  white-space: inherit;
+  overflow-wrap: inherit;
+}
+
+.rca-device-media {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  margin: 8px 0;
+}
+
 .rca-explanation {
   margin: 0.25rem 0 0.75rem;
+}
+
+.rca-narrative {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0 0 0.75rem;
+}
+
+.rca-narrative > div {
+  display: grid;
+  grid-template-columns: minmax(8rem, 11rem) 1fr;
+  gap: 0.75rem;
+}
+
+.rca-narrative dt {
+  color: var(--text-secondary);
+}
+
+.rca-narrative dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .rca-narrative > div {
+    grid-template-columns: 1fr;
+    gap: 0.125rem;
+  }
 }
 
 .rca-overview {
@@ -358,3 +411,44 @@
   outline-offset: 2px;
   transition: outline-color 0.3s ease;
 }
+
+.rca-verdicts ul,
+.rca-acceptance ul {
+  margin: 8px 0;
+  padding-left: 20px;
+}
+
+.rca-ticket {
+  width: 100%;
+  font-family: var(--font-mono, monospace);
+}
+
+.rca-verdict-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rca-verdict-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.5rem 0.75rem;
+  align-items: end;
+  margin: 0.5rem 0;
+}
+
+.rca-verdict-form label {
+  display: grid;
+  gap: 0.25rem;
+  color: var(--text-secondary);
+}
+
+.rca-verdict-form .rca-verdict-wide {
+  grid-column: 1 / -1;
+}
+
+.rca-verdict-form button {
+  justify-self: start;
+}
+
+/* These buttons keep the focus while one of them works, so they look disabled themselves. */
+.rca-panel .btn[aria-disabled="true"] { cursor: not-allowed; opacity: 0.55; box-shadow: none; transform: none; }

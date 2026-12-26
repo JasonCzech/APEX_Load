@@ -171,6 +171,7 @@ var orphanRepairPolicies = map[schemacatalog.ColumnRef]orphanRepairPolicy{
 	orphanRef("github_check_intents", "installation_id"):       orphanReportOnly(orphanReasonGitHubGuard),
 	orphanRef("github_check_links", "test_id"):                 orphanReportOnly(orphanReasonGitHubGuard),
 	orphanRef("github_check_links", "script_id"):               orphanReportOnly(orphanReasonGitHubGuard),
+	orphanRef("github_check_links", "summary_analysis_id"):     orphanReportOnly("the analysis the published summary has; clearing it would publish the summary again"),
 	orphanRef("github_connection_revocations", "user_id"):      orphanReportOnly("revocation tombstone; it must outlive the user"),
 	orphanRef("github_connections", "user_id"):                 orphanReportOnly(orphanReasonExternalEffect),
 	orphanRef("live_table_finalizations", "output_pool_id"):    orphanReportOnly(orphanReasonExternalEffect),

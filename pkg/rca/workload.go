@@ -1,7 +1,9 @@
 package rca
 
 import (
+	"maps"
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -86,6 +88,10 @@ type WorkloadGroup struct {
 	// Pacing is a canonical description of the pacing and think-time policy.
 	Pacing       string `json:"pacing,omitempty"`
 	ScriptDigest string `json:"script_digest,omitempty"`
+	// FlowDigest covers only what the script does, not the settings,
+	// parameters or data a run may override. It says what changed, and takes
+	// no part in qualifying a baseline.
+	FlowDigest string `json:"flow_digest,omitempty"`
 }
 
 // WorkloadQualification says whether a baseline offered the same load as the
@@ -113,8 +119,8 @@ func (k WorkloadKey) Recorded() bool {
 func (k WorkloadKey) Mix() map[string]float64 {
 	totals := map[string]float64{}
 	peaks := map[string]float64{}
-	for name, group := range k.Groups {
-		peak := 0.0
+	for _, name := range slices.Sorted(maps.Keys(k.Groups)) { // A sum depends on its order.
+		group, peak := k.Groups[name], 0.0
 		for _, level := range group.Levels {
 			if finite(level) && level > peak {
 				peak = level
@@ -238,7 +244,8 @@ func mixDistance(a, b map[string]float64) float64 {
 		names[name] = true
 	}
 	distance := 0.0
-	for name := range names {
+	// In order: a sum of floats depends on it.
+	for _, name := range slices.Sorted(maps.Keys(names)) {
 		distance += math.Abs(a[name] - b[name])
 	}
 	return distance

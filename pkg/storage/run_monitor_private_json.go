@@ -30,9 +30,10 @@ func (j RunMonitorJob) MarshalJSON() ([]byte, error) {
 		StableSinceAt                    *time.Time                                      `json:"stable_since_at,omitempty"`
 		Dynatrace                        *DynatraceConnectionSnapshot                    `json:"dynatrace_snapshot,omitempty"`
 		Cursor                           string                                          `json:"provider_cursor,omitempty"`
+		AbandonedCursor                  string                                          `json:"abandoned_cursor,omitempty"`
 		RunTraceIDs                      []string                                        `json:"run_trace_ids,omitempty"`
 		Elastic                          *ElasticConnectionSnapshot                      `json:"elastic_snapshot,omitempty"`
-	}{monitorJobJSON(j), j.ElasticResolvedIndices, j.ElasticPendingIngestionWatermark, j.ElasticRetiredContinuations, j.TruncatedQueries, j.ElasticConnectionSnapshot, j.ElasticContinuation, j.RetainedEvidenceBytes, j.AcceptedArtifactBytes, j.ConnectionSnapshot, j.PrometheusConnectionSnapshot, j.QueryCoverage, j.PrometheusDiagnosticTimes, j.StableSinceAt, j.DynatraceSnapshot, j.ProviderCursor, j.RunTraceIDs, j.ElasticSnapshot})
+	}{monitorJobJSON(j), j.ElasticResolvedIndices, j.ElasticPendingIngestionWatermark, j.ElasticRetiredContinuations, j.TruncatedQueries, j.ElasticConnectionSnapshot, j.ElasticContinuation, j.RetainedEvidenceBytes, j.AcceptedArtifactBytes, j.ConnectionSnapshot, j.PrometheusConnectionSnapshot, j.QueryCoverage, j.PrometheusDiagnosticTimes, j.StableSinceAt, j.DynatraceSnapshot, j.ProviderCursor, j.AbandonedCursor, j.RunTraceIDs, j.ElasticSnapshot})
 }
 func (j *RunMonitorJob) UnmarshalJSON(body []byte) error {
 	out := struct {
@@ -52,6 +53,7 @@ func (j *RunMonitorJob) UnmarshalJSON(body []byte) error {
 		StableSinceAt                    *time.Time                                      `json:"stable_since_at,omitempty"`
 		Dynatrace                        *DynatraceConnectionSnapshot                    `json:"dynatrace_snapshot,omitempty"`
 		Cursor                           string                                          `json:"provider_cursor,omitempty"`
+		AbandonedCursor                  string                                          `json:"abandoned_cursor,omitempty"`
 		RunTraceIDs                      []string                                        `json:"run_trace_ids,omitempty"`
 		Elastic                          *ElasticConnectionSnapshot                      `json:"elastic_snapshot,omitempty"`
 	}{monitorJobJSON: (*monitorJobJSON)(j)}
@@ -73,6 +75,7 @@ func (j *RunMonitorJob) UnmarshalJSON(body []byte) error {
 	j.StableSinceAt = out.StableSinceAt
 	j.DynatraceSnapshot = out.Dynatrace
 	j.ProviderCursor = out.Cursor
+	j.AbandonedCursor = out.AbandonedCursor
 	j.RunTraceIDs = out.RunTraceIDs
 	j.ElasticSnapshot = out.Elastic
 	return nil

@@ -115,7 +115,7 @@ func (e ProviderEvidence) Validate() error {
 			return errors.New("invalid evidence entity")
 		}
 	}
-	if e.Provider == "" || e.Provider == ProviderAppDynamics || e.Provider == ProviderDynatrace || e.Provider == ProviderPrometheus {
+	if e.Provider == "" || e.Provider == ProviderAppDynamics || e.Provider == ProviderDynatrace || e.Provider == ProviderPrometheus || e.Provider == ProviderKubernetes {
 		return nil
 	}
 	if e.Provider != ProviderElasticsearch && e.Provider != ProviderOpenSearch {
