@@ -10192,6 +10192,46 @@ describe('TestHub', () => {
     expect(payload.groups[1].ramp_down).toBeUndefined()
   })
 
+  it('locks the ramps of a one-device group whose authored stages are hidden, and says why', async () => {
+    const stored = {
+      id: 'scn-one-device', name: 'One device with stages', duration: '5m', scenario_mode: 'vuser_driven',
+      scripts: [{ order: 0, script_id: 'script-appium', script_name: 'iPad Search', protocol: 'appium', role: 'load', vusers: 1, stages: [{ type: 'ramp_up', duration: '30s', target_vusers: 1 }, { type: 'hold', duration: '4m', target_vusers: 1 }] }],
+      created_at: '', updated_at: '', script_count: 1,
+    } as unknown as StoredScenario
+    apiMock.listScripts.mockResolvedValue({ scripts: [{ id: 'script-appium', name: 'iPad Search', protocol: 'appium', version: '1.0.0', created_at: '2026-05-12T00:00:00Z', script: { config: { base_url: '', appium: {} } } }], count: 1 })
+    apiMock.listScenarios.mockResolvedValue({ scenarios: [stored], count: 1 })
+    await act(async () => root.render(<TestHub testStatuses={{}} onSelectTest={vi.fn()} initialView="library" />))
+    await flushPromises()
+    await clickButton('Edit')
+    await flushPromises()
+    await clickWizardStep('Run settings')
+    await clickScenarioSettingsSection('Run phases')
+    expect(getDurationFieldByLabel(container, 'Ramp up')?.input.disabled).toBe(true)
+    expect(getDurationFieldByLabel(container, 'Ramp down')?.input.disabled).toBe(true)
+    expect(container.textContent).toContain('This group runs one device, so load stages do not apply to it')
+    expect(container.textContent).not.toContain('Simple ramp timing is available')
+    const reason = (field: Element) => document.getElementById(field.getAttribute('aria-describedby') || '')?.textContent
+    for (const label of ['Ramp up', 'Ramp down']) {
+      const field = getDurationFieldByLabel(container, label)!
+      expect(reason(field.input)).toContain('until they are removed, the ramps are off. To remove them, set more VUsers')
+      expect(reason(field.select)).toBe(reason(field.input))
+    }
+
+    // The way out that the note names works.
+    const vusers = () => container.querySelector<HTMLInputElement>('#scenario-group-vusers-input')!
+    await clickScenarioSettingsSection('Target load')
+    expect(reason(vusers())).toContain('until they are removed, the ramps are off')
+    await act(async () => setInputValue(vusers(), '2'))
+    expect(vusers().hasAttribute('aria-describedby')).toBe(false)
+    await clickScenarioSettingsSection('Ramp pattern')
+    await clickButton('Use simple ramp')
+    await clickScenarioSettingsSection('Target load')
+    await act(async () => setInputValue(vusers(), '1'))
+    await clickScenarioSettingsSection('Run phases')
+    const rampUp = getDurationFieldByLabel(container, 'Ramp up')!.input
+    expect([rampUp.disabled, rampUp.hasAttribute('aria-describedby')]).toEqual([false, false])
+  })
+
   it('holds an Appium observer at its own size on the stepped ramp timeline that sizes the load groups', async () => {
     const scripts = [
       { id: 'script-appium', name: 'iPad Search', protocol: 'appium', version: '1.0.0', created_at: '2026-05-12T00:00:00Z' },

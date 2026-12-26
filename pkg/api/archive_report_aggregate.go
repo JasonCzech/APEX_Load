@@ -518,7 +518,12 @@ func finalizeRunArchiveTelemetrySummary(summary RunArchiveTelemetrySummary) *Run
 	return &summary
 }
 
+// archiveErrorPatternSource is the message a failed row is grouped and shown
+// by. A device row gives APEX's plain reason: patterns go into every export.
 func archiveErrorPatternSource(tx TransactionEvent) string {
+	if reason, ok := plainDeviceRowError(tx); ok {
+		return reason
+	}
 	if message := strings.TrimSpace(tx.ErrorMessage); message != "" {
 		return message
 	}

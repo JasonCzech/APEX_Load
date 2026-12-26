@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import type { DeviceExperienceDevice, DeviceExperienceTiming, RunArchiveDeviceExperience } from '../../types'
-import { deviceAnswer, worstFirst } from './deviceAnswerModel'
+import deviceReasons from '../runReport/__fixtures__/deviceReasons.json'
+import { deviceAnswer, plainUnopenedReason, worstFirst } from './deviceAnswerModel'
 
 const timing = (step: string, more: Partial<DeviceExperienceTiming>): DeviceExperienceTiming => ({ device: 'iPad', session_key: 's', step, count: 150, failed: 0, ...more })
 const device = (more: Partial<DeviceExperienceDevice>): DeviceExperienceDevice => ({ name: 'iPad', session_key: 's', group: 'Mobile', vuser_id: 1, started: true, steps: 300, failed_steps: 140, crashes: 0, not_responding: 0, evidence: { videos: 0, screenshots: 0, logs: 0 }, ...more })
@@ -44,40 +45,22 @@ describe('one lost run', () => {
 describe('a device session that never opened', () => {
   it('is said first with a plain reason, and nothing of the driver’s own words', () => {
     const reason = "start the appium session: WebDriverAgent (the helper app) did not start. Unlock the iPad, check it trusts the Mac and Developer Mode is on. Else see the Appium log for the xcodebuild or signing error. Appium: appium POST /session: 'cmd' failed on Jane's iPad (F9FXK0AAAAAA) (after 61 s)"
-    expect(answer(experience([unopened(reason)]))).toBe('The iPad’s session never opened: WebDriverAgent (the helper app) did not start. Nothing was measured on it.')
+    expect(answer(experience([unopened(reason)]))).toBe('The iPad’s session never opened: WebDriverAgent (the helper app) did not start: unlock the iPad, check it trusts the Mac, that Developer Mode is on and that signing is set up. Nothing was measured on it.')
   })
 
   it('says when the helper app was not ready in time', () => {
-    expect(answer(experience([unopened('start the appium session: WebDriverAgent (the helper app) was not ready in time. Appium: timed out')]))).toContain('The iPad’s session never opened: WebDriverAgent (the helper app) was not ready in time.')
+    expect(answer(experience([unopened('start the appium session: WebDriverAgent (the helper app) was not ready in time. Appium: timed out')]))).toContain('The iPad’s session never opened: WebDriverAgent (the helper app) was not ready in time: raise Session start timeout')
   })
 
-  // Errors as pkg/protocol/appium and pkg/deviceprovider word them.
-  it.each([
-    ['start the appium session: no session after 6m0s. Check the device. Appium: appium POST /session: context deadline exceeded', 'the session did not open in time'],
-    ['the appium server mac.example:4723 cannot be reached: connection refused', 'the Appium server could not be reached'],
-    ['start the appium session: appium POST /session: Post "http://10.0.0.1:4723/session": dial tcp 10.0.0.1:4723: connect: connection refused', 'the Appium server could not be reached'],
-    ['start the appium session: appium POST /session: HTTP 502 with a response that is not JSON', 'the Appium server gave no usable answer'],
-    ['start the appium session: appium POST /session: Post "http://10.0.0.1:4723/session": EOF', 'the Appium server gave no usable answer'],
-    ['start the appium session: appium POST /session: Post "http://10.0.0.1:4723/session": context canceled', 'the run ended before the session opened'],
-    ['start the appium session: appium POST /session: Post "http://10.0.0.1:4723/session": host "10.0.0.1" is not allowed by the CI runtime policy', 'the run’s runtime policy does not allow the Appium server’s host'],
-    ['start the appium session: appium POST /session: HTTP 401 with a response that is not JSON', 'the Appium server refused the credentials'],
-    ['the capabilities name no udid, and Appium would open a simulator: enter it in setup (appium:udid)', 'the script does not say which device to open'],
-    ['capability udid "auto" can open a simulator: enter it in setup (appium:udid)', 'the script does not say which device to open'],
-    ['capability udid holds a reference the run could not resolve', 'a secret or parameter in its settings could not be read'],
-    ['capability udid holds a reference that is not resolved here: only {{secret.NAME}} is', 'a secret or parameter in its settings could not be read'],
-    ['capability udid is masked: enter the udid again', 'the script holds a masked device setting that must be entered again'],
-    ['the script has a device list, but the VUser was given no device of it', 'the script’s device list has no device for this virtual user'],
-    ['the session was still opening when the run ended', 'the session was still opening when the run ended'],
-    ['start the appium session: appium session not created: no device available', 'no device was free'],
-    ["start the appium session: appium session not created: Unknown device or simulator UDID: 'F9FXK0AAAAAA'", 'the Appium server did not find the device'],
-    ['start the appium session with app shop.apk: appium session not created: com.example.shop is not installed on Jane’s phone', 'the app could not be installed or opened'],
-    ['start the appium session: appium session not created: Jane’s phone is busy (newCommandTimeout 300)', 'the Appium server refused the session'],
-    ['start the appium session: appium session not created: connect ECONNREFUSED: connection refused by Jane’s phone', 'the Appium server refused the session'],
-    ['start the appium session: appium unknown error (HTTP 500)', 'the Appium server refused the session'],
-    ['Jane’s phone F9FXK0AAAAAA', 'see the error in the lane below'],
-    [undefined, 'see the error in the lane below'],
-  ])('words %s', (reason, text) => {
-    expect(answer(experience([unopened(reason)]))).toBe(`The device’s session never opened: ${text}. Nothing was measured on it.`)
+  // The same cases hold the server's text (TestDashboardWordsDeviceReasonsAsTheServerDoes).
+  it.each(deviceReasons)('words "$said" as the server does', ({ said, reason }) => {
+    expect(plainUnopenedReason({ failure_reason: said })).toBe(reason)
+    expect(answer(experience([unopened(said)]))).toContain(`session never opened: ${reason}. Nothing was measured on it.`)
+  })
+
+  it.each([undefined, '', 'the session did not open; no error was recorded'])('says that no error was recorded for %s', reason => {
+    expect(plainUnopenedReason({ failure_reason: reason })).toBe('')
+    expect(answer(experience([unopened(reason)]))).toBe('The device’s session never opened: no error was recorded. Nothing was measured on it.')
   })
 
   it('takes the server’s own plain reason over the error text', () => {
@@ -87,7 +70,7 @@ describe('a device session that never opened', () => {
   })
 
   it('says how many of several never opened, and still answers for the others', () => {
-    const busy = unopened('no device available')
+    const busy = unopened('start the appium session: appium session not created: no device available', { failure_reason_plain: 'no device was free' })
     expect(answer(experience([busy, busy]))).toBe('No device session opened (2 tried): no device was free. Nothing was measured on a device.')
     expect(answer(experience([device({ steps: 10, failed_steps: 0 }), busy]))).toBe('1 of the 2 device sessions listed never opened: no device was free. 10 step runs, 0 failed, 0 crashes, crashes not known on 1 device VUser. No step has a UI time.')
     // Devices the report leaves out may have opened.

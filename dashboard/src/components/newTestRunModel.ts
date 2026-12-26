@@ -32,6 +32,7 @@ import { canonicalThinkTimeType } from './thinkTimeConfig'
 import { formatPacingTiming, formatRuntimeUnitValue } from './runtimeTiming'
 import { runtimeConfigField } from '../types/generated/runtimeConfigCatalog'
 import { trafficProfileMappingForGroup, trafficProfileTargetAt, trafficProfileTimelineSeconds, trafficProfileTpsStatistics } from './trafficProfilePreviewModel'
+import { scaleGroupStagesToPeak } from './observerGroupModel'
 import { initialStageLevel, maxStageVUsers, stageBoundarySeconds, stageLevelAt, stageRampStepSeconds } from './workloadStages'
 import { engineLevelAtDeadline, engineRampDownLevel, engineRampDownSeconds, engineRampUpLevel, engineRampUpSeconds } from './loadPlanSteps'
 
@@ -928,6 +929,8 @@ function effectiveRuntimeFromRows(group?: RuntimeSettingsOverride, root?: Runtim
 }
 
 export function stagedGroupPeakVUsers(group: ScenarioScriptGroup): number | undefined {
+  // Its stages, though its one device does not run them, still fix its count.
+  if (group.single_device_stages?.length) return group.vusers
   if (!group.stages?.length) return undefined
   const peakTarget = maxStageVUsers(group.stages)
   return peakTarget > 0 ? peakTarget : group.vusers
@@ -936,13 +939,15 @@ export function stagedGroupPeakVUsers(group: ScenarioScriptGroup): number | unde
 export function applyGroupOverride(group: ScenarioScriptGroup, override?: GroupRunOverride): ScenarioScriptGroup {
   const stagedPeak = stagedGroupPeakVUsers(group)
   if (!override && stagedPeak === undefined) return group
+  // The controller leaves out the ramps with the stages that stand in for them.
+  const rampsLeftOut = Boolean(group.single_device_stages?.length)
   return {
     ...group,
     // A device list sizes its group: a run cannot give it another count.
     vusers: group.device_count ?? stagedPeak ?? (hasOwnKey(override || {}, 'vusers') ? Number(override?.vusers) : group.vusers),
-    ramp_up: hasOwnKey(override || {}, 'ramp_up') ? override?.ramp_up : group.ramp_up,
-    ramp_down: hasOwnKey(override || {}, 'ramp_down') ? override?.ramp_down : group.ramp_down,
-    initialization: hasOwnKey(override || {}, 'initialization') ? override?.initialization : group.initialization,
+    ramp_up: !rampsLeftOut && hasOwnKey(override || {}, 'ramp_up') ? override?.ramp_up : group.ramp_up,
+    ramp_down: !rampsLeftOut && hasOwnKey(override || {}, 'ramp_down') ? override?.ramp_down : group.ramp_down,
+    initialization: group.single_device ? 'at_runtime' : hasOwnKey(override || {}, 'initialization') ? override?.initialization : group.initialization,
     assignment: override?.assignment || group.assignment,
   }
 }
@@ -1638,7 +1643,8 @@ export function buildGroupsForRunPayload(scenario: StoredScenario | undefined, o
       ramp_down: effective.ramp_down || undefined,
       start_offset: effective.start_offset || undefined,
       ...(group.transaction_response_time_sla_ms !== undefined ? { transaction_response_time_sla_ms: group.transaction_response_time_sla_ms } : {}),
-      stages: effective.stages,
+      // A single device's own stages go along: the controller leaves them out and has the run say so.
+      stages: group.single_device_stages ? scaleGroupStagesToPeak(group.single_device_stages, 1) : effective.stages,
       iterations,
       initialization: effective.initialization || 'at_runtime',
       ...(runtimeSettings ? { runtime_settings: runtimeSettings } : {}),
@@ -1915,6 +1921,10 @@ export function groupRunOverrideWithRuntimeRow(existing: GroupRunOverride | unde
 
 export function buildGroupEditDraft(group: ScenarioScriptGroup, scenario: StoredScenario, runDefaultOverrides: RunDefaultOverrides, override?: GroupRunOverride): GroupEditDraft {
   const effective = applyGroupOverride(group, override)
+  // One device runs "At runtime" whatever is chosen, but the choice counts again
+  // once the group has more: the draft keeps it, and the dialog shows what runs.
+  const stored = scenario.scripts?.find(item => groupOverrideKey(item) === groupOverrideKey(group)) ?? group
+  const initialization = override?.initialization ?? stored.initialization
   const runtime = effectiveGroupRuntimeSettings(group, scenario, runDefaultOverrides, override)
   const assignment = override?.assignment || group.assignment
   const requiredLabels = normalizeRequiredLabels(assignment?.required_labels) || {}
@@ -1932,7 +1942,7 @@ export function buildGroupEditDraft(group: ScenarioScriptGroup, scenario: Stored
     vusers: String(effective.vusers || ''),
     ramp_up: effective.ramp_up || '',
     ramp_down: effective.ramp_down || '',
-    initialization: effective.initialization || 'at_runtime',
+    initialization: initialization || 'at_runtime',
     ...buildRuntimeGroupEditDraftValues(runtime),
     log_level: groupOwnRuntimeText(group, override, GROUP_INHERITABLE_TEXT_PATHS.log_level),
     auto_transactions: groupOwnRuntimeText(group, override, GROUP_INHERITABLE_TEXT_PATHS.auto_transactions),

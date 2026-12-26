@@ -39,38 +39,93 @@ export function worstFirst(timings: readonly DeviceExperienceTiming[]): DeviceEx
   return [...timings].sort((a, b) => rank(a) - rank(b) || often(b) - often(a) || lost(b) - lost(a) || weight(b) - weight(a))
 }
 
-// Why a session did not open, for an archive without the server's own plain
-// reason: by the words of APEX's errors (pkg/protocol/appium,
-// pkg/deviceprovider), the most specific first. What the driver itself says
-// may name the device, so none of the error is repeated.
-const UNOPENED: ReadonlyArray<{ match: RegExp; text: string }> = [
-  { match: /is masked: enter the/i, text: 'the script holds a masked device setting that must be entered again' },
-  { match: /holds a reference (the run could not resolve|that is not resolved here)/i, text: 'a secret or parameter in its settings could not be read' },
-  { match: /names? no udid|has no udid|capability udid "auto"|udid auto names no device/i, text: 'the script does not say which device to open' },
-  { match: /the VUser was given no device of it/i, text: 'the script’s device list has no device for this virtual user' },
-  { match: /the session was still opening when the run ended/i, text: 'the session was still opening when the run ended' },
-  { match: /WebDriverAgent \(the helper app\) did not start/i, text: 'WebDriverAgent (the helper app) did not start' },
-  { match: /WebDriverAgent \(the helper app\) was not ready in time/i, text: 'WebDriverAgent (the helper app) was not ready in time' },
-  { match: /WebDriverAgent \(the helper app\) runs but could not open a session/i, text: 'WebDriverAgent (the helper app) ran, but could not open a session, often because the app under test did not start' },
-  { match: /opened a simulator that the script does not name/i, text: 'Appium opened a simulator instead, which was closed' },
-  { match: /of the device list already runs on/i, text: 'the server opened a device that another virtual user already had' },
-  { match: /is not allowed by the CI runtime policy/i, text: 'the run’s runtime policy does not allow the Appium server’s host' },
-  { match: /\bHTTP 40[13]\b|\bunauthorized\b|invalid credentials/i, text: 'the Appium server refused the credentials' },
-  // Only a failed request to the server itself: a driver's answer can hold the same words about the device.
-  { match: /appium server \S+ (cannot be|answered HTTP)|appium POST \/session: .*(dial tcp|connection refused|connection reset|no such host|no route to host|network is unreachable|tls:|x509:)/is, text: 'the Appium server could not be reached' },
-  { match: /no devices? (is |are )?(free|available)/i, text: 'no device was free' },
-  { match: /unknown device|device not found|not in the list of connected devices|could not find a connected|device offline/i, text: 'the Appium server did not find the device' },
-  // Whole words: a refusal can quote a capability such as newCommandTimeout.
-  { match: /no session after|deadline exceeded|\btimed[ -]?out\b|\btime-?out\b/i, text: 'the session did not open in time' },
-  { match: /not installed|failed to install|does not exist or is not accessible/i, text: 'the app could not be installed or opened' },
-  { match: /appium POST \/session: .*context canceled/is, text: 'the run ended before the session opened' },
-  { match: /appium POST \/session: |appium did not return a session id/i, text: 'the Appium server gave no usable answer' },
-  { match: /appium [a-z][a-z ]*(: | \(HTTP \d+\))/, text: 'the Appium server refused the session' },
+// Why a session did not open, for a report without the server's own plain
+// reason. The lists, their order and their words are those of
+// pkg/api/device_session_reason.go, so that a card and an export of one report
+// agree; __fixtures__/deviceReasons.json holds both to the same answers. What
+// the driver itself says may name the device, so none of the error is repeated.
+type Reason = { match: RegExp; text: string }
+
+/** How APEX itself opens an error: before what the driver's words name. */
+const OWN_REASONS: readonly Reason[] = [
+  { match: /^no session after .*raise session start timeout/, text: 'no session opened in time: check the device is not locked, or raise Session start timeout' },
+  { match: /^no session after /, text: 'no session opened in time: check the iPad is not locked and trusts the Mac, and see the Appium log' },
+  { match: /^webdriveragent \(the helper app\) was not ready in time\..*the script sets appium:wdalaunchtimeout itself/, text: "WebDriverAgent (the helper app) was not ready in time: raise appium:wdaLaunchTimeout in the script's Capabilities, or remove it, and check the iPad is unlocked" },
+  { match: /^webdriveragent \(the helper app\) was not ready in time/, text: 'WebDriverAgent (the helper app) was not ready in time: raise Session start timeout, and check the iPad is unlocked' },
+  { match: /^webdriveragent \(the helper app\) did not start/, text: 'WebDriverAgent (the helper app) did not start: unlock the iPad, check it trusts the Mac, that Developer Mode is on and that signing is set up' },
+  { match: /^webdriveragent \(the helper app\) runs but could not open a session[^]*(?:invalid code signature|not been explicitly trusted)/, text: 'the app could not be installed or opened because of its signature: check that it is signed for this iPad, that its provisioning profile is valid and that the iPad trusts its developer' },
+  { match: /^webdriveragent \(the helper app\) runs but could not open a session/, text: 'WebDriverAgent (the helper app) runs but could not open a session, often because the app under test did not start' },
+  { match: /^appium opened a simulator that the script does not name/, text: "Appium opened a simulator that the script does not name: write the iPad's udid in the script" },
+  { match: /^the server opened the device that device \d+ of the device list already runs on/, text: 'the Appium server opened a device that another entry of the device list already uses: give each entry the udid of its own device' },
+  { match: /^appium did not return a session id/, text: 'the Appium server gave no usable answer' },
 ]
 
+/** Why no answer of the server came. */
+const TRANSPORT_REASONS: readonly Reason[] = [
+  { match: /is not allowed by the ci runtime policy/, text: "the run's runtime policy does not allow the Appium server's host" },
+  { match: /http 40[13] with a response that is not json/, text: 'the Appium server refused the credentials' },
+  { match: /with a response that is not json|response exceeds \d+ bytes/, text: "the server at the script's Appium address did not answer as an Appium server does" },
+  { match: /connection refused|connection reset|no such host|no route to host|network is unreachable|dial |tls|x509/, text: 'the Appium server could not be reached' },
+  { match: /context canceled/, text: 'the run ended before the session opened' },
+  { match: /deadline exceeded|\btimeout\b/, text: 'no session opened in time: check the device is not locked, or raise Session start timeout' },
+]
+
+/** What a driver, or a device cloud, says of a session it refused. */
+const DRIVER_REASONS: readonly Reason[] = [
+  { match: /http 40[13]/, text: 'the Appium server refused the credentials' },
+  { match: /device (?:\S+ )?(?:is )?unauthorized|adb_vendor_keys|device still authorizing/, text: 'the device has not accepted USB debugging from this computer: unlock it and accept the question on its screen' },
+  { match: /unauthorized|invalid credentials/, text: 'the Appium server refused the credentials' },
+  { match: /unable to launch webdriveragent|webdriveragentrunner|xcodebuild/, text: 'WebDriverAgent (the helper app) did not start: unlock the iPad, check it trusts the Mac, that Developer Mode is on and that signing is set up' },
+  { match: /failed to verify code signature|valid provisioning profile for this executable|applicationverificationfailed|invalid code signature|not been explicitly trusted/, text: 'the app could not be installed or opened because of its signature: check that it is signed for this iPad, that its provisioning profile is valid and that the iPad trusts its developer' },
+  { match: /(?:failed|unable|could not|cannot|can't) (?:to )?install|install_failed|installation failed/, text: 'the app could not be installed or opened' },
+  { match: /code ?sign|provisioning profile|development team/, text: 'WebDriverAgent (the helper app) did not start: unlock the iPad, check it trusts the Mac, that Developer Mode is on and that signing is set up' },
+  { match: /unknown device|device not found|not in the list of connected devices|could not find a connected/, text: 'the Appium server did not find the device' },
+  { match: /no (?:real )?(?:matching|suitable) (?:real )?devices?\b|no (?:real )?devices? (?:(?:is|are|was|were) )?(?:currently )?(?:free|available) (?:with|for|matching|that)\b/, text: 'no device that fits the script was available: check the device and the system version it asks for' },
+  { match: /no (?:real )?devices? (?:(?:is|are|was|were) )?(?:currently )?(?:free|available)\b|all (?:matching )?devices (?:are |were )?(?:currently )?(?:busy|in use)\b/, text: 'no device was free' },
+  { match: /no devices? |device offline|not connected/, text: 'the Appium server did not find the device' },
+  { match: /not installed|does not exist or is not accessible/, text: 'the app could not be installed or opened' },
+  { match: /deadline exceeded|timed out|\btimeout\b/, text: 'no session opened in time: check the device is not locked, or raise Session start timeout' },
+]
+
+/** Why APEX asked no server for a session. */
+const NOT_REQUESTED_REASONS: readonly Reason[] = [
+  { match: /is not allowed by the ci runtime policy/, text: "the run's runtime policy does not allow the Appium server's host" },
+  { match: /holds a reference (?:the run could not resolve|that is not resolved here)/, text: "a secret or parameter in the script's device settings could not be read" },
+  { match: / is masked: enter the /, text: 'a device setting of the script is masked and must be entered again' },
+  { match: /has no udid|name no udid|capability udid /, text: 'the script does not say which device to open' },
+  { match: /the vuser was given no device of it/, text: "the script's device list has no device for this virtual user" },
+  { match: /was not uploaded to the device provider/, text: 'the app file was not uploaded to the device provider' },
+]
+
+const STILL_OPENING = 'the session was still opening when the run ended'
+const NO_ERROR_RECORDED = 'the session did not open; no error was recorded'
+const SESSION_REQUEST = 'start the appium session'
+
+function reasonOfError(error: string): string {
+  const said = error.trim().toLowerCase()
+  if (said === '' || said === NO_ERROR_RECORDED) return ''
+  if (said.includes(STILL_OPENING)) return STILL_OPENING
+  const reasonIn = (reasons: readonly Reason[], text: string) => reasons.find(item => item.match.test(text))?.text
+  const request = said.indexOf(SESSION_REQUEST)
+  // A renewal that is refused without asking again repeats the last session's own error, without the opening.
+  if (request < 0) return reasonIn(OWN_REASONS, said) ?? reasonIn(NOT_REQUESTED_REASONS, said) ?? "the session could not be requested: check the script's Appium settings"
+  // Past "start the appium session: ", or past "... with app <the app's reference>: ".
+  const asked = said.slice(request + SESSION_REQUEST.length)
+  const answerAt = asked.indexOf(': ')
+  const answer = answerAt < 0 ? '' : asked.slice(answerAt + 2)
+  const own = reasonIn(OWN_REASONS, answer)
+  if (own) return own
+  if (answer.startsWith('appium post /session: ')) return reasonIn(TRANSPORT_REASONS, answer) ?? 'the Appium server could not be reached'
+  return reasonIn(DRIVER_REASONS, answer) ?? 'the Appium server refused the session'
+}
+
+/** Why a device's session never opened, in APEX's words only; '' when no error was recorded. */
+export function plainUnopenedReason(device: Pick<DeviceExperienceDevice, 'failure_reason' | 'failure_reason_plain'>): string {
+  return device.failure_reason_plain?.trim() || reasonOfError(device.failure_reason ?? '')
+}
+
 function unopenedReason(device: DeviceExperienceDevice): string {
-  const plain = device.failure_reason_plain?.trim().replace(/\.$/, '')
-  return plain || UNOPENED.find(item => item.match.test(device.failure_reason ?? ''))?.text || 'see the error in the lane below'
+  return plainUnopenedReason(device).replace(/\.$/, '') || 'no error was recorded'
 }
 
 /** The device sessions that never opened, said first; '' when every one opened. */

@@ -199,8 +199,8 @@ func baselineDeviceMeasurements(experience *RunArchiveDeviceExperience, mapGroup
 		device.NotRespondingUnavailable = d.NotRespondingUnavailable
 		if !d.Started {
 			device.Unavailable = "the device session never opened"
-			if d.FailureReason != "" {
-				device.Unavailable += ": " + d.FailureReason
+			if reason := plainDeviceFailureReason(d); reason != "" {
+				device.Unavailable += ": " + reason
 			}
 		} else if d.CrashesUnavailable != "" {
 			device.Unavailable = d.CrashesUnavailable
@@ -882,6 +882,24 @@ func (r *baselineComparisonRun) countDeviceRun(tx *TransactionEvent, group strin
 	}
 }
 
+// baselineUnmatchedStepLost says that a step the baseline does not have under
+// its name (a new or renamed one) clearly lost runs ("" when it did not), by
+// the limits of baselineTimesLostRise against a baseline that lost none.
+func baselineUnmatchedStepLost(step baselineDeviceStep, current *baselineDeviceStepRuns, points float64) string {
+	if current == nil || current.runs <= 0 {
+		return ""
+	}
+	lost := current.failed + current.untimed
+	if !baselineDeviceClearlyMore(lost, current.runs, 0, current.runs, points) {
+		return ""
+	}
+	name := "step " + step.step
+	if step.step == "" {
+		name = "the other steps"
+	}
+	return fmt.Sprintf("Runs failed or were not timed in a step that the baseline does not have by that name: %s, for %s on all devices of group %s. The step is new or was renamed, so the baseline's share is not known. The response times leave these runs out", baselineDeviceShare(lost, current.runs), name, step.group)
+}
+
 // withoutAlready is a transaction's runs with as few not timed as there can be
 // when the screens of already runs of its group were already there.
 func (r *baselineDeviceStepRuns) withoutAlready(already int64) *baselineDeviceStepRuns {
@@ -941,10 +959,14 @@ func baselineTimesLostRise(step baselineDeviceStep, current, baseline *baselineD
 // already there from a lost one, so the group's number of such step runs bounds
 // its losses: it is held when even its fewest rose against the baseline's most,
 // let go when even its most did not rise against the baseline's fewest, and
-// otherwise the steps decide, all of the group's. The counts are the whole
-// run's, over all devices of the group, so another iPad in the baseline changes
-// nothing. Only device rows are held: a mapping can give an HTTP group the name.
-// The evidence names no row.
+// otherwise the steps decide, all of the group's. Then a step that the baseline
+// does not have by name holds it too when it clearly lost runs
+// (baselineUnmatchedStepLost), whatever a step only the baseline has lost: the
+// two may be one renamed step or not. A step only the baseline has holds
+// nothing by itself, as the current times leave none of its runs out. The counts
+// are the whole run's, over all devices of the group, so another iPad in the
+// baseline changes nothing. Only device rows are held: a mapping can give an
+// HTTP group the name. The evidence names no row.
 func holdBaselineTimesForLostDeviceRuns(s *BaselineComparisonSnapshot, metrics []string, v *BaselineRegressionVerdict) {
 	anyIdentity := s.Request
 	anyIdentity.RegressionIdentities = nil
@@ -973,7 +995,8 @@ func holdBaselineTimesForLostDeviceRuns(s *BaselineComparisonSnapshot, metrics [
 				v.Unavailable++
 				v.Evidence = append(v.Evidence, BaselineRegressionEvidence{BaselineID: b.ID, Metric: metric, Status: "not_evaluated", Reason: reason})
 			}
-			lost := map[string]bool{} // the groups whose steps hold the chosen transactions
+			lost := map[string]bool{}    // the groups whose steps hold the chosen transactions
+			unclear := map[string]bool{} // the groups whose steps decide
 			var own []baselineDeviceStep
 			ownRose := map[baselineDeviceStep]string{}
 			for _, row := range s.Transactions {
@@ -986,7 +1009,8 @@ func holdBaselineTimesForLostDeviceRuns(s *BaselineComparisonSnapshot, metrics [
 				key := baselineDeviceStep{row.Group, row.Name, true}
 				a, b, x, y := runs(current), runs(baseline), currentAlready[row.Group], baselineAlready[row.Group]
 				if x+y > 0 && (a == nil || b == nil || baselineTimesLostRise(key, a, b.withoutAlready(y), points) != "") {
-					lost[row.Group] = true // it may have lost more: the steps decide
+					// It may have lost more: the steps decide.
+					lost[row.Group], unclear[row.Group] = true, true
 				}
 				// A transaction has a row for each load window.
 				if rose := baselineTimesLostRise(key, a.withoutAlready(x), b, points); rose != "" && ownRose[key] == "" {
@@ -1004,7 +1028,11 @@ func holdBaselineTimesForLostDeviceRuns(s *BaselineComparisonSnapshot, metrics [
 				if step.transaction || !selected {
 					continue
 				}
-				if rose := baselineTimesLostRise(step, current[step], baseline[step], points); rose != "" {
+				rose := baselineTimesLostRise(step, current[step], baseline[step], points)
+				if baseline[step] == nil && unclear[step.group] {
+					rose = baselineUnmatchedStepLost(step, current[step], points)
+				}
+				if rose != "" {
 					named[step.group] = true
 					hold(rose)
 				}

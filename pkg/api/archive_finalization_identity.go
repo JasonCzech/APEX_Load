@@ -181,15 +181,18 @@ func (tr *TestRunner) commitArchiveFinalization(ctx context.Context, job *storag
 		}
 		return false, tr.enqueueArchiveVersionCleanup(job.ProjectID, &job.ArchiveRecord)
 	}
-	name := ""
-	initiatedBy := ""
-	if tr.testStore != nil {
-		if test, err := tr.testStore.GetTest(job.TestID); err == nil && test != nil {
-			name = test.Name
-			initiatedBy = test.CreatedBySubject
+	// Deleting old device files archives nothing new; it has its audit event.
+	if identity == nil || !identity.AnnounceNothing {
+		name := ""
+		initiatedBy := ""
+		if tr.testStore != nil {
+			if test, err := tr.testStore.GetTest(job.TestID); err == nil && test != nil {
+				name = test.Name
+				initiatedBy = test.CreatedBySubject
+			}
 		}
+		tr.recordBackgroundActivity(&storage.ObjectActivityEvent{ID: "archive:" + job.TestID + ":" + job.IntentToken, Action: "archive", ActorType: "system", ActorSubject: "archive-finalizer", ActorDisplayName: "Automatic result archiving", InitiatedBy: initiatedBy, ProjectID: job.ProjectID, ResourceType: "test", ResourceID: job.TestID, ResourceName: name, Status: "success", CreatedAt: time.Now().UTC()})
 	}
-	tr.recordBackgroundActivity(&storage.ObjectActivityEvent{ID: "archive:" + job.TestID + ":" + job.IntentToken, Action: "archive", ActorType: "system", ActorSubject: "archive-finalizer", ActorDisplayName: "Automatic result archiving", InitiatedBy: initiatedBy, ProjectID: job.ProjectID, ResourceType: "test", ResourceID: job.TestID, ResourceName: name, Status: "success", CreatedAt: time.Now().UTC()})
 	// The archive now durably holds the run's evidence: publish its receipts
 	// and let the generators delete their copies.
 	tr.publishRunEvidence(job.TestID)

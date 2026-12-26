@@ -28,6 +28,8 @@ interface DurationFieldProps {
   onInvalidChange?: (invalid: boolean) => void
   /** Explicit contextual-help field identifier exposed on the field wrapper. */
   dataScenarioField?: string
+  /** Id of the text that explains the field, for example why it is disabled. */
+  describedBy?: string
 }
 
 const UNIT_LABELS: Record<DurationUnit, string> = {
@@ -56,6 +58,7 @@ export default function DurationField({
   allowZero = false,
   onInvalidChange,
   dataScenarioField,
+  describedBy,
 }: DurationFieldProps) {
   const generatedId = useId()
   const inputId = id || generatedId
@@ -124,6 +127,7 @@ export default function DurationField({
           required={required}
           aria-label={ariaLabel || label || 'Duration value'}
           aria-invalid={Boolean(error)}
+          aria-describedby={describedBy}
           onChange={(event) => {
             emitValue(event.target.value, displayedUnit)
           }}
@@ -133,6 +137,7 @@ export default function DurationField({
           value={displayedUnit}
           disabled={disabled}
           aria-label={ariaLabel ? `${ariaLabel} ${unitLabel}` : label ? `${label} ${unitLabel}` : unitLabel}
+          aria-describedby={describedBy}
           onChange={(event) => {
             const nextUnit = event.target.value as DurationUnit
             emitValue(displayedValue, nextUnit)

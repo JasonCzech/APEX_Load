@@ -36,6 +36,18 @@ describe('baseline comparison presentation', () => {
     expect(verdictAdvice(snapshot)).toContain('The response times get no pass when a device step has clearly more failed or untimed runs')
   })
 
+  it('explains a default verdict held back by a new or renamed device step that lost runs', () => {
+    const reason = 'Runs failed or were not timed in a step that the baseline does not have by that name: 45 of 150 (30.0%), for step Open order on all devices of group devices. The step is new or was renamed, so the baseline’s share is not known. The response times leave these runs out'
+    const snapshot = {
+      current: { id: 'c', name: 'Current', status: 'COMPLETE' }, baselines: [{ id: 'a', name: 'Baseline', status: 'COMPLETE' }], setup: [], transactions: [],
+      request: { baseline_ids: ['a'] },
+      verdict: { status: 'not_evaluated', metrics: ['successful_p95'], evidence: [{ row_id: '', baseline_id: 'a', metric: 'successful_p95', status: 'not_evaluated', reason }] },
+      devices: [{ id: 'device/1', baselines: {} }],
+    } as unknown as ComparisonSnapshot
+    expect(verdictAdvice(snapshot)).toContain('a device step that is new or was renamed has clearly lost runs')
+    expect(verdictAdvice(snapshot)).not.toContain('clearly more failed or untimed runs')
+  })
+
   it('does not invent a percentage for zero or missing baselines', () => {
     expect(difference(10, 0)).toBe('+10 · baseline zero')
     expect(difference(10, undefined)).toBe('Unavailable')

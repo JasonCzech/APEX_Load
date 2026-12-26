@@ -1119,7 +1119,10 @@ APEXLOAD_API=https://apexload.internal APEXLOAD_SCENARIO_ID=your-scenario-id \
 ```
 
 It needs `curl`, `jq` 1.6 or newer, and the key in `APEXLOAD_API_KEY`. Run it again after
-you rename the iPad's group, rename, add or drop a step, or change a limit.
+you rename the iPad's group, rename, add or drop a step, or change a limit. When the
+scenario has no group with the name you give, it stops with an error and changes nothing.
+The group needs a name in the scenario itself. A scenario saved through the API can have a
+group without one; the script lists it as `(no name)`. Give it a name first.
 
 It records the rules it wrote in a state file,
 `apexload-device-gates.<scenario id>.json` in the folder you run it from
@@ -1229,6 +1232,17 @@ jq --arg group "$group" --arg launch "$launch" --argjson p90 "$p90" --argjson mi
 ' "$work/answer" --args "$@" >"$work/result"
 
 jq .scenario "$work/result" >"$work/scenario"
+# Rules for a group that is not there would fail every build.
+if ! jq -e --arg group "$group" '$group != "" and any(.groups[]?; .name == $group)' \
+  "$work/scenario" >/dev/null; then
+  printf 'The scenario has no group %s, so nothing was changed. Its groups:\n' "$group" >&2
+  jq -r '[.groups[]? | .name // "" | if . == "" then "(no name)" else . end]
+    | .[],
+      (if any(. == "(no name)")
+       then "A group without a name needs one in the scenario before it can have gates."
+       else empty end)' "$work/scenario" >&2
+  exit 1
+fi
 # Written before the change, so that a folder that cannot be written stops here.
 # It holds the earlier rules too: which ones the scenario has is not known until PUT answers.
 jq .state "$work/result" >"$work/state"

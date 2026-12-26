@@ -1,0 +1,186 @@
+[
+  {
+    "said": "could not create the appium session",
+    "reason": "the session could not be requested: check the script's Appium settings"
+  },
+  {
+    "said": "Jane's iPad F9FXK0AAAAAA",
+    "reason": "the session could not be requested: check the script's Appium settings"
+  },
+  {
+    "said": "the session was still opening when the run ended (after 40 s)",
+    "reason": "the session was still opening when the run ended"
+  },
+  {
+    "said": "the script has a device list, but the VUser was given no device of it",
+    "reason": "the script's device list has no device for this virtual user"
+  },
+  {
+    "said": "config.appium.app.file was not uploaded to the device provider: only a run does",
+    "reason": "the app file was not uploaded to the device provider"
+  },
+  {
+    "said": "capability udid is masked: enter the udid again",
+    "reason": "a device setting of the script is masked and must be entered again"
+  },
+  {
+    "said": "capability udid holds a reference the run could not resolve",
+    "reason": "a secret or parameter in the script's device settings could not be read"
+  },
+  {
+    "said": "capability udid holds a reference that is not resolved here: only {{secret.NAME}} is",
+    "reason": "a secret or parameter in the script's device settings could not be read"
+  },
+  {
+    "said": "the capabilities name no udid, and Appium would open a simulator: enter it in setup (appium:udid)",
+    "reason": "the script does not say which device to open"
+  },
+  {
+    "said": "capability udid \"auto\" can open a simulator: enter it in setup (appium:udid)",
+    "reason": "the script does not say which device to open"
+  },
+  {
+    "said": "start the appium session: no session after 6m0s. Check the iPad is not locked. Raise Session start timeout. Appium: too slow",
+    "reason": "no session opened in time: check the device is not locked, or raise Session start timeout"
+  },
+  {
+    "said": "start the appium session: no session after 6m0s. Check the device. Appium: appium POST /session: context deadline exceeded",
+    "reason": "no session opened in time: check the iPad is not locked and trusts the Mac, and see the Appium log"
+  },
+  {
+    "said": "start the appium session: WebDriverAgent (the helper app) did not start. Unlock the iPad. Appium: appium unknown error: on Jane's iPad (F9FXK0AAAAAA) (after 61 s)",
+    "reason": "WebDriverAgent (the helper app) did not start: unlock the iPad, check it trusts the Mac, that Developer Mode is on and that signing is set up"
+  },
+  {
+    "said": "start the appium session: WebDriverAgent (the helper app) was not ready in time. Appium: timed out",
+    "reason": "WebDriverAgent (the helper app) was not ready in time: raise Session start timeout, and check the iPad is unlocked"
+  },
+  {
+    "said": "start the appium session: WebDriverAgent (the helper app) was not ready in time. The script sets appium:wdaLaunchTimeout itself: raise it. Appium: timed out",
+    "reason": "WebDriverAgent (the helper app) was not ready in time: raise appium:wdaLaunchTimeout in the script's Capabilities, or remove it, and check the iPad is unlocked"
+  },
+  {
+    "said": "start the appium session: WebDriverAgent (the helper app) runs but could not open a session, often because the app under test did not start. Appium: it has an\ninvalid code signature",
+    "reason": "the app could not be installed or opened because of its signature: check that it is signed for this iPad, that its provisioning profile is valid and that the iPad trusts its developer"
+  },
+  {
+    "said": "start the appium session: WebDriverAgent (the helper app) runs but could not open a session. Appium: no",
+    "reason": "WebDriverAgent (the helper app) runs but could not open a session, often because the app under test did not start"
+  },
+  {
+    "said": "start the appium session: Appium opened a simulator that the script does not name, so the session was closed",
+    "reason": "Appium opened a simulator that the script does not name: write the iPad's udid in the script"
+  },
+  {
+    "said": "Appium opened a simulator that the script does not name, so the session was closed: write the iPad's udid as appium:udid, or the simulator's own udid to test on it",
+    "reason": "Appium opened a simulator that the script does not name: write the iPad's udid in the script"
+  },
+  {
+    "said": "start the appium session: the server opened the device that device 1 of the device list already runs on (0a1b2c), so the session was closed",
+    "reason": "the Appium server opened a device that another entry of the device list already uses: give each entry the udid of its own device"
+  },
+  {
+    "said": "start the appium session: appium did not return a session id",
+    "reason": "the Appium server gave no usable answer"
+  },
+  {
+    "said": "start the appium session: appium POST /session: Post \"http://10.0.0.1:4723/session\": dial tcp 10.0.0.1:4723: connect: connection refused",
+    "reason": "the Appium server could not be reached"
+  },
+  {
+    "said": "start the appium session: appium POST /session: Post \"http://10.0.0.1:4723/session\": EOF",
+    "reason": "the Appium server could not be reached"
+  },
+  {
+    "said": "start the appium session: appium POST /session: Post \"http://10.0.0.1:4723/session\": context canceled",
+    "reason": "the run ended before the session opened"
+  },
+  {
+    "said": "start the appium session: appium POST /session: context deadline exceeded",
+    "reason": "no session opened in time: check the device is not locked, or raise Session start timeout"
+  },
+  {
+    "said": "start the appium session: appium POST /session: HTTP 502 with a response that is not JSON",
+    "reason": "the server at the script's Appium address did not answer as an Appium server does"
+  },
+  {
+    "said": "start the appium session: appium POST /session: HTTP 401 with a response that is not JSON",
+    "reason": "the Appium server refused the credentials"
+  },
+  {
+    "said": "start the appium session: appium POST /session: host \"10.0.0.1\" is not allowed by the CI runtime policy",
+    "reason": "the run's runtime policy does not allow the Appium server's host"
+  },
+  {
+    "said": "start the appium session: appium session not created: Unauthorized",
+    "reason": "the Appium server refused the credentials"
+  },
+  {
+    "said": "start the appium session: appium session not created: device F9FXK0AAAAAA is unauthorized",
+    "reason": "the device has not accepted USB debugging from this computer: unlock it and accept the question on its screen"
+  },
+  {
+    "said": "start the appium session: appium session not created: Unable to launch WebDriverAgent. Original error: xcodebuild failed",
+    "reason": "WebDriverAgent (the helper app) did not start: unlock the iPad, check it trusts the Mac, that Developer Mode is on and that signing is set up"
+  },
+  {
+    "said": "start the appium session: appium session not created: Failed to verify code signature of shop.app",
+    "reason": "the app could not be installed or opened because of its signature: check that it is signed for this iPad, that its provisioning profile is valid and that the iPad trusts its developer"
+  },
+  {
+    "said": "start the appium session: appium session not created: Could not install the app",
+    "reason": "the app could not be installed or opened"
+  },
+  {
+    "said": "start the appium session with app https://files.test/shop.ipa: appium session not created: com.example.shop is not installed on Jane's iPad",
+    "reason": "the app could not be installed or opened"
+  },
+  {
+    "said": "start the appium session: appium session not created: no device available",
+    "reason": "no device was free"
+  },
+  {
+    "said": "start the appium session: appium session not created: There are no devices currently available",
+    "reason": "no device was free"
+  },
+  {
+    "said": "start the appium session: appium session not created: All matching devices are busy",
+    "reason": "no device was free"
+  },
+  {
+    "said": "start the appium session: appium session not created: No matching device available",
+    "reason": "no device that fits the script was available: check the device and the system version it asks for"
+  },
+  {
+    "said": "start the appium session: appium session not created: No matching devices found",
+    "reason": "no device that fits the script was available: check the device and the system version it asks for"
+  },
+  {
+    "said": "start the appium session: appium session not created: No device available with platformVersion 27.9",
+    "reason": "no device that fits the script was available: check the device and the system version it asks for"
+  },
+  {
+    "said": "start the appium session: appium session not created: Unknown device or simulator UDID: 'F9FXK0AAAAAA'. No devices available",
+    "reason": "the Appium server did not find the device"
+  },
+  {
+    "said": "start the appium session: appium session not created: Device not found: all matching devices are busy",
+    "reason": "the Appium server did not find the device"
+  },
+  {
+    "said": "start the appium session: appium session not created: No devices connected",
+    "reason": "the Appium server did not find the device"
+  },
+  {
+    "said": "start the appium session: appium session not created: the device is not connected",
+    "reason": "the Appium server did not find the device"
+  },
+  {
+    "said": "start the appium session: appium session not created: timed out waiting",
+    "reason": "no session opened in time: check the device is not locked, or raise Session start timeout"
+  },
+  {
+    "said": "start the appium session: appium session not created: Jane's phone is busy (newCommandTimeout 300)",
+    "reason": "the Appium server refused the session"
+  }
+]

@@ -3698,6 +3698,8 @@ export interface ScenarioDraftGroup {
   deviceCount?: number
   /** Set when the draft is read as it runs: an Appium group of one VUser and no device list. */
   singleDevice?: boolean
+  /** The devices, one VUser each, that the source run says its group without a device list ran. */
+  singleDeviceCount?: number
   /** The source run's override rows set its device list, so deviceCount does not speak for the run's script. */
   deviceCountFromOverride?: boolean
   /** Set by resolveDeviceGroup: only the run's own script, not loaded here, knows if it lists devices. */

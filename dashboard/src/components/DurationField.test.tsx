@@ -35,6 +35,13 @@ describe('DurationField', () => {
     expect(container.querySelector<HTMLSelectElement>('select')?.value).toBe('m')
   })
 
+  it('ties the number and the unit to the text that describes them', async () => {
+    await act(async () => {
+      root.render(<><DurationField label="Ramp up" value="1m" disabled describedBy="why" onChange={vi.fn()} /><p id="why">Off for now.</p></>)
+    })
+    expect(Array.from(container.querySelectorAll('input, select')).map(field => field.getAttribute('aria-describedby'))).toEqual(['why', 'why'])
+  })
+
   it('serializes edited values back to canonical duration strings', async () => {
     const onChange = vi.fn()
     await act(async () => {

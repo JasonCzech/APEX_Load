@@ -74,24 +74,35 @@ func (a *Appium) addStopReason(ctx context.Context, event *crashEvent) {
 // aliveFrom: an older one is not this stop. One closed from outside is
 // believed only after the second read: the script's own close just before a
 // start can be logged late, and the crash after it later still. An exit that
-// could not be read has only a reason.
+// a read for another app showed is taken as read. Unless it was a crash, the
+// log is read once more: the app may have run again and crashed since. A stop
+// whose log could not be read has only a reason.
 func (a *Appium) stopReason(ctx context.Context, app string, aliveFrom time.Time) appExit {
-	unread, empty, cut, outside := false, true, false, appExit{}
+	last := a.takeExit(app, aliveFrom)
+	if last.crashed {
+		return last
+	}
+	// The reads below keep it too.
+	defer a.takeExit(app, aliveFrom)
+	unread, empty, cut := false, true, false
 	for read := range maxStopReasonReads {
 		if read > 0 && pause(ctx, stopReasonPause) != nil {
 			unread = true
 			break
 		}
 		log, err := a.readHostLog(ctx)
-		if err != nil || !log.oneClock() {
+		readable := err == nil && log.oneClock()
+		if readable {
+			if exit := log.lastExit(app, aliveFrom); exit.reason != "" {
+				last = exit
+			}
+		}
+		if last.reason != "" && !last.fromOutside {
+			return last
+		}
+		if !readable {
 			unread = true
 			continue
-		}
-		switch exit := log.lastExit(app, aliveFrom); {
-		case exit.fromOutside:
-			outside = exit
-		case exit.reason != "":
-			return exit
 		}
 		// The newest entry is the last. A log that ended before the stop says
 		// nothing about it.
@@ -101,8 +112,8 @@ func (a *Appium) stopReason(ctx context.Context, app string, aliveFrom time.Time
 		}
 	}
 	switch {
-	case outside.reason != "":
-		return outside
+	case last.reason != "":
+		return last
 	case unread:
 		return appExit{reason: stopLogUnread}
 	case empty:
@@ -124,7 +135,7 @@ func (a *Appium) readHostLog(ctx context.Context) (hostLog, error) {
 	a.takeOwnExit(log.entries)
 	if err == nil {
 		// Each entry is read once, whichever app the read is for.
-		a.noteExitsBehind(log)
+		a.noteExits(log)
 	}
 	return log, err
 }
@@ -176,6 +187,7 @@ func (l hostLog) lastExit(app string, aliveFrom time.Time) appExit {
 			at = l.earliest(l.entries[i])
 		}
 		if at.After(aliveFrom) {
+			exit.at = at
 			return exit
 		}
 	}
@@ -184,10 +196,12 @@ func (l hostLog) lastExit(app string, aliveFrom time.Time) appExit {
 
 // appExit is what an entry says about the end of an app. fromOutside:
 // something else closed it. crashed: a signal of a crash ended it. byMemory:
-// iOS ended it to free memory, or killed it.
+// iOS ended it to free memory, or killed it. at is when, on the generator's
+// clock (zero: the log named no exit).
 type appExit struct {
 	reason                         string
 	fromOutside, crashed, byMemory bool
+	at                             time.Time
 }
 
 const exitWords = "Process exited: "

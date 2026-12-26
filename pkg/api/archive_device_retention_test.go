@@ -11,11 +11,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/buildinfo"
+	"github.com/jasonczech/apexload/pkg/livetable"
 	"github.com/jasonczech/apexload/pkg/protocol"
 	"github.com/jasonczech/apexload/pkg/storage"
 	"gocloud.dev/blob"
@@ -351,24 +353,167 @@ func TestDeviceDeletionKeepsTheRCAEvidenceDigest(t *testing.T) {
 	}
 }
 
-// A deletion-only refresh stays deletion only when a restarted controller
-// finishes it, until another change to the run replaces its refresh token.
+// A deletion-only refresh stays deletion only when a restarted controller, or
+// one with another archive root, finishes it, until another change to the run
+// replaces its refresh token. A mark an earlier build left as a file counts too.
 func TestDeviceRetentionOnlyMarkSurvivesRetriesAndRestarts(t *testing.T) {
-	t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
-	first, restarted := &TestRunner{}, &TestRunner{}
-	token := "3b241101-e2bb-4255-8caf-4136c566a962"
-	if first.deviceRetentionOnlyRefresh(token) {
+	server, _ := expiredDeviceRun(t, 8*24*time.Hour)
+	first, other := server.runner, &TestRunner{settingsStore: server.runner.settingsStore}
+	marked := func(tr *TestRunner, token string) bool {
+		t.Helper()
+		only, err := tr.deviceRetentionOnlyRefresh(token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return only
+	}
+	const token, unmarked = "3b241101-e2bb-4255-8caf-4136c566a962", "3b241101-e2bb-4255-8caf-4136c566a963"
+	if marked(first, token) {
 		t.Fatal("marked before marking")
 	}
 	if err := first.markDeviceRetentionOnlyRefresh(token); err != nil {
 		t.Fatal(err)
 	}
-	if !restarted.deviceRetentionOnlyRefresh(token) || restarted.deviceRetentionOnlyRefresh("3b241101-e2bb-4255-8caf-4136c566a963") {
+	t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
+	if !marked(other, token) || marked(other, unmarked) || marked(other, "") {
 		t.Fatal("the mark is lost, or matches another token")
 	}
-	restarted.forgetDeviceRetentionOnlyRefresh(token)
-	if first.deviceRetentionOnlyRefresh(token) {
+	other.forgetDeviceRetentionOnlyRefresh(token)
+	if marked(first, token) {
 		t.Fatal("not forgotten")
+	}
+	file := filepath.Join(resolveArchiveRoot(), deviceRetentionMarkerDir, token)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if !marked(first, token) {
+		t.Fatal("the mark of an earlier build is not read")
+	}
+	first.forgetDeviceRetentionOnlyRefresh(token)
+	requireNoFile(t, file)
+}
+
+// unreadableMarks fails to read the marks of deletion-only refreshes.
+type unreadableMarks struct{ settingsPersistence }
+
+func (s unreadableMarks) GetSetting(key string) (string, error) {
+	if strings.HasPrefix(key, deviceRetentionMarkKey) {
+		return "", errors.New("injected read failure")
+	}
+	return s.settingsPersistence.GetSetting(key)
+}
+
+// requireNoDeviceMark fails when a refresh's mark is left in the database.
+func requireNoDeviceMark(t *testing.T, server *Server, token string) {
+	t.Helper()
+	if mark, err := server.runner.settingsStore.GetSetting(deviceRetentionMarkKey + token); err != nil || mark != "" {
+		t.Fatalf("the refresh's mark is left: %q %v", mark, err)
+	}
+}
+
+// A controller with another archive root takes over a deletion that its
+// predecessor had only begun: it knows it for one, so it announces nothing,
+// writes no adjunct, and drops it without a copy when there is no room.
+func TestDeviceDeletionTakenOverOnAnotherArchiveRoot(t *testing.T) {
+	takenOver := func(t *testing.T, bound bool) (*Server, objectStoreDeviceArchive, string) {
+		t.Helper()
+		server, fixture := expiredDeviceRun(t, 8*24*time.Hour)
+		suspectRun(t, server, fixture)
+		archive := newObjectStoreArchiveFrom(t, server, fixture, nil)
+		token := stoppedDeviceDeletion(t, server, bound)
+		t.Setenv("APEXLOAD_ARCHIVE_DIR", t.TempDir())
+		t.Setenv("APEXLOAD_ARCHIVE_STAGING_DIR", t.TempDir())
+		return server, archive, token
+	}
+	retry := func(server *Server) error {
+		ctx := context.Background()
+		return errors.Join(server.retryArchiveFinalizationJobs(ctx), server.retryArchiveRefreshJobs(ctx))
+	}
+	for _, bound := range []bool{true, false} {
+		t.Run(fmt.Sprintf("completed, bound %t", bound), func(t *testing.T) {
+			server, archive, token := takenOver(t, bound)
+			received := announceArchivedRuns(t, server)
+			settings := server.runner.settingsStore
+			server.runner.settingsStore = unreadableMarks{settings}
+			if err := retry(server); err == nil || !strings.Contains(err.Error(), "injected read failure") {
+				t.Fatalf("the unread mark is not reported: %v", err)
+			}
+			if record, _ := catalogDeviceRecord(t, server); record.ArchiveURI != archive.record.ArchiveURI {
+				t.Fatal("an unread mark was taken for another change")
+			}
+			server.runner.settingsStore = settings
+			if err := retry(server); err != nil {
+				t.Fatal(err)
+			}
+			record, manifest := catalogDeviceRecord(t, server)
+			if manifest.DeviceEvidenceDeleted == nil || !slices.Contains(manifest.DeviceEvidenceDeleted.ReplacedManifests, archive.record.ManifestSHA256) {
+				t.Fatalf("not a deletion-only version of the archive: %+v", manifest.DeviceEvidenceDeleted)
+			}
+			if record.ArchiveURI == archive.record.ArchiveURI {
+				t.Fatal("no new version")
+			}
+			expectNoNotification(t, received)
+			if page, analysis := announcedArchive(t, server); page || analysis {
+				t.Fatalf("Confluence page %t, automatic analysis %t", page, analysis)
+			}
+			requireNoDeviceMark(t, server, token)
+		})
+		t.Run(fmt.Sprintf("no room, bound %t", bound), func(t *testing.T) {
+			server, archive, token := takenOver(t, bound)
+			free := optionalEvidenceFreeBytes
+			t.Cleanup(func() { optionalEvidenceFreeBytes = free })
+			optionalEvidenceFreeBytes = func(string) (int64, error) { return deviceEvidenceFreeSpaceReserve, nil }
+			if err := retry(server); err != nil {
+				t.Fatal(err)
+			}
+			if record, _ := catalogDeviceRecord(t, server); record.ArchiveURI != archive.record.ArchiveURI {
+				t.Fatal("the archive was copied without room")
+			}
+			if _, err := server.runner.archiveRefreshOutbox().GetArchiveRefreshJob("device-run"); !errors.Is(err, sql.ErrNoRows) {
+				t.Fatalf("refresh job left: %v", err)
+			}
+			requireNoDeviceMark(t, server, token)
+		})
+	}
+}
+
+// A mark whose refresh went away without its controller is removed by the
+// next pass, also while the deletion is switched off. One in use stays.
+func TestDevicePassRemovesStaleMarks(t *testing.T) {
+	server, _ := expiredDeviceRun(t, 8*24*time.Hour)
+	t.Setenv(envDeviceEvidenceRetentionDays, "off")
+	token := stoppedDeviceDeletion(t, server, false)
+	server.deleteExpiredDeviceEvidence(context.Background())
+	if only, err := server.runner.deviceRetentionOnlyRefresh(token); err != nil || !only {
+		t.Fatalf("the mark of a waiting refresh is gone: %v", err)
+	}
+	if err := server.runner.archiveRefreshOutbox().DeleteArchiveRefreshJob("device-run"); err != nil {
+		t.Fatal(err)
+	}
+	server.deleteExpiredDeviceEvidence(context.Background())
+	requireNoDeviceMark(t, server, token)
+}
+
+// The old copies a pass replaced were on disk before it, so they do not count
+// against its room: only the new copies do.
+func TestDevicePassDoesNotCountTheCopiesItReplaced(t *testing.T) {
+	server, first := expiredDeviceRun(t, 8*24*time.Hour)
+	store := server.store.(*storage.SQLiteStore)
+	ids := []string{"device-run"}
+	for i := range 5 {
+		ids = append(ids, fmt.Sprintf("device-run-%d", i))
+		addExpiredDeviceRun(t, server, store, ids[i+1], 8*24*time.Hour)
+	}
+	old, err := archiveDirectoryBytes(first.ArchivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := maxDeviceEvidencePendingBytes
+	t.Cleanup(func() { maxDeviceEvidencePendingBytes = limit })
+	maxDeviceEvidencePendingBytes = old // one old copy fills it, the six new ones do not
+	server.deleteExpiredDeviceEvidence(context.Background())
+	if got := deletedDeviceRuns(t, server, ids...); got != len(ids) {
+		t.Fatalf("%d of %d runs done in one pass", got, len(ids))
 	}
 }
 
@@ -929,12 +1074,16 @@ func TestRestoredDatabaseWaitsAnHourForTheDevicePass(t *testing.T) {
 	}
 }
 
-// stoppedSettings stores a setting and then fails, as when the controller
+// stoppedSettings stores the first pass's ID and then fails, as when the controller
 // stops, or cannot write its file, right after the write to the database.
 type stoppedSettings struct{ settingsPersistence }
 
 func (s stoppedSettings) SaveSetting(key, value string) error {
-	return errors.Join(s.settingsPersistence.SaveSetting(key, value), errors.New("injected stop"))
+	err := s.settingsPersistence.SaveSetting(key, value)
+	if key == deviceFirstPassSettingKey {
+		err = errors.Join(err, errors.New("injected stop"))
+	}
+	return err
 }
 
 // A pass whose new ID reaches the database but not the file leaves no file
@@ -1178,6 +1327,7 @@ func TestInterruptedDeviceDeletionIsDroppedWhileHeld(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, deletion only %t", name, only), func(t *testing.T) {
 				server, archive, pending := interruptedDeviceDeletion(t, only)
 				ctx, tr := context.Background(), server.runner
+				tr.archiveAttachedHook = nil // it would read the archive while the test ends
 				hold(t, server)
 				if err := tr.processArchiveFinalizationJob(ctx, pending); err != nil {
 					t.Fatal(err)
@@ -1218,17 +1368,19 @@ func TestInterruptedDeviceDeletionIsDroppedWhileHeld(t *testing.T) {
 }
 
 // The same crash, and the catalogued manifest cannot be read at the first
-// try. A held deletion is not committed on that doubt: the job fails and is
-// tried again. One that is due, or whose catalogued manifest is gone, is
+// try. A held deletion is not committed on that doubt: one that carries
+// another change fails and is tried again, and one that only deletes is
+// dropped, for a later pass to start afresh. One that is due, or whose catalogued manifest is gone, is
 // committed.
 func TestHeldDeviceDeletionWaitsForTheCataloguedManifest(t *testing.T) {
-	for name, setup := range map[string]struct{ held, gone, committed bool }{
-		"held, read fails":    {held: true},
-		"held, manifest gone": {held: true, gone: true, committed: true},
-		"due, read fails":     {committed: true},
+	for name, setup := range map[string]struct{ held, gone, committed, change bool }{
+		"held, read fails":                      {held: true},
+		"held, with another change, read fails": {held: true, change: true},
+		"held, manifest gone":                   {held: true, gone: true, committed: true},
+		"due, read fails":                       {committed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			server, archive, pending := interruptedDeviceDeletion(t, true)
+			server, archive, pending := interruptedDeviceDeletion(t, !setup.change)
 			ctx, tr := context.Background(), server.runner
 			tr.deviceDeletionWaits.Store(setup.held)
 			open, opened := openArchiveObjectBucket, 0
@@ -1268,7 +1420,14 @@ func TestHeldDeviceDeletionWaitsForTheCataloguedManifest(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "injected network failure") {
 				t.Fatalf("the failed read is not reported: %v", err)
 			}
-			if pending, err = tr.archiveFinalizationOutbox().GetArchiveFinalizationJob("device-run"); err != nil {
+			pending, err = tr.archiveFinalizationOutbox().GetArchiveFinalizationJob("device-run")
+			if !setup.change {
+				if !errors.Is(err, sql.ErrNoRows) {
+					t.Fatalf("the deletion is not dropped: %v", err)
+				}
+				return
+			}
+			if err != nil {
 				t.Fatalf("the job is not kept for another try: %v", err)
 			}
 			if err := tr.processArchiveFinalizationJob(ctx, pending); err != nil {
@@ -1284,9 +1443,12 @@ func TestHeldDeviceDeletionWaitsForTheCataloguedManifest(t *testing.T) {
 // interruptedDeviceDeletion is a run in object storage whose controller
 // stopped between the upload and the commit of a deletion and lost its local
 // copy, with the publication it left. Without only it carries another change.
-func interruptedDeviceDeletion(t *testing.T, only bool) (*Server, objectStoreDeviceArchive, *storage.ArchiveFinalizationJob) {
+func interruptedDeviceDeletion(t *testing.T, only bool, change ...func(*testing.T, *Server, *storage.RunArchiveRecord)) (*Server, objectStoreDeviceArchive, *storage.ArchiveFinalizationJob) {
 	t.Helper()
 	server, fixture := expiredDeviceRun(t, 8*24*time.Hour)
+	for _, apply := range change {
+		apply(t, server, fixture)
+	}
 	archive := newObjectStoreArchiveFrom(t, server, fixture, nil)
 	ctx, tr, sqlite := context.Background(), server.runner, server.runner.archiveStore
 	tr.archiveStore = sqliteOverlay(&failingArchiveCatalogStore{SQLiteStore: server.store.(*storage.SQLiteStore), failCatalog: true})
@@ -1303,7 +1465,8 @@ func interruptedDeviceDeletion(t *testing.T, only bool) (*Server, objectStoreDev
 			t.Fatal(err)
 		}
 	}
-	if err := tr.processArchiveFinalizationJob(ctx, job); err == nil || !strings.Contains(err.Error(), "injected archive catalog failure") {
+	// Not through the retry worker, which would drop a failed deletion.
+	if err := tr.processArchiveFinalizationJobUnderFence(ctx, job, nil); err == nil || !strings.Contains(err.Error(), "injected archive catalog failure") {
 		t.Fatalf("crash before the commit: %v", err)
 	}
 	tr.archiveStore = sqlite
@@ -1315,4 +1478,327 @@ func interruptedDeviceDeletion(t *testing.T, only bool) (*Server, objectStoreDev
 		t.Fatal(err)
 	}
 	return server, archive, pending
+}
+
+// suspectRun makes a fixture's archive one with a report whose validity is
+// suspect.
+func suspectRun(t *testing.T, server *Server, record *storage.RunArchiveRecord) {
+	t.Helper()
+	rewriteDeviceRunManifest(t, server, record, func(manifest *RunArchiveManifest) {
+		manifest.IntervalSummariesFile, manifest.ResourceSamplesFile = "interval_summaries.jsonl", "resources.jsonl"
+		for name, kind := range map[string]string{manifest.IntervalSummariesFile: "interval_summaries", manifest.ResourceSamplesFile: "resources"} {
+			if err := os.WriteFile(filepath.Join(record.ArchivePath, name), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			manifest.Artifacts = append(manifest.Artifacts, RunArchiveArtifact{Name: name, Kind: "dataset", Format: "jsonl", RecordType: kind, SHA256: sha256BytesHex(nil)})
+		}
+		manifest.Provenance.LiveTables = []RunArchiveLiveTableSummary{{TableID: "table", Observations: &livetable.Observations{Version: 1, Throttled: 1}}}
+	})
+}
+
+// announceArchivedRuns switches on, for runs already archived, everything an
+// archived run announces itself to.
+func announceArchivedRuns(t *testing.T, server *Server) chan map[string]any {
+	t.Helper()
+	if err := server.store.(*storage.SQLiteStore).CreateConfluenceConnection(&storage.ConfluenceConnection{ID: "wiki", ProjectID: storage.DefaultProjectID, Name: "Wiki", Enabled: true, AutoPublish: true,
+		SiteURL: "https://example.atlassian.net", Email: "writer@example.com", SpaceID: "42", ParentPageID: "100", TokenSecretName: "wiki-token"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(envRCAV2Projects, storage.DefaultProjectID)
+	t.Setenv(envRCAAutoAnalyzeProjects, storage.DefaultProjectID)
+	return notificationCapture(t, server, notificationEventRunValidity, "telemetry_acceptance")
+}
+
+// announcedArchive reports what a commit announced: a Confluence page, an
+// automatic analysis (queued, or waiting to be).
+func announcedArchive(t *testing.T, server *Server) (page, analysis bool) {
+	t.Helper()
+	store := server.store.(*storage.SQLiteStore)
+	pages, err := store.ListConfluencePublications("device-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	analyses, err := store.LatestRCAAnalyses(storage.DefaultProjectID, []string{"device-run"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting, _, err := store.ListRCAAutoAdmissions(context.Background(), "", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(pages) != 0, analyses["device-run"].Latest != nil || len(waiting) != 0
+}
+
+// archivingActivity counts the run's "Automatic result archiving" entries.
+func archivingActivity(t *testing.T, server *Server) int {
+	t.Helper()
+	events, err := server.store.(*storage.SQLiteStore).ListObjectActivity(storage.ObjectActivityFilter{ProjectID: storage.DefaultProjectID, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, event := range events {
+		if event.ActorSubject == "archive-finalizer" && event.ResourceID == "device-run" {
+			count++
+		}
+	}
+	return count
+}
+
+// Deleting old device files changes no result, so an old run is not announced
+// by it to a Confluence space, webhook or automatic analysis that was switched
+// on after the run. Any other change to the archive still is.
+func TestDeviceDeletionAnnouncesNothing(t *testing.T) {
+	deleted := func(t *testing.T, server *Server, pinned string) {
+		t.Helper()
+		record, manifest := catalogDeviceRecord(t, server)
+		if manifest.DeviceEvidenceDeleted == nil || record.ManifestSHA256 == pinned {
+			t.Fatal("nothing was deleted")
+		}
+		if run, ok := server.runner.GetTestSummary("device-run"); !ok || run.Archive == nil || run.Archive.ManifestSHA256 != record.ManifestSHA256 {
+			t.Fatal("the run does not read its new archive")
+		}
+		reply := harDownloadRequest(t, server, "/api/v1/tests/device-run/archive/report?include_release_trend=false", "device-editor", harEditor)
+		var report RunArchiveReport
+		if err := json.Unmarshal(reply.Body.Bytes(), &report); err != nil || reply.Code != http.StatusOK || report.Validity == nil || report.Validity.Verdict != "suspect" {
+			t.Fatalf("the run's report: %d %s", reply.Code, reply.Body.String())
+		}
+		lease, err := acquireArchiveMaterialized(context.Background(), record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lease.Release()
+		if !archiveManifestIsPinned(record, pinned) {
+			t.Fatal("a saved comparison of the run is stale")
+		}
+	}
+	silent := func(t *testing.T, server *Server, received chan map[string]any) {
+		t.Helper()
+		expectNoNotification(t, received)
+		if page, analysis := announcedArchive(t, server); page || analysis {
+			t.Fatalf("Confluence page %t, automatic analysis %t", page, analysis)
+		}
+		if got := archivingActivity(t, server); got != 0 {
+			t.Fatalf("%d activity entries", got)
+		}
+	}
+	t.Run("sweep", func(t *testing.T) {
+		server, record := expiredDeviceRun(t, 8*24*time.Hour)
+		suspectRun(t, server, record)
+		pinned := record.ManifestSHA256
+		received := announceArchivedRuns(t, server)
+		server.deleteExpiredDeviceEvidence(context.Background())
+		deleted(t, server, pinned)
+		silent(t, server, received)
+		// The run is one that any other new archive would announce.
+		server.runArchiveAttached("device-run")
+		if payload := expectNotification(t, received); !strings.Contains(fmt.Sprint(payload), "suspect") {
+			t.Fatalf("webhook %v", payload)
+		}
+		if _, analysis := announcedArchive(t, server); !analysis {
+			t.Fatal("no automatic analysis")
+		}
+	})
+	t.Run("retry worker", func(t *testing.T) {
+		server, record := expiredDeviceRun(t, 8*24*time.Hour)
+		suspectRun(t, server, record)
+		pinned := record.ManifestSHA256
+		received := announceArchivedRuns(t, server)
+		stoppedDeviceDeletion(t, server, true)
+		if err := server.retryArchiveFinalizationJobs(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		deleted(t, server, pinned)
+		silent(t, server, received)
+	})
+	t.Run("recovered upload", func(t *testing.T) {
+		server, archive, pending := interruptedDeviceDeletion(t, true, suspectRun)
+		received := announceArchivedRuns(t, server)
+		if err := server.runner.processArchiveFinalizationJob(context.Background(), pending); err != nil {
+			t.Fatal(err)
+		}
+		deleted(t, server, archive.record.ManifestSHA256)
+		silent(t, server, received)
+	})
+	t.Run("recovered upload, old manifest gone", func(t *testing.T) {
+		server, _, pending := interruptedDeviceDeletion(t, true, suspectRun)
+		received := announceArchivedRuns(t, server)
+		ctx := context.Background()
+		bucket, err := openArchiveObjectBucket(ctx, currentArchiveBackend())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer bucket.Close()
+		if err := bucket.Delete(ctx, currentArchiveBackend().objectKey("device-run", runArchiveManifestFileName)); err != nil {
+			t.Fatal(err)
+		}
+		if err := server.runner.processArchiveFinalizationJob(ctx, pending); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := server.runner.archiveRefreshOutbox().GetArchiveRefreshJob("device-run"); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("refresh job, which would announce the run: %v", err)
+		}
+		silent(t, server, received)
+	})
+	t.Run("recovered upload with another change", func(t *testing.T) {
+		server, _, pending := interruptedDeviceDeletion(t, false)
+		announceArchivedRuns(t, server)
+		attached := make(chan string, 1)
+		server.runner.archiveAttachedHook = func(testID string) { attached <- testID }
+		if err := server.runner.processArchiveFinalizationJob(context.Background(), pending); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-attached:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the new archive was not announced")
+		}
+		if page, _ := announcedArchive(t, server); !page {
+			t.Fatal("no Confluence page")
+		}
+		if got := archivingActivity(t, server); got != 1 {
+			t.Fatalf("%d activity entries, want 1", got)
+		}
+	})
+}
+
+// stoppedDeviceDeletion leaves what a controller leaves that stopped while it
+// copied the archive for a deletion, or before it bound the copy to a job.
+// It returns the refresh token.
+func stoppedDeviceDeletion(t *testing.T, server *Server, bound bool) string {
+	t.Helper()
+	outbox := server.runner.archiveRefreshOutbox()
+	refresh, err := outbox.BumpArchiveRefreshJob("device-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.runner.markDeviceRetentionOnlyRefresh(refresh.IntentToken); err != nil {
+		t.Fatal(err)
+	}
+	if !bound {
+		return refresh.IntentToken
+	}
+	job, rebound, err := outbox.RebindArchiveRefreshToFinalization("device-run", refresh.IntentToken)
+	if err != nil || !rebound {
+		t.Fatal(rebound, err)
+	}
+	partial := filepath.Join(server.runner.runnerArchiveRoot(), "_publication", job.IntentToken, "device-run")
+	if err := os.MkdirAll(partial, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(partial, "transactions.jsonl"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return refresh.IntentToken
+}
+
+// An interrupted deletion that the ordinary retry worker finds is dropped,
+// with its partial copy, when the deletion waits, there is no room for the
+// copy, or it fails; the next pass starts it afresh.
+func TestRetryWorkerDropsAnInterruptedDeviceDeletion(t *testing.T) {
+	for name, setup := range map[string]struct {
+		block func(*testing.T, *Server)
+		fails bool
+	}{
+		"waiting":      {block: func(_ *testing.T, server *Server) { server.runner.deviceDeletionWaits.Store(true) }},
+		"switched off": {block: func(t *testing.T, _ *Server) { t.Setenv(envDeviceEvidenceRetentionDays, "off") }},
+		"no room": {block: func(*testing.T, *Server) {
+			optionalEvidenceFreeBytes = func(string) (int64, error) { return deviceEvidenceFreeSpaceReserve, nil }
+		}},
+		"fails": {fails: true, block: func(t *testing.T, _ *Server) { t.Setenv(envArchivePublicationMinFreeBytes, "1125899906842624") }},
+	} {
+		for _, bound := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, bound %t", name, bound), func(t *testing.T) {
+				server, original := expiredDeviceRun(t, 8*24*time.Hour)
+				free := optionalEvidenceFreeBytes
+				t.Cleanup(func() { optionalEvidenceFreeBytes = free })
+				token := stoppedDeviceDeletion(t, server, bound)
+				setup.block(t, server)
+				ctx, tr := context.Background(), server.runner
+				err := errors.Join(server.retryArchiveFinalizationJobs(ctx), server.retryArchiveRefreshJobs(ctx))
+				if (err != nil) != setup.fails {
+					t.Fatalf("retry: %v", err)
+				}
+				if record, _ := catalogDeviceRecord(t, server); record.ArchivePath != original.ArchivePath {
+					t.Fatal("the archive was copied for nothing")
+				}
+				if _, err := tr.archiveFinalizationOutbox().GetArchiveFinalizationJob("device-run"); !errors.Is(err, sql.ErrNoRows) {
+					t.Fatalf("finalization job left: %v", err)
+				}
+				if _, err := tr.archiveRefreshOutbox().GetArchiveRefreshJob("device-run"); !errors.Is(err, sql.ErrNoRows) {
+					t.Fatalf("refresh job left: %v", err)
+				}
+				requireNoDeviceMark(t, server, token)
+				for _, namespace := range []string{"_publication", deviceRetentionMarkerDir} {
+					if entries, _ := os.ReadDir(filepath.Join(resolveArchiveRoot(), namespace)); len(entries) != 0 {
+						t.Fatalf("%s holds %v", namespace, entries)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Failed publications leave no copy, so they use up neither the runs nor the
+// disk space of a pass; a limit of their own ends it.
+func TestFailedDeviceDeletionsDoNotUseUpThePass(t *testing.T) {
+	broken := func(t *testing.T, server *Server, record *storage.RunArchiveRecord) {
+		rewriteDeviceRunManifest(t, server, record, func(manifest *RunArchiveManifest) {
+			manifest.Artifacts = append(manifest.Artifacts, RunArchiveArtifact{Name: "gone.jsonl", Kind: "dataset", Format: "jsonl", SizeBytes: maxDeviceEvidencePendingBytes / 2})
+		})
+	}
+	free := optionalEvidenceFreeBytes
+	t.Cleanup(func() { optionalEvidenceFreeBytes = free })
+	optionalEvidenceFreeBytes = func(string) (int64, error) { return 1 << 40, nil }
+
+	server, first := expiredDeviceRun(t, 8*24*time.Hour)
+	store := server.store.(*storage.SQLiteStore)
+	broken(t, server, first)
+	for i := range 4 {
+		broken(t, server, addExpiredDeviceRun(t, server, store, fmt.Sprintf("broken-run-%d", i), 8*24*time.Hour))
+	}
+	var healthy []string
+	for i := range maxDeviceEvidenceRunsPerSweep {
+		healthy = append(healthy, fmt.Sprintf("healthy-run-%d", i))
+		addExpiredDeviceRun(t, server, store, healthy[i], 8*24*time.Hour)
+	}
+	server.deleteExpiredDeviceEvidence(context.Background())
+	if got := deletedDeviceRuns(t, server, healthy...); got != len(healthy) {
+		t.Fatalf("%d of %d healthy runs done", got, len(healthy))
+	}
+
+	for i := range maxDeviceEvidenceRunsFailed {
+		broken(t, server, addExpiredDeviceRun(t, server, store, fmt.Sprintf("more-broken-%d", i), 8*24*time.Hour))
+	}
+	logged := captureDeviceRetentionLog(t)
+	server.deleteExpiredDeviceEvidence(context.Background())
+	if got := strings.Count(logged.String(), "was not deleted yet"); got != maxDeviceEvidenceRunsFailed {
+		t.Fatalf("%d failed publications in one pass, want %d", got, maxDeviceEvidenceRunsFailed)
+	}
+}
+
+// A dropped publication whose local copy cannot be removed now still has the
+// removal of the copy and of its uploaded objects queued.
+func TestDroppedDeviceDeletionQueuesItsCleanupFirst(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("needs a directory it cannot write to")
+	}
+	server, _, pending := interruptedDeviceDeletion(t, true)
+	tr := server.runner
+	tr.deviceDeletionWaits.Store(true)
+	staging := filepath.Join(tr.runnerArchiveRoot(), "_publication", pending.IntentToken)
+	if err := os.MkdirAll(filepath.Join(staging, "partial"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(staging, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(staging, 0o700) })
+	if err := tr.processArchiveFinalizationJob(context.Background(), pending); err == nil {
+		t.Fatal("the failed removal is not reported")
+	}
+	jobs, err := server.store.(*storage.SQLiteStore).ListArchiveVersionCleanupJobs(10)
+	if err != nil || len(jobs) != 1 || jobs[0].ArchiveRecord.ArchiveURI != pending.ArchiveRecord.ArchiveURI || jobs[0].ArchiveRecord.ArchivePath != filepath.Join(staging, "device-run") {
+		t.Fatalf("cleanup jobs %+v %v", jobs, err)
+	}
 }

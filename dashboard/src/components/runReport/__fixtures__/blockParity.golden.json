@@ -704,7 +704,7 @@
               ],
               [
                 "Mobile, VUser 2",
-                "Never started: could not create the appium session",
+                "Never started: the session could not be requested: check the script's Appium settings",
                 "—",
                 "—",
                 "—",
@@ -715,7 +715,7 @@
               ],
               [
                 "Phones, device 2 (Galaxy S24, Android 14)",
-                "Never started: could not create the appium session",
+                "Never started: the session could not be requested: check the script's Appium settings",
                 "—",
                 "—",
                 "—",

@@ -1363,10 +1363,13 @@ func reconcileDeviceExperienceCrashes(devices []DeviceExperienceDevice, metrics 
 	return remainders
 }
 
-// deviceExperienceFailureReasonBytes bounds a never-started device's
-// reason so that its status ("Never started: " and the reason) fits a
-// report builder table cell (maxComposeCellBytes) whole, and every format
-// and the card print the same text.
+// deviceNoErrorRecorded stands for the reason of a never-started device whose
+// rows hold no error.
+const deviceNoErrorRecorded = "the session did not open; no error was recorded"
+
+// deviceExperienceFailureReasonBytes bounds a never-started device's full
+// error to what a report builder table cell (maxComposeCellBytes) holds after
+// "Never started: ". The reports themselves print plainDeviceFailureReason.
 const deviceExperienceFailureReasonBytes = maxComposeCellBytes - len("Never started: ")
 
 // deviceExperienceFailureReason is a never-started device's first error on
@@ -1388,7 +1391,7 @@ func deviceExperienceFailureReason(reason string) string {
 	}, reason)
 	reason = strings.Join(strings.Fields(reason), " ")
 	if reason == "" {
-		return "the session did not open; no error was recorded"
+		return deviceNoErrorRecorded
 	}
 	return truncateUTF8Preview(reason, deviceExperienceFailureReasonBytes)
 }

@@ -205,7 +205,7 @@ import TrafficProfileRunSettings from './TrafficProfileRunSettings'
 import ConfiguredGeneratorChips from './ConfiguredGeneratorChips'
 import { formatEstimate } from './generatorNames'
 import { trafficProfileMappingForGroup } from './trafficProfilePreviewModel'
-import { CSV_DRIVEN_SHAPE_ID, SINGLE_DEVICE_STAGES_NOTE, deviceCountText, deviceGroupsProblem, groupInitUnavailableNote } from './deviceGroupModel'
+import { CSV_DRIVEN_SHAPE_ID, SINGLE_DEVICE_STAGES_NOTE, deviceCountText, deviceGroupsProblem, groupInitUnavailableNote, singleDeviceHeldStagesNote } from './deviceGroupModel'
 import { useEffectiveInputs } from './useEffectiveInputs'
 import { groupOverridesFor, normalizeGroupName, overrideCount } from './inputsModel'
 import { type EffectiveInputsGroup, type EffectiveInputsIssue, type EffectiveInputsRequest, type EffectiveInputsResponse, type GroupParameterOverrides } from '../types/inputs'
@@ -3484,8 +3484,12 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
 
   // A group of one device hides the stages the form still holds for it: more
   // VUsers bring them back, at the new size.
+  const singleDeviceStages = activeStageGroup.singleDevice ? form.groups[activeGroupIndex]?.stages : undefined
+  const singleDeviceHoldsStages = activeStageGroup.stages.length === 0 && Boolean(singleDeviceStages?.length)
+  const heldStagesNote = singleDeviceHeldStagesNote('To remove them, set more VUsers in Target load, choose “Use simple ramp” in Ramp pattern, then set VUsers back to 1.')
+  const heldStagesNoteId = singleDeviceHoldsStages ? 'scenario-group-stages-note' : undefined
   const updateActiveGroupVUsers = (vusers: number) => {
-    const stages = activeStageGroup.singleDevice ? form.groups[activeGroupIndex]?.stages : undefined
+    const stages = singleDeviceStages
     updateScenarioGroup(activeGroupIndex, stages?.length ? { vusers, stages: scaleGroupStagesToPeak(stages, vusers) } : { vusers })
   }
 
@@ -7421,6 +7425,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                         <input
                           className="scenario-vuser-slider"
                           aria-label={`${activeGroupLabel} VUsers slider`}
+                          aria-describedby={heldStagesNoteId}
                           type="range"
                           min={1}
                           max={frozenVUserSliderMax ?? naturalVUserSliderMax}
@@ -7435,6 +7440,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                           id="scenario-group-vusers-input"
                           className="settings-input"
                           aria-label={`${activeGroupLabel} VUsers`}
+                          aria-describedby={heldStagesNoteId}
                           type="number"
                           min={1}
                           max={activeGroupVUserMax}
@@ -7442,6 +7448,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                           onChange={event => updateActiveGroupVUsers(clampVUsersForRole(Number(event.target.value), activeStageGroup.role, activeGroupScript?.protocol, 1))}
                         />
                       </div>
+                      {singleDeviceHoldsStages && <small id={heldStagesNoteId} role="note">{heldStagesNote}</small>}
 					</div>}
                   </div>
                 </div>
@@ -7501,10 +7508,11 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
             </label>}
             <div className="settings-grid scenario-group-grid">
               <DurationField className="scenario-field" dataScenarioField="run.start_offset" label="Start offset" value={activeStageGroup.start_offset || ''} allowEmpty compact onChange={value => updateScenarioGroup(activeGroupIndex, { start_offset: value })} />
-              <DurationField className="scenario-field" dataScenarioField="run.ramp_up" label="Ramp up" value={activeStageGroup.ramp_up} allowEmpty compact disabled={activeStageGroup.stages.length > 0 || Boolean(activeProfileMapping)} onChange={value => updateScenarioGroup(activeGroupIndex, { ramp_up: value })} />
-              <DurationField className="scenario-field" dataScenarioField="run.ramp_down" label="Ramp down" value={activeStageGroup.ramp_down} allowEmpty compact disabled={activeStageGroup.stages.length > 0 || Boolean(activeProfileMapping)} onChange={value => updateScenarioGroup(activeGroupIndex, { ramp_down: value })} />
+              <DurationField className="scenario-field" dataScenarioField="run.ramp_up" label="Ramp up" value={activeStageGroup.ramp_up} allowEmpty compact disabled={activeStageGroup.stages.length > 0 || singleDeviceHoldsStages || Boolean(activeProfileMapping)} describedBy={activeStageGroup.stages.length > 0 || singleDeviceHoldsStages || activeProfileMapping ? 'scenario-group-stages-note' : undefined} onChange={value => updateScenarioGroup(activeGroupIndex, { ramp_up: value })} />
+              <DurationField className="scenario-field" dataScenarioField="run.ramp_down" label="Ramp down" value={activeStageGroup.ramp_down} allowEmpty compact disabled={activeStageGroup.stages.length > 0 || singleDeviceHoldsStages || Boolean(activeProfileMapping)} describedBy={activeStageGroup.stages.length > 0 || singleDeviceHoldsStages || activeProfileMapping ? 'scenario-group-stages-note' : undefined} onChange={value => updateScenarioGroup(activeGroupIndex, { ramp_down: value })} />
             </div>
-            {(activeStageGroup.stages.length > 0 || activeProfileMapping) && <p className="scenario-assignment-copy secondary" role="note">{activeProfileMapping ? 'The traffic profile controls this group’s load changes.' : 'Explicit stages control this group’s load changes.'} Simple ramp timing is available when that pattern is removed.</p>}
+            {singleDeviceHoldsStages && !activeProfileMapping && <p id="scenario-group-stages-note" className="scenario-assignment-copy secondary" role="note">{heldStagesNote}</p>}
+            {(activeStageGroup.stages.length > 0 || activeProfileMapping) && <p id="scenario-group-stages-note" className="scenario-assignment-copy secondary" role="note">{activeProfileMapping ? 'The traffic profile controls this group’s load changes.' : 'Explicit stages control this group’s load changes.'} Simple ramp timing is available when that pattern is removed.</p>}
           </div>}
           {scenarioSettingsSection === 'stages' && (
           <div className="scenario-subpanel">
@@ -7595,7 +7603,7 @@ function TestHub({ onScriptWorkflowChange, applicationRepository, onSelectTest, 
                 <p className="scenario-assignment-copy secondary">Peak staged VUsers: {maxStageVUsers(activeStageGroup.stages) || 0}. Validation will reject stages missing duration plus either VUsers or TPS.</p>
               </div>
             ) : (
-              <p className="scenario-assignment-copy secondary">{activeStageGroup.deviceCount ? `This group has a device list (${deviceCountText(activeStageGroup.deviceCount)}): it runs one VUser per device from start to end, so it takes no stages.` : activeStageGroup.singleDevice ? SINGLE_DEVICE_STAGES_NOTE : 'Simple ramp is active for this group. Enable advanced stages to define stair-step intervals and per-step VUser/TPS targets.'}</p>
+              <p className="scenario-assignment-copy secondary">{activeStageGroup.deviceCount ? `This group has a device list (${deviceCountText(activeStageGroup.deviceCount)}): it runs one VUser per device from start to end, so it takes no stages.` : singleDeviceHoldsStages ? heldStagesNote : activeStageGroup.singleDevice ? SINGLE_DEVICE_STAGES_NOTE : 'Simple ramp is active for this group. Enable advanced stages to define stair-step intervals and per-step VUser/TPS targets.'}</p>
             )}
             </div>
           </div>

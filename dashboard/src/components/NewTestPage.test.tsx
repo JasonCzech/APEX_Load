@@ -2040,6 +2040,71 @@ describe('NewTestPage', () => {
     }))
   })
 
+  it.each([true, false])('says that one device runs no load stages and sends them for the run to say so too (stages: %s)', async staged => {
+    const stages = [{ type: 'ramp_up', duration: '30s', target_vusers: 1 }, { type: 'hold', duration: '5m', target_vusers: 1 }]
+    apiMock.listScripts.mockResolvedValue({ scripts: [{ id: 'script-ipad', name: 'iPad script', protocol: 'appium', created_at: '', script: { config: { base_url: '', appium: {} } } }] })
+    apiMock.listScenarios.mockResolvedValue({
+      scenarios: [{
+        id: 'scenario-1', name: 'iPad Smoke', duration: '10m', scenario_mode: 'vuser_driven', script_count: 1, associated_releases: [],
+        scripts: [{ order: 1, name: 'iPads', script_id: 'script-ipad', script_name: 'iPad script', protocol: 'appium', role: 'load', vusers: 1, initialization: 'at_once', ...(staged ? { stages } : {}) }],
+        created_at: '2026-05-12T20:00:00Z', updated_at: '2026-05-12T20:00:00Z',
+      }],
+    })
+    await act(async () => {
+      root.render(
+        <NewTestPage
+          activeApplication={{ id: 'app-1', name: 'ACC', created_at: '', updated_at: '' }}
+          activeRelease={{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }}
+          releases={[{ id: 'release-1', name: 'PI29', application_id: 'app-1', created_at: '', updated_at: '' }]}
+          onSelectTest={vi.fn()}
+          onCreateRelease={vi.fn().mockResolvedValue(null)}
+        />,
+      )
+    })
+    await flushPromises()
+    await act(async () => {
+      container.querySelector('.new-test-scenario-table-row')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      Array.from(container.querySelectorAll('.new-test-script-row')).find(item => item.textContent?.includes('iPads'))?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const modal = document.querySelector('.run-group-modal') as HTMLElement
+    const vusers = modal.querySelector<HTMLInputElement>('input[type="number"][min="1"]')!
+    const atOnce = () => modal.querySelector<HTMLOptionElement>('option[value="at_once"]')!
+    expect(modal.textContent?.includes('This group runs one device, so load stages do not apply to it')).toBe(staged)
+    expect(vusers.disabled).toBe(staged)
+    expect(atOnce().disabled).toBe(true)
+    const initialization = atOnce().closest('select')!
+    expect(initialization.value).toBe('at_runtime')
+    const ramps = Array.from(modal.querySelectorAll<HTMLInputElement>('.duration-field-number')).slice(0, 2)
+    expect(ramps.map(input => input.disabled)).toEqual([staged, staged])
+    for (const input of [vusers, ...ramps]) {
+      const note = document.getElementById(input.getAttribute('aria-describedby') || '')?.textContent
+      if (staged) expect(note).toContain('until they are removed, the ramps are off. VUsers is locked here too.')
+      else expect(note).toBeUndefined()
+    }
+    if (!staged) {
+      await act(async () => setInputValue(vusers, '3'))
+      expect(atOnce().disabled).toBe(false)
+      // The dialog shows the scenario's own choice, which three devices run with.
+      expect(initialization.value).toBe('at_once')
+    }
+    await act(async () => {
+      setInputValue(findControlByLabel<HTMLInputElement>(modal, 'Iterations', 'input')!, '4')
+    })
+    await act(async () => {
+      Array.from(modal.querySelectorAll('button')).find(button => button.textContent === 'Apply to this run')?.click()
+    })
+    await flushDebouncedPreflight()
+    await act(async () => {
+      Array.from(container.querySelectorAll('button')).find(element => element.textContent === 'Hold for manual start')?.click()
+    })
+    await flushPromises()
+    const group = apiMock.createTest.mock.calls[0][0].groups[0]
+    expect(group).toMatchObject({ vusers: staged ? 1 : 3, initialization: staged ? 'at_runtime' : 'at_once', runtime_settings: { iterations: 4 } })
+    expect(group.stages).toEqual(staged ? stages : undefined)
+  })
+
   it.each([
     ['loaded', '3 VUsers', '3 devices, 3 VUsers'],
     ['not loaded', 'one VUser per listed device', 'One VUser per listed device'],

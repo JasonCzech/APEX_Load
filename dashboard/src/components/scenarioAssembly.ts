@@ -9,6 +9,7 @@ import { buildRunLoadProfilePreview, type RunLoadProfilePreview, type ScenarioSc
 import { scenarioDraftReducer } from './scenarioDraftUtils'
 import { maxStageVUsers } from './workloadStages'
 import { resolveDeviceGroup } from './deviceGroupModel'
+import { canonicalWorkloadModel } from './runtimeWorkspaceModel'
 
 // Scenario assembly (A6). ScenarioDraft is the one owner of an authored
 // scenario: every surface that creates or edits one (CreateTestModal, the
@@ -142,8 +143,11 @@ export function draftAsRun(draft: ScenarioDraft, scriptOf: ScriptLookup): Scenar
     // A group of a source run keeps that run's script snapshot, not the
     // library's script: the count the run reported speaks for it.
     const fromRun = group.revisionSourceGroupIndex !== undefined
-    return resolveDeviceGroup(group, {
-      protocol: fromRun && group.deviceCount ? 'appium' : script?.protocol,
+    // The run does not say that its script's workload is open, whose groups
+    // keep their stages with one device too: the library's script is the hint.
+    const open = fromRun && group.singleDeviceCount && canonicalWorkloadModel(script?.script?.config?.run_logic?.workload_model) === 'open'
+    return resolveDeviceGroup(open ? { ...group, singleDeviceCount: undefined } : group, {
+      protocol: fromRun && (group.deviceCount || group.singleDeviceCount) ? 'appium' : script?.protocol,
       group: group.runtimeSettings,
       scenario: draft.runtimeSettings,
       script: fromRun ? undefined : script?.script?.config,
@@ -159,18 +163,22 @@ type ScenarioDraftSize = Pick<ScenarioDraftGroup, 'role' | 'vusers' | 'stages' |
 
 /**
  * A saved scenario with its device groups sized by their lists: a stored one
- * has 0 VUsers. rows replaces the override rows a run changed.
+ * has 0 VUsers. rows replaces the override rows a run changed; its vusers, the
+ * run's own count, only decides whether a group without stages runs one device.
  */
 export function storedScenarioAsRun(
   scenario: StoredScenario,
   scriptOf: ScriptLookup,
-  rows: { group?: (ref: StoredGroup) => StoredGroup['runtime_settings']; scenario?: StoredScenario['runtime_settings'] } = {},
+  rows: { group?: (ref: StoredGroup) => StoredGroup['runtime_settings']; scenario?: StoredScenario['runtime_settings']; vusers?: (ref: StoredGroup) => number | undefined } = {},
 ): StoredScenario {
   if (!scenario.scripts?.length) return scenario
   const shaped = Boolean(scenario.workload_shape_id || scenario.goal_config?.workload_shape_config)
   const scripts = scenario.scripts.map(ref => {
     const script = scriptOf(ref.script_id)
-    const sized = resolveDeviceGroup<ScenarioDraftSize>({ role: ref.role, vusers: ref.vusers ?? 0, stages: ref.stages, initialization: ref.initialization, ramp_up: ref.ramp_up, ramp_down: ref.ramp_down }, {
+    // Saved with a device list that is gone since: the controller's default count.
+    const vusers = script?.protocol === 'appium' && ref.vusers === 0 && !ref.stages?.length ? storedGroupVUsers(ref) : ref.vusers
+    const runVUsers = ref.stages?.length ? undefined : rows.vusers?.(ref)
+    const sized = resolveDeviceGroup<ScenarioDraftSize>({ role: ref.role, vusers: runVUsers ?? ref.vusers ?? 0, stages: ref.stages, initialization: ref.initialization, ramp_up: ref.ramp_up, ramp_down: ref.ramp_down }, {
       protocol: script?.protocol ?? ref.protocol,
       group: rows.group ? rows.group(ref) : ref.runtime_settings,
       scenario: rows.scenario ?? scenario.runtime_settings,
@@ -178,10 +186,14 @@ export function storedScenarioAsRun(
       shaped,
       scenarioMode: scenario.scenario_mode,
     })
-    if (sized.singleDevice) return { ...ref, vusers: sized.vusers, stages: sized.stages, ramp_up: sized.ramp_up, ramp_down: sized.ramp_down, initialization: sized.initialization, single_device: true }
+    if (sized.singleDevice) {
+      return {
+        ...ref, vusers: runVUsers === undefined ? sized.vusers : vusers, stages: sized.stages, ramp_up: sized.ramp_up, ramp_down: sized.ramp_down, initialization: sized.initialization, single_device: true,
+        ...(ref.stages?.length && !sized.stages?.length ? { single_device_stages: ref.stages } : {}),
+      }
+    }
     if (sized.deviceCount) return { ...ref, role: sized.role, vusers: sized.vusers, stages: sized.stages, device_count: sized.deviceCount }
-    // Saved with a device list that is gone since: the controller's default count.
-    return script?.protocol === 'appium' && ref.vusers === 0 && !ref.stages?.length ? { ...ref, vusers: storedGroupVUsers(ref) } : ref
+    return vusers === ref.vusers ? ref : { ...ref, vusers }
   })
   return everyUnchanged(scripts, scenario.scripts) ? scenario : { ...scenario, scripts }
 }

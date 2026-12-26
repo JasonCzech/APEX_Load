@@ -28,6 +28,8 @@ const (
 	deviceNotInTime         = "no session opened in time: check the device is not locked, or raise Session start timeout"
 	deviceHelperNotStarted  = "WebDriverAgent (the helper app) did not start: unlock the iPad, check it trusts the Mac, that Developer Mode is on and that signing is set up"
 	deviceCredentials       = "the Appium server refused the credentials"
+	deviceNotFound          = "the Appium server did not find the device"
+	deviceNoUsableAnswer    = "the Appium server gave no usable answer"
 	deviceAppNotInstalled   = "the app could not be installed or opened"
 	deviceAppSignature      = "the app could not be installed or opened because of its signature: check that it is signed for this iPad, that its provisioning profile is valid and that the iPad trusts its developer"
 )
@@ -64,6 +66,7 @@ var deviceOwnReasons = []deviceReason{
 		"Appium opened a simulator that the script does not name: write the iPad's udid in the script"},
 	{regexp.MustCompile(`^the server opened the device that device \d+ of the device list already runs on`),
 		"the Appium server opened a device that another entry of the device list already uses: give each entry the udid of its own device"},
+	{regexp.MustCompile(`^appium did not return a session id`), deviceNoUsableAnswer},
 }
 
 // Why no answer of the server came: "appium POST /session: ...".
@@ -90,8 +93,16 @@ var deviceDriverReasons = []deviceReason{
 	{regexp.MustCompile(`failed to verify code signature|valid provisioning profile for this executable|applicationverificationfailed|invalid code signature|not been explicitly trusted`), deviceAppSignature},
 	{regexp.MustCompile(`(?:failed|unable|could not|cannot|can't) (?:to )?install|install_failed|installation failed`), deviceAppNotInstalled},
 	{regexp.MustCompile(`code ?sign|provisioning profile|development team`), deviceHelperNotStarted},
-	{regexp.MustCompile(`unknown device|device not found|no devices? |not in the list of connected devices|could not find a connected|device offline|not connected`),
-		"the Appium server did not find the device"},
+	// What names the device comes before what says that none is available: a
+	// text can hold both.
+	{regexp.MustCompile(`unknown device|device not found|not in the list of connected devices|could not find a connected`), deviceNotFound},
+	// A device cloud that has no such device, busy or not.
+	{regexp.MustCompile(`no (?:real )?(?:matching|suitable) (?:real )?devices?\b|no (?:real )?devices? (?:(?:is|are|was|were) )?(?:currently )?(?:free|available) (?:with|for|matching|that)\b`),
+		"no device that fits the script was available: check the device and the system version it asks for"},
+	// A device cloud or a grid whose devices are all taken.
+	{regexp.MustCompile(`no (?:real )?devices? (?:(?:is|are|was|were) )?(?:currently )?(?:free|available)\b|all (?:matching )?devices (?:are |were )?(?:currently )?(?:busy|in use)\b`),
+		"no device was free"},
+	{regexp.MustCompile(`no devices? |device offline|not connected`), deviceNotFound},
 	{regexp.MustCompile(`not installed|does not exist or is not accessible`), deviceAppNotInstalled},
 	{regexp.MustCompile(`deadline exceeded|timed out|\btimeout\b`), deviceNotInTime},
 }
@@ -102,6 +113,7 @@ var deviceNotRequestedReasons = []deviceReason{
 	{regexp.MustCompile(`holds a reference (?:the run could not resolve|that is not resolved here)`), "a secret or parameter in the script's device settings could not be read"},
 	{regexp.MustCompile(` is masked: enter the `), "a device setting of the script is masked and must be entered again"},
 	{regexp.MustCompile(`has no udid|name no udid|capability udid `), "the script does not say which device to open"},
+	{regexp.MustCompile(`the vuser was given no device of it`), "the script's device list has no device for this virtual user"},
 	{regexp.MustCompile(`was not uploaded to the device provider`), "the app file was not uploaded to the device provider"},
 }
 
@@ -129,6 +141,11 @@ func plainDeviceSessionReason(said string) string {
 	}
 	asked, requested := deviceSessionAnswer(said)
 	if !requested {
+		// A renewal that is refused without asking again repeats the last
+		// session's own error, without the opening (Appium.reopenSession).
+		if reason := deviceReasonFor(deviceOwnReasons, said); reason != "" {
+			return reason
+		}
 		if reason := deviceReasonFor(deviceNotRequestedReasons, said); reason != "" {
 			return reason
 		}
@@ -147,6 +164,21 @@ func plainDeviceSessionReason(said string) string {
 		return reason
 	}
 	return "the Appium server refused the session"
+}
+
+// plainDeviceFailureReason is why a device's session never opened, in APEX's
+// words only, for what leaves the run's own page: a comparison, a report and
+// its exports. It is empty when no error was recorded. A report from before
+// failure_reason_plain has only the full error to go by.
+func plainDeviceFailureReason(device DeviceExperienceDevice) string {
+	if plain := strings.TrimSpace(device.FailureReasonPlain); plain != "" {
+		return plain
+	}
+	said := strings.TrimSpace(device.FailureReason)
+	if said == "" || said == deviceNoErrorRecorded {
+		return ""
+	}
+	return plainDeviceSessionReason(said)
 }
 
 // scriptShakeoutGroupTimeout is how long the shakeout of one group may take.
@@ -223,6 +255,112 @@ func plainDeviceStepReason(said string) string {
 		}
 	}
 	return ""
+}
+
+// deviceRenewalError is how the adapter opens the error of a lost session that
+// could not be opened again; what follows is the error of that opening. The
+// engine's row for it names no dependency.
+var deviceRenewalError = regexp.MustCompile(`^session_lost: could not reopen the appium session \(attempt \d+\): `)
+
+// How plainDeviceRowError words a failed row.
+const (
+	deviceNotOpened       = "the device session did not open: "
+	deviceNotReopened     = "the device session ended and could not be opened again: "
+	deviceStepDriverError = "the Appium server reported an error on the step: "
+	deviceStepNoAnswer    = "the Appium server did not answer the step in time"
+	deviceStepFailed      = "the device step failed"
+)
+
+// What the engine itself writes on a row, in place of an adapter's error.
+var deviceRowEngineErrors = []string{"transaction failed", "transaction stopped", "one or more parallel branches failed", "runtime credential redaction failed", "extraction retention failed", "source transaction ended without a matching end marker"}
+
+// deviceDriverError matches the W3C code of a driver's error answer
+// (webdriverError): a fixed word of the protocol, not of the driver.
+var deviceDriverError = regexp.MustCompile(`(?i)\bappium (element click intercepted|element not interactable|insecure certificate|invalid argument|invalid cookie domain|invalid element state|invalid selector|invalid session id|javascript error|move target out of bounds|no such alert|no such cookie|no such element|no such frame|no such shadow root|no such window|detached shadow root|script timeout|session not created|stale element reference|timeout|unable to capture screen|unable to set cookie|unexpected alert open|unknown command|unknown error|unknown method|unsupported operation)(?:: | \(http \d+\))`)
+
+// deviceNoAnswerError matches a request that got no usable answer.
+var deviceNoAnswerError = regexp.MustCompile(`(?i)\bappium (?:get|post|delete) \S+: `)
+
+// plainDeviceRowError is the error of a failed row of a device script in
+// APEX's words only, for the error patterns: a report, its exports, its
+// findings and the brief a CI job prints hold those, and a driver's words can
+// name the device. ok is false for a row of any other protocol. The rows
+// themselves, and the Device tab, keep the full error.
+func plainDeviceRowError(tx TransactionEvent) (reason string, ok bool) {
+	said := strings.TrimSpace(tx.ErrorMessage)
+	if said == "" {
+		return "", false
+	}
+	if opening := deviceRenewalError.FindString(said); opening != "" {
+		return deviceNotReopened + plainDeviceSessionReason(said[len(opening):]), true
+	}
+	// A transaction's row has the dependency of the step that failed it.
+	if !strings.EqualFold(strings.TrimSpace(tx.DependencyType), "appium") {
+		return "", false
+	}
+	if reason := plainDeviceStepReason(said); reason != "" {
+		return reason, true
+	}
+	if deviceSessionInitRow(tx) {
+		return deviceNotOpened + plainDeviceSessionReason(said), true
+	}
+	for _, own := range deviceRowEngineErrors {
+		if strings.HasPrefix(said, own) {
+			return own, true
+		}
+	}
+	class := engine.ClassifyError(0, said, false)
+	if match := deviceDriverError.FindStringSubmatch(said); match != nil {
+		return deviceStepDriverError + strings.ToLower(match[1]), true
+	}
+	if deviceNoAnswerError.MatchString(said) {
+		switch class {
+		case engine.ErrorClassTimeout:
+			return deviceStepNoAnswer, true
+		case engine.ErrorClassConnection:
+			return deviceServerUnreachable, true
+		}
+		return deviceNoUsableAnswer, true
+	}
+	if class != "" && class != engine.ErrorClassOther {
+		return deviceStepFailed + " (" + strings.ReplaceAll(class, "_", " ") + ")", true
+	}
+	return deviceStepFailed, true
+}
+
+// deviceSessionInitRow reports the engine's own row for a session that did not
+// open (engine.recordDeviceSessionInitFailure). A script's step or transaction
+// can have the same name, in init too, but its row took time.
+func deviceSessionInitRow(tx TransactionEvent) bool {
+	return tx.ActionName == metricSLADeviceSessionAction && tx.Phase == "init" && !tx.BusinessTransaction && tx.DurationMs == 0
+}
+
+// deviceStepPattern matches, whole, what plainDeviceRowError says of a failed
+// step, which other steps' failures can share. The engine's own words are left
+// out: the rows of every protocol have them.
+var deviceStepPattern = func() *regexp.Regexp {
+	texts := []string{
+		regexp.QuoteMeta(deviceStepDriverError) + `[a-z ]+`,
+		regexp.QuoteMeta(deviceStepFailed) + `(?: \([a-z0-9 ]+\))?`,
+		regexp.QuoteMeta(deviceStepNoAnswer),
+		regexp.QuoteMeta(deviceServerUnreachable),
+		regexp.QuoteMeta(deviceNoUsableAnswer),
+	}
+	for _, known := range deviceStepReasons {
+		texts = append(texts, strings.ReplaceAll(regexp.QuoteMeta(known.reason), "%s", `[0-9][0-9.hmsnµ]*`))
+	}
+	return regexp.MustCompile(`^(?:` + strings.Join(texts, "|") + `)$`)
+}()
+
+// deviceErrorPatternActions names the actions behind a pattern of failed
+// device steps, for a line that shows the pattern's text only: APEX's plain
+// reason, unlike the full error, does not say what the step looked for. It is
+// empty for every other pattern.
+func deviceErrorPatternActions(pattern RunArchiveErrorPattern) string {
+	if len(pattern.Actions) == 0 || !deviceStepPattern.MatchString(pattern.Sample) {
+		return ""
+	}
+	return "; actions: " + strings.Join(pattern.Actions, ", ")
 }
 
 // plainDeviceShakeoutError is why the shakeout of a device script failed, for

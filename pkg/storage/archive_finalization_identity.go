@@ -20,6 +20,11 @@ type ArchiveFinalizationRunIdentity struct {
 	// RequireAdjunctRefresh conservatively reconciles skipped enrichment after
 	// recovering an already uploaded immutable version with no local source.
 	RequireAdjunctRefresh bool
+	// AnnounceNothing marks a commit that changes no result, such as one that
+	// only deletes old device files: nothing is queued for Confluence or the
+	// notification webhooks, which may have been switched on after the run, and
+	// the caller adds no activity entry.
+	AnnounceNothing bool
 }
 
 func (s *SQLiteStore) CompleteArchiveFinalizationForRun(testID, intentToken, refreshToken string, record *RunArchiveRecord, identity ArchiveFinalizationRunIdentity) (bool, error) {

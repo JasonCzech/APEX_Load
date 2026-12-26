@@ -753,6 +753,16 @@ describe('the iPad setup', () => {
     expect(config).toEqual({ capabilities: { platformName: 'iOS', 'appium:bundleId': 'com.example.c' }, app: { id: 'com.example.b' } })
   })
 
+  it('leaves an App ID that names another app when the bundle ID typed passes through it', async () => {
+    await mount({ capabilities: { platformName: 'iOS' }, app: { id: 'com.example.shop' } })
+    await act(async () => text('App bundle ID').focus())
+    for (const value of ['com.example.sho', 'com.example.shop', 'com.example.shop.', 'com.example.shop.beta']) await type(text('App bundle ID'), value)
+    expect(config).toEqual({ capabilities: { platformName: 'iOS', 'appium:bundleId': 'com.example.shop.beta' }, app: { id: 'com.example.shop' } })
+    // Back over it, to another build.
+    for (const value of ['com.example.shop', 'com.example.shop.uat']) await type(text('App bundle ID'), value)
+    expect(config.app).toEqual({ id: 'com.example.shop' })
+  })
+
   it('knows what else opens an app', () => {
     const app = { id: 'com.example.shop' }
     expect(ipadUnopenedAppID({ capabilities: { platformName: 'iOS' }, app })).toBe('com.example.shop')

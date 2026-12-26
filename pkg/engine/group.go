@@ -2257,6 +2257,24 @@ func (mge *MultiGroupEngine) WaitForGroupVUsers(ctx context.Context, groupName s
 	}
 }
 
+// RetiredVUsersWait gives the wait for the VUsers that a scale-down to maxLive
+// has just taken from the group. Call it before the next scale. A group that
+// opens device sessions can have new VUsers while the old ones end, and further
+// scale-downs can take more, so its count would not tell: its wait is for the
+// VUsers that are ending now and that no earlier call waits for. Any other
+// group's wait is WaitForGroupVUsers.
+func (mge *MultiGroupEngine) RetiredVUsersWait(groupName string, maxLive int) func(context.Context) error {
+	if mge != nil {
+		mge.mu.Lock()
+		defer mge.mu.Unlock()
+		if mge.deviceSessions[groupName] != nil {
+			retired := mge.claimRetiringDevicesLocked(groupName)
+			return func(ctx context.Context) error { return mge.waitForRetiredDevices(ctx, groupName, retired) }
+		}
+	}
+	return func(ctx context.Context) error { return mge.WaitForGroupVUsers(ctx, groupName, maxLive) }
+}
+
 func (mge *MultiGroupEngine) holdScaleGuard(loopCtx context.Context, wg *sync.WaitGroup) {
 	<-loopCtx.Done()
 	mge.mu.Lock()
@@ -3184,7 +3202,17 @@ func (mge *MultiGroupEngine) allocateVUserIdentityLocked(groupName string) (vuse
 	if err != nil {
 		return vuserIdentity{}, err
 	}
+	local, err := mge.takeGroupPlaceLocked(groupName, pool, handle)
+	if err != nil {
+		mge.releaseVUserHandleLocked(handle)
+		return vuserIdentity{}, err
+	}
+	return vuserIdentity{handle: handle, local: local}, nil
+}
 
+// takeGroupPlaceLocked gives the VUser of handle the lowest free place in its
+// group.
+func (mge *MultiGroupEngine) takeGroupPlaceLocked(groupName string, pool *groupVUserIDPool, handle int) (int, error) {
 	local := 0
 	switch {
 	case len(pool.free) > 0:
@@ -3193,12 +3221,11 @@ func (mge *MultiGroupEngine) allocateVUserIdentityLocked(groupName string) (vuse
 		local = pool.next
 		pool.next++
 	default:
-		mge.releaseVUserHandleLocked(handle)
-		return vuserIdentity{}, fmt.Errorf("group %q vuser id namespace exhausted (%d)", groupName, pool.span)
+		return 0, fmt.Errorf("group %q vuser id namespace exhausted (%d)", groupName, pool.span)
 	}
 	pool.allocated++
 	mge.vuserIdentities[handle] = allocatedVUserIdentity{groupName: groupName, local: local}
-	return vuserIdentity{handle: handle, local: local}, nil
+	return local, nil
 }
 
 func (mge *MultiGroupEngine) availableVUserIdentitiesLocked(groupName string) (int, error) {
@@ -3208,27 +3235,42 @@ func (mge *MultiGroupEngine) availableVUserIdentitiesLocked(groupName string) (i
 	}
 	globalAvailable := mge.vuserIDSpan - len(mge.vuserIDsInUse)
 	groupAvailable := pool.span - pool.allocated
+	if mge.deviceSessions[groupName] != nil {
+		// The places of its ending VUsers count as free, because the added ones
+		// wait for them, and those of its waiting VUsers as taken.
+		groupAvailable = pool.span
+		for id, name := range mge.vuserGroups {
+			if name == groupName && !mge.vuserStopping[id] {
+				groupAvailable--
+			}
+		}
+	}
 	if pool.noReuse {
 		groupAvailable = pool.span - pool.next
 	}
 	return min(globalAvailable, groupAvailable), nil
 }
 
+// groupRetiringLocked reports a VUser of the group that was told to end and
+// has not finished its teardown.
+func (mge *MultiGroupEngine) groupRetiringLocked(groupName string) bool {
+	for id, isStopping := range mge.vuserStopping {
+		if isStopping && mge.vuserGroups[id] == groupName {
+			return true
+		}
+	}
+	return false
+}
+
 // waitForGroupRetirementsLocked keeps a scale-up from overtaking an earlier
 // asynchronous scale-down or rollback. The stopping VUsers still own their
 // group-local ordinals until teardown completes; allocating around them can
 // create sparse IDs that alias modulo-based unique data. The caller holds
-// mge.mu, and this helper returns with it held.
+// mge.mu, and this helper returns with it held. A group that opens device
+// sessions does not wait here: see awaitDevicePlace.
 func (mge *MultiGroupEngine) waitForGroupRetirementsLocked(groupName string) error {
 	for {
-		stopping := false
-		for id, isStopping := range mge.vuserStopping {
-			if isStopping && mge.vuserGroups[id] == groupName {
-				stopping = true
-				break
-			}
-		}
-		if !stopping {
+		if !mge.groupRetiringLocked(groupName) {
 			return nil
 		}
 		changed := mge.vuserChanged
@@ -3281,7 +3323,8 @@ func (mge *MultiGroupEngine) allocateVUserIDLocked() (int, error) {
 
 func (mge *MultiGroupEngine) releaseVUserIDLocked(id int) {
 	if identity, allocated := mge.vuserIdentities[id]; allocated {
-		if pool := mge.groupVUserIDPools[identity.groupName]; pool != nil {
+		// A VUser that ended before it had a place gives none back.
+		if pool := mge.groupVUserIDPools[identity.groupName]; pool != nil && identity.local != noDevicePlace {
 			if pool.allocated > 0 {
 				pool.allocated--
 			}
@@ -3742,9 +3785,13 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 		// A cancelled VUser remains the owner of its group-local runtime ID
 		// until its goroutine and protocol teardown finish. Do not allocate
 		// around that hole: doing so can expose sparse IDs (and duplicate
-		// modulo-selected unique data) on an immediate scale reversal.
-		if err := mge.waitForGroupRetirementsLocked(group.Name); err != nil {
-			return err
+		// modulo-selected unique data) on an immediate scale reversal. A
+		// device's VUser waits for that itself, on its own goroutine: the
+		// teardown of a session that is still opening takes tens of seconds.
+		if !opensDeviceSessions(*group) {
+			if err := mge.waitForGroupRetirementsLocked(group.Name); err != nil {
+				return err
+			}
 		}
 		if group.Name != groupName || group.VUsers != currentVUsers {
 			return fmt.Errorf("group changed while waiting for retiring vusers")
@@ -3853,6 +3900,10 @@ func (mge *MultiGroupEngine) ScaleVUsers(groupName string, targetVUsers int) err
 			left, leftOK := mge.vuserIdentities[ids[i]]
 			right, rightOK := mge.vuserIdentities[ids[j]]
 			if leftOK && rightOK && left.local != right.local {
+				if left.local == noDevicePlace || right.local == noDevicePlace {
+					// It still waits for its place: it goes before one that runs.
+					return left.local == noDevicePlace
+				}
 				return left.local > right.local
 			}
 			return ids[i] > ids[j]
@@ -3965,6 +4016,7 @@ func (mge *MultiGroupEngine) markDurationDeadlineLocked() {
 		return
 	}
 	mge.durationDeadline, mge.durationDeadlineReached = mge.baseTargetDuration, true
+	mge.placeCutOffDevicesLocked()
 }
 
 // GetBaseTargetDuration returns the operator-controlled duration without pause

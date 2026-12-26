@@ -19,7 +19,7 @@ const fakeCapture = vi.fn(async (svg: SVGSVGElement, meta?: FigureMeta): Promise
 const experience: RunArchiveDeviceExperience = {
   devices: [
     { name: 'Pixel 8', session_key: 'Mobile#0', group: 'Mobile', vuser_id: 0, started: true, provider: 'local', model: 'Pixel 8', os: 'Android 15', app_id: 'com.example.app', app_version: '4.2.0', app_build: '120', app_source: 'provider', network_unavailable: 'no network shaping was recorded for the device\'s steps', steps: 12, failed_steps: 1, first_step_at: '2026-12-22T10:00:00Z', last_step_at: '2026-12-22T10:05:30Z', crashes: 0, not_responding: 0, evidence: { videos: 1, screenshots: 2, logs: 1 } },
-    { name: 'Mobile, VUser 1', session_key: 'Mobile#1', group: 'Mobile', vuser_id: 1, started: false, failure_reason: 'no device available', app_build_unavailable: 'app build not recorded', network_unavailable: 'the session never started', steps: 1, failed_steps: 1, crashes_unavailable: 'the session never started', evidence: { videos: 0, screenshots: 0, logs: 0, unavailable: 'the session never started' } },
+    { name: 'Mobile, VUser 1', session_key: 'Mobile#1', group: 'Mobile', vuser_id: 1, started: false, failure_reason: 'no device available', failure_reason_plain: 'no device was free', app_build_unavailable: 'app build not recorded', network_unavailable: 'the session never started', steps: 1, failed_steps: 1, crashes_unavailable: 'the session never started', evidence: { videos: 0, screenshots: 0, logs: 0, unavailable: 'the session never started' } },
   ],
   timings: [
     { device: 'Pixel 8', session_key: 'Mobile#0', step: 'Type user', count: 3, failed: 0, no_ui_time: 3, ui_unavailable: 'no run settled on a screen (a command-only step)', target_unavailable: 'no response-time target applies' },
@@ -39,7 +39,14 @@ describe('device experience block', () => {
     expect(tables.devices.rows[0]).toEqual(['Pixel 8', 'Ran', 'local', 'Pixel 8', 'Android 15', 'com.example.app 4.2.0 (120), from the provider', 'not available: no network shaping was recorded for the device\'s steps', '10:00:00–10:05:30'])
     expect(tables.devices.rows[1][5]).toBe('not available: app build not recorded')
     // The never-started device: its failure, and in no timing, resource or chart.
-    expect(tables.devices.rows[1].slice(0, 3)).toEqual(['Mobile, VUser 1', 'Never started: no device available', '—'])
+    expect(tables.devices.rows[1].slice(0, 3)).toEqual(['Mobile, VUser 1', 'Never started: no device was free', '—'])
+    // The driver's own words can name the device: a report says only APEX's reason, also for an older archive.
+    const named = (failure_reason: string, failure_reason_plain?: string) => deviceExperienceTables({ ...experience, devices: [{ ...experience.devices[1], failure_reason, failure_reason_plain }] }, 'UTC').devices.rows[0][1]
+    expect(named('start the appium session: appium session not created: Unknown device or simulator UDID: 00008112-000A1C2E3F4B501E (Jo’s iPad)')).toBe('Never started: the Appium server did not find the device')
+    expect(named('driver said 00008112-000A1C2E3F4B501E', 'the app could not be installed or opened')).toBe('Never started: the app could not be installed or opened')
+    expect(named('something about 00008112-000A1C2E3F4B501E')).toBe("Never started: the session could not be requested: check the script's Appium settings")
+    expect(named('the session did not open; no error was recorded')).toBe('Never started: the session did not open; no error was recorded')
+    expect(named('')).toBe('Never started: the session did not open; no error was recorded')
     expect(tables.outcomes.rows[1]).toEqual(['Mobile, VUser 1', '1', '1', 'not available: the session never started', 'not available: the session never started', 'not available: the session never started'])
     expect(tables.outcomes.rows[0][5]).toBe('1 video, 2 screenshots, 1 device log')
     expect(tables.timings.rows.map(row => row[0])).not.toContain('Mobile, VUser 1')

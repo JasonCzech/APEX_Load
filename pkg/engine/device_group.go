@@ -26,6 +26,10 @@ import (
 // refused it: the run's duration was over before its session was ready.
 var errDeviceStillOpening = errors.New("the session was still opening when the run ended")
 
+// noDevicePlace is the place in the group (vuserIdentity.local) of an added
+// VUser that still waits for one: see awaitDevicePlace.
+const noDevicePlace = -1
+
 // deviceSessionCounts is what became of a device group's sessions so far.
 type deviceSessionCounts struct {
 	opened int
@@ -50,6 +54,11 @@ type deviceReservation struct {
 	// taken: a scale-down took the VUser before its device ran, so its place
 	// is gone. Read and written under mge.mu.
 	taken bool
+	// awaited: a scale-down waits for the VUser to end (RetiredVUsersWait).
+	awaited bool
+	// cutOffPlace is the place in the group of a VUser that still waited for
+	// one when the run's duration ended (placeCutOffDevicesLocked).
+	cutOffPlace int
 }
 
 // reservedDevice is a VUser of a device group that counts in the run before
@@ -84,10 +93,15 @@ func (mge *MultiGroupEngine) reserveDeviceGroup(group GroupConfig, wg *sync.Wait
 }
 
 // reserveDevicesLocked is reserveDeviceGroup for count VUsers of the group.
+// While other VUsers of it are ending, the new ones get no place yet.
 func (mge *MultiGroupEngine) reserveDevicesLocked(group GroupConfig, count int, wg *sync.WaitGroup) ([]reservedDevice, error) {
 	reserved := make([]reservedDevice, 0, count)
+	allocate := mge.allocateVUserIdentityLocked
+	if mge.groupRetiringLocked(group.Name) {
+		allocate = mge.allocateWaitingIdentityLocked
+	}
 	for range count {
-		identity, err := mge.allocateVUserIdentityLocked(group.Name)
+		identity, err := allocate(group.Name)
 		if err != nil {
 			return reserved, fmt.Errorf("group %q allocate vuser id: %w", group.Name, err)
 		}
@@ -153,6 +167,140 @@ func (mge *MultiGroupEngine) releaseReservedDevice(device reservedDevice, wg *sy
 	mge.finishReservedVUser(device.identity.handle, wg)
 }
 
+func (mge *MultiGroupEngine) allocateWaitingIdentityLocked(groupName string) (vuserIdentity, error) {
+	handle, err := mge.allocateVUserIDLocked()
+	if err != nil {
+		return vuserIdentity{}, err
+	}
+	mge.vuserIdentities[handle] = allocatedVUserIdentity{groupName: groupName, local: noDevicePlace}
+	return vuserIdentity{handle: handle, local: noDevicePlace}, nil
+}
+
+// awaitDevicePlace gives an added VUser its place in the group once every
+// VUser that a scale-down took has ended: until then that one owns its place
+// (see waitForGroupRetirementsLocked), and it can hold the very device the new
+// one is to open. It reports false when the new VUser is taken away too, or
+// the launch closes, before that.
+func (mge *MultiGroupEngine) awaitDevicePlace(group GroupConfig, device *reservedDevice) bool {
+	mge.mu.Lock()
+	defer mge.mu.Unlock()
+	for device.identity.local == noDevicePlace {
+		if device.ctx.Err() != nil {
+			return false
+		}
+		if !mge.groupRetiringLocked(group.Name) {
+			local, err := mge.takeGroupPlaceLocked(group.Name, mge.groupVUserIDPools[group.Name], device.identity.handle)
+			if err != nil {
+				// ScaleVUsers counted the places before it added the VUser.
+				slog.Error("no place for an added device", "group", group.Name, "err", err)
+				return false
+			}
+			device.identity.local = local
+			return true
+		}
+		changed := mge.vuserChanged
+		mge.mu.Unlock()
+		select {
+		case <-device.ctx.Done():
+		case <-changed:
+		}
+		mge.mu.Lock()
+	}
+	return true
+}
+
+// placeCutOffDevicesLocked gives each VUser that still waits for its place when
+// the run's duration ends the one its row will name. It is chosen before any
+// VUser ends with the run, so it is never that of a device that ran to the end.
+// The VUser does not hold it: the one it waited for still does.
+func (mge *MultiGroupEngine) placeCutOffDevicesLocked() {
+	for groupName, counts := range mge.deviceSessions {
+		held := make(map[int]bool)
+		var waiting []int
+		for id, name := range mge.vuserGroups {
+			if name != groupName || mge.vuserStopping[id] {
+				continue
+			}
+			if local := mge.vuserIdentities[id].local; local != noDevicePlace {
+				held[local] = true
+			} else if counts.reserved[id] != nil {
+				waiting = append(waiting, id)
+			}
+		}
+		slices.Sort(waiting)
+		place := 0
+		for _, id := range waiting {
+			for held[place] {
+				place++
+			}
+			counts.reserved[id].cutOffPlace = place
+			place++
+		}
+	}
+}
+
+// settleCutOffDevice records why an added VUser that never got its place has no
+// results, when the end of the run's duration is the reason, as prepareVUser
+// does for one whose session was opening.
+func (mge *MultiGroupEngine) settleCutOffDevice(group GroupConfig, protoConfig map[string]any, device reservedDevice, askedAt time.Time) {
+	if !mge.deviceCutOff(group, device.identity.handle) {
+		return
+	}
+	mge.mu.Lock()
+	device.identity.local = device.reservation.cutOffPlace
+	mge.mu.Unlock()
+	runtimeID := group.VUserIDOffset + device.identity.local
+	if group.IterationSink != nil {
+		group.IterationSink.OnVUserInitFailed(runtimeID, errDeviceStillOpening)
+	}
+	mge.recordDeviceSessionInitFailure(group, vuserProtoConfig(protoConfig, runtimeID), runtimeID, askedAt, errDeviceStillOpening)
+	mge.deviceSettled(group, device, errDeviceStillOpening)
+}
+
+// claimRetiringDevicesLocked gives the reservations, by VUser id, of the
+// group's VUsers that are ending and that no earlier scale-down waits for.
+func (mge *MultiGroupEngine) claimRetiringDevicesLocked(groupName string) map[int]*deviceReservation {
+	retiring := make(map[int]*deviceReservation)
+	for id, reservation := range mge.deviceSessions[groupName].reserved {
+		if mge.vuserStopping[id] && mge.vuserGroups[id] == groupName && !reservation.awaited {
+			reservation.awaited = true
+			retiring[id] = reservation
+		}
+	}
+	return retiring
+}
+
+// waitForRetiredDevices waits until every VUser of retiring has ended. An id is
+// given out again, so a VUser is still there only with the same reservation.
+func (mge *MultiGroupEngine) waitForRetiredDevices(ctx context.Context, groupName string, retiring map[int]*deviceReservation) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	mge.mu.Lock()
+	defer mge.mu.Unlock()
+	for {
+		counts := mge.deviceSessions[groupName]
+		for id, reservation := range retiring {
+			if counts == nil || counts.reserved[id] != reservation || mge.vuserGroups[id] != groupName {
+				delete(retiring, id)
+			}
+		}
+		if len(retiring) == 0 {
+			return nil
+		}
+		changed := mge.vuserChanged
+		mge.mu.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-changed:
+		}
+		mge.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+}
+
 // addDevicesLocked is ScaleVUsers adding VUsers to a group without a device
 // list. The VUsers are admitted here and open their sessions on their own
 // goroutines, as at the start of the run: a session can take minutes, and the
@@ -173,9 +321,15 @@ func (mge *MultiGroupEngine) addDevicesLocked(group GroupConfig, protoConfig map
 		return err
 	}
 	wg.Add(len(devices))
+	askedAt := time.Now()
 	for _, device := range devices {
 		go func() {
 			defer wg.Done()
+			if !mge.awaitDevicePlace(group, &device) {
+				mge.settleCutOffDevice(group, protoConfig, device, askedAt)
+				mge.releaseReservedDevice(device, wg)
+				return
+			}
 			mge.openReservedDevice(group, protoConfig, device, 0, wg)
 		}()
 	}

@@ -81,7 +81,7 @@ export default function DeviceStepTables({ experience }: { experience: RunArchiv
     {notes.map(note => <p key={note} className="run-report-muted" role="note">{note}</p>)}
     {timings.length > 0 ? <div className="run-report-table-wrap" role="region" aria-label="Step timings table" tabIndex={0}>
       <table className="run-report-table" data-table-pagination="off">
-        <caption>Step timings <span>Each whole run, the worst step first: those that failed or timed out in more than 1 run in 20, then those over their target, then the slowest. UI time is from the command being sent to the screen settling; percentiles cover successful, timed runs only. Command time is how long the tap or launch command itself took in those runs.</span></caption>
+        <caption>Step timings <span>Each whole run, the worst step first: those that failed or timed out in more than 1 run in 20 (and more than once, unless every run failed), then those over their target, then the slowest. UI time is from the command being sent to the screen settling; percentiles cover successful, timed runs only. Command time is how long the tap or launch command itself took in those runs.</span></caption>
         <thead><tr>
           <th scope="col">Device</th><th scope="col">Step</th><th scope="col">Within target</th><th scope="col">Target (ms)</th>
           <th scope="col">UI P50 (ms)</th><th scope="col">UI P90 (ms)</th><th scope="col">UI P95 (ms)</th><th scope="col">Times run</th><th scope="col">Failed</th><th scope="col">Timed out</th><th scope="col">Not timed</th>

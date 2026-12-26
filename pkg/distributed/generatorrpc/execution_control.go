@@ -1589,10 +1589,12 @@ func (service *Service) releaseScaleDrainAfterReap(plan *scaleTransitionPlan, ma
 	capacityDrainVUsers := plan.capacityDrainVUsers
 	plan.persistentJavaDrainToken = 0
 	plan.capacityDrainVUsers = 0
+	// Asked for before the next scale can take VUsers of its own.
+	waitForRetired := plan.engine.RetiredVUsersWait(plan.groupName, int(maxLive))
 	go func() {
 		reaped := make(chan struct{})
 		go func() {
-			_ = plan.engine.WaitForGroupVUsers(context.Background(), plan.groupName, int(maxLive))
+			_ = waitForRetired(context.Background())
 			close(reaped)
 		}()
 		if plan.executionDone == nil {

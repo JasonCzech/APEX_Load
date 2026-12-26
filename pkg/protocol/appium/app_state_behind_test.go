@@ -614,3 +614,171 @@ func TestIOSOneUnansweredQuestionIsEnough(t *testing.T) {
 		})
 	}
 }
+
+// A warm launch of an app that came back to the front by itself is compared with
+// the process it has now, not with one from before it was away. One that is
+// launched straight from behind is compared with the one it had; where that is
+// not sure, only an end that iOS logged makes the launch a cold one.
+func TestIOSWarmLaunchAfterTheAppCameBack(t *testing.T) {
+	warm := protocol.Action{Name: "Launch", Type: launchStep, Target: "Search", Params: map[string]any{"mode": LaunchWarm}}
+	restarted := func(fake *fakeAppium) {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		fake.xcui.freeze.infoPID = shopPID + 7
+	}
+	leave := func(t *testing.T, fake *fakeAppium, device *Appium) {
+		appIs(fake, shopApp, appStateBackground)
+		run(t, device, activateApp(mapsApp))
+	}
+	beside := func(t *testing.T, fake *fakeAppium, device *Appium) {
+		leave(t, fake, device)
+		appIs(fake, shopApp, appStateForeground)
+		run(t, device, snap())
+		restarted(fake)
+		appIs(fake, shopApp, appStateBackground)
+	}
+	for name, test := range map[string]struct {
+		before  func(*testing.T, *fakeAppium, *Appium)
+		front   string
+		counted string
+	}{
+		"back from another app": {func(t *testing.T, fake *fakeAppium, device *Appium) {
+			leave(t, fake, device)
+			restarted(fake)
+			appIs(fake, mapsApp, appStateBackground)
+			appIs(fake, shopApp, appStateForeground)
+			run(t, device, snap())
+		}, shopApp, LaunchWarm},
+		// The iPad still names the other app as the active one before the launch.
+		"back from another app, end logged": {func(t *testing.T, fake *fakeAppium, device *Appium) {
+			leave(t, fake, device)
+			appIs(fake, mapsApp, appStateBackground)
+			appIs(fake, shopApp, appStateForeground)
+			run(t, device, snap())
+			restarted(fake)
+			logged(fake, 0, boardExit(shopApp, jetsamExit))
+		}, shopApp, LaunchCold},
+		"away for a time, not compared": {func(t *testing.T, fake *fakeAppium, device *Appium) {
+			restarted(fake)
+			hold := func(holds map[string]time.Duration) {
+				fake.mu.Lock()
+				defer fake.mu.Unlock()
+				fake.xcui.app.holdOf = holds
+			}
+			hold(map[string]time.Duration{shopApp: hubProbeTimeout + time.Second})
+			run(t, device, protocol.Action{Name: "Away", Type: "appium_execute", Params: map[string]any{"script": "mobile: backgroundApp", "args": map[string]any{"seconds": float64(5)}}})
+			hold(nil)
+			if device.ios.process != shopPID {
+				t.Fatal("the process was compared")
+			}
+			run(t, device, snap())
+		}, shopApp, LaunchWarm},
+		"back from an app no step opened": {func(t *testing.T, fake *fakeAppium, device *Appium) {
+			appIs(fake, shopApp, appStateBackground)
+			run(t, device, snap())
+			restarted(fake)
+			appIs(fake, shopApp, appStateForeground)
+			run(t, device, snap())
+		}, shopApp, LaunchWarm},
+		"straight from behind": {func(t *testing.T, fake *fakeAppium, device *Appium) {
+			leave(t, fake, device)
+			restarted(fake)
+		}, mapsApp, LaunchCold},
+		"was beside the other": {beside, mapsApp, LaunchWarm},
+		"was beside the other, end logged": {func(t *testing.T, fake *fakeAppium, device *Appium) {
+			beside(t, fake, device)
+			logged(fake, 0, boardExit(shopApp, jetsamExit))
+		}, mapsApp, LaunchCold},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeAppium{}
+			device := startShop(t, fake, nil)
+			setStates(fake, appStateForeground, appStateForeground, appStateBackground, appStateForeground)
+			if run(t, device, warm); device.ios.process != shopPID {
+				t.Fatal("the first launch did not note the process")
+			}
+			test.before(t, fake, device)
+			if device.ios.name != test.front {
+				t.Fatalf("%s in front", device.ios.name)
+			}
+			if test.front == shopApp {
+				fake.mu.Lock()
+				fake.xcui.app.stateOf = nil
+				fake.mu.Unlock()
+				setStates(fake, appStateForeground, appStateForeground, appStateBackground, appStateForeground)
+			}
+			result := run(t, device, warm)
+			mismatch := slices.Contains(result.WarningCodes, WarningLaunchModeMismatch)
+			if !result.Success || result.DeviceLaunch != test.counted || mismatch != (test.counted == LaunchCold) || device.crash.crashes != 0 {
+				t.Errorf("counted as %q, mismatch %v, %d crashes, %q", result.DeviceLaunch, mismatch, device.crash.crashes, result.ErrorMessage)
+			}
+		})
+	}
+}
+
+// The app expected in front ends while the log is read for one behind, so that
+// read holds its entry: its stop still says why, and in the background its
+// crash still counts.
+func TestIOSAppInFrontEndsDuringAReadForOneBehind(t *testing.T) {
+	for name, test := range map[string]struct {
+		state   int
+		exit    string
+		later   string
+		crashes int
+		says    string
+	}{
+		"memory":                   {appStateForeground, jetsamExit, "", 1, mapsApp + " stopped: iOS says it ended the app to free memory"},
+		"closed":                   {appStateForeground, closedExit, "", 1, mapsApp + " was closed from outside the script: " + closedReason},
+		"crash in the background":  {appStateBackground, segvExit, "", 1, mapsApp + " crashed while it was in the background: iOS says it crashed: SIGSEGV"},
+		"memory in the background": {appStateBackground, jetsamExit, "", 0, ""},
+		// It was started again and crashed before anything saw it run.
+		"memory, then a crash":                   {appStateForeground, jetsamExit, segvExit, 1, "iOS says it crashed: SIGSEGV"},
+		"memory in the background, then a crash": {appStateBackground, jetsamExit, segvExit, 1, mapsApp + " crashed while it was in the background: iOS says it crashed: SIGSEGV"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake, device := behindMaps(t)
+			appIs(fake, mapsApp, test.state)
+			run(t, device, snap())
+			appIs(fake, shopApp, appStateNotRunning)
+			fake.mu.Lock()
+			// Called as the fake holds its lock.
+			fake.xcui.syslog.onRead = func() {
+				fake.xcui.syslog.onRead = nil
+				fake.xcui.syslog.lines = append(fake.xcui.syslog.lines, syslogLine{time.Now(), boardExit(mapsApp, test.exit)})
+				fake.xcui.app.stateOf[mapsApp] = appStateNotRunning
+			}
+			fake.mu.Unlock()
+			if result := run(t, device, snap()); !result.Success || device.crash.crashes != 0 || logReads(fake) == 0 {
+				t.Fatalf("%d crashes, %d reads, %q", device.crash.crashes, logReads(fake), result.ErrorMessage)
+			}
+			if test.later != "" {
+				logged(fake, 0, boardExit(mapsApp, test.later))
+			}
+			result := run(t, device, snap())
+			if device.crash.crashes != test.crashes || isCrash(result) != (test.says != "") || !strings.Contains(result.ErrorMessage, test.says) {
+				t.Errorf("%d crashes, %q", device.crash.crashes, result.ErrorMessage)
+			}
+		})
+	}
+}
+
+// An end that was kept so is no reason of a later stop, once the app was seen
+// running after it.
+func TestIOSKeptEndOfAnAppThatRunsAgainIsForgotten(t *testing.T) {
+	fake, device := behindMaps(t)
+	appIs(fake, shopApp, appStateNotRunning)
+	logged(fake, 0, boardExit(mapsApp, jetsamExit))
+	run(t, device, snap())
+	if device.ios.exit.reason == "" {
+		t.Fatal("nothing kept")
+	}
+	time.Sleep(frontAnswerLag + hostClockStep)
+	run(t, device, snap())
+	logged(fake, 0, boardExit(mapsApp, segvExit))
+	appIs(fake, mapsApp, appStateNotRunning)
+	if result := run(t, device, snap()); !isCrash(result) || !strings.Contains(result.ErrorMessage, "SIGSEGV") {
+		t.Errorf("%q", result.ErrorMessage)
+	}
+}

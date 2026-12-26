@@ -380,6 +380,14 @@ describe('device groups', () => {
     expect(storedScenarioAsRun(unknown, scriptOf)).toBe(unknown)
   })
 
+  it('sends a load shape\'s stages of a one-device observer at its own size, and ignores a run\'s ramps for it', () => {
+    const shaped = { ...stored([{ script_id: 'phone', role: 'observer', vusers: 1, stages: [{ type: 'hold', duration: '5m', target_vusers: 40 }] }]), workload_shape_id: 'stepped-ramp' } as StoredScenario
+    const forRun = storedScenarioAsRun(shaped, scriptOf)
+    const sent = buildGroupsForRunPayload(forRun, { [groupOverrideKey(forRun.scripts[0])]: { vusers: 3, ramp_up: '30s' } })?.[0]
+    expect(sent).toMatchObject({ vusers: 1, stages: [{ target_vusers: 1 }] })
+    expect(sent?.ramp_up).toBeUndefined()
+  })
+
   it('sends a run a count of 0 for a device group, whatever this run typed, and its own device list decides the size', () => {
     const scenario = stored([{ script_id: 'phones', role: 'observer', vusers: 0 }, { script_id: 'http', vusers: 5 }])
     const two = { override_fields: ['appium.devices'], appium: { devices: [{ name: 'A' }, { name: 'B' }] } } as unknown as StoredScenario['runtime_settings']

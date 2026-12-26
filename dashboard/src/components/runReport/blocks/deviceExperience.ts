@@ -1,4 +1,5 @@
 import { appBuildText } from '../../deviceAppText'
+import { plainUnopenedReason } from '../../deviceExperience/deviceAnswerModel'
 import { deviceModelText, deviceOSText, deviceWindowText } from '../../deviceConditions'
 import { deviceOmissionReasonText } from '../../deviceOmissionText'
 import type { FigureLegendItem } from './captureFigure'
@@ -108,7 +109,10 @@ export function evidenceText(evidence: DeviceExperienceEvidence): string {
 }
 
 export function deviceStatus(device: DeviceExperienceDevice): string {
-  if (!device.started) return `Never started: ${(device.failure_reason ?? '').trim()}`
+  if (!device.started) {
+    // The report and its exports leave the page: only APEX's own words, never the driver's (it can name the device).
+    return `Never started: ${plainUnopenedReason(device) || 'the session did not open; no error was recorded'}`
+  }
   const also: string[] = []
   if (device.other_labels?.length) also.push('renewed on another device')
   if (device.parallel_labels?.length) also.push('parallel branches on other devices')

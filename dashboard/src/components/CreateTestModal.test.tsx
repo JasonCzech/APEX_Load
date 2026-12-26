@@ -459,6 +459,51 @@ describe('CreateTestModal', () => {
     expect(container.querySelector<HTMLInputElement>('.group-row input[type="number"]')?.value).toBe('10')
   })
 
+  it('applies the one-device rule to an unchanged group of the run being revised', async () => {
+    const ipad = { id: 'script-ipad', name: 'iPad Search', protocol: 'appium', created_at: '', script: { config: { base_url: '', appium: {} } } } as never
+    const run = (group: object) => buildScenarioDraftFromTest({
+      id: 'run-1', name: 'iPad run', status: 'queued', duration: '5m', scenario_mode: 'vuser_driven', groups: [{ name: 'iPads', script_id: 'script-ipad', role: 'observer', vusers: 1, initialization: 'at_runtime', ...group }],
+    } as never)
+    const atOnce = () => Array.from(container.querySelectorAll<HTMLOptionElement>('.group-row option')).find(option => option.value === 'at_once')!
+    await act(async () => root.render(<CreateTestModal mode="revise-queued-run" scripts={[ipad]} initialScenario={run({ single_device_count: 1 })} onClose={vi.fn()} onCreated={vi.fn()} />))
+    expect([atOnce().disabled, atOnce().textContent]).toEqual([true, 'At once (not with one device)'])
+    // More than one device may share one initialization.
+    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('.group-row input[type="number"]')!, '2'))
+    expect(atOnce().disabled).toBe(false)
+
+    // One device that kept its stages runs an open workload: they stay.
+    const stages = [{ type: 'hold', duration: '5m', target_vusers: 1 }]
+    await act(async () => root.render(<CreateTestModal key="open" mode="revise-queued-run" scripts={[]} initialScenario={run({ single_device_count: 1, stages })} onClose={vi.fn()} onCreated={vi.fn()} />))
+    expect(atOnce().disabled).toBe(false)
+    expect(container.textContent).not.toContain('This group runs one device')
+  })
+
+  it('brings the stages of a group back at the size typed after one device hid them', async () => {
+    const ipad = { id: 'script-ipad', name: 'iPad Search', protocol: 'appium', created_at: '', script: { config: { base_url: '', appium: {} } } } as never
+    const http = { id: 'script-1', name: 'Checkout', protocol: 'http', created_at: '' } as never
+    const stages = [{ type: 'ramp_up' as const, duration: '1m', target_vusers: 10 }, { type: 'hold' as const, duration: '5m', target_vusers: 20 }]
+    const draft: ScenarioDraft = { ...weightedScenarioDraft(), assignment: { mode: 'auto' }, groups: [{ ...weightedScenarioDraft().groups[0], vusers: 20, stages }] }
+    await act(async () => root.render(<CreateTestModal scripts={[http, ipad]} initialScenario={draft} onClose={vi.fn()} onCreated={vi.fn()} />))
+    await act(async () => {
+      const select = Array.from(container.querySelectorAll<HTMLSelectElement>('.group-row select')).find(item => Array.from(item.options).some(entry => entry.value === 'script-ipad'))!
+      select.value = 'script-ipad'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const count = () => container.querySelector<HTMLInputElement>('.group-row input[type="number"]')!
+    await act(async () => setInputValue(count(), '1'))
+    expect(container.textContent).toContain('This group runs one device, so load stages do not apply to it')
+    const ramps = ['Ramp-up', 'Ramp-down'].map(name => Array.from(container.querySelectorAll('.group-row label, .group-row .duration-field')).find(item => item.textContent?.startsWith(name))!.querySelector('input')!)
+    expect(ramps.map(input => input.disabled)).toEqual([true, true])
+    for (const input of [...ramps, count()]) {
+      expect(document.getElementById(input.getAttribute('aria-describedby') || '')?.textContent).toContain('until they are removed, the ramps are off. To remove them, edit the scenario')
+    }
+    await act(async () => setInputValue(count(), '12'))
+    expect([...ramps, count()].map(input => input.getAttribute('aria-describedby'))).toEqual([null, null, null])
+    await click('Create queued run')
+    expect(container.querySelector('[role="alert"]')?.textContent ?? '').not.toContain('peak stage target')
+    expect(apiMock.createTest.mock.calls[0][0].groups[0]).toMatchObject({ vusers: 12, stages: [{ target_vusers: 6 }, { target_vusers: 12 }] })
+  })
+
   it.each([
     ['traffic profile', 'iPad Search: a traffic profile cannot drive a group with a device list'],
     ['capacity sweep', 'iPad Search: a capacity sweep cannot change the VUsers of a group with a device list'],

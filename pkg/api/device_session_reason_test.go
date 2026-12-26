@@ -82,8 +82,14 @@ func TestPlainReasonOfRealAppiumErrors(t *testing.T) {
 			}
 			_, _ = io.WriteString(w, `{"value":{"isSimulator":true}}`)
 		}, says: "opened a simulator", want: "opened a simulator"},
-		"unknown device": {serve: refusing("Unknown device or simulator UDID: '" + reasonUDID + "'"), says: "session not created", want: "did not find the device"},
-		"app missing":    {serve: refusing("The app is not installed" + about), config: map[string]any{"appium_app": map[string]any{"ref": "https://files.test/shop.ipa"}}, says: "session not created", want: "could not be installed or opened"},
+		"unknown device":    {serve: refusing("Unknown device or simulator UDID: '" + reasonUDID + "'"), says: "session not created", want: "did not find the device"},
+		"all devices taken": {serve: refusing("No device available" + about), says: "session not created", want: "no device was free"},
+		"no free device":    {serve: refusing("There are no devices currently available" + about), says: "session not created", want: "no device was free"},
+		"devices busy":      {serve: refusing("All devices are in use" + about), says: "session not created", want: "no device was free"},
+		"no such device":    {serve: refusing("No matching devices available" + about), says: "session not created", want: "no device that fits the script was available"},
+		"unknown and none":  {serve: refusing("Unknown device" + about + ". No devices available"), says: "session not created", want: "did not find the device"},
+		"none connected":    {serve: refusing("No devices connected" + about), says: "session not created", want: "did not find the device"},
+		"app missing":       {serve: refusing("The app is not installed" + about), config: map[string]any{"appium_app": map[string]any{"ref": "https://files.test/shop.ipa"}}, says: "session not created", want: "could not be installed or opened"},
 		"app signature": {serve: refusing("Failed to verify code signature of /private/var/installd/shop.app: 0xe8008015 (A valid provisioning profile for this executable was not found.)" + about),
 			says: "session not created", want: "the app could not be installed or opened because of its signature"},
 		"app not trusted": {serve: refusing("Unable to launch com.jane.shop because it has an invalid code signature, inadequate entitlements or its profile has not been explicitly trusted by the user" + about),
@@ -187,6 +193,70 @@ func TestDeviceExperienceHasThePlainReason(t *testing.T) {
 	}
 	if silent := reasonOf(""); silent.FailureReasonPlain != "" {
 		t.Fatalf("no error: %+v", silent)
+	}
+}
+
+// A comparison and a report leave APEX: they say why an iPad did not open
+// without the driver's words, also for a report from before the plain reason.
+func TestComparisonsAndReportsLeaveTheDriversWordsOut(t *testing.T) {
+	said := deviceSessionErrorStart + ": appium session not created: Unknown device or simulator UDID: '" + reasonUDID + "' on " + reasonName + " (" + reasonSerial + ") (after 3 s)"
+	experience := func(said string) *RunArchiveDeviceExperience {
+		return newArchiveDeviceExperienceAccumulator([]TestGroup{{Name: "iPad", Protocol: "appium"}}, nil).result(deviceExperienceInputs{unopened: []DeviceSessionUnopened{{Group: "iPad", FailureReason: said, Steps: 1, FailedSteps: 1}}})
+	}
+	older := experience(said)
+	older.Devices[0].FailureReasonPlain = ""
+	for name, tc := range map[string]struct {
+		experience         *RunArchiveDeviceExperience
+		comparison, report string
+	}{
+		"new report":   {experience(said), "the device session never opened: the Appium server did not find the device", "Never started: the Appium server did not find the device"},
+		"older report": {older, "the device session never opened: the Appium server did not find the device", "Never started: the Appium server did not find the device"},
+		"no error":     {experience(""), "the device session never opened", "Never started: the session did not open; no error was recorded"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			comparison := compareBaselineRuns(deviceComparisonRun("current", tc.experience), []*baselineComparisonRun{deviceComparisonRun("baseline", tc.experience)},
+				BaselineComparisonRequest{BaselineIDs: []string{"baseline"}, RegressionMetrics: []string{baselineDeviceUIP90Metric}}, defaultBaselineComparisonPolicy())
+			if len(comparison.Devices) != 1 || comparison.Devices[0].Current.Device.Unavailable != tc.comparison {
+				t.Fatalf("comparison: %+v", comparison.Devices)
+			}
+			saved, err := json.Marshal(comparison)
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireNoDeviceWords(t, string(saved))
+
+			report := &RunArchiveReport{DeviceExperience: tc.experience, BaselineComparison: comparison}
+			data := buildRunArchiveReportRenderData(report, RunArchiveReportProfile{ID: "engineer"}, nil, nil)
+			html, err := reportSectionRegistry[reportSectionDeviceExperience].HTML(&data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var pdf []string
+			pdfDeviceExperienceLines(&data, &pdf)
+			var csv strings.Builder
+			for _, row := range deviceExperienceCSV(t, &data) {
+				csv.WriteString(strings.Join(row[:], ",") + "\n")
+			}
+			for format, text := range map[string]string{"HTML": strings.ReplaceAll(string(html), "<wbr>", ""), "PDF": strings.Join(pdf, "\n"), "CSV": csv.String()} {
+				if !strings.Contains(text, tc.report) {
+					t.Errorf("%s lacks %q:\n%s", format, tc.report, text)
+				}
+				requireNoDeviceWords(t, text)
+			}
+			renderer := baselineComparisonReportRenderer()
+			html, err = renderer.HTML(&data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pdf = nil
+			renderer.PDF(&data, &pdf)
+			var rows strings.Builder
+			writeBaselineComparisonCSV(&rows, comparison)
+			if !strings.Contains(string(html), tc.comparison) {
+				t.Errorf("comparison HTML lacks %q", tc.comparison)
+			}
+			requireNoDeviceWords(t, string(html)+strings.Join(pdf, "\n")+rows.String())
+		})
 	}
 }
 

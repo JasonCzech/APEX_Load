@@ -310,11 +310,11 @@ func TestDeviceSectionShowsUnavailableWithReason(t *testing.T) {
 	at := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
 	report := &RunArchiveReport{
 		DeviceSessions:         []DeviceSession{{Group: "Mobile", VUserID: 0, Provider: "local", DeviceLabel: "Pixel 8"}},
-		DeviceSessionsUnopened: []DeviceSessionUnopened{{Group: "Mobile", VUserID: 1, FailureReason: "no device available", Steps: 1, FailedSteps: 1}},
+		DeviceSessionsUnopened: []DeviceSessionUnopened{{Group: "Mobile", VUserID: 1, FailureReason: "start the appium session: no device available", Steps: 1, FailedSteps: 1}},
 		DeviceExperience: &RunArchiveDeviceExperience{
 			Devices: []DeviceExperienceDevice{
 				{Name: "Pixel 8", Group: "Mobile", Started: true, Provider: "local", DashboardURL: "https://provider.example/session/1", AppBuildUnavailable: deviceAppBuildUnavailable, NetworkUnavailable: "no network shaping was recorded for the device's steps", CrashesUnavailable: "crash detection was off", Steps: 4, FirstStepAt: at, LastStepAt: at.Add(time.Minute), Evidence: DeviceExperienceEvidence{Unavailable: "the run kept no device evidence"}},
-				{Name: "Mobile, VUser 1", Group: "Mobile", VUserID: 1, FailureReason: "no device available", Steps: 1, FailedSteps: 1, AppBuildUnavailable: deviceAppBuildUnavailable, CrashesUnavailable: "the session never started", Evidence: DeviceExperienceEvidence{Unavailable: "the session never started"}},
+				{Name: "Mobile, VUser 1", Group: "Mobile", VUserID: 1, FailureReason: "start the appium session: no device available", Steps: 1, FailedSteps: 1, AppBuildUnavailable: deviceAppBuildUnavailable, CrashesUnavailable: "the session never started", Evidence: DeviceExperienceEvidence{Unavailable: "the session never started"}},
 			},
 			Timings:   []DeviceExperienceTiming{{Device: "Pixel 8", Step: "Type user", Count: 4, NoUITime: 4, UIUnavailable: "no run settled on a screen (a command-only step)", TargetUnavailable: "no response-time target applies"}},
 			Resources: []DeviceExperienceResource{{Device: "Pixel 8", DeviceLabel: "Pixel 8", Samples: 3, CPUAvg: DeviceExperienceValue{Unavailable: "top did not answer"}, CPUMax: DeviceExperienceValue{Unavailable: "top did not answer"}, MemoryMax: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}, MemoryGrow: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}, BatteryDrop: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}, JankyPct: DeviceExperienceValue{Unavailable: "no sample of it was recorded"}}},
@@ -332,7 +332,7 @@ func TestDeviceSectionShowsUnavailableWithReason(t *testing.T) {
 	for _, want := range []string{
 		"not available: app build not recorded", "not available: crash detection was off", "not available: top did not answer",
 		"not available: no run settled on a screen (a command-only step)", "not available: no response-time target applies",
-		"Never started: no device available", `href="https://provider.example/session/1"`, "Active (UTC)", "not available: the run kept no device evidence",
+		"Never started: no device was free", `href="https://provider.example/session/1"`, "Active (UTC)", "not available: the run kept no device evidence",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("HTML lacks %q", want)
@@ -344,7 +344,7 @@ func TestDeviceSectionShowsUnavailableWithReason(t *testing.T) {
 	}
 	var lines []string
 	pdfDeviceExperienceLines(&data, &lines)
-	if pdf := strings.Join(lines, "\n"); !strings.Contains(pdf, "not available: app build not recorded") || !strings.Contains(pdf, "Never started: no device available") {
+	if pdf := strings.Join(lines, "\n"); !strings.Contains(pdf, "not available: app build not recorded") || !strings.Contains(pdf, "Never started: no device was free") {
 		t.Errorf("PDF: %s", pdf)
 	}
 	for _, row := range deviceExperienceCSV(t, &data) {
@@ -1100,8 +1100,11 @@ func TestDeviceExperienceNoStepAndLongFailure(t *testing.T) {
 		t.Fatalf("listed with no step: %+v", ran)
 	}
 	status := deviceExperienceStatus(never)
-	if len(status) > maxComposeCellBytes || !utf8.ValidString(status) || strings.ContainsAny(status, "\n\r") || !strings.HasPrefix(status, "Never started: An unknown") || !strings.HasSuffix(status, "…") {
+	if status != "Never started: "+never.FailureReasonPlain || never.FailureReasonPlain == "" || len(status) > maxComposeCellBytes {
 		t.Fatalf("status (%d bytes): %q", len(status), status)
+	}
+	if full := never.FailureReason; len(full) > deviceExperienceFailureReasonBytes || !utf8.ValidString(full) || strings.ContainsAny(full, "\n\r") || !strings.HasPrefix(full, "An unknown") || !strings.HasSuffix(full, "…") {
+		t.Fatalf("full error (%d bytes): %q", len(full), full)
 	}
 	if got := deviceExperienceFailureReason("  short\nreason  "); got != "short reason" {
 		t.Fatalf("short reason: %q", got)

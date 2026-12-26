@@ -37,7 +37,7 @@ func (a *Appium) leaveBehind(next *iosApp) {
 	}
 	next.behind = slices.DeleteFunc(behind, func(b iosApp) bool {
 		if b.name == next.name && b.state >= appStateSuspended {
-			next.process, next.aliveFrom = b.process, b.aliveFrom
+			next.process, next.cameBack, next.aliveFrom = b.process, b.cameBack, b.aliveFrom
 		}
 		return b.name == next.name || !a.crash.watching(b.name)
 	})
@@ -112,6 +112,7 @@ func (a *Appium) followFront() {
 	a.crash.bringForward(back.name, a.crash.watchedFrom(back.name))
 	s := a.expectedApp()
 	s.state, s.answered, s.frontAt, s.lookedAt, s.aliveFrom = back.state, true, back.frontAt, back.lookedAt, back.aliveFrom
+	s.exit = back.exit
 	a.crash.seenInFront = true
 	a.crash.down[back.name], a.crash.closed[back.name] = false, false
 	a.noteCrashRecord()
@@ -138,25 +139,52 @@ func (a *Appium) askBehind(ctx context.Context, s *iosApp) bool {
 	return true
 }
 
-// noteExitsBehind keeps the crashes of the apps behind that a log just read
-// holds.
-func (a *Appium) noteExitsBehind(log hostLog) {
+// noteExits keeps what a log just read says about the end of the app expected
+// in front and of those behind, for when their state shows it.
+func (a *Appium) noteExits(log hostLog) {
 	if !log.oneClock() {
 		return
 	}
-	for i := range a.ios.behind {
-		s := &a.ios.behind[i]
-		if exit := log.lastExit(s.name, s.aliveFrom); exit.crashed && s.state >= appStateSuspended {
+	note := func(s *iosApp) {
+		if s.name == "" || s.state < appStateSuspended {
+			return
+		}
+		if exit := log.lastExit(s.name, s.aliveFrom); exit.reason != "" {
 			s.exit = exit
 		}
 	}
+	note(&a.ios)
+	for i := range a.ios.behind {
+		note(&a.ios.behind[i])
+	}
+}
+
+// takeExit returns and forgets the end of an app that noteExits kept, none if
+// the app was seen running after it.
+func (a *Appium) takeExit(app string, aliveFrom time.Time) appExit {
+	s := &a.ios
+	if s.name != app {
+		at := slices.IndexFunc(s.behind, func(b iosApp) bool { return b.name == app })
+		if at < 0 {
+			return appExit{}
+		}
+		s = &s.behind[at]
+	}
+	exit := s.exit
+	s.exit = appExit{}
+	if !exit.at.After(aliveFrom) {
+		return appExit{}
+	}
+	return exit
 }
 
 // resumedApp is an app that a step sent to the background and brought back:
 // its process before that (0: not known), when it surely ran, and the launch
-// step that did it (nil: mobile: backgroundApp with a time).
+// step that did it (nil: mobile: backgroundApp with a time). unsure: the
+// process may be one from before the app was last seen in front.
 type resumedApp struct {
 	process   int
+	unsure    bool
 	aliveFrom time.Time
 	launch    *launchOutcome
 }
@@ -168,16 +196,20 @@ func goesAndComesBack(action *protocol.Action) bool {
 }
 
 // noteProcess asks, before a step that sends the app in front away and brings
-// it back, for its process: the same app with another one ended in between. A
-// frozen app is not asked, as the question would hold WebDriverAgent.
+// it back, for its process: the same app with another one ended in between. One
+// that came back from the background since the last answer is asked again;
+// without an answer the process known before stays, still not sure. A frozen app
+// is not asked, as the question would hold WebDriverAgent.
 func (a *Appium) noteProcess(ctx context.Context, action *protocol.Action) {
 	s := a.expectedApp()
-	if !a.readsStopReason() || s.process != 0 || s.state != appStateForeground || a.frozen() || a.driver.looks.now().needsLook {
+	if !a.readsStopReason() || s.process != 0 && !s.cameBack || s.state != appStateForeground || a.frozen() || a.driver.looks.now().needsLook {
 		return
 	}
 	warm := strings.EqualFold(strings.TrimSpace(action.Type), launchStep) && strings.EqualFold(strings.TrimSpace(stringParam(action, "mode")), LaunchWarm)
 	if warm && a.launchBundle(action) == s.name || goesAndComesBack(action) {
-		s.process = a.appProcess(ctx, s.name)
+		if process := a.appProcess(ctx, s.name); process != 0 {
+			s.process, s.cameBack = process, false
+		}
 	}
 }
 
@@ -186,14 +218,14 @@ func (a *Appium) noteProcess(ctx context.Context, action *protocol.Action) {
 func (s *iosApp) resumes(action *protocol.Action, commandErr error, launch *launchOutcome) *resumedApp {
 	switch {
 	case launch != nil && launch.startedOK && launch.bundle == s.name:
-		resumed := &resumedApp{process: s.process, aliveFrom: s.aliveFrom, launch: launch}
+		resumed := &resumedApp{process: s.process, unsure: s.cameBack, aliveFrom: s.aliveFrom, launch: launch}
 		if launch.terminated || launch.stateBefore == appStateNotRunning {
 			// Known to be a new process: it is only noted, for the next launch.
 			resumed.process = 0
 		}
 		return resumed
 	case commandErr == nil && s.process != 0 && goesAndComesBack(action):
-		return &resumedApp{process: s.process, aliveFrom: s.aliveFrom}
+		return &resumedApp{process: s.process, unsure: s.cameBack, aliveFrom: s.aliveFrom}
 	}
 	return nil
 }
@@ -202,21 +234,22 @@ func (s *iosApp) resumes(action *protocol.Action, commandErr error, launch *laun
 // had. Another one means that the app ended while it was away, although its
 // state never said so: the crash that iOS logged for it is returned, also when
 // the launch that started it again failed, and a measured launch that was taken
-// for a warm one was a cold one (countColdAfterAll).
+// for a warm one was a cold one (countColdAfterAll). Where the process it had
+// is not sure, only an end that iOS logged shows that.
 func (a *Appium) endedUnseen(ctx context.Context, s *iosApp) []crashEvent {
 	was := s.resumed
 	s.resumed = nil
 	if was == nil || !a.readsStopReason() || !s.answered || s.state != appStateForeground || a.frozen() {
 		return nil
 	}
-	s.process = a.appProcess(ctx, s.name)
+	s.process, s.cameBack = a.appProcess(ctx, s.name), false
 	if was.process == 0 || s.process == 0 || s.process == was.process {
 		return nil
 	}
-	if was.launch != nil && was.launch.measured {
+	exit := a.stopReason(ctx, s.name, was.aliveFrom)
+	if was.launch != nil && was.launch.measured && (!was.unsure || !exit.at.IsZero()) {
 		s.cold = was.launch
 	}
-	exit := a.stopReason(ctx, s.name, was.aliveFrom)
 	if !exit.crashed {
 		return nil
 	}

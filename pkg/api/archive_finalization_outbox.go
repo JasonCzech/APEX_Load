@@ -205,7 +205,7 @@ func (tr *TestRunner) processArchiveFinalizationJob(ctx context.Context, job *st
 		// ArchiveRecord back to the live run after this method returns.
 		*job = *current
 	}
-	return tr.processArchiveFinalizationJobUnderFence(ctx, job, nil)
+	return tr.abandonFailedDeviceRetentionPublication(job, tr.processArchiveFinalizationJobUnderFence(ctx, job, nil))
 }
 
 func (tr *TestRunner) processArchiveFinalizationJobUnderFence(ctx context.Context, job *storage.ArchiveFinalizationJob, test *ManagedTest) error {
@@ -313,7 +313,10 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 	}
 	// A refresh made only to delete expired device files changes nothing
 	// else: no adjunct is written again.
-	retentionOnly := tr.deviceRetentionOnlyRefresh(job.RefreshToken)
+	retentionOnly, err := tr.deviceRetentionOnlyRefresh(job.RefreshToken)
+	if err != nil {
+		return err
+	}
 	if retentionOnly {
 		job.PersistArtifacts = false
 	}
@@ -326,7 +329,13 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 		var err error
 		durableTest, err = tr.testStore.GetTest(job.TestID)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && durableTest == nil) {
-			return tr.cancelArchiveFinalizationJob(job.TestID)
+			if err := tr.cancelArchiveFinalizationJob(job.TestID); err != nil {
+				return err
+			}
+			if retentionOnly {
+				tr.forgetDeviceRetentionOnlyRefresh(job.RefreshToken)
+			}
+			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("load test for archive finalization: %w", err)
@@ -374,6 +383,12 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 		return err
 	}
 
+	if retentionOnly {
+		if err := tr.admitDeviceRetentionPublication(ctx, job.TestID); err != nil {
+			return err
+		}
+	}
+
 	var finalizationIdentity *storage.ArchiveFinalizationRunIdentity
 	var finalManifest *RunArchiveManifest
 	snapshotCompletedAt := job.ArchiveRecord.CompletedAt
@@ -383,6 +398,7 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 			return err
 		}
 		finalizationIdentity = inspection.identity
+		finalizationIdentity.AnnounceNothing = retentionOnly
 		snapshotCompletedAt = inspection.executionCompletedAt
 		if err := tr.bindArchiveFinalizationLease(finalizationIdentity); err != nil {
 			return err
@@ -533,7 +549,9 @@ func (tr *TestRunner) processArchiveFinalizationJobUnderSourceFence(ctx context.
 			return errNotExecutionLeader
 		}
 	}
-	tr.forgetDeviceRetentionOnlyRefresh(job.RefreshToken)
+	if retentionOnly {
+		tr.forgetDeviceRetentionOnlyRefresh(job.RefreshToken)
+	}
 	tr.recordDeviceEvidenceDeletion(test, deviceDeletion)
 	if err := markPublishedArchiveSource(record); err != nil {
 		slog.Warn("confirmed archive source retained without cleanup receipt", "test_id", job.TestID, "error", err)
@@ -864,7 +882,7 @@ func (tr *TestRunner) processArchiveRefreshJob(ctx context.Context, snapshot *st
 	if durableTest != nil {
 		managed = managedTestFromRecord(durableTest)
 	}
-	err = tr.processArchiveFinalizationJobUnderFence(ctx, job, managed)
+	err = tr.abandonFailedDeviceRetentionPublication(job, tr.processArchiveFinalizationJobUnderFence(ctx, job, managed))
 	if err != nil {
 		// Refresh retries bind to a finalization intent but do not pass through the
 		// normal finalization worker. Annotate that intent here so bounded backfill
@@ -976,7 +994,9 @@ func (tr *TestRunner) attachFinalizedRunArchive(testID string, record *storage.R
 	releaseHeldJointPublicationsLocked(current)
 	releaseLiveBrowserIntelligenceLocked(current)
 	snapshot := buildRunLiveStateSnapshotLocked(current, time.Now().UTC())
-	tr.notifyArchiveAttached(testID)
+	if identity == nil || !identity.AnnounceNothing {
+		tr.notifyArchiveAttached(testID)
+	}
 	tr.mu.Unlock()
 
 	tr.cacheRunSnapshot(snapshot)
@@ -1465,8 +1485,8 @@ func (s *Server) startArchiveFinalizationRetry() {
 		ticker := time.NewTicker(archiveFinalizationRetryInterval)
 		defer ticker.Stop()
 		runSweep := func() {
-			// Confirmed local sources can be retired on followers too. The file fence
-			// protects shared staging writers independently of execution leadership.
+			// Retires confirmed local sources. It does nothing on a standby: only a
+			// controller that holds an execution slot cleans its staging.
 			sourceCtx, sourceCancel := context.WithTimeout(ctx, 20*time.Second)
 			sourceErr := s.runner.retirePublishedArchiveSources(sourceCtx)
 			sourceCancel()

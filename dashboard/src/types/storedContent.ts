@@ -157,6 +157,8 @@ export interface StoredScenario {
     device_count?: number
     /** Set by storedScenarioAsRun: an Appium group of one VUser and no device list. */
     single_device?: boolean
+    /** Set by storedScenarioAsRun beside single_device: the group's own load stages, which its one device does not run. */
+    single_device_stages?: LoadStageDraft[]
     ramp_up?: string
 		ramp_down?: string
 		start_offset?: string

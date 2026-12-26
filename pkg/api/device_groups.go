@@ -3,6 +3,7 @@ package api
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"slices"
@@ -134,9 +135,7 @@ func normalizeSingleDeviceEntry(index int, group *CreateGroupEntry, protocol, ro
 	if cmp.Or(group.VUsers, peak) != 1 || (peak > 1 && !shaped) {
 		return false, nil
 	}
-	if strings.EqualFold(strings.TrimSpace(group.InitStrategy), "at_once") {
-		group.InitStrategy = "at_runtime"
-	}
+	group.InitStrategy = singleDeviceInitStrategy(group.InitStrategy)
 	vuserDriven := normalizeScenarioMode(scenarioMode) == "vuser_driven"
 	if len(group.Stages) == 0 || (role != GroupRoleObserver && !vuserDriven) {
 		return false, nil
@@ -152,10 +151,44 @@ func normalizeSingleDeviceEntry(index int, group *CreateGroupEntry, protocol, ro
 	return true, nil
 }
 
+func singleDeviceInitStrategy(strategy string) string {
+	if strings.EqualFold(strings.TrimSpace(strategy), "at_once") {
+		return "at_runtime"
+	}
+	return strategy
+}
+
+// adoptSingleDeviceInitForStoredTest gives a test that was created before
+// single devices had their own rule, and has not started, the initialization
+// normalizeSingleDeviceEntry gives them now. One that started keeps what it
+// ran with.
+func adoptSingleDeviceInitForStoredTest(test *ManagedTest) {
+	if test == nil || test.StartedAt != nil {
+		return
+	}
+	for index := range test.Groups {
+		group := &test.Groups[index]
+		if group.script == nil || group.VUsers != 1 || !isAppiumProtocol(group.script.Protocol) || isDeviceGroup(*group) ||
+			effectiveGroupWorkloadModel(group.script, nil, nil) == "open" {
+			continue
+		}
+		group.Initialization = singleDeviceInitStrategy(group.Initialization)
+	}
+}
+
 // runsSingleDevice reports a compiled group that normalizeSingleDeviceEntry
 // can have changed.
 func runsSingleDevice(group TestGroup) bool {
 	return group.DeviceCount == 0 && group.SingleDeviceCount == 1 && len(group.Stages) == 0
+}
+
+// keepsSingleDevice reports a compiled group whose load stages
+// normalizeSingleDeviceEntry leaves out, or would: a scenario is saved without
+// its sweep's stages on the groups, so that they are absent does not tell. An
+// arrival-rate group runs them, and so does a goal's load group.
+func keepsSingleDevice(group TestGroup, scenarioMode string) bool {
+	return runsSingleDevice(group) && effectiveGroupWorkloadModel(group.script) != "open" &&
+		(group.Role == GroupRoleObserver || normalizeScenarioMode(scenarioMode) == "vuser_driven")
 }
 
 func markLoadShapeStages(groups []CreateGroupEntry, shaped bool) {
@@ -307,7 +340,8 @@ func validateDeviceGroupProfile(profile *TrafficProfile, shapeID string, deviceG
 
 // validateDeviceGroups checks what a device list rules out in the rest of its
 // test: a goal, a sweep or a traffic profile that would resize the group, and
-// one device opened by two groups.
+// one device opened by two groups. A sweep cannot change the load of a group of
+// one device either.
 func validateDeviceGroups(profile *TrafficProfile, goal *GoalConfig, mode string, groups []TestGroup) error {
 	var names []string
 	for _, group := range groups {
@@ -315,25 +349,16 @@ func validateDeviceGroups(profile *TrafficProfile, goal *GoalConfig, mode string
 			names = append(names, group.Name)
 		}
 	}
+	if goal != nil && goal.WorkloadShapeConfig != nil {
+		if err := validateDeviceGroupSweep(goal.WorkloadShapeConfig.CapacitySweep, mode, groups); err != nil {
+			return err
+		}
+	}
 	if len(names) == 0 {
 		return nil
 	}
 	if err := validateDeviceGroupProfile(profile, "", names); err != nil {
 		return err
-	}
-	var sweep *CapacitySweepConfig
-	if goal != nil && goal.WorkloadShapeConfig != nil {
-		sweep = goal.WorkloadShapeConfig.CapacitySweep
-	}
-	if sweep != nil {
-		for _, name := range names {
-			if target := strings.TrimSpace(sweep.Group); target != "" && normalizeEffectiveGroupName(target) == normalizeEffectiveGroupName(name) {
-				return fmt.Errorf("group %q has a device list, so a capacity sweep cannot change its load: name another group in the sweep, or remove the device list", name)
-			}
-		}
-		if len(names) == len(groups) {
-			return fmt.Errorf("a capacity sweep needs a group whose load it can change: every group of this test has a device list, which fixes it at one VUser per device")
-		}
 	}
 	// A TPS traffic profile sets the targets of the groups it maps instead,
 	// and holds every other group at its size.
@@ -349,6 +374,44 @@ func validateDeviceGroups(profile *TrafficProfile, goal *GoalConfig, mode string
 		}
 	}
 	return validateDistinctGroupDevices(groups)
+}
+
+// validateDeviceGroupSweep refuses a capacity sweep of groups that keep their
+// VUser count: those with a device list, and those of one device, whose stages
+// normalizeSingleDeviceEntry leaves out. A sweep whose only level is one VUser
+// asks for no more than such a device does.
+func validateDeviceGroupSweep(sweep *CapacitySweepConfig, mode string, groups []TestGroup) error {
+	if sweep == nil {
+		return nil
+	}
+	oneVUser := !strings.EqualFold(strings.TrimSpace(sweep.Mode), "rate") && len(sweep.Levels) > 0 && math.Round(slices.Max(sweep.Levels)) <= 1
+	target := normalizeEffectiveGroupName(sweep.Group)
+	listed, single := 0, 0
+	for _, group := range groups {
+		named := target != "" && target == normalizeEffectiveGroupName(group.Name)
+		switch {
+		case isDeviceGroup(group):
+			if named {
+				return fmt.Errorf("group %q has a device list, so a capacity sweep cannot change its load: name another group in the sweep, or remove the device list", group.Name)
+			}
+			listed++
+		case keepsSingleDevice(group, mode) && !oneVUser:
+			if named {
+				return fmt.Errorf("group %q runs one device, so a capacity sweep cannot change its load: name another group in the sweep", group.Name)
+			}
+			single++
+		}
+	}
+	switch {
+	case len(groups) == 0 || listed+single < len(groups):
+		return nil
+	case single == 0:
+		return fmt.Errorf("a capacity sweep needs a group whose load it can change: every group of this test has a device list, which fixes it at one VUser per device")
+	case listed == 0:
+		return fmt.Errorf("a capacity sweep needs a group whose load it can change: every group of this test runs one device")
+	default:
+		return fmt.Errorf("a capacity sweep needs a group whose load it can change: every group of this test has a device list or runs one device")
+	}
 }
 
 // liveTargetTPSDeviceGroupError refuses a target TPS set while the test runs

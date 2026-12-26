@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -149,6 +150,96 @@ func checkArchiveFinalizationTerminalIdentity(t *testing.T, s *SQLiteStore) {
 			}
 		})
 	}
+
+	for _, quiet := range []bool{false, true} {
+		t.Run(fmt.Sprintf("announces nothing %t", quiet), func(t *testing.T) {
+			now := time.Now().UTC()
+			id := fmt.Sprintf("completion-quiet-%d", now.UnixNano())
+			if err := s.SaveProject(&Project{ID: id, Name: id}); err != nil {
+				t.Fatal(err)
+			}
+			row := &TestRecord{ID: id, Name: id, ProjectID: id, StartTime: now.Add(-time.Minute), EndTime: &now, Status: "COMPLETE"}
+			if err := s.SaveTest(row); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.CreateConfluenceConnection(&ConfluenceConnection{ID: id, ProjectID: id, Name: "Wiki", Enabled: true, AutoPublish: true, SiteURL: "https://example.atlassian.net", Email: "writer@example.com", SpaceID: "42", ParentPageID: "100", TokenSecretName: "wiki-token"}); err != nil {
+				t.Fatal(err)
+			}
+			record := RunArchiveRecord{TestID: id, ManifestSHA256: strings.Repeat("a", 64), CreatedAt: row.StartTime, CompletedAt: now}
+			job := &ArchiveFinalizationJob{TestID: id, ProjectID: id, ArchiveRecord: record}
+			if err := s.SaveArchiveFinalizationJob(job); err != nil {
+				t.Fatal(err)
+			}
+			identity := ArchiveFinalizationRunIdentity{ProjectID: id, StartTime: row.StartTime, EndTime: now, Status: row.Status, AnnounceNothing: quiet}
+			if ok, err := s.CompleteArchiveFinalizationWithTelemetry(id, job.IntentToken, "", &record, identity, TelemetryNotificationPublication{Decision: "not_applicable"}); err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+			if _, err := s.GetRunArchive(id); err != nil {
+				t.Fatal("catalog missing", err)
+			}
+			pages, err := s.ListConfluencePublications(id)
+			if err != nil || (len(pages) == 0) != quiet {
+				t.Fatalf("Confluence publications %d %v", len(pages), err)
+			}
+			if _, err := s.GetTelemetryNotificationPublication(t.Context(), id, id); errors.Is(err, sql.ErrNoRows) != quiet {
+				t.Fatalf("webhook publication: %v", err)
+			}
+		})
+	}
+
+	t.Run("settings of a refresh", func(t *testing.T) {
+		now := time.Now().UTC()
+		id := fmt.Sprintf("refresh-setting-%d", now.UnixNano())
+		prefix := id + "_%."
+		if err := s.SaveProject(&Project{ID: id, Name: id}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SaveTest(&TestRecord{ID: id, Name: id, ProjectID: id, StartTime: now.Add(-time.Minute), EndTime: &now, Status: "COMPLETE"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SaveRunArchive(&RunArchiveRecord{TestID: id, ManifestSHA256: strings.Repeat("a", 64), CreatedAt: now, CompletedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		bound, err := s.BumpArchiveRefreshJob(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := s.RebindArchiveRefreshToFinalization(id, bound.IntentToken); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		// The finalization job keeps the first token, the refresh has a new one.
+		waiting, err := s.BumpArchiveRefreshJob(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		other := id + "-other"
+		kept := []string{prefix + bound.IntentToken, prefix + waiting.IntentToken, other}
+		for _, key := range append([]string{prefix + "gone"}, kept...) {
+			if err := s.SaveSetting(key, "1"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if removed, err := s.DeleteSettingsWithoutArchiveRefresh(prefix); err != nil || removed != 1 {
+			t.Fatalf("removed %d %v, want only the setting without a job", removed, err)
+		}
+		for _, key := range kept {
+			if value, err := s.GetSetting(key); err != nil || value != "1" {
+				t.Fatalf("%s: %q %v", key, value, err)
+			}
+		}
+		if err := errors.Join(s.DeleteArchiveFinalizationJob(id), s.DeleteArchiveRefreshJob(id)); err != nil {
+			t.Fatal(err)
+		}
+		if removed, err := s.DeleteSettingsWithoutArchiveRefresh(prefix); err != nil || removed != 2 {
+			t.Fatalf("removed %d %v once the jobs are gone, want 2", removed, err)
+		}
+		if _, err := s.DeleteSettingsWithoutArchiveRefresh(""); err == nil {
+			t.Fatal("an empty prefix would delete every setting")
+		}
+		if err := s.DeleteSetting(other); err != nil {
+			t.Fatal(err)
+		}
+	})
 
 	t.Run("completion single winner", func(t *testing.T) {
 		now := time.Now().UTC()

@@ -51,6 +51,11 @@ export const CSV_DRIVEN_SHAPE_ID = 'csv-driven'
 /** Why a group of one device offers no load stages. */
 export const SINGLE_DEVICE_STAGES_NOTE = 'This group runs one device, so load stages do not apply to it: the device starts at the group’s start offset and runs to the end of the run.'
 
+/** The same for a group whose saved stages lock its ramps; wayOut says how the author removes them there. */
+export function singleDeviceHeldStagesNote(wayOut: string): string {
+  return `${SINGLE_DEVICE_STAGES_NOTE} Its saved stages are kept for when it runs more devices; until they are removed, the ramps are off. ${wayOut}`
+}
+
 /** Added to an initialization option that a group of devices does not offer. */
 export function groupInitUnavailableNote(group: { deviceCount?: number; singleDevice?: boolean }): string {
   return group.deviceCount ? ' (not with a device list)' : group.singleDevice ? ' (not with one device)' : ''
@@ -63,6 +68,8 @@ interface DeviceGroupFields {
   initialization?: string
   /** Set by resolveDeviceGroup: an Appium group of one VUser and no device list. */
   singleDevice?: boolean
+  /** What the source run reported of its Appium group: it has no device list. */
+  singleDeviceCount?: number
   /** Set by resolveDeviceGroup: how many devices the group's effective list names. */
   deviceCount?: number
   deviceCountFromOverride?: boolean
@@ -99,7 +106,8 @@ function resolveSingleDevice<T extends DeviceGroupFields>(group: T, layers: Pick
  * it, which the controller drops as well. Without the script's config the
  * count a run reported (deviceCount) stands, unless an override row holds a
  * list, or held the run's and is gone: then only the controller knows, and
- * the author's count is sent for it to check. A group of one device without a
+ * the author's count is sent for it to check. A run that reported
+ * singleDeviceCount says in the same way that its script has no list. A group of one device without a
  * list is resolveSingleDevice's. Any other group comes back as it was.
  */
 export function resolveDeviceGroup<T extends DeviceGroupFields>(group: T, { protocol, group: groupRow, scenario, script, shaped, scenarioMode }: {
@@ -111,7 +119,7 @@ export function resolveDeviceGroup<T extends DeviceGroupFields>(group: T, { prot
   shaped: boolean
   scenarioMode?: string
 }): T {
-  const known = deviceCount(protocol, { group: groupRow, scenario, script })
+  const known = deviceCount(protocol, { group: groupRow, scenario, script }) ?? (group.singleDeviceCount && !group.deviceCountFromOverride ? 0 : undefined)
   if (known === undefined && group.deviceCountFromOverride) {
     const unknown = { ...group, deviceCountUnknown: true }
     delete unknown.deviceCount

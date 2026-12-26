@@ -665,10 +665,10 @@ func deviceExperienceAppValue(device DeviceExperienceDevice, value string) strin
 }
 
 // deviceExperienceStatus is a device's status: it ran (and where else), or
-// why its session never started.
+// why its session never started, without the driver's words.
 func deviceExperienceStatus(device DeviceExperienceDevice) string {
 	if !device.Started {
-		return "Never started: " + strings.TrimSpace(device.FailureReason)
+		return "Never started: " + cmp.Or(plainDeviceFailureReason(device), deviceNoErrorRecorded)
 	}
 	var also []string
 	if len(device.OtherLabels) > 0 {

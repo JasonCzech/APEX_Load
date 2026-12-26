@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const baselineComparisonRuleVersion = "baseline-comparison-v4"
+const baselineComparisonRuleVersion = "baseline-comparison-v5"
 const maxBaselineComparisonWindows = 128
 const maxBaselineComparisonCells = 4096
 

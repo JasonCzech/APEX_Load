@@ -25,6 +25,8 @@ type deviceGatesHarness struct {
 	// of the controller does; putLost drops the change too.
 	putStatus int
 	putLost   bool
+	// shell runs the script instead of sh.
+	shell string
 	// mu orders the stand-in controller's handler with the test: the handler
 	// holds it, and exec takes it before and after each run of the script.
 	mu sync.Mutex
@@ -101,7 +103,11 @@ func (h *deviceGatesHarness) run(args ...string) string {
 }
 
 func (h *deviceGatesHarness) exec(args ...string) (string, error) {
-	cmd := exec.Command("sh", append([]string{"gates.sh"}, args...)...)
+	shell := h.shell
+	if shell == "" {
+		shell = "sh"
+	}
+	cmd := exec.Command(shell, append([]string{"gates.sh"}, args...)...)
 	cmd.Dir = h.dir
 	cmd.Env = append(os.Environ(), "APEXLOAD_API="+h.url, "APEXLOAD_API_KEY=test", "APEXLOAD_SCENARIO_ID=sc1",
 		"APEXLOAD_GATES_STATE=", "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1")
@@ -251,5 +257,79 @@ func TestDeviceGatesScriptNamesAGoneGroupAfterAProxyError(t *testing.T) {
 	}
 	if out := h.run("Phone", "Launch app", "2000", "10", "Tap"); strings.Contains(out, note) {
 		t.Fatalf("the script says it again after a saved run:\n%s", out)
+	}
+}
+
+// A mistyped group name, or the old one after a rename, would get rules that
+// fail every build while the real group has none.
+func TestDeviceGatesScriptRefusesAGroupTheScenarioLacks(t *testing.T) {
+	for _, shell := range []string{"sh", "bash", "dash"} {
+		t.Run(shell, func(t *testing.T) {
+			if _, err := exec.LookPath(shell); err != nil {
+				t.Skipf("no %s", shell)
+			}
+			h := newDeviceGatesHarness(t, "iPad", "API")
+			h.shell = shell
+			h.run("iPad", "Launch app", "1500", "20", "Open the order")
+			statePath := filepath.Join(h.dir, "apexload-device-gates.sc1.json")
+			before, err := os.ReadFile(statePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.setGroups("iPad Air", "API")
+
+			for _, group := range []string{"iPad", "ipad air", ""} {
+				out, err := h.exec(group, "Launch app", "1500", "20", "Open the order")
+				if err == nil || !strings.Contains(out, "The scenario has no group "+group+", so nothing was changed. Its groups:\niPad Air\nAPI\n") {
+					t.Fatalf("group %q is not refused: %v\n%s", group, err, out)
+				}
+				if len(h.rules()) != 6 || !h.has("iPad", "Open the order", "minimum_count") {
+					t.Fatalf("the refused run changed the rules: %v", h.rules())
+				}
+				after, err := os.ReadFile(statePath)
+				if err != nil || string(after) != string(before) {
+					t.Fatalf("the refused run changed the state file: %v\n%s", err, after)
+				}
+				if _, err := os.Stat(statePath + ".next"); !os.IsNotExist(err) {
+					t.Fatalf("the refused run left a pending file: %v", err)
+				}
+			}
+
+			h.run("iPad Air", "Launch app", "1500", "20", "Open the order")
+			if h.has("iPad", "Open the order", "") || !h.has("iPad Air", "Open the order", "minimum_count") || len(h.rules()) != 6 {
+				t.Fatalf("rules after the run with the right name: %v", h.rules())
+			}
+		})
+	}
+}
+
+// A scenario saved through the API can have groups without a name. A run names
+// them after their script, but the script here goes by the scenario's names.
+func TestDeviceGatesScriptNamesGroupsWithoutAName(t *testing.T) {
+	for _, shell := range []string{"sh", "bash", "dash"} {
+		t.Run(shell, func(t *testing.T) {
+			if _, err := exec.LookPath(shell); err != nil {
+				t.Skipf("no %s", shell)
+			}
+			h := newDeviceGatesHarness(t)
+			h.shell = shell
+			h.scenario["groups"] = []any{
+				map[string]any{"script_id": "a"}, map[string]any{"name": ""}, map[string]any{"name": "API"},
+			}
+			const list = " Its groups:\n(no name)\n(no name)\nAPI\nA group without a name needs one in the scenario before it can have gates.\n"
+			for _, group := range []string{"iPad", ""} {
+				out, err := h.exec(group, "Launch app", "1500", "20", "Open the order")
+				if err == nil || !strings.Contains(out, list) || strings.Contains(out, "null") {
+					t.Fatalf("group %q: %v\n%s", group, err, out)
+				}
+				if len(h.rules()) != 0 {
+					t.Fatalf("the refused run wrote rules: %v", h.rules())
+				}
+			}
+			h.run("API", "Launch app", "1500", "20", "Open the order")
+			if !h.has("API", "Open the order", "minimum_count") {
+				t.Fatalf("rules of the named group: %v", h.rules())
+			}
+		})
 	}
 }

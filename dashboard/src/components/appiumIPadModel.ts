@@ -144,14 +144,15 @@ export function ipadAppIDFollows(config: AppiumConfig): boolean {
  * The config with the app's bundle id written as appium:bundleId. An App ID
  * that named the same app follows it, but a cleared field never removes the
  * App ID: it is then the one from before the field was edited, and follows
- * the next value typed if it followed the field before.
+ * the next value typed if it followed the field before. One that did not
+ * follow then stays, also when the text typed passes through it.
  */
 export function withIPadBundleID(config: AppiumConfig, text: string, edited?: { appID?: string; follows: boolean }): AppiumConfig {
   const value = written(text)
   let next = withCapability(config, 'bundleId', value)
   const id = config.app?.id
   const before = capabilityText(config.capabilities, 'bundleId')
-  if (id && (before === id || (before === '' && edited?.follows))) {
+  if (id && (edited ? edited.follows && (before === id || before === '') : before === id)) {
     next = { ...next, app: appiumAppWith(config.app, { id: value ?? (edited?.appID || id) }) }
   }
   return ipadBundleID(config) ? next : withLocalProvider(next)

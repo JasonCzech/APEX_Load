@@ -3073,6 +3073,13 @@ func (o *sqliteStoreOverlay) DeleteSetting(a0 string) error {
 	return o.base().DeleteSetting(a0)
 }
 
+func (o *sqliteStoreOverlay) DeleteSettingsWithoutArchiveRefresh(a0 string) (int64, error) {
+	if fake, ok := o.fake.(interface{ DeleteSettingsWithoutArchiveRefresh(string) (int64, error) }); ok {
+		return fake.DeleteSettingsWithoutArchiveRefresh(a0)
+	}
+	return o.base().DeleteSettingsWithoutArchiveRefresh(a0)
+}
+
 func (o *sqliteStoreOverlay) DeleteTerminalExecutionPlanScheduleOccurrencesBefore(a0 time.Time, a1 int) (int64, error) {
 	if fake, ok := o.fake.(interface {
 		DeleteTerminalExecutionPlanScheduleOccurrencesBefore(time.Time, int) (int64, error)

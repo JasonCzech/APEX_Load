@@ -107,9 +107,9 @@ type iosApp struct {
 	// (zero then).
 	leftAt time.Time
 	// behind are the watched apps that the script left for another one
-	// (app_state_behind.go), exit is a crash of one of them that a read of the
-	// log for another app showed, and unasked counts the checks since one was
-	// asked about.
+	// (app_state_behind.go), and unasked counts the checks since one was asked
+	// about. exit is an end of this app that a read of the log for another one
+	// showed (noteExits).
 	behind  []iosApp
 	exit    appExit
 	unasked int
@@ -117,8 +117,10 @@ type iosApp struct {
 	// memory only. resumed is an app that came back from the background and was
 	// not compared with it yet, cold a launch of it that started a new process
 	// after all, and startedAgain that its counted crash needs no restart
-	// (app_state_behind.go).
+	// (app_state_behind.go). cameBack: it was away and came back to the front
+	// since process was read, so it may have another one by now.
 	process      int
+	cameBack     bool
 	resumed      *resumedApp
 	cold         *launchOutcome
 	startedAgain bool
@@ -272,6 +274,9 @@ func (s *iosApp) note(state int, asked, now time.Time) (again bool, err error) {
 			// Something else started it again: a new process.
 			s.pid, s.frozenAt, s.leftAt = 0, time.Time{}, time.Time{}
 		}
+		if s.process != 0 && state == appStateForeground && s.state != appStateForeground {
+			s.cameBack = true
+		}
 		s.state, s.closedAt, s.ended, s.unread = state, time.Time{}, false, false
 		if alive := asked.Add(-frontAnswerLag); alive.After(s.aliveFrom) {
 			s.aliveFrom = alive
@@ -296,7 +301,7 @@ func (s *iosApp) note(state int, asked, now time.Time) (again bool, err error) {
 	}
 	s.goneAt = time.Time{}
 	front := s.state == appStateForeground
-	s.process, s.startedAgain = 0, false
+	s.process, s.cameBack, s.startedAgain = 0, false, false
 	s.state, s.pid, s.frozenAt, s.leftAt = appStateNotRunning, 0, time.Time{}, time.Time{}
 	if !front {
 		// iPadOS ends apps in the background as it needs their memory, so
@@ -429,10 +434,7 @@ func (a *Appium) backgroundCrash(ctx context.Context, s *iosApp) []crashEvent {
 	if !a.readsStopReason() {
 		return nil
 	}
-	exit := s.exit
-	if s.exit = (appExit{}); !exit.crashed {
-		exit = a.stopReason(ctx, s.name, s.aliveFrom)
-	}
+	exit := a.stopReason(ctx, s.name, s.aliveFrom)
 	if !exit.crashed {
 		return nil
 	}
@@ -569,6 +571,10 @@ func (a *Appium) followAppControl(action *protocol.Action, commandErr error, lau
 	}
 	if brought == "" && s.state == appStateForeground && !sent.IsZero() && a.settleMode(action) == SettleNone {
 		s.unsure = sent
+	}
+	if goesAndComesBack(action) {
+		// Until the comparison after it, which may get no answer.
+		s.cameBack = true
 	}
 	s.resumed = resumed
 }

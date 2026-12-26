@@ -308,9 +308,19 @@ describe('DeviceExperienceArea', () => {
 
   it('leads with a device session that never opened', async () => {
     api.sessions.mockResolvedValue(evidence(true))
-    const device = { name: 'Mobile, VUser 1', session_key: '1.TW9iaWxl', group: 'Mobile', vuser_id: 1, started: false, failure_reason: 'start the appium session: WebDriverAgent (the helper app) did not start. Appium: Jane’s iPad', steps: 1, failed_steps: 1, evidence: { videos: 0, screenshots: 0, logs: 0 } }
+    const device = { name: 'Mobile, VUser 1', session_key: '1.TW9iaWxl', group: 'Mobile', vuser_id: 1, started: false, failure_reason: 'start the appium session: WebDriverAgent (the helper app) did not start. Appium: Jane’s iPad', failure_reason_plain: 'WebDriverAgent (the helper app) did not start: unlock the iPad, check it trusts the Mac, that Developer Mode is on and that signing is set up', steps: 1, failed_steps: 1, evidence: { videos: 0, screenshots: 0, logs: 0 } }
     await renderArea({ ...report, device_experience: { devices: [device] } } as unknown as RunArchiveReport)
-    expect(container.querySelector('[data-testid="device-answer"]')?.textContent).toBe('The iPad’s session never opened: WebDriverAgent (the helper app) did not start. Nothing was measured on it.')
+    expect(container.querySelector('[data-testid="device-answer"]')?.textContent).toBe('The iPad’s session never opened: WebDriverAgent (the helper app) did not start: unlock the iPad, check it trusts the Mac, that Developer Mode is on and that signing is set up. Nothing was measured on it.')
+  })
+
+  it('says when a step’s failures put it first, as the rows are ordered', async () => {
+    api.sessions.mockResolvedValue(evidence(true))
+    const device = { name: 'iPad', session_key: 's', group: 'Mobile', vuser_id: 1, started: true, steps: 45, failed_steps: 3, evidence: { videos: 0, screenshots: 0, logs: 0 } }
+    const timing = (step: string, count: number, failed: number, ui_p95_ms: number) => ({ device: 'iPad', session_key: 's', step, count, failed, ui_p50_ms: 1, ui_p95_ms })
+    await renderArea({ ...report, device_experience: { devices: [device], timings: [timing('Once', 15, 1, 100), timing('Slow', 15, 0, 9000), timing('Twice', 15, 2, 50)] } } as unknown as RunArchiveReport)
+    const table = container.querySelector('[aria-label="Step timings table"]')!
+    expect(Array.from(table.querySelectorAll('tbody th')).map(cell => cell.textContent)).toEqual(['Twice', 'Slow', 'Once'])
+    expect(table.querySelector('caption')?.textContent).toContain('those that failed or timed out in more than 1 run in 20 (and more than once, unless every run failed), then those over their target, then the slowest.')
   })
 
   it('shows a viewer the lanes and timings and says the video needs editor access', async () => {

@@ -1097,13 +1097,16 @@ func (s *SQLiteStore) completeArchiveFinalization(testID string, intentToken str
 			return false, err
 		}
 	}
-	if notification != nil {
+	announce := identity == nil || !identity.AnnounceNothing
+	if notification != nil && announce {
 		if err := s.commitTelemetryNotificationPublicationTx(tx, testID, durableProjectID, record.ManifestSHA256, *notification); err != nil {
 			return false, err
 		}
 	}
-	if err := enqueueConfluencePublicationTx(tx, testID, durableProjectID); err != nil {
-		return false, err
+	if announce {
+		if err := enqueueConfluencePublicationTx(tx, testID, durableProjectID); err != nil {
+			return false, err
+		}
 	}
 	if firstPublication {
 		if err := enqueueReportAutoOutputsTx(tx, testID, durableProjectID); err != nil {
@@ -1158,4 +1161,24 @@ func archivePublicationPointer(record *RunArchiveRecord) string {
 		return uri
 	}
 	return strings.TrimSpace(record.ArchivePath)
+}
+
+// DeleteSettingsWithoutArchiveRefresh deletes the settings named prefix and a
+// refresh token when neither a refresh nor a finalization job has that token
+// any more. A setting written after its refresh job is never deleted early.
+func (s *SQLiteStore) DeleteSettingsWithoutArchiveRefresh(prefix string) (int64, error) {
+	if strings.TrimSpace(prefix) == "" {
+		return 0, errors.New("a settings prefix is required")
+	}
+	// substr, not a range: a PostgreSQL collation may order punctuation otherwise.
+	length := len([]rune(prefix))
+	result, err := s.db.Exec(fmt.Sprintf(`DELETE FROM app_settings
+		WHERE substr(app_settings.key, 1, %d) = ?
+		  AND NOT EXISTS (SELECT 1 FROM archive_refresh_jobs r WHERE r.intent_token = substr(app_settings.key, %d))
+		  AND NOT EXISTS (SELECT 1 FROM archive_finalization_jobs j WHERE j.refresh_token = substr(app_settings.key, %d))`,
+		length, length+1, length+1), prefix)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

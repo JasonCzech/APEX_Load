@@ -1951,7 +1951,7 @@ nor the reading of the log is part of the step's time.
   `mobile: backgroundApp` with a time has it in the background, and the same step then starts
   it again before APEX asks. On your own Appium server with the XCUITest driver, APEX
   compares the app's process before and after such a step. If it is a new process, a warm
-  launch is counted as a cold one, with the warning `appium_launch_mode_mismatch`. If iOS
+  launch is counted as a cold one, with the warning `appium_launch_mode_mismatch`. One case is decided differently: when the app had left the front and come back since APEX last read its process, and the iPad does not name the process again before the launch, the launch counts as cold only if iOS logged that the app ended. If the log does not show it or cannot be read, the launch stays warm, without a warning. If iOS
   logged a crash, the step fails with `app_crash:`, also when the launch itself failed because
   its screen did not come.
 - **Crashes that APEX can miss.** The process cannot be compared on a device cloud, when the
@@ -2158,7 +2158,7 @@ run archive.
   step's screenshot show the date. After that the download
   answers that the evidence has expired, and APEX deletes the files from the run archive, on
   disk or in object storage (it checks every hour, a limited number of runs at a time, and
-  not in the first hour after the controller starts). This happens even when archive
+  not in the first hour after an upgraded controller first starts). This happens even when archive
   retention is switched off. An administrator can keep the files instead, for all runs
   (`-1`) or, with a compliance policy, for some. The
   rest of the run stays, a saved comparison still works, and the archive's integrity check
@@ -3152,13 +3152,18 @@ its losses are spread over many steps. A transaction does not show which of its 
 had a screen that was already there, so when the number of such runs in the group could
 change the answer, the steps decide. In that case losses that are spread thinly over
 many steps, with no single step clearly worse, can still pass: check the step table's
-**Not timed** counts as well. When the report of a
+**Not timed** counts as well. When the steps decide, a step that clearly lost runs and has no
+step of the same name in the baseline, because it is new or was renamed, also leaves the
+response times **Not evaluated**. When the report of a
 run cannot be read, the response times of a group that ran on an iPad or iPhone on your own
 Appium server are **Not evaluated**, because nothing shows whether the devices were in the
 same conditions. The other way round, when the baseline lost clearly more runs than the
 current one, a slower P90 is **Regressed** only if the extra lost runs are few (up to about
 5% of the timed ones) and the P90 is also clearly slower than the baseline's P95.
-Otherwise there is no verdict, because those runs could explain the difference. A command-only step (one that never settles on a screen)
+Otherwise there is no verdict, because those runs could explain the difference. This
+covers only the step rows. The response times of the acceptance metrics, such as the default
+successful P95, are then still judged on the timed runs alone, as for HTTP rows, so they can
+read **Regressed** when the new build only fixed runs that timed out before. A command-only step (one that never settles on a screen)
 has no UI time and is not judged, but clearly more failed runs still do not pass. A launch step is judged only by **device launch p90**;
 when all its launches failed in one run it has no launch time there and is **Not
 evaluated**. Each baseline counts on its own: a requested device metric that no step
@@ -3735,7 +3740,7 @@ The report is arranged as questions, one section each:
 - **Errors** — error rate by class over time, the recurring error patterns and SOAP
   faults by code and category; the tab shows the largest population's error count, and
   **Show failed events** opens the Events card on every event with errors. A run with no
-  errors reads one line, such as "No errors in 31,972 requests and 31,963 transactions."
+  errors reads one line, such as "No errors in 31,972 requests and 31,963 transactions." For a device script the patterns give APEX's own short reason, because the Appium driver's words can name the device: read those in the **Device** tab.
 - **Infrastructure** — the load generators' resource peaks, UDP limits and HTTP/3
   preflight checks with their CPU, memory, network, disk and GC lanes; then the **System
   under test**: monitor and observability evidence and imported dashboards, or "No

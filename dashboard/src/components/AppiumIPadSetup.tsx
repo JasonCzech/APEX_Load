@@ -53,7 +53,7 @@ export default function AppiumIPadSetup({ config, connection, localChosen, capab
   const id = useId()
   const bundleField = useRef<HTMLInputElement>(null)
   // The App ID as the bundle ID field was entered: clearing the field brings it back. follows: typing changes both.
-  const edited = useRef<{ appID?: string; follows: boolean }>({ follows: false })
+  const edited = useRef<{ appID?: string; follows: boolean }>(undefined)
   const [usedAppID, setUsedAppID] = useState('')
   const provider = (config.provider?.name || '').trim().toLowerCase()
   const cloud = appiumDeviceCloud(provider)

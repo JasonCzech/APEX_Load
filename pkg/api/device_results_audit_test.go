@@ -39,7 +39,7 @@ func TestMoreNotTimedRunsHoldTheDeviceVerdict(t *testing.T) {
 	if out = compareLostRuns(lostRunsExperience(0, 105, 45, 790), lostRunsExperience(0, 150, 0, 780)); out.Verdict.Status != "passed" {
 		t.Fatalf("already there: %+v", out.Verdict)
 	}
-	if out.RuleVersion != "baseline-comparison-v4" {
+	if out.RuleVersion != "baseline-comparison-v5" {
 		t.Fatalf("rule %s", out.RuleVersion)
 	}
 }

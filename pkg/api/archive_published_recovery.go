@@ -80,7 +80,13 @@ func (tr *TestRunner) recoverUploadedArchiveWithoutSource(ctx context.Context, j
 		}
 		slog.Warn("could not tell which device files an interrupted publication deleted; the deletion gets no audit event", "test_id", job.TestID, "error", err)
 	}
+	marked, err := tr.deviceRetentionOnlyRefresh(job.RefreshToken)
+	if err != nil {
+		return true, err
+	}
+	deviceDeletionOnly = deviceDeletionOnly || marked
 	identity.RequireAdjunctRefresh = !deviceDeletionOnly
+	identity.AnnounceNothing = deviceDeletionOnly
 	if deviceDeletion != nil && canDrop {
 		if dropped, err := tr.dropHeldDeviceDeletion(ctx, job, test, deviceDeletionOnly); dropped || err != nil {
 			return true, err
@@ -97,7 +103,9 @@ func (tr *TestRunner) recoverUploadedArchiveWithoutSource(ctx context.Context, j
 		return true, err
 	}
 	if committed {
-		tr.forgetDeviceRetentionOnlyRefresh(job.RefreshToken)
+		if marked {
+			tr.forgetDeviceRetentionOnlyRefresh(job.RefreshToken)
+		}
 		tr.recordDeviceEvidenceDeletion(test, deviceDeletion)
 		tr.attachFinalizedRunArchive(job.TestID, record, identity)
 	}

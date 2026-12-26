@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import { LoadStageDraft, StoredScript, ScenarioDraftGroup, ScenarioMode, SystemInventoryGenerator } from '../types'
 import type { RuntimeSettingsOverride, ScenarioRuntimeSettingsDraft } from '../types/runtimeSettings'
@@ -39,7 +39,7 @@ import {
   stagePeakVUsers,
   type ObserverRoleClampSnapshot,
 } from './observerGroupModel'
-import { deviceCountText, groupInitUnavailableNote } from './deviceGroupModel'
+import { deviceCountText, groupInitUnavailableNote, singleDeviceHeldStagesNote } from './deviceGroupModel'
 
 interface Props {
   scenarioMode: ScenarioMode
@@ -247,6 +247,7 @@ export default function CreateTestGroupsEditor({
   legacyScenarioBlanketMs,
   draftScope,
 }: Props) {
+  const stagesNoteId = useId()
   const [runtimeGroupIndex, setRuntimeGroupIndex] = useState<number | null>(null)
   const [vuserDrafts, setVuserDrafts] = useState<Record<number, string>>({})
   // Preserves each staged group's pre-edit stage proportions while typing across
@@ -309,6 +310,9 @@ export default function CreateTestGroupsEditor({
       const rawVUsersDraft = vuserDrafts[idx]
       const protocol = scriptProtocol(scripts, group.scriptId)
       const authored = authoredGroups[idx] ?? group
+      // One device hides its group's stages; the draft still holds them, for when it runs more.
+      const heldStages = Boolean(group.singleDevice && !group.stages?.length && authored.stages?.length)
+      const heldStagesNoteId = heldStages ? `${stagesNoteId}-${idx}` : undefined
       const parsedDraftVUsers = rawVUsersDraft !== undefined ? Number(rawVUsersDraft) : undefined
       const draftVUsersInvalid = rawVUsersDraft !== undefined && (
         rawVUsersDraft.trim() === ''
@@ -376,6 +380,7 @@ export default function CreateTestGroupsEditor({
                 type="number"
                 value={rawVUsersDraft ?? String(group.vusers)}
                 aria-invalid={draftVUsersInvalid ? true : undefined}
+                aria-describedby={heldStagesNoteId}
                 onChange={(event) => {
                   const raw = event.target.value
                   setVuserDrafts(current => ({ ...current, [idx]: raw }))
@@ -383,13 +388,13 @@ export default function CreateTestGroupsEditor({
                   const parsed = Number(raw)
                   if (!Number.isFinite(parsed) || parsed < 1) return
                   const nextVUsers = clampVUsersForRole(parsed, group.role, protocol, 1)
-                  if (stagePeak > 0 && group.stages?.length) {
-                    const baseline = stageScalingBaselines.current.get(idx) ?? group.stages
+                  if (stagePeakVUsers(authored.stages) > 0 && authored.stages?.length) {
+                    const baseline = stageScalingBaselines.current.get(idx) ?? authored.stages
                     if (!stageScalingBaselines.current.has(idx)) {
-                      stageScalingBaselines.current.set(idx, group.stages)
+                      stageScalingBaselines.current.set(idx, authored.stages)
                     }
                     const scaledStages = scaleGroupStagesToPeak(baseline, nextVUsers)
-                    const stagesChanged = !sameStageTargetValues(scaledStages, group.stages)
+                    const stagesChanged = !sameStageTargetValues(scaledStages, authored.stages)
                     onUpdateGroup(idx, {
                       vusers: nextVUsers,
                       ...(stagesChanged ? { stages: scaledStages } : {}),
@@ -424,6 +429,8 @@ export default function CreateTestGroupsEditor({
               className="narrow"
               label="Ramp-up"
               value={group.rampUp}
+              disabled={heldStages}
+              describedBy={heldStagesNoteId}
               allowEmpty
               compact
               onChange={(value) => onUpdateGroup(idx, { rampUp: value })}
@@ -432,6 +439,8 @@ export default function CreateTestGroupsEditor({
               className="narrow"
               label="Ramp-down"
               value={group.rampDown}
+              disabled={heldStages}
+              describedBy={heldStagesNoteId}
               allowEmpty
               compact
               onChange={(value) => onUpdateGroup(idx, { rampDown: value })}
@@ -485,6 +494,7 @@ export default function CreateTestGroupsEditor({
               </select>
               {group.role === 'observer' && !group.deviceCount && <small>Observer canaries are capped at {observerMaxVUsers(protocol)} VUsers.</small>}
             </label>
+            {heldStages && <p id={heldStagesNoteId} className="groups-note group-stages-note" role="note">{singleDeviceHeldStagesNote('To remove them, edit the scenario and start a new run from it.')}</p>}
             <div className="group-placement-row">
               <GroupPlacementEditor
                 assignment={group.assignment}

@@ -857,6 +857,12 @@ func TestLostDeviceRunsHoldTheResponseTimes(t *testing.T) {
 		steps[0].already = orderAlready
 		return steps
 	}
+	// Home's one step finds its screen already there in half of its runs; Order has one step.
+	withHome := func(name string, untimed int64) []step {
+		return []step{{device: 1, name: "Home", runs: 300, already: 150, transaction: "Home"}, {device: 1, name: name, runs: 150, untimed: untimed, transaction: "Order"}}
+	}
+	const unmatched = "Runs failed or were not timed in a step that the baseline does not have by that name: "
+	const unmatched45 = unmatched + "45 of 150 (30.0%), for step Open order on all devices of group devices. The step is new or was renamed, so the baseline's share is not known"
 	const orderLost20 = lostRuns + "20 of 150 (13.3%) against 0 of 150 (0.0%), for transaction Order on all devices of group devices."
 	many := func(untimed int64) []step {
 		return []step{{device: 1, name: "Open order", runs: 2000, untimed: untimed}}
@@ -926,7 +932,21 @@ func TestLostDeviceRunsHoldTheResponseTimes(t *testing.T) {
 		"one already there before, another transaction's step lost runs": {identities: []string{"Order"}, current: two("Order", "Browse", 0, 45), baseline: alreadyThere(two("Order", "Browse", 0, 0), 1)},
 		"one already there, the chosen transaction's step lost runs": {identities: []string{"Browse"}, current: alreadyThere(two("Order", "Browse", 0, 45), 1), baseline: two("Order", "Browse", 0, 0),
 			reason: lostRuns + "45 of 150 (30.0%) against 0 of 150 (0.0%), for step Search"},
-		"already there before, failed now":                {identities: []string{"Order"}, transaction: "Order", current: open(45, 0), baseline: alreadyThere(open(0, 0), 45), reason: failedRuns + "45 of 150"},
+		"already there before, failed now": {identities: []string{"Order"}, transaction: "Order", current: open(45, 0), baseline: alreadyThere(open(0, 0), 45), reason: failedRuns + "45 of 150"},
+		// Home's screen is always already there, so the steps decide for Order.
+		"a renamed step lost runs":         {current: withHome("Open order", 45), baseline: withHome("Open the order", 0), reason: unmatched45},
+		"a renamed step lost runs, chosen": {identities: []string{"Order"}, current: withHome("Open order", 45), baseline: withHome("Open the order", 0), reason: unmatched45},
+		// Whether the two names are one step is not known.
+		"a renamed step lost as many before": {current: withHome("Open order", 45), baseline: withHome("Open the order", 45), reason: unmatched45},
+		"a new step beside the others lost runs": {current: append(withHome("Open order", 0), step{device: 1, name: "Pay", runs: 150, untimed: 45, transaction: "Order", loops: 1}), baseline: withHome("Open order", 0),
+			reason: unmatched + "45 of 150 (30.0%), for step Pay"},
+		"a renamed step lost two runs":        {current: withHome("Open order", 2), baseline: withHome("Open the order", 0)},
+		"a renamed step lost none":            {current: withHome("Open order", 0), baseline: withHome("Open the order", 0)},
+		"a step only the baseline has":        {current: withHome("Open order", 0), baseline: withHome("Open the order", 45)},
+		"the same step lost runs beside Home": {current: withHome("Open order", 45), baseline: withHome("Open order", 0), reason: lostRuns + "45 of 150 (30.0%) against 0 of 150 (0.0%), for step Open order"},
+		// Without screens already there the transaction decides by itself.
+		"a renamed step, none already there": {transaction: "Order", current: open(0, 45), baseline: []step{{device: 1, name: "Open the order", runs: 150}},
+			reason: lostRuns + "45 of 150 (30.0%) against 0 of 150 (0.0%), for transaction Order"},
 		"an HTTP group of the same name is judged":        {mergedHTTP: true, protocols: []string{"http"}, identities: []string{"Order"}, current: tenSteps(2, 0), baseline: tenSteps(0, 0)},
 		"an HTTP group of the same name, both are judged": {mergedHTTP: true, identities: []string{"Order"}, current: tenSteps(2, 0), baseline: tenSteps(0, 0), reason: orderLost20},
 		"ten steps lost as many before":                   {current: tenSteps(2, 0), baseline: tenSteps(2, 0)},

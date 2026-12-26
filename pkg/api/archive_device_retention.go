@@ -65,6 +65,10 @@ const (
 	// maxDeviceEvidenceRunsSkipped bounds the runs one sweep reads only to
 	// find that they do not fit next to the old copies.
 	maxDeviceEvidenceRunsSkipped = 25
+	// maxDeviceEvidenceRunsFailed bounds the failed publications of one sweep.
+	// They do not count towards the runs above, but each may have copied most
+	// of an archive.
+	maxDeviceEvidenceRunsFailed = 10
 	// deviceEvidenceFreeSpaceCopies and deviceEvidenceFreeSpaceReserve are
 	// the free disk a deletion needs before it starts: this many times the
 	// copy it writes, plus the reserve for the runs in progress.
@@ -82,6 +86,8 @@ var maxDeviceEvidencePendingBytes int64 = 5 << 30
 var (
 	errDeviceDeletionNoRoom  = errors.New("not enough free disk to rewrite the archive safely")
 	errDeviceDeletionPending = errors.New("enough old archive copies are waiting to be removed")
+	// errDeviceDeletionNotDue stops a publication that would delete nothing.
+	errDeviceDeletionNotDue = errors.New("no device files of this run may be deleted now")
 )
 
 // envDeviceEvidenceRetentionDays overrides the setting from the controller's
@@ -160,46 +166,79 @@ func archiveCompliancePolicy(policy ArchiveRetentionPolicy) bool {
 	return class != "" && !strings.EqualFold(class, "standard")
 }
 
-// deviceRetentionMarkerDir holds, under the archive root, a marker per
-// refresh that only deletes device files, named by its refresh token. The
-// token stays the same over retries and restarts; a later change to the run
-// (a test note) replaces it, and that refresh writes the adjuncts again.
+// deviceRetentionMarkKey starts the name of the setting that marks a refresh
+// that only deletes device files; its refresh token ends it. It is in the
+// database, so a controller with another archive root that takes the refresh
+// over sees it. The token stays the same over retries and restarts; a later
+// change to the run (a test note) replaces it, and that refresh writes the
+// adjuncts again.
+const deviceRetentionMarkKey = "archive.device_retention.refresh."
+
+// deviceRetentionMarkerDir holds, under the archive root, the first pass file
+// and the marks of an earlier build, a file named by its refresh token each.
+// They are still read, never written.
 const deviceRetentionMarkerDir = "_device_retention"
 
-func (tr *TestRunner) deviceRetentionMarker(refreshToken string) (string, bool) {
-	if validateArchiveIntentToken(refreshToken) != nil {
-		return "", false
-	}
-	return filepath.Join(tr.runnerArchiveRoot(), deviceRetentionMarkerDir, refreshToken), true
-}
-
 // deviceRetentionOnlyRefresh reports a refresh that changes nothing but the
-// expired device files.
-func (tr *TestRunner) deviceRetentionOnlyRefresh(refreshToken string) bool {
-	path, ok := tr.deviceRetentionMarker(refreshToken)
-	if !ok {
-		return false
+// expired device files. A failed read is an error: taken for another change,
+// the run would be announced.
+func (tr *TestRunner) deviceRetentionOnlyRefresh(refreshToken string) (bool, error) {
+	if validateArchiveIntentToken(refreshToken) != nil {
+		return false, nil
 	}
-	_, err := os.Lstat(path)
-	return err == nil
+	if _, err := os.Lstat(filepath.Join(tr.runnerArchiveRoot(), deviceRetentionMarkerDir, refreshToken)); err == nil {
+		return true, nil
+	}
+	if tr.settingsStore == nil {
+		return false, nil
+	}
+	mark, err := tr.settingsStore.GetSetting(deviceRetentionMarkKey + refreshToken)
+	if err != nil {
+		return false, fmt.Errorf("read whether a refresh only deletes device files: %w", err)
+	}
+	return mark != "", nil
 }
 
 func (tr *TestRunner) markDeviceRetentionOnlyRefresh(refreshToken string) error {
-	path, ok := tr.deviceRetentionMarker(refreshToken)
-	if !ok {
-		return errors.New("invalid archive refresh token")
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := validateArchiveIntentToken(refreshToken); err != nil {
 		return err
 	}
-	return os.WriteFile(path, nil, 0o600)
+	if tr.settingsStore == nil {
+		return errors.New("no settings store")
+	}
+	return tr.settingsStore.SaveSetting(deviceRetentionMarkKey+refreshToken, "1")
 }
 
+// forgetDeviceRetentionOnlyRefresh removes the mark of a refresh that is done
+// or dropped. One it cannot remove goes with forgetStaleDeviceRetentionMarks.
 func (tr *TestRunner) forgetDeviceRetentionOnlyRefresh(refreshToken string) {
-	if path, ok := tr.deviceRetentionMarker(refreshToken); ok {
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			slog.Warn("could not remove a device retention marker", "error", err)
-		}
+	if validateArchiveIntentToken(refreshToken) != nil {
+		return
+	}
+	err := os.Remove(filepath.Join(tr.runnerArchiveRoot(), deviceRetentionMarkerDir, refreshToken))
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	if settings, ok := tr.settingsStore.(interface{ DeleteSetting(string) error }); ok {
+		err = errors.Join(err, settings.DeleteSetting(deviceRetentionMarkKey+refreshToken))
+	}
+	if err != nil {
+		slog.Warn("could not remove a device retention mark", "error", err)
+	}
+}
+
+// forgetStaleDeviceRetentionMarks removes the marks whose refresh is gone in
+// another way: the run was deleted, a later change replaced the refresh, or
+// the controller stopped before it removed the mark.
+func (tr *TestRunner) forgetStaleDeviceRetentionMarks() {
+	store, ok := tr.archiveStore.(interface {
+		DeleteSettingsWithoutArchiveRefresh(string) (int64, error)
+	})
+	if !ok {
+		return
+	}
+	if _, err := store.DeleteSettingsWithoutArchiveRefresh(deviceRetentionMarkKey); err != nil {
+		slog.Warn("could not remove old device retention marks", "error", err)
 	}
 }
 
@@ -209,10 +248,60 @@ func isArchiveSpaceError(err error) bool {
 		errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
 }
 
+// deviceDeletionAdmittedKey marks the context of the sweep's own publications.
+type deviceDeletionAdmittedKey struct{}
+
+// admitDeviceRetentionPublication checks a deletion-only publication before it
+// copies the archive. The sweep has checked its own already, without the old
+// copies its pass replaced, which are no extra use of the disk. One that was
+// interrupted reaches the ordinary retry worker, perhaps after a start or a
+// change of the settings, and on a fuller disk.
+func (tr *TestRunner) admitDeviceRetentionPublication(ctx context.Context, testID string) error {
+	if admitted, _ := ctx.Value(deviceDeletionAdmittedKey{}).(bool); admitted {
+		return nil
+	}
+	if tr.deviceDeletionWaits.Load() {
+		return errDeviceDeletionNotDue
+	}
+	due, err := tr.dueDeviceEvidence(ctx, testID)
+	if err != nil {
+		return err
+	}
+	if due == nil {
+		return errDeviceDeletionNotDue
+	}
+	pending, err := tr.supersededArchiveBytes()
+	if err != nil {
+		return err
+	}
+	return tr.admitDeviceDeletion(due.copyBytes, pending)
+}
+
+// abandonFailedDeviceRetentionPublication is for the ordinary retry workers:
+// a deletion-only publication that did not succeed is dropped rather than
+// tried again there, and the sweep starts it afresh. One that was only put
+// off is no failure. The caller holds the archive commit fence.
+func (tr *TestRunner) abandonFailedDeviceRetentionPublication(job *storage.ArchiveFinalizationJob, err error) error {
+	if err == nil || !tr.isExecutionLeader() {
+		return err
+	}
+	if only, readErr := tr.deviceRetentionOnlyRefresh(job.RefreshToken); !only {
+		return errors.Join(err, readErr)
+	}
+	abandoned := tr.abandonDeviceRetentionPublication(job)
+	if errors.Is(err, errDeviceDeletionNotDue) || errors.Is(err, errDeviceDeletionNoRoom) || errors.Is(err, errDeviceDeletionPending) {
+		slog.Info("an interrupted deletion of old device files is put off to a later pass", "test_id", job.TestID, "reason", err)
+		return abandoned
+	}
+	return errors.Join(err, abandoned)
+}
+
 // abandonDeviceRetentionPublication drops a publication that failed or may no
-// longer delete device files: its jobs, so the run does not read as finalizing and a later sweep
-// starts afresh, and its partial copy, so a full disk gets its space back.
-// The caller holds the archive commit fence.
+// longer delete device files: its jobs, so the run does not read as finalizing
+// and a later sweep starts afresh, and its partial copy, so a full disk gets
+// its space back. The removal of the copy and of its uploaded objects is
+// queued first: once the job is cancelled nothing else names them. The caller
+// holds the archive commit fence.
 func (tr *TestRunner) abandonDeviceRetentionPublication(job *storage.ArchiveFinalizationJob) error {
 	current, err := tr.archiveStore.GetRunArchive(job.TestID)
 	if err != nil {
@@ -227,6 +316,32 @@ func (tr *TestRunner) abandonDeviceRetentionPublication(job *storage.ArchiveFina
 	if pending == nil || pending.IntentToken != job.IntentToken {
 		return nil // committed, or replaced by another change
 	}
+	staging := filepath.Join(tr.runnerArchiveRoot(), "_publication", job.IntentToken)
+	catalogued := false
+	if current.ArchivePath != "" { // empty for an archive only in object storage
+		relative, err := filepath.Rel(staging, current.ArchivePath)
+		if err != nil {
+			return err
+		}
+		catalogued = !strings.HasPrefix(relative, "..")
+	}
+	if !catalogued {
+		// The job may still name the catalogued copy: only the private one is
+		// ever queued.
+		version := job.ArchiveRecord
+		version.ArchivePath = filepath.Join(staging, job.TestID)
+		version.ManifestPath = filepath.Join(version.ArchivePath, runArchiveManifestFileName)
+		uploaded := archiveRecordBackend(&version) != archiveBackendFilesystem && !sameArchivePublicationPointer(current, &version)
+		_, statErr := os.Lstat(staging)
+		if uploaded || !errors.Is(statErr, fs.ErrNotExist) {
+			if err := bindArchiveRecordToFinalizationVersion(&version, job.IntentToken); err != nil {
+				return err
+			}
+			if err := tr.enqueueArchiveVersionCleanup(job.ProjectID, &version); err != nil {
+				return err
+			}
+		}
+	}
 	if err := tr.cancelArchiveFinalizationJob(job.TestID); err != nil {
 		return err
 	}
@@ -234,22 +349,11 @@ func (tr *TestRunner) abandonDeviceRetentionPublication(job *storage.ArchiveFina
 		return err
 	}
 	tr.forgetDeviceRetentionOnlyRefresh(job.RefreshToken)
-	staging := filepath.Join(tr.runnerArchiveRoot(), "_publication", job.IntentToken)
-	if current.ArchivePath != "" { // empty for an archive only in object storage
-		relative, err := filepath.Rel(staging, current.ArchivePath)
-		if err != nil {
-			return err
-		}
-		if !strings.HasPrefix(relative, "..") {
-			return nil // the catalog names it
-		}
+	if catalogued {
+		return nil
 	}
 	if err := removeLocalArchiveDirectory(staging); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
-	}
-	// Objects already uploaded under the abandoned version go too.
-	if archiveRecordBackend(&job.ArchiveRecord) != archiveBackendFilesystem && !sameArchivePublicationPointer(current, &job.ArchiveRecord) {
-		return tr.enqueueArchiveVersionCleanup(job.ProjectID, &job.ArchiveRecord)
 	}
 	return nil
 }
@@ -321,7 +425,8 @@ var errCataloguedManifestGone = errors.New("the catalogued archive manifest is g
 
 // uploadedDeviceDeletion is what a version of a run's archive, uploaded
 // before its controller stopped, deletes from the catalogued one, nil when it
-// deletes nothing. only says that it changes nothing else.
+// deletes nothing. only says that it changes nothing else; it is told even
+// when the catalogued manifest cannot be read.
 func (tr *TestRunner) uploadedDeviceDeletion(ctx context.Context, testID string, uploaded *RunArchiveManifest, data []byte) (deletion *deviceEvidenceDeletion, only bool, err error) {
 	record := uploaded.DeviceEvidenceDeleted
 	if record == nil {
@@ -334,6 +439,10 @@ func (tr *TestRunner) uploadedDeviceDeletion(ctx context.Context, testID string,
 	if err != nil {
 		return nil, false, err
 	}
+	if replaced := strings.ToLower(strings.TrimSpace(current.ManifestSHA256)); replaced != "" && slices.Contains(record.ReplacedManifests, replaced) {
+		content, err := manifestContentDigest(data)
+		only = err == nil && content == record.ContentSHA256
+	}
 	catalogued, err := catalogArchiveManifest(ctx, current)
 	if err != nil {
 		gone := errors.Is(err, errRunArchiveUnreadable) && gcerrors.Code(err) == gcerrors.NotFound
@@ -343,7 +452,7 @@ func (tr *TestRunner) uploadedDeviceDeletion(ctx context.Context, testID string,
 		if gone {
 			err = fmt.Errorf("%w: %w", errCataloguedManifestGone, err)
 		}
-		return nil, false, err
+		return nil, only, err
 	}
 	names := slices.Clone(record.Files)
 	if before := catalogued.DeviceEvidenceDeleted; before != nil {
@@ -351,10 +460,6 @@ func (tr *TestRunner) uploadedDeviceDeletion(ctx context.Context, testID string,
 	}
 	if len(names) == 0 {
 		return nil, false, nil
-	}
-	if replaced := strings.ToLower(strings.TrimSpace(current.ManifestSHA256)); replaced != "" && slices.Contains(record.ReplacedManifests, replaced) {
-		content, err := manifestContentDigest(data)
-		only = err == nil && content == record.ContentSHA256
 	}
 	return newDeviceEvidenceDeletion(uploaded, names, record.RetentionDays), only, nil
 }
@@ -650,7 +755,7 @@ func (w *deviceEvidenceSweeper) tick(ctx context.Context, now time.Time) {
 	runWithOwnDeadline(ctx, deviceEvidenceSweepTimeout, w.server.deleteExpiredDeviceEvidence)
 }
 
-// deviceFirstPass is the file, next to the refresh markers under the archive
+// deviceFirstPass is the file, in deviceRetentionMarkerDir under the archive
 // root, that remembers over restarts when the first pass of a controller
 // version is due. A controller that never runs for an hour deletes too that
 // way. No refresh token has its name.
@@ -894,6 +999,7 @@ func (s *Server) deleteExpiredDeviceEvidence(ctx context.Context) {
 		return
 	}
 	tr := s.runner
+	tr.forgetStaleDeviceRetentionMarks()
 	settings := s.deviceEvidenceRetentionSettings()
 	if deviceEvidenceRetentionDays(settings) == keepDeviceEvidence {
 		return
@@ -903,7 +1009,7 @@ func (s *Server) deleteExpiredDeviceEvidence(ctx context.Context) {
 		slog.Warn("no expired device evidence is deleted in this pass: the old archive copies could not be listed", "error", err)
 		return
 	}
-	published, noRoom, waiting, large := 0, 0, 0, 0
+	published, failed, noRoom, waiting, large := 0, 0, 0, 0, 0
 	var largeRun string
 	var largeBytes int64
 	defer func() {
@@ -921,6 +1027,10 @@ func (s *Server) deleteExpiredDeviceEvidence(ctx context.Context) {
 	}()
 	for _, test := range tr.listOperationalTestSnapshots() {
 		if ctx.Err() != nil || published >= maxDeviceEvidenceRunsPerSweep {
+			return
+		}
+		if failed >= maxDeviceEvidenceRunsFailed {
+			slog.Warn("the other expired device evidence waits for the next pass: too many archives could not be republished in this one", "runs_failed", failed)
 			return
 		}
 		if !deviceEvidenceMayBeDue(settings, test) {
@@ -948,10 +1058,13 @@ func (s *Server) deleteExpiredDeviceEvidence(ctx context.Context) {
 			continue
 		}
 		pending += written
-		if done {
+		if done && err == nil {
 			published++
 		}
 		if err != nil {
+			if done {
+				failed++
+			}
 			slog.Warn("device evidence past its retention was not deleted yet; it is tried again", "test_id", test.ID, "error", err)
 		}
 		if isArchiveSpaceError(err) {
@@ -1085,8 +1198,8 @@ func existingParent(path string) string {
 
 // deleteRunDeviceEvidence deletes one run's expired device files, while
 // pending bytes of archive copies wait to be removed. It reports the bytes
-// of the copy it wrote, or did not have the room to write, and whether it
-// started a publication.
+// of the copy it left on disk, or did not have the room to write, and whether
+// it started a publication.
 func (tr *TestRunner) deleteRunDeviceEvidence(ctx context.Context, testID string, pending int64) (int64, bool, error) {
 	unlock := tr.lockArchiveCommitFence(testID)
 	defer unlock()
@@ -1115,21 +1228,31 @@ func (tr *TestRunner) deleteRunDeviceEvidence(ctx context.Context, testID string
 	if err != nil {
 		return 0, false, err
 	}
+	// Generation 1: no other change waits for this refresh. It is marked before
+	// anything else, or the retry worker would take it for a change to the run
+	// and announce it.
+	retentionOnly := refresh.Generation == 1
+	if retentionOnly {
+		if err := tr.markDeviceRetentionOnlyRefresh(refresh.IntentToken); err != nil {
+			_, dropErr := tr.archiveRefreshOutbox().DeleteArchiveRefreshJobIfToken(testID, refresh.IntentToken)
+			tr.forgetDeviceRetentionOnlyRefresh(refresh.IntentToken)
+			return 0, false, errors.Join(fmt.Errorf("mark a deletion-only refresh: %w", err), dropErr)
+		}
+	}
 	job, rebound, err := tr.archiveRefreshOutbox().RebindArchiveRefreshToFinalization(testID, refresh.IntentToken)
 	if err != nil || !rebound || job == nil {
 		return 0, false, err
 	}
-	// Generation 1: no other change waits for this refresh.
-	retentionOnly := refresh.Generation == 1
-	if retentionOnly {
-		if err := tr.markDeviceRetentionOnlyRefresh(job.RefreshToken); err != nil {
-			slog.Warn("could not mark a deletion-only refresh; it also writes the run's adjuncts again", "test_id", testID, "error", err)
-		}
-	}
 	// The job is synchronized from the store as it is processed.
+	if retentionOnly {
+		ctx = context.WithValue(ctx, deviceDeletionAdmittedKey{}, true)
+	}
 	if err := tr.processArchiveFinalizationJobUnderFence(ctx, job, due.test); err != nil {
 		if retentionOnly {
-			return due.copyBytes, true, errors.Join(err, tr.abandonDeviceRetentionPublication(job))
+			if abandonErr := tr.abandonDeviceRetentionPublication(job); abandonErr != nil {
+				return due.copyBytes, true, errors.Join(err, abandonErr)
+			}
+			return 0, true, err
 		}
 		tr.markArchiveFinalizationFailed(job.TestID, job.IntentToken, err)
 		return due.copyBytes, true, err

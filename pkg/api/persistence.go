@@ -2629,6 +2629,7 @@ func (tr *TestRunner) restoreManagedTestRuntime(test *ManagedTest) error {
 		return fmt.Errorf("stored test runtime settings could not be read: %s", test.storedRuntimeSettingsError)
 	}
 	adoptDeviceTransitionSLABuiltinForStoredTest(test)
+	adoptSingleDeviceInitForStoredTest(test)
 
 	// Legacy rows may contain plaintext runtime overrides even when they already
 	// have a compiled script snapshot. Convert those values (and unrecoverable

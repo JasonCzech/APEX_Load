@@ -142,7 +142,7 @@ import { useNavigationGuard, useNavigationGuardRunner, type NavigationGuard } fr
 import { useModalDialog } from '../hooks/useModalDialog'
 import { dialogBackdropProps } from './dialogBackdropProps'
 import { discardGuardedClose } from './runtime-settings/discardGuardedClose'
-import { deviceCountText, deviceGroupsProblem, groupInitUnavailableNote } from './deviceGroupModel'
+import { deviceCountText, deviceGroupsProblem, groupInitUnavailableNote, singleDeviceHeldStagesNote } from './deviceGroupModel'
 import { effectiveGroupVUsers, maxVUsersForRole, validateAggregateVUserDemand, validateGroupExecutionEnvelope } from './observerGroupModel'
 import { trafficProfileMappingForGroup, trafficProfilePeak } from './trafficProfilePreviewModel'
 import { effectiveRuntimeSection, isPartialRuntimeDraft, partialRuntimeOverrideFromDraft, runtimeRowCoversPath, upgradeRuntimeDraftToPartial } from './runtimeSettingsModel'
@@ -1520,6 +1520,7 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
     scenario && storedScenarioAsRun(scenario, id => scriptsById.get(id), {
       group: ref => mergeRuntimeSettingsForRun(ref.runtime_settings, overrides[groupOverrideKey(ref)]?.runtime_settings),
       scenario: runLevelRuntimeSettings(scenario, defaults),
+      vusers: ref => overrides[groupOverrideKey(ref)]?.vusers,
     })
   ), [scenario, scriptsById])
   const runScenario = useMemo(() => scenarioForRun(runDefaultOverrides, groupRunOverrides), [groupRunOverrides, runDefaultOverrides, scenarioForRun])
@@ -1672,6 +1673,14 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
   const editingGroupStagePeak = useMemo(
     () => editingGroup ? stagedGroupPeakVUsers(editingGroup) : undefined,
     [editingGroup],
+  )
+  // Whether the group runs one device at the count being typed, not yet applied.
+  const editingSingleDevice = useMemo(
+    () => Boolean(editingGroupKey && scenarioForRun(runDefaultOverrides, {
+      ...groupRunOverrides,
+      [editingGroupKey]: { ...groupRunOverrides[editingGroupKey], vusers: Number(groupEditDraft.vusers) },
+    })?.scripts.find(group => groupOverrideKey(group) === editingGroupKey)?.single_device),
+    [editingGroupKey, groupEditDraft.vusers, groupRunOverrides, runDefaultOverrides, scenarioForRun],
   )
   const groupEditBaseline = useMemo(
     () => editingGroup && scenario
@@ -4958,21 +4967,23 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                         value={groupEditDraft.vusers}
                         disabled={editingGroupStagePeak !== undefined}
                         aria-invalid={Boolean(groupEditEnvelopeError)}
-                        aria-describedby={groupEditEnvelopeError ? 'new-test-group-vusers-error' : undefined}
+                        aria-describedby={[groupEditEnvelopeError && 'new-test-group-vusers-error', editingGroupStagePeak !== undefined && 'new-test-group-stages-note'].filter(Boolean).join(' ') || undefined}
                         onChange={event => setGroupEditDraft(prev => ({ ...prev, vusers: event.target.value }))}
                       />
                     </label>}
                     {groupEditEnvelopeError && (
                       <p id="new-test-group-vusers-error" className="new-test-group-field-error" role="alert">{groupEditEnvelopeError}</p>
                     )}
-                    {editingGroupStagePeak !== undefined && !editingGroup.device_count && (
-                      <p className="new-test-inline-note">This staged group is fixed at its peak stage target of {editingGroupStagePeak} VUsers. Edit the scenario stages to change it.</p>
+                    {editingGroup.single_device_stages ? (
+                      <p id="new-test-group-stages-note" className="new-test-inline-note" role="note">{singleDeviceHeldStagesNote('VUsers is locked here too. To run more devices or to remove the stages, edit the scenario.')}</p>
+                    ) : editingGroupStagePeak !== undefined && !editingGroup.device_count && (
+                      <p id="new-test-group-stages-note" className="new-test-inline-note">This staged group is fixed at its peak stage target of {editingGroupStagePeak} VUsers. Edit the scenario stages to change it.</p>
                     )}
                     <label className={changedFieldClass(groupEditChanges.initialization)}>
                       <span>Initialization <ChangedBadge changed={groupEditChanges.initialization} /></span>
-                      <select className="settings-input" value={groupEditDraft.initialization} onChange={event => setGroupEditDraft(prev => ({ ...prev, initialization: event.target.value as 'at_runtime' | 'at_once' }))}>
+                      <select className="settings-input" value={editingSingleDevice ? 'at_runtime' : groupEditDraft.initialization} onChange={event => setGroupEditDraft(prev => ({ ...prev, initialization: event.target.value as 'at_runtime' | 'at_once' }))}>
                         <option value="at_runtime">At runtime</option>
-                        <option value="at_once" disabled={Boolean(editingGroup.device_count || editingGroup.single_device)}>At once{groupInitUnavailableNote({ deviceCount: editingGroup.device_count, singleDevice: editingGroup.single_device })}</option>
+                        <option value="at_once" disabled={Boolean(editingGroup.device_count || editingSingleDevice)}>At once{groupInitUnavailableNote({ deviceCount: editingGroup.device_count, singleDevice: editingSingleDevice })}</option>
                       </select>
                     </label>
                     <div className={changedFieldClass(groupEditChanges.ramp_up)}>
@@ -4983,6 +4994,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                         onInvalidChange={reportDurationValidity('ramp_up')}
                         placeholder="Scenario default"
                         value={groupEditDraft.ramp_up}
+                        disabled={Boolean(editingGroup.single_device_stages)}
+                        describedBy={editingGroup.single_device_stages ? 'new-test-group-stages-note' : undefined}
                         onChange={value => { setError(''); setGroupEditDraft(prev => ({ ...prev, ramp_up: value })) }}
                       />
                       <ChangedBadge changed={groupEditChanges.ramp_up} />
@@ -4995,6 +5008,8 @@ export default function NewTestPage({ activeApplication: workspaceApplication, a
                         onInvalidChange={reportDurationValidity('ramp_down')}
                         placeholder="Scenario default"
                         value={groupEditDraft.ramp_down}
+                        disabled={Boolean(editingGroup.single_device_stages)}
+                        describedBy={editingGroup.single_device_stages ? 'new-test-group-stages-note' : undefined}
                         onChange={value => { setError(''); setGroupEditDraft(prev => ({ ...prev, ramp_down: value })) }}
                       />
                       <ChangedBadge changed={groupEditChanges.ramp_down} />
