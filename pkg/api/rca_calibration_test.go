@@ -170,7 +170,12 @@ type rcaCalibrationStep struct {
 }
 
 type rcaCalibrationReport struct {
-	Engine   string               `json:"engine"`
+	Engine string `json:"engine"`
+	// Gaps are what the corpus lacks of its own minimums. With any, one trial that
+	// falls otherwise by chance could decide a value, so none is chosen: Usable is
+	// false, and Chosen and Params are the defaults.
+	Gaps     []string             `json:"gaps,omitempty"`
+	Usable   bool                 `json:"usable"`
 	Trials   []string             `json:"trials"`
 	Defaults rcaCandidateResult   `json:"defaults"`
 	Steps    []rcaCalibrationStep `json:"steps"`
@@ -179,8 +184,9 @@ type rcaCalibrationReport struct {
 }
 
 // calibrateRCA goes through the stages in order, keeping of each the candidate
-// that does best. prepare gives a candidate its null table.
-func calibrateRCA(stages []rcaCalibrationStage, prepare func(rca.Params) (rca.Params, error), score func(rca.Params) (rca.EvalScores, error)) (*rcaCalibrationReport, error) {
+// that does best. gaps are what the corpus lacks: with any, the candidates are
+// compared and none is kept. prepare gives a candidate its null table.
+func calibrateRCA(gaps []string, stages []rcaCalibrationStage, prepare func(rca.Params) (rca.Params, error), score func(rca.Params) (rca.EvalScores, error)) (*rcaCalibrationReport, error) {
 	judge := func(c rcaCandidate) (rcaCandidateResult, error) {
 		scores, err := score(c.Params)
 		if err != nil {
@@ -196,10 +202,13 @@ func calibrateRCA(stages []rcaCalibrationStage, prepare func(rca.Params) (rca.Pa
 	if reason := defaults.refusal(defaults); reason != "" {
 		return nil, fmt.Errorf("the defaults cannot be compared with anything: %s (the calibration trials need symptom and cause targets, and time to judge)", reason)
 	}
-	report := &rcaCalibrationReport{Engine: rcaEngineVersion, Defaults: defaults}
+	report := &rcaCalibrationReport{Engine: rcaEngineVersion, Gaps: gaps, Usable: len(gaps) == 0, Defaults: defaults}
 	best := defaults
 	for _, stage := range stages {
 		step := rcaCalibrationStep{Stage: stage.name, Chosen: "unchanged"}
+		if !report.Usable {
+			step.Chosen = "none: the corpus is below its own minimums"
+		}
 		from := incumbent.Params
 		for _, c := range stage.candidates(from) {
 			if c.Params, err = prepare(c.Params); err != nil {
@@ -214,7 +223,7 @@ func calibrateRCA(stages []rcaCalibrationStage, prepare func(rca.Params) (rca.Pa
 			}
 			result.Refused = result.refusal(defaults)
 			step.Candidates = append(step.Candidates, result)
-			if result.Refused == "" && result.betterThan(best) {
+			if report.Usable && result.Refused == "" && result.betterThan(best) {
 				best, incumbent, step.Chosen = result, c, c.Name
 			}
 		}
@@ -224,17 +233,19 @@ func calibrateRCA(stages []rcaCalibrationStage, prepare func(rca.Params) (rca.Pa
 	return report, nil
 }
 
-// rcaCalibrationTrials are the trials calibration may read. Held-out ones are
-// not among them, and refuseHeldOut stops one that is asked for by itself.
-func rcaCalibrationTrials(manifest rca.EvalManifest) ([]rca.EvalTrial, error) {
+// rcaCalibrationTrials is the manifest of the trials calibration may read.
+// Held-out ones are not among them, and refuseHeldOut stops one that is asked for
+// by itself. Nor are field trials: their archives may be on another controller,
+// and nothing is fitted to them.
+func rcaCalibrationTrials(manifest rca.EvalManifest) (rca.EvalManifest, error) {
 	if err := manifest.Validate(); err != nil {
-		return nil, err
+		return rca.EvalManifest{}, err
 	}
-	trials := manifest.TrialsIn(rca.SplitCalibration)
-	if len(trials) == 0 {
-		return nil, errors.New("no corpus: the manifest has no calibration trials, so there is nothing to calibrate on")
+	manifest.Trials = slices.DeleteFunc(manifest.TrialsIn(rca.SplitCalibration), func(t rca.EvalTrial) bool { return t.Origin == rca.OriginField })
+	if len(manifest.Trials) == 0 {
+		return rca.EvalManifest{}, errors.New("no corpus: the manifest has no controlled calibration trials, so there is nothing to calibrate on")
 	}
-	return trials, nil
+	return manifest, nil
 }
 
 func refuseHeldOut(t rca.EvalTrial, heldOut map[string]string) error {
@@ -473,10 +484,11 @@ func TestRCACalibration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	trials, err := rcaCalibrationTrials(manifest)
+	calibration, err := rcaCalibrationTrials(manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
+	trials := calibration.Trials
 	db, out, tables := abs(os.Getenv(envRCACalibrationDB)), abs(os.Getenv(envRCACalibrationOut)), abs(os.Getenv(envRCACalibrationNullTables))
 	if db == "" || out == "" {
 		t.Fatalf("%s and %s are required", envRCACalibrationDB, envRCACalibrationOut)
@@ -507,8 +519,8 @@ func TestRCACalibration(t *testing.T) {
 	if err := checkRCANullTables(stages, rcaNullTables(tables)); err != nil {
 		t.Fatal(err)
 	}
-	report, err := calibrateRCA(stages, rcaNullTables(tables), func(p rca.Params) (rca.EvalScores, error) {
-		return scoreRCACalibration(manifest, evidence, p)
+	report, err := calibrateRCA(manifest.CorpusGaps(), stages, rcaNullTables(tables), func(p rca.Params) (rca.EvalScores, error) {
+		return scoreRCACalibration(calibration, evidence, p)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -523,7 +535,26 @@ func TestRCACalibration(t *testing.T) {
 	if err := os.WriteFile(out, append(body, '\n'), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if !report.Usable {
+		t.Logf("%d calibration trials; NOT USABLE, nothing was chosen: the corpus is below its own minimums (%s); the comparison alone is written to %s", len(trials), strings.Join(report.Gaps, "; "), out)
+		return
+	}
 	t.Logf("%d calibration trials; chosen %s, false onsets %+v (defaults %+v); written to %s", len(trials), report.Chosen.Name, *report.Chosen.FalseOnsets, *report.Defaults.FalseOnsets, out)
+}
+
+// calibrationFieldTrial is a valid field trial of the calibration split like a
+// controlled one, of a run that is not on this controller.
+func calibrationFieldTrial(trial rca.EvalTrial) rca.EvalTrial {
+	end := trial.FaultStart.Add(time.Minute)
+	trial.ID, trial.RunID, trial.Origin, trial.Assessment = "field", "elsewhere", rca.OriginField, "field.json"
+	trial.FaultEnd, trial.EvidenceDigest = &end, strings.Repeat("a", 64)
+	trial.Field = &rca.EvalField{AnalysisID: "rca-1", IdentifiersRemoved: true,
+		Reviews:       []rca.EvalFieldReview{{Reviewer: "a", ReviewedAt: end, Independent: true}, {Reviewer: "b", ReviewedAt: end, Independent: true}},
+		CauseEvidence: []rca.EvalCauseEvidence{{Kind: rca.EvidenceIncidentRecord, Reference: "INC-1"}}}
+	for trial.Seed = "field/1"; rca.EvalSplit(trial.Seed) != rca.SplitCalibration; {
+		trial.Seed += "+"
+	}
+	return trial
 }
 
 func TestRCACalibrationRefusesHeldOutTrials(t *testing.T) {
@@ -536,7 +567,8 @@ func TestRCACalibrationRefusesHeldOutTrials(t *testing.T) {
 		id := fmt.Sprintf("t%02d", i)
 		manifest.Trials = append(manifest.Trials, rca.EvalTrial{ID: id, Seed: "seed-" + id, RunID: "run-" + id, Class: "pool", FaultStart: &start, ExpectedSignature: "pool_exhaustion", Assessment: id + ".json"})
 	}
-	trials, err := rcaCalibrationTrials(manifest)
+	calibration, err := rcaCalibrationTrials(manifest)
+	trials := calibration.Trials
 	if err != nil || len(trials) == 0 || len(trials) == len(manifest.Trials) {
 		t.Fatal(len(trials), err)
 	}
@@ -573,6 +605,17 @@ func TestRCACalibrationRefusesHeldOutTrials(t *testing.T) {
 	}
 	if err := refuseHeldOutRuns(manifest.HeldOutRuns(), rcaPayloadRuns(rcaAnalysisPayload{Request: rcaAnalysisRequest{BaselineTestID: trials[1].RunID}})...); err != nil {
 		t.Error(err)
+	}
+	// A field trial is none to calibrate on, and is not scored either.
+	field := calibrationFieldTrial(trials[0])
+	mixed := manifest
+	mixed.Trials = append(slices.Clone(manifest.Trials), field)
+	if got, err := rcaCalibrationTrials(mixed); err != nil || !reflect.DeepEqual(got, calibration) {
+		t.Fatalf("with a field trial: %v, %d trials", err, len(got.Trials))
+	}
+	mixed.Trials = []rca.EvalTrial{field}
+	if _, err := rcaCalibrationTrials(mixed); err == nil || !strings.Contains(err.Error(), "no corpus") {
+		t.Fatalf("a corpus of field trials only: %v", err)
 	}
 	manifest.Trials = heldOut
 	if _, err := rcaCalibrationTrials(manifest); err == nil || !strings.Contains(err.Error(), "no corpus") {
@@ -617,7 +660,7 @@ func TestRCACalibrationChoosesByFalseOnsetsWithinMissedOnsets(t *testing.T) {
 		return s
 	}
 	keep := func(p rca.Params) (rca.Params, error) { return p, nil }
-	report, err := calibrateRCA(rcaCalibrationStages()[:3], keep, func(p rca.Params) (rca.EvalScores, error) {
+	score := func(p rca.Params) (rca.EvalScores, error) {
 		d := rca.DefaultParams
 		switch {
 		case p.Detect.H == 5: // More misses than are allowed.
@@ -633,9 +676,23 @@ func TestRCACalibrationChoosesByFalseOnsetsWithinMissedOnsets(t *testing.T) {
 			return scoresOf(0.5, 12, 80), nil
 		}
 		return scoresOf(1, 10, 80), nil
-	})
+	}
+	report, err := calibrateRCA(nil, rcaCalibrationStages()[:3], keep, score)
+	if err != nil || !report.Usable {
+		t.Fatalf("%v %+v", err, report)
+	}
+	// A corpus below its own minimums gives a comparison and no choice.
+	short, err := calibrateRCA([]string{"9 of 10 classes"}, rcaCalibrationStages()[:3], keep, score)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if short.Usable || len(short.Gaps) != 1 || short.Chosen.Name != "defaults" || short.Params.ScoringFingerprint() != rca.DefaultParams.ScoringFingerprint() {
+		t.Fatalf("%+v", short)
+	}
+	for _, step := range short.Steps {
+		if len(step.Candidates) != 2 || !strings.HasPrefix(step.Chosen, "none") {
+			t.Fatalf("%+v", step)
+		}
 	}
 	if got := []string{report.Steps[0].Chosen, report.Steps[1].Chosen, report.Steps[2].Chosen}; !slices.Equal(got, []string{"alarm_threshold=6", "unchanged", "lead_margin_minutes=10"}) {
 		t.Fatalf("%v", got)
@@ -644,11 +701,11 @@ func TestRCACalibrationChoosesByFalseOnsetsWithinMissedOnsets(t *testing.T) {
 		t.Fatalf("%+v", report)
 	}
 	// Nothing to judge onsets by is no reason to choose anything.
-	if _, err := calibrateRCA(rcaCalibrationStages(), keep, func(rca.Params) (rca.EvalScores, error) { return rca.EvalScores{}, nil }); err == nil {
+	if _, err := calibrateRCA(nil, rcaCalibrationStages(), keep, func(rca.Params) (rca.EvalScores, error) { return rca.EvalScores{}, nil }); err == nil {
 		t.Fatal("calibrated on nothing")
 	}
 	// Nor is another alarm threshold tried without its null table.
-	if _, err := calibrateRCA(rcaCalibrationStages()[:1], rcaNullTables(t.TempDir()), func(rca.Params) (rca.EvalScores, error) { return scoresOf(1, 10, 80), nil }); err == nil || !strings.Contains(err.Error(), "no null table") {
+	if _, err := calibrateRCA(nil, rcaCalibrationStages()[:1], rcaNullTables(t.TempDir()), func(rca.Params) (rca.EvalScores, error) { return scoresOf(1, 10, 80), nil }); err == nil || !strings.Contains(err.Error(), "no null table") {
 		t.Fatalf("%v", err)
 	}
 }
@@ -833,6 +890,9 @@ func TestRCACalibrationCompletesOnASmallCorpus(t *testing.T) {
 		}
 		manifest.Trials = append(manifest.Trials, trial)
 	}
+	// A field trial's archive is on another controller.
+	field := calibrationFieldTrial(manifest.Trials[slices.IndexFunc(manifest.Trials, func(t rca.EvalTrial) bool { return t.FaultStart != nil })])
+	manifest.Trials = append(manifest.Trials, field)
 	corpus := t.TempDir()
 	data, _ := json.Marshal(manifest)
 	if err := os.WriteFile(filepath.Join(corpus, "manifest.json"), data, 0o600); err != nil {
@@ -852,6 +912,9 @@ func TestRCACalibrationCompletesOnASmallCorpus(t *testing.T) {
 	}
 	if err := json.Unmarshal(data, &report); err != nil {
 		t.Fatal(err)
+	}
+	if report.Usable || len(report.Gaps) == 0 || report.Chosen.Name != "defaults" {
+		t.Fatalf("two trials chose %s: %v", report.Chosen.Name, report.Gaps)
 	}
 	if len(report.Trials) != 2 || len(report.Steps) != len(rcaCalibrationStages()) {
 		t.Fatalf("%v, %d stages", report.Trials, len(report.Steps))

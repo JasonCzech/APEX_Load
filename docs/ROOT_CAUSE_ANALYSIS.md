@@ -2459,8 +2459,9 @@ What the engine is tuned by is `rca.Params`: the detection parameters, validity
 rules, signature weights, lead margin and knee ratio. `rca.Analyze` takes
 `rca.DefaultParams`, and the engine version's fingerprint covers them all.
 `rca.AnalyzeWith` takes others, for the opt-in `TestRCACalibration` in `pkg/api`,
-which compares candidates over the calibration trials' archives, refuses held-out
-trials and their runs as a baseline, and only reports. How evidence is pooled into series and load levels before
+which compares candidates over the controlled calibration trials' archives, refuses held-out
+trials and their runs as a baseline, chooses nothing while the corpus is below its own
+minimums, and only reports. How evidence is pooled into series and load levels before
 the analysis always follows the defaults. `TestAssessmentsOfAnEngineVersionStay`
 fails when the assessments of fixed inputs change and the engine version does not.
 No corpus has been collected yet, so nothing has been calibrated: the detection,

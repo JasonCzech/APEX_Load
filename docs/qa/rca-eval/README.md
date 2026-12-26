@@ -339,13 +339,19 @@ APEXLOAD_RCA_CALIBRATION_OUT=/lab/calibration.json \
 go test ./pkg/api -run '^TestRCACalibration$' -count=1 -timeout 24h -v
 ```
 
-It fails with `no corpus` when the manifest has no calibration trials, and refuses to
+It uses the controlled calibration trials alone: a field trial's archive may be on
+another controller, and nothing is fitted to field trials. It fails with `no corpus`
+when the manifest has none, and refuses to
 read a held-out one, also as the baseline of a calibration trial or one of the runs of
 its rolling baseline. A manifest in which a calibration trial names a held-out trial's
 run as its baseline is not valid. It works on a copy of the database and only reads the archives,
 which must be whole and hold the evidence the trials pin. Set
 `APEXLOAD_RCA_CALIBRATION_WORKDIR` to the directory the controller ran in when its
 archive directory was a relative path. All calibration evidence is held in memory.
+
+While the corpus is below its own minimums, the report says `"usable": false` and names
+what is lacking in `gaps`. It then compares every candidate with the defaults and
+chooses none, as one trial that falls otherwise by chance could decide a value.
 
 It tries one group of parameters after another, each from what the groups before it
 chose:
