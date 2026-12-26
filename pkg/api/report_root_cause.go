@@ -42,6 +42,8 @@ type ReportRootCause struct {
 	observedAll bool
 	// detected says that detection judged the run's series.
 	detected bool
+	// ranked are its hypotheses as the choice of a leading one reads them.
+	ranked []rca.Hypothesis
 	// answered is what answers told of the view this one was cut from.
 	answered      bool
 	Source        string     `json:"source"`
@@ -69,6 +71,9 @@ type ReportRootCause struct {
 	// is not measured.
 	ConfidenceModel []string                    `json:"confidence_model,omitempty"`
 	Hypotheses      []ReportRootCauseHypothesis `json:"hypotheses"`
+	// AttentionHypothesisID is the hypothesis that leads those whose cause the project
+	// does not accept, when it accepts the leading one.
+	AttentionHypothesisID string `json:"attention_hypothesis_id,omitempty"`
 	// ChangeTests say how many of the run's series were tested for changes that
 	// chance explains, and how many changes were set aside for it; absent when
 	// none were tested.
@@ -897,6 +902,9 @@ type ReportRootCauseHypothesis struct {
 	// where the cause is said to be.
 	AddedTime string   `json:"added_time,omitempty"`
 	Reasons   []string `json:"reasons,omitempty"`
+	// ConfidenceLimit says which of Reasons is the doubt about the run that caps the
+	// confidence, absent when none does.
+	ConfidenceLimit *ReportConfidenceLimit `json:"confidence_limit,omitempty"`
 	// Path names the graph nodes from a symptom to its evidence, in order:
 	// the transaction, its action, the dependency and what lies behind it.
 	Path []string `json:"path,omitempty"`
@@ -934,11 +942,24 @@ type ReportRootCauseHypothesis struct {
 	// PlaceOnly says it is where the symptom's own requests changed, and no more:
 	// what caused it there is not known.
 	PlaceOnly bool `json:"place_only,omitempty"`
+	// leadsAhead is the part of Relation that says why it comes before one ranked
+	// above it.
+	leadsAhead []string
 	// windowStart is when the first of all its symptoms began.
 	windowStart *time.Time
 	// ChangedThroughout says that nothing began at Onset: what it is of already
 	// differed from the baseline run when its load level was first judged.
 	ChangedThroughout bool `json:"changed_throughout,omitempty"`
+}
+
+// ReportConfidenceLimit points at the reason that limits a confidence.
+type ReportConfidenceLimit struct {
+	// Reason is its place in the hypothesis's reasons, from 0.
+	Reason int `json:"reason"`
+	// Times are the start and the end of the doubt, each with how the reason writes it,
+	// for a surface to put its own time zone's in its place. They are absent when the
+	// doubt is of the whole run.
+	Times []RCANarrativeValue `json:"times,omitempty"`
 }
 
 // onsetText states when the hypothesis began and how certain that is, in a
@@ -991,6 +1012,23 @@ func rcaCapDated(text string, limit *rca.ConfidenceCap) string {
 	from, to := limit.Window.Start.UTC(), limit.Window.End.UTC()
 	return strings.ReplaceAll(text, "from "+from.Format(time.TimeOnly)+" to "+to.Format(time.TimeOnly)+" UTC",
 		"from "+from.Format(rcaTextTimeLayout)+" to "+to.Format(rcaTextTimeLayout))
+}
+
+// rcaCapTimes are the moments of the span that caps a hypothesis's confidence, as
+// rcaCapDated writes them.
+func rcaCapTimes(h rca.Hypothesis) []RCANarrativeValue {
+	if h.ConfidenceCap == nil || h.ConfidenceCap.Window == nil {
+		return nil
+	}
+	var out []RCANarrativeValue
+	for _, x := range []struct {
+		field string
+		at    time.Time
+	}{{"confidence_cap.window.start", h.ConfidenceCap.Window.Start}, {"confidence_cap.window.end", h.ConfidenceCap.Window.End}} {
+		at := x.at.UTC()
+		out = append(out, RCANarrativeValue{Reference: h.ID, Field: x.field, At: &at, Text: at.Format(rcaTextTimeLayout)})
+	}
+	return out
 }
 
 // rcaTimesIn writes the moments of a text as a report writes its others, in its
@@ -1081,7 +1119,7 @@ func reportOptionalUTC(at *time.Time) string {
 // stand in for it.
 func (h *ReportRootCauseHypothesis) setSpan(a *rca.Assessment, source rca.Hypothesis, anomalies map[string]rca.Anomaly, breached map[string]rca.Target) {
 	undated := slices.ContainsFunc(source.Symptoms, func(id string) bool { _, ok := breached[id]; return ok })
-	if course, ok := rcaCourseOf(a.Anomalies, source.Symptoms, rcaOnsetSymptom(a.Anomalies, source)); ok {
+	if course, ok := rcaCourseOf(a, source.Symptoms, rcaOnsetSymptom(a.Anomalies, source)); ok {
 		onset := course.first.Onset.UTC()
 		h.Onset, h.OnsetUncertaintyMs, h.OnsetSymptom = &onset, course.first.OnsetUncertainty.Milliseconds(), rcaSeriesTitle(course.first.Series)
 		h.ChangedThroughout, h.Episodes, h.Recovery = rcaChangedThroughout(a, course.first), course.episodes(), course.recovery()
@@ -1317,13 +1355,13 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 		Hypotheses: []ReportRootCauseHypothesis{}, Coverage: append([]rca.Coverage{}, a.Coverage...),
 	}
 	facts := rcaCauseFactsOf(rcaAnalysisPayload{Assessment: a})
-	view.facts = facts
+	view.facts, view.ranked = facts, rcaRanked(a)
 	view.detected = a.Detection.Status == rca.DetectionComplete || a.Detection.Status == rca.DetectionPartial
 	for _, h := range rcaLeadingFirst(a) {
 		cause, _ := facts.of(h.ID)
 		out := ReportRootCauseHypothesis{
 			ID: h.ID, CauseKey: cause.CauseKey, Rank: h.Rank, Title: rcaSignatureTitle(h.Signature), Confidence: h.Confidence, Probability: h.Probability, ProbabilityText: rcaProbabilityText(h.Probability),
-			Falsification: rcaDisproofCondition(a, h), PlaceOnly: rcaIsPlace(h), AddedTime: rcaAddedTimeText(h), Relation: rcaHypothesisRelations(h, a.Hypotheses), Consequence: h.SecondaryTo != "",
+			Falsification: rcaDisproofCondition(a, h), PlaceOnly: rcaIsPlace(h), AddedTime: rcaAddedTimeText(h), Relation: append(rcaLeadsAheadOf(a, h), rcaHypothesisRelations(h, a.Hypotheses)...), leadsAhead: rcaLeadsAheadOf(a, h), Consequence: h.SecondaryTo != "",
 		}
 		out.setSpan(a, h, anomalies, breached)
 		if impact := rcaImpactOf(a, h); impact != nil {
@@ -1341,6 +1379,9 @@ func reportRootCauseFromV2(a *rca.Assessment, completedAt *time.Time) ReportRoot
 			}
 		}
 		for _, reason := range rcaConfidenceReasons(a, h) {
+			if limit := h.ConfidenceCap; limit != nil && reason == limit.Reason {
+				out.ConfidenceLimit = &ReportConfidenceLimit{Reason: len(out.Reasons), Times: rcaCapTimes(h)}
+			}
 			out.Reasons = append(out.Reasons, rcaCapDated(words.say(reason, rcaReasonText), h.ConfidenceCap))
 		}
 		if out.PlaceOnly {
@@ -1466,6 +1507,30 @@ func rcaConfidenceSymptom(h rca.Hypothesis) string {
 		return h.Symptoms[0]
 	}
 	return h.ConfidenceSymptom
+}
+
+// rcaLeadsAheadOf says why the leading hypothesis comes before those ranked above it,
+// nothing for any other.
+func rcaLeadsAheadOf(a *rca.Assessment, h rca.Hypothesis) []string {
+	leads := (&rcaNarrator{a: a}).ties()
+	if len(leads) == 0 || h.ID != leads[0].ID {
+		return nil
+	}
+	var before []string
+	for _, other := range leads[1:] {
+		if other.Rank < h.Rank {
+			before = append(before, fmt.Sprintf("#%d", other.Rank))
+		}
+	}
+	if len(before) == 0 {
+		return nil
+	}
+	is := "is"
+	if len(before) > 1 {
+		is = "are"
+	}
+	names := rcaListed(before, ", ")
+	return []string{"Leads, though " + names + " " + is + " ranked above it on equal evidence, because what would disprove " + names + " was observed"}
 }
 
 // rcaHypothesisRelations says what a hypothesis follows from, as the
@@ -1827,7 +1892,8 @@ func rcaChainAmounts(x rca.Anomaly) string {
 var rcaSameEvidencePattern = regexp.MustCompile(`\bthe same evidence explains \d+ symptoms\b`)
 
 // rcaConfidenceReasons are why a hypothesis has its confidence, as the engine says
-// it. A series that changed several times is one symptom to a reader.
+// it, series by ID (rcaSeriesWords.say names them). A series that changed several times
+// is one symptom to a reader.
 func rcaConfidenceReasons(a *rca.Assessment, h rca.Hypothesis) []string {
 	explained := rcaSymptomsOf(a, h)
 	if len(explained) != len(h.Symptoms) || len(explained) < 2 || slices.ContainsFunc(explained, func(x rca.Anomaly) bool { return x.Series != explained[0].Series }) {
@@ -1835,7 +1901,7 @@ func rcaConfidenceReasons(a *rca.Assessment, h rca.Hypothesis) []string {
 	}
 	out := slices.Clone(h.ConfidenceReasons)
 	for i, reason := range out {
-		out[i] = rcaSameEvidencePattern.ReplaceAllLiteralString(reason, fmt.Sprintf("the same evidence explains all %d changes of %s", len(explained), rcaSeriesTitle(explained[0].Series)))
+		out[i] = rcaSameEvidencePattern.ReplaceAllLiteralString(reason, fmt.Sprintf("the same evidence explains all %d changes of %s", len(explained), explained[0].Series))
 	}
 	return out
 }

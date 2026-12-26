@@ -12,7 +12,7 @@ import {
   rcaAddedTimeText,
   rcaScopeText,
   rcaErrorPatterns,
-  rcaDoubtTimes,
+  rcaConfidenceReasons,
   rcaEvidenceLabel,
   rcaEvidenceLink,
   rcaHypothesisAnomalies,
@@ -29,7 +29,6 @@ import {
   rcaStateLines,
   rcaTemporalText,
   rcaSummaryLine,
-  rcaReasonText,
   rcaSymptomLabel,
   rcaUnexplainedTargetCount,
   rcaTargetAmounts,
@@ -268,16 +267,22 @@ describe('faults', () => {
     expect(rcaHypothesisRelations({ ...effect, secondary_to: undefined, variants: undefined, possible_upstream: [cause.id] }, a)).toEqual(['May follow from #1 Resource pressure, which the evidence does not settle'])
     expect(rcaRelationText('leads_to')).toBe('came first and can lead to')
   })
-  it('gives the time of a doubt in the page\'s zone when the cap has it whole', () => {
+  it('takes the reason that limits a confidence, and its moments, from the server\'s fields', () => {
     const at = (iso: string) => `<${iso}>`
-    const window = { start: '2026-10-05T23:59:30Z', end: '2026-10-06T00:01:00.5Z' }
-    const cap = { reason: 'the run was suspect at 2 separate times from 23:59:30 to 00:01:00 (generator_gc), during the symptom', window }
-    const said = rcaReasonText(cap.reason)
-    expect(said).toBe('The run was suspect at 2 separate times from 23:59:30 to 00:01:00 UTC (a load generator was often paused for garbage collection), during the symptom')
-    expect(rcaDoubtTimes(said, cap, at)).toContain(`from <${window.start}> to <${window.end}> (a load`)
-    // Another time stays as it is, and so does one that no cap dates.
-    expect(rcaDoubtTimes('from 10:00:00 to 10:01:00 UTC', cap, at)).toBe('from 10:00:00 to 10:01:00 UTC')
-    expect(rcaDoubtTimes(said, { reason: cap.reason }, at)).toBe(said)
+    const a = rcaTestAssessment()
+    const window = { start: '2026-10-05T23:58:00Z', end: '2026-10-06T00:04:00Z' }
+    const doubt = 'the run was suspect from 23:58:00 to 00:04:00 (dropped_results), during the symptom'
+    const h = { ...a.hypotheses[0], confidence_reasons: ['the evidence is large', doubt], confidence_cap: { reason: doubt, window } }
+    const said = 'The run was suspect from 2026-10-05 23:58:00 UTC to 2026-10-06 00:04:00 UTC (results were dropped), during the symptom'
+    const times = [window.start, window.end].map((moment, i) => ({ reference: h.id, field: i ? 'end' : 'start', at: moment, text: said.match(/\d{4}-\S+ \S+ UTC/g)![i] }))
+    const told = { id: h.id, rank: 1, title: 'x', reasons: ['The evidence is large', said], confidence_limit: { reason: 1, times } }
+    expect(rcaConfidenceReasons(a, h, told, at)).toEqual({ limit: 1, reasons: ['The evidence is large', `The run was suspect from <${window.start}> to <${window.end}> (results were dropped), during the symptom`] })
+    // Any other wording is as good: the page looks for nothing in it.
+    const reworded = { ...told, reasons: ['x', 'In doubt [2026/10/05 23:58] on'], confidence_limit: { reason: 1, times: [{ ...times[0], text: '2026/10/05 23:58' }] } }
+    expect(rcaConfidenceReasons(a, h, reworded, at).reasons[1]).toBe(`In doubt [<${window.start}>] on`)
+    expect(rcaConfidenceReasons(a, h, { ...told, confidence_limit: undefined }, at).limit).toBeUndefined()
+    // Without the server's hypothesis the engine's words stand.
+    expect(rcaConfidenceReasons(a, h, undefined, at)).toMatchObject({ limit: 1, reasons: ['The evidence is large', expect.stringContaining(`from <${window.start}> to <${window.end}> (`)] })
   })
   it('writes every moment the server puts in a text in the page\'s zone', () => {
     const at = (iso: string) => `<${iso}>`

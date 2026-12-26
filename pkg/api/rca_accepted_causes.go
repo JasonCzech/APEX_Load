@@ -110,6 +110,9 @@ func (s *Server) markAccepted(project string, view *ReportRootCause) {
 	for i := range view.Hypotheses {
 		view.Hypotheses[i].Accepted = accepted[view.Hypotheses[i].CauseKey]
 	}
+	view.AttentionHypothesisID = rcaAttention(view.ranked, func(id string) bool {
+		return slices.ContainsFunc(view.Hypotheses, func(h ReportRootCauseHypothesis) bool { return h.ID == id && h.Accepted != nil })
+	})
 }
 
 // handleListRCAAcceptedCauses lists the causes a project has accepted, those that

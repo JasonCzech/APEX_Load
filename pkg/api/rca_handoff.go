@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -54,9 +55,11 @@ type RCAHandoff struct {
 	Evidence      []string `json:"evidence"`
 	Contradicting []string `json:"contradicting,omitempty"`
 	Falsification string   `json:"falsification,omitempty"`
-	Disproof      string   `json:"disproof,omitempty"`
-	NextSteps     []string `json:"next_steps"`
-	Owner         string   `json:"owner,omitempty"`
+	// DisproofStatus is holds, fails or not_checked; one that fails was observed.
+	DisproofStatus string   `json:"disproof_status,omitempty"`
+	Disproof       string   `json:"disproof,omitempty"`
+	NextSteps      []string `json:"next_steps"`
+	Owner          string   `json:"owner,omitempty"`
 	// Exemplars are traced requests of what changed, from while it was changed:
 	// errors first, then the slowest. ExemplarNote says why there are none, or
 	// what they lack.
@@ -171,7 +174,7 @@ func newRCAHandoff(a *rca.Assessment, view *ReportRootCause, h ReportRootCauseHy
 		What: rcaHandoffItems(h.Explains), Confidence: h.Confidence, Severity: h.Severity, Impact: rcaHandoffItems(h.Impact),
 		When:     RCAHandoffWhen{Onset: h.Onset, OnsetUncertaintyMs: h.OnsetUncertaintyMs, OnsetSymptom: h.OnsetSymptom, Episodes: h.Episodes, End: h.EndedAt, Recovery: h.Recovery, ChangedThroughout: h.ChangedThroughout},
 		Validity: rcaValidityTitle(view.Validity) + rcaValidityReasonsSuffix(view.ValidityReasons), Acceptance: rcaHumanize(view.Acceptance),
-		Falsification: h.Falsification, Disproof: h.Disproof, Owner: h.Owner,
+		Falsification: h.Falsification, DisproofStatus: h.DisproofStatus, Disproof: h.Disproof, Owner: h.Owner,
 		Exemplars: []RCAHandoffExemplar{}, Links: []RCAHandoffLink{},
 	}
 	if len(h.Explains) > 0 {
@@ -181,6 +184,7 @@ func newRCAHandoff(a *rca.Assessment, view *ReportRootCause, h ReportRootCauseHy
 		out.Contradicting = rcaHandoffItems(h.Contradicting)
 	}
 	notes := append(view.notesWithoutObservations(), h.Limitations...)
+	notes = append(slices.Clone(h.leadsAhead), notes...)
 	if text := h.acceptedText(); text != "" {
 		notes = append([]string{text}, notes...)
 	}
@@ -510,7 +514,14 @@ func renderRCAHandoffMarkdown(h *RCAHandoff) string {
 		run = h.TestName + " (" + h.TestID + ")"
 	}
 	line("Run", run)
-	line("Likely cause", strings.TrimSpace(fmt.Sprintf("ranked %d, %s", h.Rank, ReportRootCauseHypothesis{Confidence: h.Confidence, Severity: h.Severity, Impact: h.Impact}.Strength())))
+	cause := "Likely cause"
+	if h.DisproofStatus == signatures.FalsificationFails {
+		cause = "Unsettled cause"
+	}
+	line(cause, strings.TrimSpace(fmt.Sprintf("ranked %d, %s", h.Rank, ReportRootCauseHypothesis{DisproofStatus: h.DisproofStatus, Confidence: h.Confidence, Severity: h.Severity, Impact: h.Impact}.Strength())))
+	if h.DisproofStatus == signatures.FalsificationFails {
+		line("Caution", rcaDisprovedText)
+	}
 	when := ReportRootCauseHypothesis{Onset: h.When.Onset, OnsetUncertaintyMs: h.When.OnsetUncertaintyMs, OnsetSymptom: h.When.OnsetSymptom, Episodes: h.When.Episodes, EndedAt: h.When.End, Recovery: h.When.Recovery}
 	if h.When.Onset != nil {
 		began := "Began"

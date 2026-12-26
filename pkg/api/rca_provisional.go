@@ -30,7 +30,10 @@ const (
 	rcaProvisionalSchema = "apexload.root_cause_provisional.v1"
 	// rcaProvisionalMessage is the websocket message that carries a reading.
 	rcaProvisionalMessage = "rca_provisional"
+)
 
+// What a reading says of its level.
+const (
 	rcaProvisionalReadingState = "reading"
 	rcaProvisionalNothingFound = "nothing_found"
 	rcaProvisionalSkipped      = "skipped"

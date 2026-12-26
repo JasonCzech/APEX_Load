@@ -2875,9 +2875,12 @@ summary's view lists its own findings the same way, with no hypothesis.
   uncertainty and its confidence reasons in every format. The onset is when the
   symptom the confidence is for (`onset_symptom`) first changed. When it came and went,
   `episodes` counts how often, `recovery` says whether it had recovered the last time
-  and `ended_at` when it was last seen changed. A change that had not recovered when its
-  load level ended is one with the next only when that began within a minute, twice the
-  time a level is given to settle. One place works these out
+  and `ended_at` when it was last seen changed. A change that gave way to a larger one
+  goes on. One that had not recovered when its load level ended goes on as well, unless
+  it was judged quiet before the next began: a ramp, a pause and the time a level takes
+  to settle are never judged, and a level at another load that is compared with its own
+  beginning does not tell. Where nothing is known of the time between, the narrative
+  says that it was not judged. One place works these out
   (`pkg/api/rca_course.go`), so the narrative, the chart captions, the CI line, the
   hand-off and every export state the same onset and the same recovery; the CSV and the
   ZIP's hypotheses table hold them, with the end of its window, and new
@@ -3007,8 +3010,9 @@ summary's view lists its own findings the same way, with no hypothesis.
   a reason and until a time at most 366 days ahead (`rca_accepted_causes`, at most 500
   per project). Until then it is labelled `accepted` wherever the hypothesis is shown:
   the panel, the reports and exports, tickets, history, agent briefs and the CI
-  headline. The dashboard's attention list names the best ranked hypothesis that is not
-  accepted (`attention_hypothesis` of the report's summary), or none.
+  headline. The dashboard's attention list, the notification and the CI line name the
+  hypothesis that leads those not accepted (`attention_hypothesis` of the report's
+  summary, `attention_hypothesis_id` of its view), or none.
   `rca_analysis_completed` leaves accepted causes out, counts them in its conditions,
   and is not sent when nothing else needs attention. It is still sent when the run is
   suspect or invalid, breached its acceptance criteria or has a change that no cause
@@ -3149,8 +3153,11 @@ summary's view lists its own findings the same way, with no hypothesis.
     supported cause` or that the denial `is supported by the logs`; any other verb is read as an effect (`it
     prolonged them`), and so is a clause joined by `and` or `but`. The change may be named by its series
     and what was seen of it (`the Login errors`, `the errors on Login`); `the Login
-    restart` is another effect. A denial of the change itself (`did not increase`) is
-    refused beside the change it cites. Where an analysis with several symptoms
+    restart` is another effect. A denial of the change itself (`did not increase`,
+    `failed to rise`) is refused beside the change it cites. A sentence with a change
+    in it may deny only the recovery (`had not recovered`), that somebody stepped in
+    (`recovered without intervention`) or a cause; any other denial goes in a sentence
+    of its own. Where an analysis with several symptoms
     does not record which one its confidence is for, only `coincided with` is
     allowed.
   - No hypothesis is called proven, confirmed or certain, at any confidence and

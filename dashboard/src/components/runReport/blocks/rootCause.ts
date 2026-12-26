@@ -10,7 +10,7 @@ import {
   rcaCollapseLabels,
   rcaConfidenceLabel,
   rcaAddedTimeText,
-  rcaDoubtTimes,
+  rcaConfidenceReasons,
   rcaHypothesisRelations,
   rcaSymptomLabel,
   rcaPathText,
@@ -19,8 +19,6 @@ import {
   rcaHypothesisTargets,
   rcaOutcomeLabel,
   rcaRankingSentence,
-  rcaReasonText,
-  rcaSeriesInWords,
   rcaSeriesLabel,
   rcaSignatureLabel,
   rcaStatusLabel,
@@ -76,10 +74,9 @@ function hypothesisOnset(assessment: RcaAssessment, hypothesis: RcaHypothesis, t
 
 function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis, told: ReportRootCauseHypothesis | undefined, time: (value: string) => string): string[] {
   // A cell is cut when it is too long, so what limits the confidence comes first.
-  const timed = (reason: string) => rcaDoubtTimes(reason, hypothesis.confidence_cap, time)
-  const words = (reason: string) => timed(rcaSeriesInWords(assessment, reason, rcaReasonText))
-  const limit = hypothesis.confidence_cap ? words(hypothesis.confidence_cap.reason) : ''
-  const reasons = (told?.reasons?.map(timed) ?? hypothesis.confidence_reasons.map(words)).filter(reason => reason !== limit)
+  const why = rcaConfidenceReasons(assessment, hypothesis, told, time)
+  const limit = why.limit === undefined ? '' : why.reasons[why.limit]
+  const reasons = why.reasons.filter((_reason, i) => i !== why.limit)
   return [
     `#${hypothesis.rank}`,
     rcaSignatureLabel(hypothesis.signature),

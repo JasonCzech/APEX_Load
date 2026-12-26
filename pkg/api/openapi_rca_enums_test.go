@@ -18,7 +18,8 @@ import (
 
 // rcaEnumSource is where the values of a published list are declared: every string
 // constant of the package whose name matches, and names in except are of another list
-// or are no value.
+// or are no value. Where the names have no prefix of their own, names starts with
+// "beside " and one of them, for every string constant of the same const block.
 type rcaEnumSource struct {
 	dir, names string
 	except     []string
@@ -94,11 +95,11 @@ var rcaEnumSources = map[string]struct {
 	"RCAHandoff.confidence":                     {rcaConfidenceSource, nil},
 	"RCAVerdict.verdict":                        {rcaVerdictSource, nil},
 	"rcaVerdictRequest.verdict":                 {rcaVerdictSource, nil},
-	"rcaMappingDefinition.decision":             {rcaEnumSource{"../rca", `^Mapping(Approved|Rejected)`, nil}, nil},
-	"rcaMetricKindDefinition.polarity":          {rcaEnumSource{"../rca/signatures", `^(HigherIsWorse|LowerIsWorse|Neutral)$`, nil}, nil},
+	"rcaMappingDefinition.decision":             {rcaEnumSource{"../rca", `beside MappingApproved`, nil}, nil},
+	"rcaMetricKindDefinition.polarity":          {rcaEnumSource{"../rca/signatures", `beside HigherIsWorse`, nil}, nil},
 	"RunLinkProblem.setting":                    {rcaEnumSource{".", `^linkSetting[A-Z]`, nil}, nil},
-	"RCAProvisionalResponse.reason":             {rcaEnumSource{".", `^rcaProvisional(Disabled|NoneYet|NotHeld|Replaced|Ended)$`, nil}, nil},
-	"RCAProvisionalReading.state":               {rcaEnumSource{".", `^rcaProvisional(ReadingState|NothingFound|Skipped)$`, nil}, nil},
+	"RCAProvisionalResponse.reason":             {rcaEnumSource{".", `beside rcaProvisionalDisabled`, nil}, nil},
+	"RCAProvisionalReading.state":               {rcaEnumSource{".", `beside rcaProvisionalReadingState`, nil}, nil},
 	"RCAProvisionalValidity.verdict":            {rcaValiditySource, nil},
 	"RCAProvisionalChange.direction":            {rcaDirectionSource, nil},
 	"RCAProvisionalChange.pattern":              {rcaPatternSource, nil},
@@ -113,11 +114,12 @@ func goPackageFiles(t *testing.T, dir string) []*ast.File {
 		t.Fatalf("%s: %d files, %v", dir, len(names), err)
 	}
 	var out []*ast.File
+	set := token.NewFileSet()
 	for _, name := range names {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		file, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		file, err := parser.ParseFile(set, name, nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -129,7 +131,7 @@ func goPackageFiles(t *testing.T, dir string) []*ast.File {
 // A value added to the constants of a published list, or taken from them, must be
 // added to the list, or taken from it.
 func TestRCAContractListsHoldEveryConstant(t *testing.T) {
-	constants := map[string]map[string]string{}
+	constants, blocks := map[string]map[string]string{}, map[string]token.Pos{}
 	of := func(source rcaEnumSource) []string {
 		if constants[source.dir] == nil {
 			found := map[string]string{}
@@ -145,6 +147,7 @@ func TestRCAContractListsHoldEveryConstant(t *testing.T) {
 							if i < len(spec.Values) {
 								if literal, ok := spec.Values[i].(*ast.BasicLit); ok && literal.Kind == token.STRING {
 									found[name.Name], _ = strconv.Unquote(literal.Value)
+									blocks[source.dir+"."+name.Name] = block.Pos()
 								}
 							}
 						}
@@ -154,9 +157,12 @@ func TestRCAContractListsHoldEveryConstant(t *testing.T) {
 			constants[source.dir] = found
 		}
 		var out []string
-		names := regexp.MustCompile(source.names)
+		named := regexp.MustCompile(source.names).MatchString
+		if one, ok := strings.CutPrefix(source.names, "beside "); ok {
+			named = func(name string) bool { return blocks[source.dir+"."+name] == blocks[source.dir+"."+one] }
+		}
 		for name, value := range constants[source.dir] {
-			if names.MatchString(name) && !slices.Contains(source.except, name) {
+			if named(name) && !slices.Contains(source.except, name) {
 				out = append(out, value)
 			}
 		}
@@ -192,7 +198,7 @@ func TestRCAContractListsHoldEveryConstant(t *testing.T) {
 // Every list is of a text field of a record, and is in the published contract. A
 // field that was renamed would lose its list without a word.
 func TestRCAContractListsAreAllPublished(t *testing.T) {
-	fields := map[string]bool{}
+	fields, records := map[string]bool{}, map[string][]string{}
 	for dir, prefix := range map[string]string{".": "", "../rca": "rca."} {
 		for _, file := range goPackageFiles(t, dir) {
 			ast.Inspect(file, func(node ast.Node) bool {
@@ -205,6 +211,12 @@ func TestRCAContractListsAreAllPublished(t *testing.T) {
 					return true
 				}
 				for _, field := range record.Fields.List {
+					if field.Tag != nil {
+						tag, _ := strconv.Unquote(field.Tag.Value)
+						if name, _, _ := strings.Cut(reflect.StructTag(tag).Get("json"), ","); name != "" && name != "-" {
+							records[prefix+spec.Name.Name] = append(records[prefix+spec.Name.Name], name)
+						}
+					}
 					if kind, ok := field.Type.(*ast.Ident); ok && kind.Name == "string" && field.Tag != nil {
 						tag, _ := strconv.Unquote(field.Tag.Value)
 						name, _, _ := strings.Cut(reflect.StructTag(tag).Get("json"), ",")
@@ -223,24 +235,13 @@ func TestRCAContractListsAreAllPublished(t *testing.T) {
 	if err := yaml.Unmarshal(data, &spec); err != nil {
 		t.Fatal(err)
 	}
-	published := map[string]bool{}
+	var objects []map[string]any
 	var walk func(any)
 	walk = func(node any) {
 		switch node := node.(type) {
 		case map[string]any:
 			if properties, ok := node["properties"].(map[string]any); ok {
-				for name, property := range properties {
-					if property, ok := property.(map[string]any); ok {
-						if values, ok := property["enum"].([]any); ok {
-							var texts []string
-							for _, value := range values {
-								text, _ := value.(string)
-								texts = append(texts, text)
-							}
-							published[name+"="+strings.Join(texts, "|")] = true
-						}
-					}
-				}
+				objects = append(objects, properties)
 			}
 			for _, inner := range node {
 				walk(inner)
@@ -253,12 +254,29 @@ func TestRCAContractListsAreAllPublished(t *testing.T) {
 	}
 	walk(spec)
 	for name, lists := range rcaContractEnums() {
+		// The contract writes a record out wherever it is used, without its name: it is
+		// an object with the record's fields and no others.
+		var places []map[string]any
+		for _, properties := range objects {
+			if len(properties) == len(records[name]) && !slices.ContainsFunc(records[name], func(field string) bool { return properties[field] == nil }) {
+				places = append(places, properties)
+			}
+		}
 		for field, values := range lists {
 			if !fields[name+"."+field] {
 				t.Errorf("%s has no text field %s", name, field)
+				continue
 			}
-			if !published[field+"="+strings.Join(values, "|")] {
-				t.Errorf("the list of %s.%s is not in the contract", name, field)
+			if len(places) == 0 {
+				t.Errorf("%s is not in the contract", name)
+			}
+			for _, properties := range places {
+				property, _ := properties[field].(map[string]any)
+				listed, _ := property["enum"].([]any)
+				if !slices.EqualFunc(listed, values, func(got any, want string) bool { return got == want }) {
+					t.Errorf("the contract lists %v for %s.%s", listed, name, field)
+					break
+				}
 			}
 		}
 	}

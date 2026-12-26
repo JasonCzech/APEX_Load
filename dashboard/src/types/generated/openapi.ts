@@ -8303,6 +8303,7 @@ export interface operations {
                 "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
+                "confidence_limit"?: (Record<string, unknown>) | null;
                 "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
@@ -8368,6 +8369,7 @@ export interface operations {
                 "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
+                "confidence_limit"?: (Record<string, unknown>) | null;
                 "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
@@ -8410,6 +8412,7 @@ export interface operations {
             "root_cause_view"?: ({
               "acceptance"?: string;
               "analysis_id"?: string;
+              "attention_hypothesis_id"?: string;
               "attributions"?: Array<{
                 "change"?: string;
                 "hypotheses"?: Array<number>;
@@ -8514,6 +8517,7 @@ export interface operations {
                 "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
+                "confidence_limit"?: (Record<string, unknown>) | null;
                 "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
@@ -38027,6 +38031,7 @@ export interface operations {
             "view"?: ({
               "acceptance"?: string;
               "analysis_id"?: string;
+              "attention_hypothesis_id"?: string;
               "attributions"?: Array<{
                 "change": string;
                 "hypotheses"?: Array<number>;
@@ -38131,6 +38136,17 @@ export interface operations {
                 "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
+                "confidence_limit"?: ({
+                  "reason": number;
+                  "times"?: Array<{
+                    "at"?: (string) | null;
+                    "field": string;
+                    "reference": string;
+                    "text"?: string;
+                    "unit"?: string;
+                    "value"?: (number) | null;
+                  }>;
+                }) | null;
                 "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
@@ -98374,6 +98390,7 @@ export interface operations {
             "view"?: ({
               "acceptance"?: string;
               "analysis_id"?: string;
+              "attention_hypothesis_id"?: string;
               "attributions"?: Array<{
                 "change": string;
                 "hypotheses"?: Array<number>;
@@ -98478,6 +98495,17 @@ export interface operations {
                 "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
+                "confidence_limit"?: ({
+                  "reason": number;
+                  "times"?: Array<{
+                    "at"?: (string) | null;
+                    "field": string;
+                    "reference": string;
+                    "text"?: string;
+                    "unit"?: string;
+                    "value"?: (number) | null;
+                  }>;
+                }) | null;
                 "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
@@ -99629,6 +99657,7 @@ export interface operations {
             "view"?: ({
               "acceptance"?: string;
               "analysis_id"?: string;
+              "attention_hypothesis_id"?: string;
               "attributions"?: Array<{
                 "change": string;
                 "hypotheses"?: Array<number>;
@@ -99733,6 +99762,17 @@ export interface operations {
                 "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
+                "confidence_limit"?: ({
+                  "reason": number;
+                  "times"?: Array<{
+                    "at"?: (string) | null;
+                    "field": string;
+                    "reference": string;
+                    "text"?: string;
+                    "unit"?: string;
+                    "value"?: (number) | null;
+                  }>;
+                }) | null;
                 "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
@@ -100845,6 +100885,7 @@ export interface operations {
             "confidence": "high" | "medium" | "low";
             "contradicting"?: Array<string>;
             "disproof"?: string;
+            "disproof_status"?: string;
             "evidence": Array<string>;
             "exemplar_note"?: string;
             "exemplars": Array<{
@@ -118459,6 +118500,17 @@ export interface operations {
                 "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
+                "confidence_limit"?: ({
+                  "reason": number;
+                  "times"?: Array<{
+                    "at"?: (string) | null;
+                    "field": string;
+                    "reference": string;
+                    "text"?: string;
+                    "unit"?: string;
+                    "value"?: (number) | null;
+                  }>;
+                }) | null;
                 "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
@@ -118524,6 +118576,17 @@ export interface operations {
                 "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
+                "confidence_limit"?: ({
+                  "reason": number;
+                  "times"?: Array<{
+                    "at"?: (string) | null;
+                    "field": string;
+                    "reference": string;
+                    "text"?: string;
+                    "unit"?: string;
+                    "value"?: (number) | null;
+                  }>;
+                }) | null;
                 "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;
@@ -118566,6 +118629,7 @@ export interface operations {
             "root_cause_view"?: ({
               "acceptance"?: string;
               "analysis_id"?: string;
+              "attention_hypothesis_id"?: string;
               "attributions"?: Array<{
                 "change": string;
                 "hypotheses"?: Array<number>;
@@ -118670,6 +118734,17 @@ export interface operations {
                 "changed_throughout"?: boolean;
                 "competing"?: Array<string>;
                 "confidence"?: string;
+                "confidence_limit"?: ({
+                  "reason": number;
+                  "times"?: Array<{
+                    "at"?: (string) | null;
+                    "field": string;
+                    "reference": string;
+                    "text"?: string;
+                    "unit"?: string;
+                    "value"?: (number) | null;
+                  }>;
+                }) | null;
                 "consequence"?: boolean;
                 "contradicting"?: Array<string>;
                 "detail"?: string;

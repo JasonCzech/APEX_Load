@@ -189,7 +189,7 @@ func (n *rcaNarrator) happenedLine(id string, among []string, x rca.Anomaly, com
 			line += ", " + text + ","
 		}
 	}
-	course, ok := rcaCourseOf(n.a.Anomalies, among, id)
+	course, ok := rcaCourseOf(n.a, among, id)
 	if !ok {
 		return strings.TrimSuffix(line, ",")
 	}

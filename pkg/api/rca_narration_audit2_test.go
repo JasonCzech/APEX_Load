@@ -1,6 +1,7 @@
 package api
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/jasonczech/apexload/pkg/rca"
@@ -138,6 +139,57 @@ func TestNarrationClaimsRefuseADeniedChangeBesideARecovery(t *testing.T) {
 		{cited("Cart throughput fell by 20/s and had not yet recovered", narrationCart), true},
 		{cited("Cart throughput fell by 20/s and never returned to normal", narrationCart), true},
 	})
+}
+
+// What a sentence with a change and a recovery may deny: nothing of the change, in
+// whatever words, but that somebody had to step in.
+func TestNarrationClaimsWhatIsDeniedBesideAChange(t *testing.T) {
+	var sentences []narrationSentence
+	slowed := func(said string, valid bool) {
+		sentences = append(sentences, narrationSentence{cited("Checkout p95 latency "+said, narrationSlowed), valid})
+	}
+	cart := func(said string, valid bool) {
+		sentences = append(sentences, narrationSentence{cited("Cart throughput "+said, narrationCart), valid})
+	}
+	for _, denial := range []string{"failed to", "refused to", "was unable to", "was not able to", "has yet to", "failed to even", "failed to noticeably", "did not", "never", "didn't"} {
+		slowed(denial+" rise by 300 ms and recovered", false)
+		slowed(denial+" rise by 300 ms", false)
+		slowed(denial+" rise", false)
+		slowed(denial+" change and recovered", false)
+		cart(denial+" fall by 20/s and failed to recover", false)
+	}
+	for _, said := range []string{"failed to go up by 300 ms and recovered", "failed to become slower and recovered", "avoided rising by 300 ms and recovered", "stopped short of a rise of 300 ms and recovered",
+		"failed to get worse and recovered", "failed to show a rise of 300 ms and recovered", "rose by 300 ms and recovered without ever rising", "recovered without a rise of 300 ms",
+		"rose by 300 ms and recovered without breaching its limit", "rose by 300 ms without a recovery", "rose by 300 ms with no recovery", "rose by 300 ms and recovered with no change",
+		"rose by 300 ms and recovered without impact", "rose by 300 ms and recovered without a restart", "did not rise by 300 ms and recovered without intervention",
+		"failed to rise by 300 ms and recovered without intervention", "never recovered without intervention after it rose by 300 ms"} {
+		slowed(said, false)
+	}
+	for _, said := range []string{"without intervention", "without any manual intervention", "with no intervention", "without operator action", "with no outside help"} {
+		slowed("rose by 300 ms and recovered "+said, true)
+		slowed("recovered "+said+" after it rose by 300 ms", true)
+		// It had not recovered at all.
+		cart("fell by 20/s and recovered "+said, false)
+	}
+	slowed("rose by 300 ms and did not fail to recover", true)
+	slowed("rose by 300 ms and recovered", true)
+	cart("fell by 20/s and was unable to recover", true)
+	cart("fell by 20/s and has yet to return to normal", true)
+	cart("fell by 20/s and never recovered", true)
+	cart("fell by 20/s with no recovery", true)
+	bundle := narrationCorpusBundle(rca.ConfidenceMedium)
+	checkNarrationSentences(t, bundle, sentences)
+	// What the product says of a recovery passes as it stands.
+	told := 0
+	for _, claim := range narrativeOf(&bundle.Assessment).Claims {
+		if claim.Kind == rcaClaimWhen {
+			told++
+			checkNarrationSentences(t, bundle, []narrationSentence{{cited(strings.TrimSuffix(claim.Text, "."), claim.References...), true}})
+		}
+	}
+	if told == 0 {
+		t.Error("the narrative says nothing of when")
+	}
 }
 
 func TestNarrationClaimsTellWhatIsSeenFromWhatActs(t *testing.T) {

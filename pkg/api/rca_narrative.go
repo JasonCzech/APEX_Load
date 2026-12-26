@@ -427,17 +427,26 @@ func (n *rcaNarrator) happened(id string) string {
 	return capitalizeFirst(n.label(id)) + " changed"
 }
 
-// leads are the hypotheses no other is ranked above for a reason the evidence
+// leads are the first few of ties, for a text to name.
+func (n *rcaNarrator) leads() []rca.Hypothesis {
+	ties := n.ties()
+	return ties[:min(len(ties), rcaNarrativeLeads)]
+}
+
+// ties are the hypotheses no other is ranked above for a reason the evidence
 // gives: the first, and those of the same confidence and score that neither
 // follow from another nor only name what a cause lies behind. When the run's
 // validity limits the confidence of only one of two, the evidence for it earned
 // more.
-func (n *rcaNarrator) leads() []rca.Hypothesis {
+func (n *rcaNarrator) ties() []rca.Hypothesis {
+	if len(n.a.Hypotheses) == 0 {
+		return nil
+	}
 	top := n.a.Hypotheses[0]
 	leads := []rca.Hypothesis{top}
 	for _, h := range n.a.Hypotheses[1:] {
 		behind := slices.ContainsFunc(h.ConfidenceReasons, func(reason string) bool { return strings.HasPrefix(reason, rca.ReasonCauseBehind) })
-		if h.Confidence == top.Confidence && h.Score == top.Score && (h.ConfidenceCap == nil) == (top.ConfidenceCap == nil) && h.SecondaryTo == "" && !behind && len(leads) < rcaNarrativeLeads {
+		if h.Confidence == top.Confidence && h.Score == top.Score && (h.ConfidenceCap == nil) == (top.ConfidenceCap == nil) && h.SecondaryTo == "" && !behind {
 			leads = append(leads, h)
 		}
 	}
@@ -463,9 +472,34 @@ func rcaLeadingFirst(a *rca.Assessment) []rca.Hypothesis {
 	if len(a.Hypotheses) < 2 {
 		return a.Hypotheses
 	}
-	lead := (&rcaNarrator{a: a}).leads()[0]
+	lead := (&rcaNarrator{a: a}).ties()[0]
 	at := slices.IndexFunc(a.Hypotheses, func(h rca.Hypothesis) bool { return h.ID == lead.ID })
 	return append([]rca.Hypothesis{lead}, slices.Delete(slices.Clone(a.Hypotheses), at, at+1)...)
+}
+
+// rcaRanked are an assessment's hypotheses with only what rcaLeadingFirst reads, to be
+// kept with a view of it.
+func rcaRanked(a *rca.Assessment) []rca.Hypothesis {
+	out := make([]rca.Hypothesis, 0, len(a.Hypotheses))
+	for _, h := range a.Hypotheses {
+		out = append(out, rca.Hypothesis{ID: h.ID, Rank: h.Rank, Confidence: h.Confidence, Score: h.Score, ConfidenceCap: h.ConfidenceCap, ConfidenceReasons: h.ConfidenceReasons,
+			SecondaryTo: h.SecondaryTo, FalsificationResult: h.FalsificationResult})
+	}
+	return out
+}
+
+// rcaAttention is the hypothesis that leads those whose cause is not accepted, once
+// the leading one's is; "" while it is not, and when none is left.
+func rcaAttention(ranked []rca.Hypothesis, accepted func(id string) bool) string {
+	all := rcaLeadingFirst(&rca.Assessment{Hypotheses: ranked})
+	if len(all) == 0 || !accepted(all[0].ID) {
+		return ""
+	}
+	rest := slices.DeleteFunc(slices.Clone(ranked), func(h rca.Hypothesis) bool { return accepted(h.ID) })
+	if len(rest) == 0 {
+		return ""
+	}
+	return rcaLeadingFirst(&rca.Assessment{Hypotheses: rest})[0].ID
 }
 
 // supported tells an assessment with a supported hypothesis.
@@ -688,7 +722,7 @@ const rcaThroughoutTitle = "Already differed from the baseline run when first ju
 // when its load level was first judged, so that nothing happened at its onset.
 func rcaChangedThroughout(a *rca.Assessment, x rca.Anomaly) bool {
 	return x.Scope == rca.ScopeLoad && slices.ContainsFunc(a.Detection.Levels, func(l rca.LoadLevel) bool {
-		return !x.Onset.Before(l.Start) && x.Onset.Before(l.End) && x.Onset.Sub(l.Start) <= a.Detection.Params.LevelSettle+2*x.OnsetUncertainty
+		return !x.Onset.Before(l.Start) && x.Onset.Before(l.End) && x.Onset.Sub(l.Start) <= rcaFirstJudged(a, x)
 	})
 }
 
@@ -707,7 +741,7 @@ func (n *rcaNarrator) symptomOf(h rca.Hypothesis) string {
 // recovered. among are the symptoms told of with it.
 func (n *rcaNarrator) when(hypothesis, id string, among []string) {
 	if _, ok := n.anomalies[id]; ok {
-		course, ok := rcaCourseOf(n.a.Anomalies, among, id)
+		course, ok := rcaCourseOf(n.a, among, id)
 		if !ok {
 			return
 		}
@@ -740,6 +774,9 @@ func (n *rcaNarrator) when(hypothesis, id string, among []string) {
 				text += " and had not recovered" + the + " by " + ended.Text + ", when a larger change took over"
 			default:
 				text += " and had not recovered" + the + " when its load level ended at " + ended.Text
+			}
+			if slices.ContainsFunc(course.spans, func(s rcaSpan) bool { return s.unjudged }) {
+				text += ". Between load levels it was not judged"
 			}
 		}
 		n.add(rcaClaimWhen, hypothesis, text, []string{id, course.ended.ID}, values...)
@@ -919,7 +956,7 @@ func (n *rcaNarrator) confidence(h rca.Hypothesis, several bool) {
 			}
 		}
 	}
-	n.add(rcaClaimCertainty, h.ID, text, refs)
+	n.add(rcaClaimCertainty, h.ID, text, refs, rcaCapTimes(h)...)
 }
 
 // ruledOut names the causes that evidence connected to a symptom contradicts,

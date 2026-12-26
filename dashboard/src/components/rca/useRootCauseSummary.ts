@@ -12,11 +12,11 @@ const POLL_MAX_MS = 15000
 const pendingState = (state?: string) => state === 'queued' || state === 'running'
 
 // attention is what of a response's hypotheses the project accepts: whether the
-// top one is, and then the first of the others that is not.
+// top one is, and then the one the server says leads those that are not.
 function attention(response: RcaAnalysisResponse, topID?: string): Pick<ReportRootCauseSummary, 'attention_hypothesis'> & { accepted?: ReportAcceptedCause } {
   const told = response.view?.hypotheses || []
   const accepted = told.find(h => h.id === topID)?.accepted
-  return { accepted, attention_hypothesis: accepted ? told.find(h => !h.accepted) : undefined }
+  return { accepted, attention_hypothesis: told.find(h => h.id === response.view?.attention_hypothesis_id) }
 }
 
 // rcaSummaryWithResponse is a report's root-cause summary updated with a

@@ -9,40 +9,83 @@ import (
 
 // rcaSpan is a stretch of time in which something was changed, and whether it had
 // recovered at its end or a larger change took over there. An end that is not
-// known is zero.
+// known is zero. unjudged says that nothing is known of some time between its
+// changes.
 type rcaSpan struct {
-	start, end            time.Time
-	recovered, superseded bool
+	start, end                      time.Time
+	recovered, superseded, unjudged bool
 }
 
-// rcaStretchGap is how long nothing must be known to be changed, after a load level
-// ended with a change still there, for the next one to be another stretch. A level is
-// judged only once it has settled, so a change that went on is found again later.
-var rcaStretchGap = 2 * rca.DefaultDetectParams.LevelSettle
-
-// rcaSpansOf are the stretches in which the changes were there, in order. A recovery
-// of everything parts one from the next, and so does a gap after a load level that
-// ended before one had recovered. A larger change that took over goes on.
-func rcaSpansOf(changes []rca.Anomaly) []rcaSpan {
-	var all, out []rcaSpan
-	for _, x := range changes {
-		if !x.Onset.IsZero() {
-			all = append(all, rcaSpan{x.Onset, x.End, x.Recovered, x.Superseded})
+// rcaQuietBetween reports whether what x left changed when its load level ended was
+// seen to have stopped before next began: it was judged in between, against the same
+// as x, and nothing was found. A ramp, a pause and the time a level takes to settle
+// are never judged, so they are not quiet.
+func rcaQuietBetween(a *rca.Assessment, x, next rca.Anomaly) bool {
+	levels := a.Detection.Levels
+	at := slices.IndexFunc(levels, func(l rca.LoadLevel) bool { return x.Onset.Before(l.End) && x.End.After(l.Start) })
+	// Whether a series was judged at a level where nothing of it was found is not kept.
+	unsure := slices.ContainsFunc(a.Limitations, func(l rca.Limitation) bool {
+		return l.Code == rca.LimitationInsufficientBaseline || l.Code == rca.LimitationAnomaliesTruncated
+	})
+	return slices.ContainsFunc(levels, func(l rca.LoadLevel) bool {
+		from, to := l.Start, l.End
+		if from.Before(x.End) {
+			from = x.End
 		}
-	}
-	slices.SortStableFunc(all, func(x, y rcaSpan) int { return x.start.Compare(y.start) })
-	for _, s := range all {
-		last := len(out) - 1
+		own := next.Onset.Before(to)
+		if own {
+			to = next.Onset
+		}
 		switch {
-		case last < 0 || !out[last].end.IsZero() && (out[last].recovered && s.start.After(out[last].end) || !out[last].superseded && s.start.Sub(out[last].end) > rcaStretchGap):
-			out = append(out, s)
-		case s.end.After(out[last].end):
-			out[last].end, out[last].recovered, out[last].superseded = s.end, s.recovered, s.superseded
-		case s.end.Equal(out[last].end):
-			ongoing := func(s rcaSpan) bool { return !s.recovered && !s.superseded }
-			if ongoing(s) || out[last].recovered {
-				out[last].recovered, out[last].superseded = s.recovered, s.superseded
-			}
+		case to.Sub(from) <= rcaFirstJudged(a, next) || unsure && !own:
+			return false
+		case x.Scope != rca.ScopeLoad && (at < 0 || !rca.SameLevel(levels[at], l)):
+			// Another load is compared with its own beginning, which may have been changed
+			// already.
+			return false
+		}
+		return !slices.ContainsFunc(a.Anomalies, func(o rca.Anomaly) bool {
+			return o.ID != next.ID && rcaSameChange(o, x) && o.Onset.Before(to) && (o.End.IsZero() || o.End.After(from))
+		})
+	})
+}
+
+// rcaFirstJudged is how far into its load level a change can be dated and still have
+// been there when the level was first judged.
+func rcaFirstJudged(a *rca.Assessment, x rca.Anomaly) time.Duration {
+	return a.Detection.Params.LevelSettle + 2*x.OnsetUncertainty
+}
+
+// rcaSameChange reports whether two changes are of one series, measured against the
+// same thing, and went the same way.
+func rcaSameChange(x, y rca.Anomaly) bool {
+	return x.Series == y.Series && x.Scope == y.Scope && (x.Effect < 0) == (y.Effect < 0)
+}
+
+// rcaSpansOf are the stretches in which the changes, which are one (rcaSameChange),
+// were there, in order. A recovery parts one from the next, and so does time judged
+// quiet after a load level that ended before one had recovered. A larger change that
+// took over goes on.
+func rcaSpansOf(a *rca.Assessment, changes []rca.Anomaly) []rcaSpan {
+	all := slices.DeleteFunc(slices.Clone(changes), func(x rca.Anomaly) bool { return x.Onset.IsZero() })
+	slices.SortStableFunc(all, func(x, y rca.Anomaly) int { return x.Onset.Compare(y.Onset) })
+	var out []rcaSpan
+	var ended rca.Anomaly // what the last stretch ends with
+	for _, x := range all {
+		if len(out) == 0 {
+			out, ended = append(out, rcaSpan{start: x.Onset, end: x.End, recovered: x.Recovered, superseded: x.Superseded}), x
+			continue
+		}
+		last := &out[len(out)-1]
+		after := !last.end.IsZero() && x.Onset.After(last.end)
+		if after && (last.recovered || !last.superseded && rcaQuietBetween(a, ended, x)) {
+			out, ended = append(out, rcaSpan{start: x.Onset, end: x.End, recovered: x.Recovered, superseded: x.Superseded}), x
+			continue
+		}
+		last.unjudged = last.unjudged || after && !last.superseded
+		ongoing := !x.Recovered && !x.Superseded
+		if x.End.After(last.end) || x.End.Equal(last.end) && (ongoing || last.recovered) {
+			last.end, last.recovered, last.superseded, ended = x.End, x.Recovered, x.Superseded, x
 		}
 	}
 	return out
@@ -60,7 +103,8 @@ type rcaCourse struct {
 // rcaCourseOf is the course of the change id: that change and those among the
 // others of the same series, measured against the same thing, that went the same
 // way. ok is false when it is no change, or began at no known time.
-func rcaCourseOf(anomalies []rca.Anomaly, among []string, id string) (rcaCourse, bool) {
+func rcaCourseOf(a *rca.Assessment, among []string, id string) (rcaCourse, bool) {
+	anomalies := a.Anomalies
 	at := slices.IndexFunc(anomalies, func(x rca.Anomaly) bool { return x.ID == id && !x.Onset.IsZero() })
 	if at < 0 {
 		return rcaCourse{}, false
@@ -68,11 +112,11 @@ func rcaCourseOf(anomalies []rca.Anomaly, among []string, id string) (rcaCourse,
 	of := anomalies[at]
 	changes := []rca.Anomaly{of}
 	for _, x := range anomalies {
-		if x.ID != id && x.Series == of.Series && x.Scope == of.Scope && (x.Effect < 0) == (of.Effect < 0) && !x.Onset.IsZero() && slices.Contains(among, x.ID) {
+		if x.ID != id && rcaSameChange(x, of) && !x.Onset.IsZero() && slices.Contains(among, x.ID) {
 			changes = append(changes, x)
 		}
 	}
-	out := rcaCourse{first: of, ended: of, spans: rcaSpansOf(changes)}
+	out := rcaCourse{first: of, ended: of, spans: rcaSpansOf(a, changes)}
 	for _, x := range changes {
 		if x.Onset.Before(out.first.Onset) {
 			out.first = x

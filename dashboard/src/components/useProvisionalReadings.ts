@@ -53,10 +53,13 @@ export function useProvisionalReadings({ testId, status, startedAt, endedAt, str
   const [held, setHeld] = useState<Held>(NOTHING)
   const streamedRef = useRef(streamed)
   streamedRef.current = streamed
-  // When the run ended, as this page first saw it: a stream that reconnects reads
-  // again, and does not start the time over.
-  const endedRef = useRef({ run: '', at: 0 })
-  if (ended && endedRef.current.run !== run) endedRef.current = { run, at: Date.now() }
+  // When this page last saw the run under way and first saw it ended: a stream that
+  // reconnects reads again, and does not start the time over. The run ended between the
+  // two, whatever the controller's clock says beside this one.
+  const seen = useRef({ run: '', running: -Infinity, ended: Infinity })
+  if (seen.current.run !== run) seen.current = { run, running: -Infinity, ended: Infinity }
+  if (!ended) seen.current.running = Date.now()
+  else seen.current.ended = Math.min(seen.current.ended, Date.now())
   const reportedEnd = useRef(NaN)
   reportedEnd.current = Date.parse(endedAt ?? '')
   const shownRef = useRef(false)
@@ -99,7 +102,8 @@ export function useProvisionalReadings({ testId, status, startedAt, endedAt, str
         if (signal.aborted) return
         const elsewhere = answer.reason === 'not_held_here'
         // Nobody can still have an ended run's readings after that.
-        const expired = ended && Date.now() - Math.min(endedRef.current.at, Number.isFinite(reportedEnd.current) ? reportedEnd.current : Infinity) >= PROVISIONAL_KEPT_MS
+        const end = Math.max(seen.current.running, Math.min(seen.current.ended, Number.isFinite(reportedEnd.current) ? reportedEnd.current : Infinity))
+        const expired = ended && Date.now() - end >= PROVISIONAL_KEPT_MS
         const gone = answer.reason === 'disabled' || answer.reason === 'replaced' || (elsewhere && expired)
         const readings = gone ? [] : (answer.readings ?? []).flatMap(value => parseProvisionalReading(value, testId) ?? [])
         const none = ended && !elsewhere && !gone && readings.length === 0
