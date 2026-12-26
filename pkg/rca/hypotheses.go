@@ -532,9 +532,19 @@ func (j JudgedSeries) quietThrough(s Series, symptom Anomaly, windowStart time.T
 		steady, seen := j.steadyJudged(symptom.Scope, s.ID, from, soon, levels)
 		return seen > 0 && steady-seen <= max(steady/10, min(s.BucketAt(symptom.Onset), steady/2))
 	}
+	// Against a baseline run each load is held against that run's own, so what went
+	// unseen at another load before the onset leaves nothing open.
+	near := windowStart
+	if symptom.Scope != ScopeTime {
+		for _, l := range levels {
+			if !symptom.Onset.Before(l.Start) && symptom.Onset.Before(l.End) {
+				near = latest(near, l.Start)
+			}
+		}
+	}
 	lead := symptom.Onset.Add(-FlatMinLead)
 	switch {
-	case judged(windowStart, symptom.End) && around(windowStart):
+	case judged(windowStart, symptom.End) && around(near):
 		return true, false
 	case symptom.Scope != ScopeTime || !s.measuredThrough(windowStart, symptom.Onset, levels):
 		return false, false
