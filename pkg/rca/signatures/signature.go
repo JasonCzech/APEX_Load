@@ -219,8 +219,9 @@ type Observation struct {
 	// and else at least that.
 	DownloadMs    float64
 	DownloadKnown bool
-	// Replicas is how the replicas a KindReplicasDesired series wanted compare
-	// with those ready, nil when that was not measured.
+	// Replicas is how the replicas wanted of the workload a KindReplicasDesired
+	// or KindReplicasReady series counts compare with those ready, nil when that
+	// was not measured.
 	Replicas *ReplicaGap
 	// Outlasted is how long the symptom went on once this was back to normal, 0
 	// when it was not or is an event, which is over at once.
@@ -319,6 +320,9 @@ type Context struct {
 	// ErrorClass is the kind of failure behind most of an error symptom's
 	// rise, or "" when none dominates or it is not known.
 	ErrorClass string
+	// Related reports whether the run's graph relates what two observations are
+	// of, so that they are not each a cause by itself; nil relates none.
+	Related func(a, b Observation) bool
 	// Weights score what is found; nil is DefaultWeights.
 	Weights *Weights
 }
@@ -494,11 +498,11 @@ func (s Signature) Judge(ctx Context) Result {
 			r.Notes = append(r.Notes, NoteUnderWay)
 			continue
 		}
-		if o.Order == Follows && separateCauses(o.Kind) && slices.ContainsFunc(ctx.Observations, func(other Observation) bool {
-			return other.Kind == o.Kind && other.Order != Follows && s.indicates(other)
+		if o.Order == Follows && slices.ContainsFunc(ctx.Observations, func(other Observation) bool {
+			return other.Order != Follows && s.indicates(other) && ctx.separate(o, other)
 		}) {
-			// Each dependency is a cause of its own: one that slowed later
-			// does not speak against one that slowed in time.
+			// Each dependency or database is a cause of its own: one that slowed
+			// later does not speak against one that slowed in time.
 			r.Notes = append(r.Notes, o.Series+" changed too, but only after the symptom began")
 			continue
 		}
@@ -646,16 +650,25 @@ func (r Result) decisive() []Observation {
 	return r.Supporting
 }
 
-// separateCauses reports whether each entity a kind is measured on is a
-// candidate cause by itself, as a dependency or a device is.
-func separateCauses(kind string) bool {
-	switch kind {
+// separate reports whether two observations of a kind are each a candidate cause
+// by itself. Every dependency, event or device is; databases, pools and workloads
+// are when they are not the same one, nor related by the graph.
+func (c Context) separate(a, b Observation) bool {
+	if a.Kind != b.Kind {
+		return false
+	}
+	switch a.Kind {
 	case KindDownstreamLatency, KindDownstreamErrors, KindPayloadSize, KindProviderEvent, KindGeneratorPressure,
 		KindDeviceCPU, KindDeviceMemory, KindDeviceTemperature, KindDeviceJank, KindDeviceHarness:
 		return true
+	case KindDBWait, KindDBQueryTime, KindDBReplicationLag, KindPool, KindReplicasReady:
+		return a.thing() != b.thing() && (c.Related == nil || !c.Related(a, b))
 	}
 	return false
 }
+
+// thing names what an observation is of.
+func (o Observation) thing() string { return cmp.Or(o.Entity, o.Series, o.AnomalyID) }
 
 func (s Signature) indicates(o Observation) bool {
 	for _, i := range s.Indicators {
@@ -673,14 +686,7 @@ type contribution struct {
 }
 
 func contributionOf(o Observation, weight float64) contribution {
-	entity := o.Entity
-	if entity == "" {
-		entity = o.Series
-	}
-	if entity == "" {
-		entity = o.AnomalyID
-	}
-	return contribution{kind: o.Kind, entity: entity, anomaly: o.AnomalyID, weight: weight}
+	return contribution{kind: o.Kind, entity: o.thing(), anomaly: o.AnomalyID, weight: weight}
 }
 
 // grouped sums contributions with diminishing returns: the strongest per
@@ -754,7 +760,7 @@ func All() []Signature {
 		DeviceAppCrash, DownstreamSlowdown, DownstreamErrors, PayloadGrowth, ProviderEvent, LoadGenerator, BrokerBacklog,
 		CPUThrottling, DiskIOSaturation, NetworkLoss, ThreadExhaustion,
 		CacheMissStorm, SlowQuery, ReplicationLag, CircuitBreaker,
-		NodePressure, AutoscalingLag, DeploymentChange, CapacityLimit,
+		NodePressure, AutoscalingLag, ReplicasLost, DeploymentChange, CapacityLimit,
 		ChangeIntroduced,
 		DeviceResourcePressure, DeviceMemoryGrowth, DeviceThermal, DeviceUIJank, DeviceHarnessLatency,
 	}

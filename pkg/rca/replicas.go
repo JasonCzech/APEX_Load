@@ -29,9 +29,9 @@ func replicaPlace(s Series, graph Graph) string {
 	return ""
 }
 
-// replicaGap compares the replicas a workload wanted, whose number rose as a,
-// with those ready when the symptom began, or when they were wanted if later.
-// It is nil when the ready ones were not measured then.
+// replicaGap compares the replicas a workload wanted with those ready when the
+// symptom began, or when either number changed as a if later. It is nil when
+// one of them was not measured then.
 func replicaGap(desired Series, a, symptom Anomaly, ready Series) *signatures.ReplicaGap {
 	at := symptom.Onset
 	if a.Onset.After(at) {

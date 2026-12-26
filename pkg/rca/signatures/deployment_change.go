@@ -9,6 +9,7 @@ var DeploymentChange = Signature{
 	Indicators:    []Indicator{{KindDeployEvent, Increase}},
 	Symptoms:      symptomsOfService,
 	Competing:     []string{"cold_start"},
+	LeadsTo:       []string{"replicas_lost"},
 	Falsification: "This is wrong if the previous version shows the same symptom.",
 	DisproofNeeds: "only a run against the previous version can tell",
 	Phases:        []PhaseIndicator{{Phase: PhaseServer}},

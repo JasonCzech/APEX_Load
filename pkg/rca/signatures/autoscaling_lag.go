@@ -1,9 +1,6 @@
 package signatures
 
-import (
-	"fmt"
-	"time"
-)
+import "time"
 
 // replicasReadyLong is how long a symptom may last once every replica wanted
 // was ready before it speaks against their absence as its cause.
@@ -34,16 +31,5 @@ var AutoscalingLag = Signature{
 		}
 		return "", false
 	},
-	Extra: func(ctx Context, r *Result) {
-		for _, o := range r.Supporting {
-			if o.Replicas.ReadyFor <= replicasReadyLong {
-				return
-			}
-		}
-		if len(r.Supporting) > 0 {
-			o := r.Supporting[0]
-			r.Score -= ctx.weights().PenaltyAgainst
-			r.Reasons = append(r.Reasons, fmt.Sprintf("the symptom lasted another %s once the replicas %s wanted were ready", o.Replicas.ReadyFor.Round(time.Second), o.Series))
-		}
-	},
+	Extra: outlastedReplicas,
 }

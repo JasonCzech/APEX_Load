@@ -706,10 +706,14 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 			}
 		}
 	}
-	readyReplicas := map[string]Series{}
+	readyReplicas, wantedReplicas := map[string]Series{}, map[string]Series{}
 	for _, s := range series {
-		if place := replicaPlace(s, graph); place != "" && measures(s) == signatures.KindReplicasReady {
+		switch place := replicaPlace(s, graph); {
+		case place == "":
+		case measures(s) == signatures.KindReplicasReady:
 			readyReplicas[place] = s
+		default:
+			wantedReplicas[place] = s
 		}
 	}
 	named, ties := newEntities(graph), newChainGraph(graph)
@@ -751,7 +755,10 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 		ctx := signatures.Context{
 			Symptom:   signatures.Observation{AnomalyID: symptom.ID, Series: symptom.Series, Kind: kind, Direction: symptom.Direction, PeakZ: symptom.PeakZ, LoadCoincident: loadCoincident(symptom, levels, params.LevelSettle), Recovered: symptom.Recovered, Superseded: symptom.Superseded},
 			Available: map[string]signatures.Availability{},
-			Weights:   &tuned.Signatures,
+			Related: func(a, b signatures.Observation) bool {
+				return ties.tie(byID[a.Series], byID[b.Series]) != notTied
+			},
+			Weights: &tuned.Signatures,
 		}
 		if kind == signatures.KindErrors {
 			ctx.ErrorClass = dominantErrorClass(symptom.Errors)
@@ -1053,6 +1060,10 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 				o.DownloadMs, o.DownloadKnown = walk.downloadBefore(seriesNodes(s), ctx.Phase)
 			case evidence == signatures.KindReplicasDesired:
 				o.Replicas = replicaGap(s, a, symptom, readyReplicas[replicaPlace(s, graph)])
+			case evidence == signatures.KindReplicasReady && o.Direction == signatures.Decrease:
+				if o.Replicas = replicaGap(wantedReplicas[replicaPlace(s, graph)], a, symptom, s); o.Replicas == nil {
+					fits[a.ID] = fits[a.ID].capped(ConfidenceMedium, "how many replicas were wanted was not measured beside "+s.ID+", so fewer may have been wanted")
+				}
 			case evidence == signatures.KindDBQueryTime:
 				o.Beside = beside(s, signatures.KindDBWait, series, moved, graph)
 			case evidence == signatures.KindCPUThrottle:

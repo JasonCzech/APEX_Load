@@ -272,6 +272,19 @@ func disproveScaling(ctx Context, _ Result, decisive []Observation) Falsificatio
 	return falsified(FalsificationHolds, fmt.Sprintf("the symptom ended within %s of the replicas wanted being ready", lasted.Round(time.Second)), nil, ids)
 }
 
+// disproveLoss is disproveScaling where the replicas wanted were measured too.
+func disproveLoss(ctx Context, r Result, decisive []Observation) Falsification {
+	var ids []string
+	unknown := false
+	for _, o := range decisive {
+		ids, unknown = append(ids, o.AnomalyID), unknown || o.Replicas == nil
+	}
+	if unknown {
+		return falsified(FalsificationNotChecked, "how many replicas were wanted was not measured, so when enough were ready again is not known", nil, ids)
+	}
+	return disproveScaling(ctx, r, decisive)
+}
+
 // readyFor is how long the symptom lasted once every replica wanted was ready.
 func (o Observation) readyFor() time.Duration {
 	if o.Replicas == nil {

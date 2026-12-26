@@ -37,6 +37,7 @@ export const RCA_SIGNATURE_TITLES: Readonly<Record<string, string>> = {
   "provider_event": "Provider event",
   "rate_limited": "Rate limiting",
   "rebalance": "Consumer rebalance",
+  "replicas_lost": "Lost replicas",
   "replication_lag": "Replication lag",
   "resource_pressure": "Resource pressure",
   "retries": "Retries",

@@ -239,6 +239,22 @@ func TestTwoFaultsOfOneSignatureBehindOneTransaction(t *testing.T) {
 	}
 }
 
+// A second database whose waits began only after the symptom takes nothing from
+// the first, unless the two are one thing.
+func TestALateSecondDatabaseDoesNotSpeakAgainstTheFirst(t *testing.T) {
+	judge := func(first, second string) *Hypothesis {
+		return hypothesisFor(judgeChain(false, map[string]time.Duration{"checkout": 20 * minute},
+			chainCause{kind: signatures.KindDBWait, entity: first, from: 18 * minute, to: 30 * minute},
+			chainCause{kind: signatures.KindDBWait, entity: second, from: 23 * minute, to: 30 * minute}), "database_wait")
+	}
+	if h := judge("ORDERS-DB", "STOCK-DB"); h == nil || h.Confidence != ConfidenceHigh || len(h.Contradicting) != 0 || !slices.Equal(h.Nodes, []string{EntityNodeID("dynatrace", "ORDERS-DB")}) {
+		t.Errorf("another database: %+v", h)
+	}
+	if h := judge("ORDERS", "ORDERS-DB"); h == nil || h.Confidence == ConfidenceHigh || len(h.Contradicting) != 1 {
+		t.Errorf("one behind the other: %+v", h)
+	}
+}
+
 // What slows one of a transaction's dependencies is not behind the others.
 func TestACauseBehindOneDependencyLeavesTheOthers(t *testing.T) {
 	names := []string{"payments", "search", "cart", "stock", "mail"}
