@@ -30,6 +30,9 @@ const sameDraft = (a: Draft, b: Draft) => (Object.keys(EMPTY) as Array<keyof Dra
 
 const kindNamed = (name: string) => RCA_METRIC_KINDS.find(kind => kind.name === name)
 const polarityText = (polarity: string | undefined) => polarity === 'lower_is_worse' ? 'Lower is worse' : 'Higher is worse'
+// A count of replicas has no way of getting worse: fewer and more of them are each read
+// as a cause of their own, and the controller refuses a direction for one.
+const EITHER_WAY = new Set(['replicas_ready', 'replicas_desired'])
 const metricName = (definition: RcaMetricKindDefinition) => `${definition.metric} of ${definition.source_id}`
 
 // decisionFor is the decision in force about a metric: of two that name it, the
@@ -46,7 +49,7 @@ function definitionOf(draft: Draft): RcaMetricKindDefinition {
   const judged = draft.kind !== NONE
   return {
     source_id: draft.source.trim(), metric: draft.metric.trim(), kind: draft.kind,
-    ...(judged && draft.polarity ? { polarity: draft.polarity } : {}),
+    ...(judged && draft.polarity && !EITHER_WAY.has(draft.kind) ? { polarity: draft.polarity } : {}),
     ...(judged && draft.bound.trim() ? { bound: Number(draft.bound) } : {}),
     ...(draft.unit.trim() ? { unit: draft.unit.trim() } : {}),
   }
@@ -233,7 +236,7 @@ export default function RcaMetricKinds({ projectId, canEdit }: { projectId: stri
                 <td>{definition.source_id}</td>
                 <td>{definition.metric}</td>
                 <td>{own?.label || definition.kind}{decisionFor(decisions, definition)?.id !== row.id && <p className="analysis-policy-note">Has no effect: another decision names this metric.</p>}</td>
-                <td>{definition.kind === NONE ? '—' : polarityText(definition.polarity || own?.polarity)}</td>
+                <td>{definition.kind === NONE ? '—' : EITHER_WAY.has(definition.kind) ? 'Either way' : polarityText(definition.polarity || own?.polarity)}</td>
                 <td>{definition.bound === undefined ? '—' : `${definition.bound} ${definition.unit || ''}`.trim()}</td>
                 <td>{row.revision}</td>
                 {canEdit && <td>
@@ -262,11 +265,13 @@ export default function RcaMetricKinds({ projectId, canEdit }: { projectId: stri
         {RCA_METRIC_KINDS.map(k => <option key={k.name} value={k.name}>{k.label}</option>)}
       </select></label>
       {draft.kind !== NONE && <>
-        <label className="settings-field">Worsens <select className="settings-select" {...field('polarity')}>
-          <option value="">{kind ? `As usual for it (${polarityText(kind.polarity).toLowerCase()})` : 'As usual for it'}</option>
-          <option value="higher_is_worse">Higher is worse</option>
-          <option value="lower_is_worse">Lower is worse</option>
-        </select></label>
+        {EITHER_WAY.has(draft.kind) ? <p className="analysis-policy-note">Fewer and more of these are each read as a cause of their own, so there is no direction to choose.</p> : (
+          <label className="settings-field">Worsens <select className="settings-select" {...field('polarity')}>
+            <option value="">{kind ? `As usual for it (${polarityText(kind.polarity).toLowerCase()})` : 'As usual for it'}</option>
+            <option value="higher_is_worse">Higher is worse</option>
+            <option value="lower_is_worse">Lower is worse</option>
+          </select></label>
+        )}
         <label className="settings-field">Limit it cannot pass (optional) <input className="settings-input" type="number" min={0} step="any" {...field('bound')} /></label>
       </>}
       <label className="settings-field">Unit (optional) <input className="settings-input" maxLength={64} {...field('unit')} /></label>

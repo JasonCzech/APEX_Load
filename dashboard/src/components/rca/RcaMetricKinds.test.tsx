@@ -86,6 +86,21 @@ describe('RcaMetricKinds', () => {
     expect(mocks.api.create).toHaveBeenCalledWith('p1', 'busy of prom', { source_id: 'prom', metric: 'busy', kind: 'none' })
   })
 
+  it('offers a count of replicas no direction, and shows none for a stored one', async () => {
+    mocks.api.list.mockResolvedValue([decided('d1', 1, { source_id: 'prom', metric: 'ready', kind: 'replicas_ready', polarity: 'lower_is_worse' })])
+    await render()
+    expect(rows()[0][3]).toBe('Either way')
+    await set('Source ID', 'prom')
+    await set('Metric', 'wanted')
+    await set('Measures', 'pool')
+    await set('Worsens', 'lower_is_worse')
+    await set('Measures', 'replicas_desired')
+    expect(control('Worsens')).toBeUndefined()
+    expect(container.textContent).toContain('no direction to choose')
+    await submit()
+    expect(mocks.api.create).toHaveBeenCalledWith('p1', 'wanted of prom', { source_id: 'prom', metric: 'wanted', kind: 'replicas_desired' })
+  })
+
   it('lists the decisions, and which of two about one metric applies', async () => {
     mocks.api.list.mockResolvedValue([decided('b', 1, { ...pool, kind: 'cache_hit', bound: undefined }), decided('a', 3, pool), decided('c', 1, { source_id: 'prom', metric: 'other', kind: 'none' })])
     await render(false)
