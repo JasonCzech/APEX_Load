@@ -1206,7 +1206,7 @@ func hypothesize(anomalies []Anomaly, series []Series, judged JudgedSeries, grap
 					h.Confidence = ConfidenceMedium
 					h.ConfidenceReasons = append(h.ConfidenceReasons, patternReason(symptom))
 				}
-				h.behindGenerators(r, results[signatures.LoadGenerator.Name], tuned.Signatures)
+				h.behindGenerators(r, results[signatures.LoadGenerator.Name], func(o signatures.Observation) bool { return ownRequests(byID[o.Series]) })
 				h.capByValidity(validity, symptom)
 				if attribution := states.attributions[symptom.ID]; attribution != nil {
 					h.explain(attribution, walk.located(r.Supporting, byID, reached, apart), slowedPhases(sig), graph.Resolve)
@@ -2164,9 +2164,10 @@ func (h *Hypothesis) tidy() {
 }
 
 // behindGenerators lowers a cause that shows only in how long the run's own requests
-// took, while a load generator ran short: that makes every service look slow. What was
-// measured on the system stays as it is.
-func (h *Hypothesis) behindGenerators(r, generators signatures.Result, weights signatures.Weights) {
+// took (own), while a load generator ran short: that makes every service look slow,
+// whether or not the symptom is known to call it. What was measured on the system
+// stays as it is.
+func (h *Hypothesis) behindGenerators(r, generators signatures.Result, own func(signatures.Observation) bool) {
 	if h.Signature == signatures.LoadGenerator.Name || generators.Verdict != signatures.Supported || len(r.Supporting) == 0 || len(r.States) > 0 ||
 		!slices.ContainsFunc(generators.Supporting, func(o signatures.Observation) bool { return !o.Minor }) {
 		return
@@ -2174,7 +2175,7 @@ func (h *Hypothesis) behindGenerators(r, generators signatures.Result, weights s
 	for _, o := range r.Supporting {
 		switch o.Kind {
 		case signatures.KindDownstreamLatency, signatures.KindDNS, signatures.KindConnect, signatures.KindTLS:
-			if o.SameRequests {
+			if own(o) {
 				continue
 			}
 		}
