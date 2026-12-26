@@ -377,6 +377,18 @@ func TestPrometheusDiagnosticFaultStarts(t *testing.T) {
 	if got := job.PrometheusDiagnosticTimes["replicas"]; got.FaultCount != 1 || !got.Faulty {
 		t.Fatalf("%+v", got)
 	}
+	// Replicas that answer in turn while the alert clears and fires again: each
+	// says when it began, and both of one time are one fault.
+	for i := range 80 {
+		began := 55
+		if i >= 40 {
+			began = 650
+		}
+		poll("refired", 60+i*15, "firing", at.Add(time.Duration(began+i%2*20)*time.Second))
+	}
+	if got := job.PrometheusDiagnosticTimes["refired"]; got.FaultCount != 2 || len(got.Faults) != 2 {
+		t.Fatalf("%+v", got)
+	}
 	// One of them has not fired yet while the other has.
 	for i := range 40 {
 		poll("lagging", 60+i*15, []string{"firing", "pending"}[i%2], at.Add(time.Duration(55+i%2*4)*time.Second))

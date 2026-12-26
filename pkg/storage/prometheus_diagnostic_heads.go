@@ -28,6 +28,10 @@ type PrometheusDiagnosticObservationTimes struct {
 // maxDiagnosticFaults bounds the fault starts one diagnostic keeps.
 const maxDiagnosticFaults = 4
 
+// diagnosticReplicaSpread is how far apart replicas of one Prometheus may say
+// that one alert began: each says when its own evaluation first saw it.
+const diagnosticReplicaSpread = time.Minute
+
 // observe records the state of the latest observation. before is when the one
 // before it was.
 func (t *PrometheusDiagnosticObservationTimes) observe(d monitorprovider.Diagnostic, before time.Time) {
@@ -38,7 +42,7 @@ func (t *PrometheusDiagnosticObservationTimes) observe(d monitorprovider.Diagnos
 	start := d.TimestampUTC.UTC()
 	if active, err := time.Parse(time.RFC3339Nano, d.Properties["active_at"]); err == nil && !active.After(start) {
 		start = active.UTC()
-		if slices.ContainsFunc(t.Faults, start.Equal) {
+		if slices.ContainsFunc(t.Faults, func(known time.Time) bool { return start.Sub(known).Abs() <= diagnosticReplicaSpread }) {
 			t.Faulty = true
 			return
 		}
