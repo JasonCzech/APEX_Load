@@ -2900,9 +2900,11 @@ summary's view lists its own findings the same way, with no hypothesis.
   it is the series, without its source and labels. A cause that names what changed
   since the baseline is keyed by the changes themselves, each with what it was before
   and after, also where only that it changed is shown: another build is another cause,
-  and accepting one accepts no other. How many generators or devices ran, what may be
-  of no consequence and what a run did not record are left out of the key, unless
-  there is nothing else.
+  and accepting one accepts no other, also where nothing confirms the build or the
+  baseline did not record its own. The generators (how many, their version, pool and
+  size), which devices ran and how many, data that was only loaded again and what the
+  run itself did not record are left out of the key, unless there is nothing else: an
+  accepted cause stays accepted when only those differ.
   These keys are made with each analysis, so an analysis from before the engine told
   such changes apart holds another key for the same cause. That is so of causes that
   name a change since the baseline, and of some that rest on a device or on a
