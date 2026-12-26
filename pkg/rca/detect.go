@@ -456,7 +456,13 @@ func (j JudgedSeries) JudgedThrough(scope, series string, from, to time.Time, le
 	if !j.JudgedOver(scope, series, from, to) {
 		return false
 	}
-	var steady, judged time.Duration
+	steady, judged := j.steadyJudged(scope, series, from, to, levels)
+	return steady > 0 && float64(judged) >= minimum*float64(steady)
+}
+
+// steadyJudged is how much of [from, to] lies inside a load level, and how much of that
+// detection judged a series through.
+func (j JudgedSeries) steadyJudged(scope, series string, from, to time.Time, levels []LoadLevel) (steady, judged time.Duration) {
 	for _, l := range levels {
 		start, end := latest(from, l.Start), earliest(to, l.End)
 		if !end.After(start) {
@@ -474,7 +480,7 @@ func (j JudgedSeries) JudgedThrough(scope, series string, from, to time.Time, le
 			}
 		}
 	}
-	return steady > 0 && float64(judged) >= minimum*float64(steady)
+	return steady, judged
 }
 
 func earliest(a, b time.Time) time.Time {

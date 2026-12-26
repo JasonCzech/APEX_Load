@@ -23,10 +23,10 @@ var ReplicasLost = Signature{
 	Refuses: func(o Observation) (string, bool) {
 		switch {
 		case o.Replicas == nil:
-		case o.Replicas.ScaledIn:
-			return "fewer replicas were ready by " + o.Series + " since no more were wanted then, so none was lost", false
 		case !o.Replicas.Short:
 			return "fewer replicas were ready by " + o.Series + ", but nearly all of those wanted were when the symptom began", false
+		case o.Replicas.WantedLater:
+			return "fewer replicas were ready by " + o.Series + ", but nearly all of those wanted as they went were left, and more were only wanted later", false
 		}
 		return "", false
 	},

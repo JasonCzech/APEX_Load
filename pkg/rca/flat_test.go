@@ -124,7 +124,7 @@ func TestSilenceIsJudgedFromTheBaselineOn(t *testing.T) {
 	at := func(minutes float64) time.Time { return detectStart.Add(time.Duration(minutes * float64(time.Minute))) }
 	type spans [][2]float64
 	one, stepped := []LoadLevel{{Start: at(0), End: at(30), VUsers: 10}}, []LoadLevel{{Start: at(0), End: at(10), VUsers: 10}, {Start: at(10), End: at(30), VUsers: 20}}
-	whole := spans{{0, 30}}
+	whole, long := spans{{0, 30}}, []LoadLevel{{Start: at(0), End: at(90), VUsers: 10}}
 	for name, tc := range map[string]struct {
 		levels            []LoadLevel
 		measured, judged  spans
@@ -141,6 +141,14 @@ func TestSilenceIsJudgedFromTheBaselineOn(t *testing.T) {
 		"learning until it was over":       {one, whole, spans{{13, 30}}, 6, 12, 0, false, true},
 		"away until 3 minutes before":      {one, spans{{0, 12}, {17, 30}}, spans{{2, 12}, {17, 30}}, 20, 22, 0, false, false},
 		"and for a long symptom":           {one, spans{{0, 8}, {12, 30}}, spans{{2, 8}, {12, 30}}, 15, 29, 0, false, false},
+		"and for an hour":                  {long, spans{{0, 8}, {12, 90}}, spans{{2, 8}, {12, 90}}, 15, 75, 0, false, false},
+		"away just before, for an hour":    {long, spans{{0, 12}, {15, 90}}, spans{{2, 12}, {15, 90}}, 15, 75, 0, false, false},
+		"away from the onset on, and long": {long, spans{{0, 15}, {19, 90}}, spans{{2, 15}, {19, 90}}, 15, 75, 0, false, false},
+		"learned since, and long":          {long, spans{{0, 90}}, spans{{5, 90}}, 2, 60, 0, false, true},
+		"learned just before, and long":    {long, spans{{0, 90}}, spans{{4, 90}}, 5, 65, 0, false, true},
+		"early enough, away after, long":   {long, spans{{0, 7}, {9, 90}}, spans{{3, 7}, {9, 90}}, 5.5, 65, 0, false, false},
+		"early enough, and long":           {long, spans{{0, 90}}, spans{{3, 90}}, 5.5, 65, 0, true, false},
+		"one poll missed, and long":        {long, spans{{0, 14.5}, {15, 90}}, spans{{2, 14.5}, {15, 90}}, 15, 75, 0, true, false},
 		"away until just before":           {one, spans{{0, 12}, {19, 30}}, spans{{2, 12}, {19, 30}}, 20, 22, 0, false, false},
 		"away inside the window":           {one, spans{{0, 16}, {18, 30}}, spans{{2, 16}, {18, 30}}, 20, 22, 0, false, false},
 		"measured only since, and learned": {one, spans{{12, 30}}, spans{{13, 30}}, 16, 18, 0, false, false},
@@ -165,6 +173,28 @@ func TestSilenceIsJudgedFromTheBaselineOn(t *testing.T) {
 		symptom := Anomaly{Scope: ScopeTime, Onset: at(tc.onset), End: at(tc.end)}
 		if through, learning := judged.quietThrough(s, symptom, symptom.Onset.Add(-LeadMargin), tc.levels); through != tc.through || learning != tc.learning {
 			t.Errorf("%s: %v %v", name, through, learning)
+		}
+	}
+}
+
+// A series polled each minute is judged around a long symptom although one poll near its
+// onset was missed, and not when two were.
+func TestOneMissedPollIsNoGap(t *testing.T) {
+	at := func(minutes int) time.Time { return detectStart.Add(time.Duration(minutes) * time.Minute) }
+	for missed, want := range map[int]bool{0: true, 1: true, 2: false} {
+		for first := 12; first <= 15; first++ {
+			s := Series{ID: "s", Bucket: time.Minute}
+			var judged JudgedSeries
+			for m := range 80 {
+				if m < first || m >= first+missed {
+					s.Points = append(s.Points, SeriesPoint{At: at(m), Valid: true})
+					judged.markSpan(ScopeTime, "s", at(m), at(m+1))
+				}
+			}
+			symptom := Anomaly{Scope: ScopeTime, Onset: at(15), End: at(75)}
+			if through, _ := judged.quietThrough(s, symptom, at(10), []LoadLevel{{Start: at(0), End: at(80), VUsers: 10}}); through != want {
+				t.Errorf("%d missed from %d: %v", missed, first, through)
+			}
 		}
 	}
 }
