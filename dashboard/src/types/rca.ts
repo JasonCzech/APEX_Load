@@ -946,6 +946,9 @@ export interface ReportRootCause {
   summary: string
   // decision is what a v2 analysis leaves to be decided about the release.
   decision?: string
+  // attention_hypothesis_id leads the hypotheses whose cause the project does not
+  // accept, given only when it accepts the leading one's.
+  attention_hypothesis_id?: string
   // narrative tells a v2 assessment claim by claim.
   narrative?: RcaNarrative
   confidence?: string
@@ -1114,6 +1117,9 @@ export interface ReportRootCauseHypothesis {
   // Nothing began at onset: it already differed from the baseline run when its
   // load level was first judged.
   changed_throughout?: boolean
+  // Which of reasons is the doubt about the run that caps the confidence, and its
+  // moments with how the reason writes each.
+  confidence_limit?: { reason: number; times?: RcaNarrativeClaim['values'] }
 }
 
 // ArchivePhaseEvent is one archived load-phase transition

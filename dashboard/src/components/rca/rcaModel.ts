@@ -151,7 +151,7 @@ export const rcaClaimLabel = (kind: string) => RCA_CLAIM_TITLES[kind] || humaniz
 // rcaClaimText is a claim in the server's words, its moments written by
 // formatTime (Go RCANarrativeClaim.textIn).
 export function rcaClaimText(claim: Pick<RcaNarrativeClaim, 'text' | 'values'>, formatTime: (iso: string) => string): string {
-  return (claim.values ?? []).reduce((text, { at, text: written }) => (at && written ? text.split(written).join(formatTime(at)) : text), claim.text)
+  return rcaServerText((claim.values ?? []).reduce((text, { at, text: written }) => (at && written ? text.split(written).join(formatTime(at)) : text), claim.text), formatTime)
 }
 
 // rcaServerText writes the moments the server put in a text, which are in UTC,
@@ -169,7 +169,7 @@ export function rcaServerText(text: string, formatTime: (iso: string) => string)
 // rankDeeperFirst and rankConsequences, after the sort by confidence).
 export const rcaRankingSentence = (count: number) => count === 1
   ? 'One hypothesis is supported. It says what would disprove it.'
-  : `${count} hypotheses are listed, the highest confidence first, except that a cause comes before the dependency it lies behind, and what follows from a cause directly after it. Each says what would disprove it.`
+  : `${count} hypotheses are listed, the highest confidence first, except that a cause comes before the dependency it lies behind, and what follows from a cause directly after it. Of equals, one whose disproof was observed does not lead. Each says what would disprove it.`
 
 export type RcaTone = 'success' | 'warning' | 'danger' | 'info'
 
@@ -713,15 +713,26 @@ export const rcaReasonCodesInWords = (text: string) => text.replace(/\b([a-z0-9]
   // The engine writes the times of a doubt in UTC.
   `${phrase}${phrase.startsWith('the run was ') ? ' UTC' : ''} (${codes.split(', ').map(rcaValidityReasonLabel).map(label => label[0].toLowerCase() + label.slice(1)).join('; ')})`)
 
-// rcaDoubtTimes writes the times of the doubt that caps a confidence, which the
-// engine and the server give as UTC times of day, by the whole times the cap has.
-export function rcaDoubtTimes(text: string, cap: RcaHypothesis['confidence_cap'], formatTime: (iso: string) => string): string {
-  if (!cap?.window) return text
-  const { start, end } = cap.window
-  const clock = (value: string) => Number.isFinite(Date.parse(value)) ? new Date(value).toISOString().slice(11, 19) : ''
-  if (!clock(start) || !clock(end)) return text
-  return text.replace(/\bfrom (\d\d:\d\d:\d\d) to (\d\d:\d\d:\d\d)( UTC)?/g, (said, from: string, to: string) =>
-    from === clock(start) && to === clock(end) ? `from ${formatTime(start)} to ${formatTime(end)}` : said)
+// rcaConfidenceReasons are why a hypothesis has its confidence, in the page's zone,
+// and which of them is the doubt about the run that limits it. The server says which
+// and gives its moments as fields, so nothing is looked for in its words. Without the
+// server's hypothesis they are the engine's own, which give a doubt's times of day only.
+export function rcaConfidenceReasons(assessment: RcaAssessment, hypothesis: Pick<RcaHypothesis, 'confidence_reasons' | 'confidence_cap'>, told: ReportRootCauseHypothesis | undefined, formatTime: (iso: string) => string): { reasons: string[]; limit?: number } {
+  if (told) {
+    const limit = told.confidence_limit
+    return {
+      reasons: (told.reasons ?? []).map((text, i) => rcaClaimText({ text, values: i === limit?.reason ? limit.times : undefined }, formatTime)),
+      limit: limit?.reason,
+    }
+  }
+  const limit = hypothesis.confidence_reasons.indexOf(hypothesis.confidence_cap?.reason ?? '')
+  const { start, end } = hypothesis.confidence_cap?.window ?? {}
+  const moments = new Map([start, end].flatMap(at => (at ? [[at.slice(11, 19), formatTime(at)]] : [])))
+  const words = hypothesis.confidence_reasons.map(reason => rcaSeriesInWords(assessment, reason, rcaReasonText))
+  return {
+    reasons: words.map((text, i) => (i === limit ? text.replace(/(\d{2}:\d{2}:\d{2})(?: UTC)?/g, (written, time: string) => moments.get(time) ?? written) : text)),
+    limit: limit < 0 ? undefined : limit,
+  }
 }
 
 // rcaSentence capitalizes the first letter of an engine phrase, with its

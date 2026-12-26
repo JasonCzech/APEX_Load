@@ -241,6 +241,16 @@ describe('root cause block', () => {
     expect(undated.tables![0].rows[0].slice(9, 11)).toEqual(['No onset: the target was breached without a detected change', expect.stringMatching(/^Limited: The run was suspect from .*5:00:00.* to .*5:01:00.* \(a load generator was often paused for garbage collection\), during the symptom$/)])
   })
 
+  it('gives the doubt that limits a confidence once, in the page\'s zone', async () => {
+    const start = '2026-10-05T23:58:00Z'
+    const reason = 'The run was suspect from 2026-10-05 23:58:00 UTC on, during the symptom'
+    const doubt = 'the run was suspect from 23:58:00 on (dropped_results), during the symptom'
+    const limited = assessment({ hypotheses: [hypothesis(1, 'gc_pause', { confidence_reasons: [doubt], confidence_cap: { reason: doubt } } as Partial<RcaHypothesis>)] })
+    const told = { id: 'h1', rank: 1, title: 'x', reasons: [reason, 'The evidence is large'], confidence_limit: { reason: 0, times: [{ reference: 'h1', field: 'confidence_cap.window.start', at: start, text: '2026-10-05 23:58:00 UTC' }] } }
+    const snapshot = await snapshotRootCause(context({}, { timeZone: 'America/Chicago', rootCause: rootCause(true, limited, { hypotheses: [told] }) }))
+    expect(snapshot.tables![0].rows[0][10]).toMatch(/^Limited: The run was suspect from .*6:58:00.* on, during the symptom; The evidence is large$/)
+  })
+
   it('says when no cause was supported', async () => {
     const snapshot = await snapshotRootCause(context({}, { rootCause: rootCause(true, assessment({ outcome: 'insufficient_evidence', hypotheses: [] })) }))
     expect(snapshot.facts?.find(fact => fact.label === 'Hypotheses')?.value).toBe('Too little evidence was measured to judge any cause.')

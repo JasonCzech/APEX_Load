@@ -444,7 +444,7 @@ describe('RootCausePanel', () => {
 
   it('says how the hypotheses are ordered, where a deeper cause or a consequence breaks the order by confidence', async () => {
     await render(model(rcaTestResponse()))
-    expect(container.querySelector('.rca-ranking')!.textContent).toBe('2 hypotheses are listed, the highest confidence first, except that a cause comes before the dependency it lies behind, and what follows from a cause directly after it. Each says what would disprove it.')
+    expect(container.querySelector('.rca-ranking')!.textContent).toBe('2 hypotheses are listed, the highest confidence first, except that a cause comes before the dependency it lies behind, and what follows from a cause directly after it. Of equals, one whose disproof was observed does not lead. Each says what would disprove it.')
   })
 
   it('tells the analysis in the server\'s words, with its times in the page\'s zone', async () => {

@@ -28,7 +28,7 @@ export function rcaFindingSeverity(impact: string | undefined): ReportFinding['s
 function rcaCaveats(told: ReportRootCauseHypothesis | undefined): string[] {
   return [
     ...(told?.place_only ? ['This is where it happened; what caused it there is not known.'] : []),
-    ...(told?.changed_throughout ? ['What it explains already differed from the baseline run when first judged.'] : []),
+    ...(told?.changed_throughout ? [`${told.onset_symptom ? 'What it explains' : 'What it rests on'} already differed from the baseline run when first judged.`] : []),
   ]
 }
 

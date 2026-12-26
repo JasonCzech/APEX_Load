@@ -80,9 +80,10 @@ describe('rcaSummaryWithLatest', () => {
   it('says at once that the leading cause was accepted in the panel, or raised again', () => {
     const accepted = { reason: 'known', accepted_by: 'Ann', expires_at: '2026-11-01T09:00:00Z', text: 'Accepted until 2026-11-01 09:00 UTC by Ann: known' }
     const view = rcaTestReportView()
-    const response = (label?: typeof accepted) => ({ analysis_id: 'rca-1', revision: 2, state: 'completed' as const, presented: true, view: { ...view, hypotheses: view.hypotheses.map(h => h.rank === 1 ? { ...h, accepted: label } : h) } })
+    const response = (label?: typeof accepted) => ({ analysis_id: 'rca-1', revision: 2, state: 'completed' as const, presented: true, view: { ...view, attention_hypothesis_id: label && 'hypothesis-next', hypotheses: [...view.hypotheses.map(h => h.rank === 1 ? { ...h, accepted: label } : h), { ...view.hypotheses[1], id: 'hypothesis-next', rank: 3 }] } })
     const next = rcaSummaryWithLatest(summary, response(accepted))!
-    expect(next.attention_hypothesis?.id).toBe('hypothesis-gc')
+    // The one the server names, not the next in the list.
+    expect(next.attention_hypothesis?.id).toBe('hypothesis-next')
     expect(rcaSummaryLine(next)).toMatchObject({ text: '#1 Resource pressure (medium confidence, accepted)', tone: 'info' })
     const raised = rcaSummaryWithLatest(next, response())!
     expect(raised.attention_hypothesis).toBeUndefined()
@@ -315,7 +316,8 @@ describe('rcaActions', () => {
     const told = { id: 'hypothesis-cpu', rank: 1, title: 'Resource pressure' }
     const cause = (caveats: object) => rcaHypothesisFinding(a.hypotheses[0], a, 'rca-1', 2, { ...told, ...caveats }).root_cause
     expect(cause({ place_only: true })).toMatch(/\nThis is where it happened; what caused it there is not known\.$/)
-    expect(cause({ changed_throughout: true })).toMatch(/\nWhat it explains already differed from the baseline run when first judged\.$/)
+    expect(cause({ changed_throughout: true, onset_symptom: undefined })).toMatch(/\nWhat it rests on already differed from the baseline run when first judged\.$/)
+    expect(cause({ changed_throughout: true, onset_symptom: 'Login · p95 latency' })).toMatch(/\nWhat it explains already differed from the baseline run when first judged\.$/)
     expect(cause({})).not.toMatch(/where it happened|already differed/)
   })
   it('carries the disproof check and the next steps, without links, into a finding and a note', () => {
