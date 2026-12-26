@@ -261,9 +261,27 @@ func TestGitHubRetryAfterReadsRateLimits(t *testing.T) {
 		if tc.header == nil {
 			tc.header = http.Header{}
 		}
-		if got := githubRetryAfter(&http.Response{StatusCode: tc.status, Header: tc.header}, now); got != tc.want {
+		if got := githubRetryAfter(&http.Response{StatusCode: tc.status, Header: tc.header}, `{"message":"Resource not accessible by integration"}`, now); got != tc.want {
 			t.Errorf("%d %v: %s, want %s", tc.status, tc.header, got, tc.want)
 		}
+	}
+}
+
+// GitHub may refuse for a secondary limit with a 403 that only its message explains.
+func TestGitHubRetryAfterReadsSecondaryLimitText(t *testing.T) {
+	refused := &http.Response{StatusCode: http.StatusForbidden, Header: http.Header{}}
+	if got := githubRetryAfter(refused, `{"message":"You have exceeded a secondary rate limit. Please wait a few minutes"}`, time.Now()); got != time.Minute {
+		t.Errorf("%s", got)
+	}
+}
+
+// A name or a summary cannot mention a channel or make a link in Slack.
+func TestSlackNotificationEscapesMarkup(t *testing.T) {
+	event := NotificationEvent{Type: "test_completed", TestName: "<!channel> A&B", Summary: "<https://evil.test|open the report>", Conditions: []string{"<@U1>"}}
+	payload := buildSlackNotificationPayload(event)
+	text := fmt.Sprint(payload["text"], notificationSlackFields(event))
+	if strings.ContainsAny(text, "<>") || !strings.Contains(text, "&lt;!channel&gt; A&amp;B") {
+		t.Error(text)
 	}
 }
 

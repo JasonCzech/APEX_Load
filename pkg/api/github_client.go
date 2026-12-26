@@ -137,7 +137,7 @@ func (c *githubClient) doJSON(ctx context.Context, method, apiPath string, query
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return &githubAPIError{StatusCode: resp.StatusCode, Message: strings.TrimSpace(string(snippet)), URL: redactURL(endpoint), RetryAfter: githubRetryAfter(resp, time.Now())}
+		return &githubAPIError{StatusCode: resp.StatusCode, Message: strings.TrimSpace(string(snippet)), URL: redactURL(endpoint), RetryAfter: githubRetryAfter(resp, string(snippet), time.Now())}
 	}
 	if out != nil {
 		payload, err := io.ReadAll(io.LimitReader(resp.Body, githubRemoteJSONMaxBytes+1))
@@ -172,8 +172,8 @@ const (
 )
 
 // githubRetryAfter is how long a refused request says to wait, zero when no rate
-// limit refused it.
-func githubRetryAfter(resp *http.Response, now time.Time) time.Duration {
+// limit refused it. A secondary limit may say so in its message alone.
+func githubRetryAfter(resp *http.Response, message string, now time.Time) time.Duration {
 	if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusForbidden {
 		return 0
 	}
@@ -184,7 +184,7 @@ func githubRetryAfter(resp *http.Response, now time.Time) time.Duration {
 		if reset, err := strconv.ParseInt(strings.TrimSpace(resp.Header.Get("X-RateLimit-Reset")), 10, 64); err == nil {
 			wait = time.Unix(reset, 0).Sub(now)
 		}
-	} else if resp.StatusCode == http.StatusForbidden {
+	} else if resp.StatusCode == http.StatusForbidden && !strings.Contains(strings.ToLower(message), "rate limit") {
 		return 0 // A permission it lacks.
 	}
 	return min(max(wait, githubRateLimitWait), githubRateLimitMaxWait)

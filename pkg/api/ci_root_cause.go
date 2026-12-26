@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -65,9 +66,17 @@ func (s *Server) ciRunRootCause(ctx context.Context, test *ManagedTest) *ciRunRo
 			// The verdict and the headline stay; the one who reads them is told.
 			until := rcaAcceptedUntil(top.Accepted.ExpiresAt)
 			accepted := " This cause is accepted until " + until + "."
+			next := ""
+			if other := summary.AttentionHypothesis; other != nil {
+				next = fmt.Sprintf("#%d %s, %s confidence", other.Rank, sanitizeCIExternalText(other.Title, 256), other.Confidence)
+				accepted += " Not accepted: " + next + "."
+			}
 			out.Headline = sanitizeCIExternalText(summary.Headline, ciRootCauseHeadlineMaxBytes-len(accepted)) + accepted
 			if line != "" {
 				line += " (accepted until " + until + ")"
+				if next != "" {
+					line += "; not accepted: " + next
+				}
 			}
 		}
 		for _, text := range summary.impact {

@@ -458,6 +458,10 @@ func buildNotificationPayloadForWebhook(webhook NotificationWebhookSettings, eve
 	}
 }
 
+// slackText keeps a value from being read as a link, a mention or a channel in
+// Slack's markup.
+var slackText = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
 func buildSlackNotificationPayload(event NotificationEvent) map[string]any {
 	title := fmt.Sprintf("APEX Load %s", humanizeNotificationEvent(event.Type))
 	blocks := []map[string]any{
@@ -480,7 +484,7 @@ func buildSlackNotificationPayload(event NotificationEvent) map[string]any {
 		blocks = append(blocks, map[string]any{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": "<" + link + "|" + notificationLinkText + ">"}})
 	}
 	return map[string]any{
-		"text": fmt.Sprintf("%s: %s (%s)", title, event.TestName, event.Status),
+		"text": slackText.Replace(fmt.Sprintf("%s: %s (%s)", title, event.TestName, event.Status)),
 		"blocks": append(blocks, map[string]any{
 			"type": "context",
 			"elements": []map[string]any{{
@@ -493,19 +497,19 @@ func buildSlackNotificationPayload(event NotificationEvent) map[string]any {
 
 func notificationSlackFields(event NotificationEvent) []map[string]any {
 	fields := []map[string]any{
-		{"type": "mrkdwn", "text": fmt.Sprintf("*Test*\n%s", event.TestName)},
-		{"type": "mrkdwn", "text": fmt.Sprintf("*Status*\n%s", event.Status)},
-		{"type": "mrkdwn", "text": fmt.Sprintf("*Test ID*\n%s", event.TestID)},
-		{"type": "mrkdwn", "text": fmt.Sprintf("*Project*\n%s", fallbackNotificationValue(event.ProjectID))},
+		{"type": "mrkdwn", "text": fmt.Sprintf("*Test*\n%s", slackText.Replace(event.TestName))},
+		{"type": "mrkdwn", "text": fmt.Sprintf("*Status*\n%s", slackText.Replace(event.Status))},
+		{"type": "mrkdwn", "text": fmt.Sprintf("*Test ID*\n%s", slackText.Replace(event.TestID))},
+		{"type": "mrkdwn", "text": fmt.Sprintf("*Project*\n%s", slackText.Replace(fallbackNotificationValue(event.ProjectID)))},
 	}
 	if strings.TrimSpace(event.Severity) != "" {
-		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Severity*\n%s", event.Severity)})
+		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Severity*\n%s", slackText.Replace(event.Severity))})
 	}
 	if strings.TrimSpace(event.Summary) != "" {
-		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Summary*\n%s", event.Summary)})
+		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Summary*\n%s", slackText.Replace(event.Summary))})
 	}
 	if len(event.Conditions) > 0 {
-		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Conditions*\n%s", strings.Join(event.Conditions, ", "))})
+		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Conditions*\n%s", slackText.Replace(strings.Join(event.Conditions, ", ")))})
 	}
 	return fields
 }
