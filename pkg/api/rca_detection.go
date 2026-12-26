@@ -259,7 +259,13 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		transactions = newRCASeriesReader(limit, budget.MaxSeriesPoints)
 		joint = newRCASeriesReader(limit, budget.MaxSeriesPoints)
 	}
-	addSummaryLLMSeries(transactions, archiveIdentityScope(manifest), summaries)
+	var llm *llmCollector
+	if rows != nil {
+		llm = rows.llm
+	} else {
+		llm = newLLMCollector(summaries, input.Levels)
+	}
+	limitations = append(limitations, llm.addTo(transactions, archiveIdentityScope(manifest))...)
 	input.LeaveOut(transactions.leftOut()...)
 	judged := transactions.list()
 	jointSeries := joint.list()
@@ -510,12 +516,8 @@ func (t *transactionSeries) reads(name string) bool {
 	if t.only == nil || t.only[name] {
 		return true
 	}
-	for _, prefix := range []string{"child:", "aggregate:"} {
-		if action, ok := strings.CutPrefix(name, prefix); ok && t.only[action] {
-			return true
-		}
-	}
-	return false
+	action, streamed := streamedAction(name)
+	return streamed && t.only[action]
 }
 
 // actionOf is the action a key names, "" for a transaction.
@@ -556,14 +558,21 @@ func (t *transactionSeries) templatesFor(name string, bucket time.Duration) (*tr
 		return found, false
 	}
 	evidence := rca.EvidenceRef{Kind: "interval", Locator: intervalDistributionsArchiveFileName + "#" + t.dimension + "=" + name}
-	// A joint slice measures its action; transaction and action series
+	// A joint slice measures its action, and a streamed protocol's results the
+	// action or transaction their rows, and so the graph, name; other series
 	// default to their own node.
 	var nodes []string
-	if t.dimension == rcaJointDimension {
+	switch own, streamed := streamedAction(name); {
+	case t.dimension == rcaJointDimension:
 		var labels []string
 		if json.Unmarshal([]byte(name), &labels) == nil && len(labels) == 4 && labels[0] != "" {
-			nodes = []string{rca.ActionNodeID(labels[0])}
+			action, _ := streamedAction(labels[0])
+			nodes = []string{rca.ActionNodeID(action)}
 		}
+	case streamed && t.dimension == rca.NodeAction:
+		nodes = []string{rca.ActionNodeID(own)}
+	case streamed && t.dimension == rca.NodeTransaction:
+		nodes = []string{rca.TransactionNodeID(own)}
 	}
 	series := func(suffix, kind, measures, unit, inputKind string) rca.Series {
 		return rca.Series{ID: t.dimension + "/" + name + "/" + suffix, Kind: kind, Measures: measures, Unit: unit, Observation: rca.ObservationInterval, Bucket: bucket, Evidence: evidence,
@@ -680,74 +689,6 @@ func extractIntervalLLMValues(m *LiveLLMMetrics, windowSec float64) (ok, streame
 		throttlePct = float64(sub.ThrottledRequests) / float64(sub.Requests) * 100
 	}
 	return true, streamed, sub.P95TTFTMs, sub.P95TPOTMs, outTokSec, throttlePct
-}
-
-// addSummaryLLMSeries emits run-level LLM interval series (ttft_p95_ms,
-// tpot_p95_ms, output_tokens_per_s, throttle_rate) when interval summaries
-// carry LLM metrics and per-key interval distributions did not already record
-// them.
-func addSummaryLLMSeries(reader *rcaSeriesReader, scope rcaIdentityScope, summaries []IntervalSummaryRecord) {
-	if reader == nil || len(summaries) == 0 {
-		return
-	}
-	for id := range reader.series {
-		if strings.HasSuffix(id, "/ttft_p95_ms") {
-			return
-		}
-	}
-	hasLLM := false
-	for _, s := range summaries {
-		if ok, _, _, _, _, _ := extractIntervalLLMValues(s.LLM, s.SampleWindowSeconds); ok {
-			hasLLM = true
-			break
-		}
-	}
-	if !hasLLM {
-		return
-	}
-	dimension, key := "transaction", "llm"
-	for _, id := range slices.Sorted(maps.Keys(reader.series)) {
-		parts := strings.SplitN(id, "/", 3)
-		if len(parts) == 3 && (parts[0] == "transaction" || parts[0] == "action") {
-			dimension, key = parts[0], parts[1]
-			break
-		}
-	}
-	windows := archiveIntervalWindows(summaries)
-	if len(windows) == 0 {
-		return
-	}
-	bucket := windows[0].end.Sub(windows[0].start)
-	ts := newTransactionSeries(dimension, scope, -1, reader.maxPoints)
-	ts.reader = reader
-	templates, _ := ts.templatesFor(key, bucket)
-	// These series aggregate the whole run, whichever key they are filed
-	// under.
-	for _, s := range []*rca.Series{&templates.ttft, &templates.tpot, &templates.outputTokensPerSec, &templates.throttleRate} {
-		s.RunLevel = true
-	}
-	began := false
-	for _, w := range windows {
-		s := summaries[w.summary]
-		ok, streamed, ttftP95, tpotP95, outTokSec, throttlePct := extractIntervalLLMValues(s.LLM, w.end.Sub(w.start).Seconds())
-		if !ok {
-			// Once requests had finished, an interval in which none did gave
-			// no tokens, and has no times or rates.
-			if began {
-				gap := rca.SeriesPoint{At: w.start}
-				reader.add(&templates.ttft, gap)
-				reader.add(&templates.tpot, gap)
-				reader.add(&templates.throttleRate, gap)
-				reader.add(&templates.outputTokensPerSec, rca.SeriesPoint{At: w.start, Valid: s.LLM == nil || !s.LLM.Incomplete})
-			}
-			continue
-		}
-		began = true
-		reader.add(&templates.ttft, rca.SeriesPoint{At: w.start, Value: ttftP95, Valid: streamed && finiteNonNegative(ttftP95), Count: streamedCount(s.LLM)})
-		reader.add(&templates.tpot, rca.SeriesPoint{At: w.start, Value: tpotP95, Valid: streamed && finiteNonNegative(tpotP95), Count: streamedCount(s.LLM)})
-		reader.add(&templates.outputTokensPerSec, rca.SeriesPoint{At: w.start, Value: outTokSec, Valid: finiteNonNegative(outTokSec)})
-		reader.add(&templates.throttleRate, rca.SeriesPoint{At: w.start, Value: throttlePct, Valid: finiteNonNegative(throttlePct)})
-	}
 }
 
 // automaticIterationTransactions are the names the engine gives the

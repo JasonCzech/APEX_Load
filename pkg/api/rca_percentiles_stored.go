@@ -66,7 +66,7 @@ func (c *percentileCollector) fillFromIntervals(ctx context.Context, record *sto
 				}
 				authored = authored || node == rca.NodeTransaction && !c.automatic[name]
 				key := node + "/" + name
-				if c.dropped[key] || gaveWay[key] {
+				if c.dropped[rowKey(node, name)] || gaveWay[key] {
 					continue
 				}
 				s := stored[key]
@@ -120,13 +120,21 @@ func (c *percentileCollector) fillFromIntervals(ctx context.Context, record *sto
 		}
 		clear(c.dropped)
 	}
+	// The rows of a streamed protocol are named without what the engine puts
+	// before its series' names, so those of two series can share one entry.
+	counted := map[string]int{}
+	for _, s := range stored {
+		counted[rowKey(s.node, s.key[len(s.node)+1:])] += s.results
+	}
 	for key, s := range stored {
-		enough := func(count int) bool { return float64(count) >= rca.PercentileMinRowShare*float64(s.results) }
-		rows := c.entries[key]
-		if s.node == rca.NodeAction && c.authored || !enough(s.count) || rows != nil && enough(rows.count) {
+		enough := func(count, results int) bool { return float64(count) >= rca.PercentileMinRowShare*float64(results) }
+		row := rowKey(s.node, s.key[len(s.node)+1:])
+		rows := c.entries[row]
+		if s.node == rca.NodeAction && c.authored || !enough(s.count, s.results) || rows != nil && enough(rows.count, counted[row]) {
 			continue
 		}
 		if rows != nil {
+			delete(c.entries, row)
 			c.bytes -= rows.bytes
 		}
 		c.entries[key] = &s.percentileStats

@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
 	"strings"
@@ -181,6 +182,11 @@ func TestRCAStepCollectorNamesTheLoadGroups(t *testing.T) {
 		c.add(&row)
 	}
 	want := map[string][]string{"transaction/checkout": {"api", "shop"}, "transaction/search": {"shop"}, "action/GET /": {"api"}}
+	// A streamed protocol's series say child: or aggregate: before the name.
+	for name, groups := range maps.Clone(want) {
+		dimension, row, _ := strings.Cut(name, "/")
+		want[dimension+"/child:"+row], want[dimension+"/aggregate:"+row] = groups, groups
+	}
 	if got := c.loadGroups(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v", got)
 	}

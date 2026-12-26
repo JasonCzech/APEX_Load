@@ -37,6 +37,7 @@ type rcaRowCollectors struct {
 	names        *targetNames
 	devices      *deviceCollector
 	validity     *deviceValidityCollector
+	llm          *llmCollector
 }
 
 // newRCARowCollectors reads a run whose load levels, those detection judges,
@@ -48,6 +49,7 @@ func newRCARowCollectors(manifest *RunArchiveManifest, summaries []IntervalSumma
 	c.dependencies.rows.levels, c.errors.rows.levels, c.messaging.rows.levels = levels, levels, levels
 	c.percentiles.rows.levels, c.instances.rows.levels = levels, levels
 	c.protocols = newProtocolCollector(manifest, summaries, levels)
+	c.llm = newLLMCollector(summaries, levels)
 	return c
 }
 
@@ -77,6 +79,7 @@ func (c *rcaRowCollectors) compareWith(baseline *rcaRowCollectors) {
 	c.percentiles.peer, baseline.percentiles.peer = baseline.percentiles, c.percentiles
 	c.protocols.peer, baseline.protocols.peer = baseline.protocols, c.protocols
 	c.instances.peer, baseline.instances.peer = baseline.instances, c.instances
+	c.llm.peer, baseline.llm.peer = baseline.llm, c.llm
 	c.devices.peer, baseline.devices.peer, baseline.devices.baseline = baseline.devices, c.devices, true
 }
 
@@ -142,7 +145,8 @@ func (c *stepCollector) ran(dimension string, tx *TransactionEvent) {
 }
 
 // loadGroups are the groups of each transaction and action, by the start of its
-// series' IDs, without those some of whose rows name none.
+// series' IDs, without those some of whose rows name none. What a streamed
+// protocol's series are called (streamedAction) is there too.
 func (c *stepCollector) loadGroups() map[string][]string {
 	if c == nil || c.cut {
 		return nil
@@ -160,6 +164,14 @@ func (c *stepCollector) loadGroups() map[string][]string {
 		}
 		slices.Sort(out[name])
 		out[name] = slices.Compact(out[name])
+	}
+	for _, name := range slices.Collect(maps.Keys(out)) {
+		dimension, row, _ := strings.Cut(name, "/")
+		for _, prefix := range streamedPrefixes {
+			if series := dimension + "/" + prefix + row; out[series] == nil && !unnamed[series] {
+				out[series] = out[name]
+			}
+		}
 	}
 	return out
 }

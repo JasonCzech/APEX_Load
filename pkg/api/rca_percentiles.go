@@ -231,10 +231,7 @@ var percentileMeasures = [...]struct {
 
 // rowName is the name its rows have.
 func (s *percentileStats) rowName() string {
-	name := s.key[len(s.node)+1:]
-	if s.node == rca.NodeAction {
-		name, _ = streamedAction(name)
-	}
+	name, _ := streamedAction(s.key[len(s.node)+1:])
 	return name
 }
 
@@ -306,11 +303,15 @@ func (c *percentileCollector) long(key string, maxPoints int) bool {
 	return len(c.rows.of)-at > maxPoints
 }
 
+// streamedPrefixes start the names the engine gives a streamed protocol's
+// results.
+var streamedPrefixes = []string{"child:", "aggregate:"}
+
 // streamedAction is the action a streamed protocol's series is of: the engine
 // files those results under child:<action> or aggregate:<action>
 // (metricActionDimension), while their rows say <action>.
 func streamedAction(name string) (string, bool) {
-	for _, prefix := range []string{"child:", "aggregate:"} {
+	for _, prefix := range streamedPrefixes {
 		if action, ok := strings.CutPrefix(name, prefix); ok {
 			return action, true
 		}
@@ -318,16 +319,23 @@ func streamedAction(name string) (string, bool) {
 	return name, false
 }
 
-// nameStreamed gives the entries of streamed actions the names of their
+// rowKey is the key the rows of a series' results are counted under, given its
+// node and the rest of its ID.
+func rowKey(node, name string) string {
+	row, _ := streamedAction(name)
+	return node + "/" + row
+}
+
+// nameStreamed gives the entries of streamed results the names of their
 // series, here and in the run this one is compared with. Rows that two of the
 // series could be of say nothing of either.
 func (c *percentileCollector) nameStreamed(series []rca.Series) {
 	named := map[string][]string{}
 	for _, s := range series {
 		key, found := strings.CutSuffix(s.ID, "/p95_ms")
-		if name, isAction := strings.CutPrefix(key, rca.NodeAction+"/"); found && isAction {
-			action, _ := streamedAction(name)
-			named[rca.NodeAction+"/"+action] = append(named[rca.NodeAction+"/"+action], key)
+		if node, name, _ := strings.Cut(key, "/"); found && (node == rca.NodeAction || node == rca.NodeTransaction) {
+			row := rowKey(node, name)
+			named[row] = append(named[row], key)
 		}
 	}
 	for row, keys := range named {
@@ -444,7 +452,7 @@ func (c *percentileCollector) percentileSeries(series []rca.Series, detail [][]r
 }
 
 func percentileNode(s *percentileStats) string {
-	name := s.key[len(s.node)+1:]
+	name, _ := streamedAction(s.key[len(s.node)+1:])
 	if s.node == rca.NodeAction {
 		return rca.ActionNodeID(name)
 	}
