@@ -1440,7 +1440,10 @@ device's launch and screen times.
     cloud is the same build, and another version or build is another. An equal
     version alone does not make them the same build, as nightly and TestFlight
     builds keep theirs: that is not known (`app_build_unknown`). An installed iOS app
-    is known only by what the script declares, so declare its build too. The change
+    is known only by what the script declares, so declare its build too, and change
+    it whenever the installed app is updated: the script's word that two builds are
+    the same is taken, but the analysis then says that no device or file confirmed
+    it (`app_build_unknown`). The change
     names both values. It is `uncertain`, so its hypothesis is `low` at most,
     when a version comes only from the script (`declared`, `unknown`) or when a
     run's list of builds may miss one (`device_apps_incomplete`). When the
@@ -1452,7 +1455,9 @@ device's launch and screen times.
     build's.
   - A group that ran on other models, or other major versions of their system,
     has a `workload` change with the subject `devices`, for that alone can move
-    its times. It is `uncertain` when a device did not report its model. A session whose model
+    its times. It is `uncertain` when a device did not report its model. A device
+    that reports none, as an iPad on your own Appium server, is known by its tag:
+    the same one is no change, also after a minor update of its system. A session whose model
     became known only later counts once, with its model.
   - The network conditions of the web runtime settings shape the load
     generators' own HTTP and browser traffic, not a phone's link. For an Appium
