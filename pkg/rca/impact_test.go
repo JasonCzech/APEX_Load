@@ -289,3 +289,16 @@ func TestAnomalyMedians(t *testing.T) {
 		t.Errorf("%+v", a.Anomalies)
 	}
 }
+
+func TestForTheWorseKnowsWhatShouldBeHigh(t *testing.T) {
+	for series, worse := range map[string]string{
+		"transaction/chat/throughput": DirectionDecrease, "transaction/chat/output_tokens_per_s": DirectionDecrease,
+		"transaction/chat/p95_ms": DirectionIncrease, "transaction/chat/ttft_p95_ms": DirectionIncrease,
+	} {
+		for _, direction := range []string{DirectionIncrease, DirectionDecrease} {
+			if got := (Anomaly{Series: series, Direction: direction}).ForTheWorse(); got != (direction == worse) {
+				t.Errorf("%s %s: %v", series, direction, got)
+			}
+		}
+	}
+}

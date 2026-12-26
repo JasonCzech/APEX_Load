@@ -3,6 +3,7 @@ package rca
 import (
 	"fmt"
 	"math"
+	"math/rand"
 	"slices"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ type chainCause struct {
 func (c chainCause) id() string { return "monitor/dynatrace/dt/" + c.kind + "/" + c.entity }
 
 // chainWorld is a shop: checkout calls the orders service, which uses the
-// orders database, and search calls the search service, which uses its own.
+// orders and stock databases, and search calls the search service, which uses its own.
 // The databases may run on one host.
 func chainWorld(oneHost bool, symptoms map[string]time.Duration, causes []chainCause) ([]Anomaly, []Series, Graph) {
 	input := GraphInput{
@@ -37,11 +38,12 @@ func chainWorld(oneHost bool, symptoms map[string]time.Duration, causes []chainC
 		},
 		Relations: []GraphRelation{
 			{Provider: "dynatrace", From: "ORDERS", To: "ORDERS-DB", Kind: RelationCalls},
+			{Provider: "dynatrace", From: "ORDERS", To: "STOCK-DB", Kind: RelationCalls},
 			{Provider: "dynatrace", From: "SEARCH", To: "SEARCH-DB", Kind: RelationCalls},
 			{Provider: "dynatrace", From: "ORDERS", To: "ORDERS-POD", Kind: RelationContains},
 		},
 	}
-	for _, id := range []string{"ORDERS", "SEARCH", "ORDERS-DB", "SEARCH-DB", "ORDERS-POD", "DB-HOST"} {
+	for _, id := range []string{"ORDERS", "SEARCH", "ORDERS-DB", "STOCK-DB", "SEARCH-DB", "ORDERS-POD", "DB-HOST"} {
 		input.Entities = append(input.Entities, GraphEntity{Provider: "dynatrace", ID: id, Name: id, Type: "SERVICE"})
 	}
 	if oneHost {
@@ -204,6 +206,71 @@ func TestTwoUnrelatedFaults(t *testing.T) {
 	faults := faultsOf(hypotheses)
 	if len(faults) != 2 || len(faults[0].Symptoms) != 1 || len(faults[1].Symptoms) != 1 || faults[0].Symptoms[0] == faults[1].Symptoms[0] || faults[0].Root == faults[1].Root {
 		t.Fatalf("%+v of %+v", faults, hypotheses)
+	}
+}
+
+// Two databases behind one transaction are two faults as well, whatever they run on.
+func TestTwoFaultsOfOneSignatureBehindOneTransaction(t *testing.T) {
+	for _, oneHost := range []bool{false, true} {
+		anomalies, series, graph := chainWorld(oneHost, map[string]time.Duration{"checkout": 20 * minute}, []chainCause{
+			{kind: signatures.KindDBWait, entity: "ORDERS-DB", from: 17 * minute, to: 30 * minute},
+			{kind: signatures.KindDBWait, entity: "STOCK-DB", from: 18 * minute, to: 30 * minute, peak: 20},
+		})
+		hypotheses, verdicts, _, _ := hypothesize(anomalies, series, allJudged(series), graph, oneLevel(360), DefaultParams, nil, nil, nil, runStates{})
+		faults := faultsOf(hypotheses)
+		if len(faults) != 2 || len(hypotheses) != 2 {
+			t.Fatalf("%+v of %+v", faults, hypotheses)
+		}
+		for _, h := range hypotheses {
+			if h.Confidence != ConfidenceHigh || len(h.Chain) != 1 || len(h.Nodes) != 1 {
+				t.Errorf("%+v", h)
+			}
+		}
+		if at := slices.IndexFunc(verdicts[0].Signatures, func(v SignatureVerdict) bool { return v.Signature == "database_wait" }); verdicts[0].Signatures[at].HypothesisID != hypotheses[0].ID {
+			t.Errorf("%+v", verdicts[0].Signatures[at])
+		}
+	}
+	// A database and what holds it are one thing, as two measures of it are.
+	hypotheses := judgeChain(false, map[string]time.Duration{"checkout": 20 * minute},
+		chainCause{kind: signatures.KindDBWait, entity: "ORDERS", from: 17 * minute, to: 30 * minute},
+		chainCause{kind: signatures.KindDBWait, entity: "ORDERS-DB", from: 18 * minute, to: 30 * minute})
+	if len(hypotheses) != 1 || len(hypotheses[0].Chain) != 2 {
+		t.Fatalf("%+v", hypotheses)
+	}
+}
+
+// What slows one of a transaction's dependencies is not behind the others.
+func TestACauseBehindOneDependencyLeavesTheOthers(t *testing.T) {
+	names := []string{"payments", "search", "cart", "stock", "mail"}
+	for _, n := range []int{1, 2, len(names)} {
+		rng := rand.New(rand.NewSource(3))
+		graph := GraphInput{Entities: []GraphEntity{{Provider: "dynatrace", ID: "SERVICE-1", Name: "payments", Type: "SERVICE"}},
+			Mappings: []GraphMapping{{ID: "m1", Revision: 1, Dependency: "http:payments", Provider: "dynatrace", EntityID: "SERVICE-1", Decision: MappingApproved}}}
+		cpu := onSeconds(detectSeries(cpuSeries, stepped(rng, callsSeconds, callsCauseAt-20, 30, 95, 1)))
+		cpu.Kind, cpu.Unit, cpu.Measures, cpu.Role, cpu.Nodes = SeriesProvider, "%", signatures.KindCPU, RoleCause, []string{EntityNodeID("dynatrace", "SERVICE-1")}
+		series := []Series{symptomP95(rng, "checkout", 300, 1500), cpu}
+		for _, name := range names[:n] {
+			graph.Calls = append(graph.Calls, call("checkout", "GET /"+name, name))
+			series = append(series, serverTime(rng, "http:"+name, 80, 680))
+		}
+		out := analyzeCalls(graph, nil, series...)
+		// Up to MaxCausesApart dependencies are told apart, and more are one.
+		want := map[int]int{1: 1, 2: 2, 5: 2}[n]
+		if len(out.Faults) != want || out.Hypotheses[0].Signature != "resource_pressure" {
+			t.Errorf("%d dependencies: %+v of %+v", n, out.Faults, out.Hypotheses)
+		}
+	}
+	// Nor is a cause less certain than the slow dependency the root of it.
+	graph, _ := BuildGraph(GraphInput{Calls: []GraphCall{call("checkout", "GET /payments", "payments")}, Entities: []GraphEntity{{Provider: "dynatrace", ID: "SERVICE-1"}},
+		Mappings: []GraphMapping{{ID: "m1", Revision: 1, Dependency: "http:payments", Provider: "dynatrace", EntityID: "SERVICE-1", Decision: MappingApproved}}}, nil)
+	for earned, want := range map[string]int{ConfidenceLow: 2, ConfidenceMedium: 1, ConfidenceHigh: 1} {
+		ranked := rankDeeperFirst([]Hypothesis{
+			{ID: "slow", Signature: "downstream_slowdown", Symptoms: []string{"s"}, Nodes: []string{DependencyNodeID("http:payments")}, Confidence: ConfidenceMedium, earned: ConfidenceMedium},
+			{ID: "cpu", Signature: "resource_pressure", Symptoms: []string{"s"}, Nodes: []string{EntityNodeID("dynatrace", "SERVICE-1")}, Confidence: earned, earned: earned},
+		}, newGraphWalker(graph))
+		if faults := faultsOf(ranked); len(faults) != want || ranked[0].ID != "cpu" {
+			t.Errorf("%s: %+v", earned, faults)
+		}
 	}
 }
 

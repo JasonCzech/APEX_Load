@@ -173,3 +173,18 @@ func TestCoarseningKeepsAResetAndRecoarsens(t *testing.T) {
 		t.Fatalf("native %s, %d points", again.Native, len(again.Points))
 	}
 }
+
+// A rate of requests is over all of them, however they are spread over buckets.
+func TestCoarseningWeighsRatesByTheirRequests(t *testing.T) {
+	s := Series{Bucket: time.Second, Kind: SeriesErrorRate, Unit: "%", Dispersion: 100, Observation: ObservationInterval, Points: points(8, func(i int) float64 { return float64(i % 2 * 100) })}
+	for i := range s.Points {
+		s.Points[i].Count = []int32{40, 1}[i%2]
+	}
+	for name, got := range map[string]Series{"to a budget": coarsened(s, 4), "to a width": coarsenTo(s, 4*time.Second)} {
+		for _, p := range got.Points {
+			if n := p.Count / 41; p.Count%41 != 0 || n == 0 || p.Value < 100/41.-1e-9 || p.Value > 100/41.+1e-9 {
+				t.Errorf("%s: %+v", name, p)
+			}
+		}
+	}
+}

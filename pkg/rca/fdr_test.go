@@ -282,3 +282,20 @@ func TestLargeChangesOfAnyShapeAreKept(t *testing.T) {
 		})
 	}
 }
+
+// A null table is of every parameter its simulation reads.
+func TestANullTableIsStaleOnceWhatItSimulatedChanged(t *testing.T) {
+	for name, change := range map[string]func(*DetectParams){
+		"first baseline": func(p *DetectParams) { p.MinBaselineBuckets++ },
+		"baseline span":  func(p *DetectParams) { p.MinBaselineSpan *= 2 },
+		"scale floor":    func(p *DetectParams) { p.RelativeFloor *= 2 },
+	} {
+		p := DefaultDetectParams
+		if nullScores().stale(p) {
+			t.Fatal("stale as it is")
+		}
+		if change(&p); !nullScores().stale(p) {
+			t.Errorf("%s: not stale", name)
+		}
+	}
+}

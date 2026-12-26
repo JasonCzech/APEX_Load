@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -156,6 +157,15 @@ func TestRCAProtocolBounds(t *testing.T) {
 		if !strings.Contains(limitations[1].Detail, want) {
 			t.Errorf("%q", limitations[1].Detail)
 		}
+	}
+	c = newTestProtocolCollector(600)
+	for i := range rca.MaxBrowserSymptomActions + 2 {
+		c.add(pageRow(float64(i), fmt.Sprintf("Open %d", i), resource("https://h00.local/", 9)))
+	}
+	if _, _, said := c.series(); !slices.ContainsFunc(said, func(l rca.Limitation) bool {
+		return l.Code == limitationBrowserPartial && strings.HasPrefix(l.Detail, "2 browser actions were of names past")
+	}) {
+		t.Fatalf("%+v", said)
 	}
 	// Over the memory bound the windows widen, then hosts give way.
 	defer func(n int) { maxProtocolCells = n }(maxProtocolCells)

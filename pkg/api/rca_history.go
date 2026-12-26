@@ -95,6 +95,8 @@ func (f rcaCauseFacts) missed(c rcaCause, by rcaCauseFacts, what string) string 
 	switch f.measured.Missed(by.measured, c.CauseKey, c.Signature, c.Locus) {
 	case "":
 		return ""
+	case rca.CauseBeside:
+		return what + " found a cause of the same kind elsewhere, with evidence at this place too"
 	case rca.CauseOtherBaseline:
 		return "it showed against a baseline run, and " + what + " was compared with another one or none"
 	}

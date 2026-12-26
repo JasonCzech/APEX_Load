@@ -53,13 +53,23 @@ func (s Signature) Falsify(ctx Context, r Result) Falsification {
 			decisive = append(decisive, o)
 		}
 	}
+	held := connectedStates(s, r.States)
+	if s.NeedsPlace && len(decisive)+len(held) > 0 {
+		all := slices.Clone(decisive)
+		decisive = slices.DeleteFunc(decisive, func(o Observation) bool { return !o.Placed })
+		placed := slices.DeleteFunc(slices.Clone(held), func(state State) bool { return !state.Placed })
+		if len(decisive)+len(placed) == 0 {
+			return notPlaced(all, held)
+		}
+		held = placed
+	}
 	if len(decisive) > 0 {
 		if s.Disproof != nil {
 			return s.Disproof(ctx, r, decisive)
 		}
 		return moved(decisive)
 	}
-	if held := connectedStates(s, r.States); len(held) > 0 {
+	if len(held) > 0 {
 		return atLimit(held)
 	}
 	var check bandCheck
@@ -89,7 +99,14 @@ func (s Signature) FalsifyState(levels map[string]Levels, r Result) Falsificatio
 		return falsified(FalsificationNotChecked, s.DisproofNeeds, nil, nil)
 	}
 	if held := connectedStates(s, r.States); len(held) > 0 {
-		return atLimit(held)
+		placed := slices.DeleteFunc(slices.Clone(held), func(state State) bool { return !state.Placed })
+		switch {
+		case !s.NeedsPlace:
+			return atLimit(held)
+		case len(placed) == 0:
+			return notPlaced(nil, held)
+		}
+		return atLimit(placed)
 	}
 	check := bandCheck{room: true}
 	for _, kind := range s.heldKinds() {
@@ -186,6 +203,18 @@ func moved(observations []Observation) Falsification {
 		return falsified(FalsificationNotChecked, someOf(series)+" changed as the cause would, but the symptom went on for "+long.Round(time.Second).String()+" once that was back to normal", nil, ids)
 	}
 	return falsified(FalsificationHolds, someOf(series)+" changed as the cause would", nil, ids)
+}
+
+// notPlaced says a check about where things ran was not made.
+func notPlaced(observations []Observation, states []State) Falsification {
+	var ids, series []string
+	for _, o := range observations {
+		ids, series = append(ids, o.AnomalyID), append(series, o.Series)
+	}
+	for _, state := range states {
+		ids, series = append(ids, state.ID), append(series, state.Series)
+	}
+	return falsified(FalsificationNotChecked, "whether what the symptom depends on ran where "+someOf(series)+" was measured is not known", nil, ids)
 }
 
 // disproveBacklog: a queue that drained while the symptom went on is what the

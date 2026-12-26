@@ -59,6 +59,14 @@ type LittlesLaw struct {
 	Ratio            float64   `json:"ratio,omitempty"`
 }
 
+// boundedResults are the first MaxCapacityResults of a list, and what was left out.
+func boundedResults[T any](all []T, what string) ([]T, []Limitation) {
+	if len(all) <= MaxCapacityResults {
+		return all, nil
+	}
+	return all[:MaxCapacityResults], []Limitation{{Code: LimitationLoadResponseTruncated, Detail: fmt.Sprintf("kept the first %d of %d %s", MaxCapacityResults, len(all), what)}}
+}
+
 // LittlesLawChecks applies Little's law only at broker hops whose depth,
 // arrival rate and residence time were all measured for the same queue, in
 // steady levels whose depth trend is flat. Anything else is ineligible,
@@ -144,9 +152,6 @@ func LittlesLawChecks(series []Series, levels []LoadLevel) []LittlesLaw {
 				}
 			}
 			out = append(out, check)
-			if len(out) >= MaxCapacityResults {
-				return out
-			}
 		}
 	}
 	return out

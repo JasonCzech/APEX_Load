@@ -139,6 +139,26 @@ func TestRCADeviceEvidence(t *testing.T) {
 	if newDeviceValidityCollector(&RunArchiveManifest{}, nil).evidence() != nil {
 		t.Fatal("a run without devices has device evidence")
 	}
+	// Past the bound the last loss still is one of its own, and says when it ended.
+	flapping := newDeviceValidityCollector(manifest, nil)
+	for i := range maxDeviceFaults + 6 {
+		flapping.add(step(1, 100*i, silent))
+		flapping.add(step(1, 100*i+10))
+	}
+	last := at(100 * (maxDeviceFaults + 5))
+	if got := flapping.evidence(); len(got.Lost) != maxDeviceFaults || got.MoreLost != 6 || !got.Lost[maxDeviceFaults-1].Start.Equal(last) || !got.Lost[maxDeviceFaults-1].End.Equal(last.Add(10*time.Second)) {
+		t.Fatalf("%d faults, %d more, %+v", len(got.Lost), got.MoreLost, got.Lost[len(got.Lost)-1])
+	}
+	// Hubs past the bound on their series are said to be.
+	var hubs refusedSessions
+	for i := range maxRefusingHubs + 3 {
+		row := refusedSession(1, at(0))
+		row.DependencyTarget = fmt.Sprintf("hub-%02d.local", i)
+		hubs.add(row, 0)
+	}
+	if said := hubs.addSeries(newRCASeriesReader(100, 100), nil, time.Second, "rows"); len(said) != 1 || !strings.Contains(said[0].Detail, "3 more were left out") {
+		t.Fatalf("%+v", said)
+	}
 	// The unopened are counted past the 256 the report lists.
 	c := newDeviceValidityCollector(manifest, nil)
 	for i := range 300 {

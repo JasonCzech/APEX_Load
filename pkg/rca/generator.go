@@ -51,7 +51,7 @@ const (
 	GeneratorPacketRate = 10
 	// GeneratorUseLookback is how far before a time a generator's use then is
 	// read from, and GeneratorRiseShare of the pressing level how much it must
-	// have risen since for a use that began long before to be news.
+	// have risen, since then for a use that began long before, to be news.
 	GeneratorUseLookback = time.Minute
 	GeneratorRiseShare   = 0.1
 	// GeneratorRefusedPct is the least rise of the share of requests the
@@ -145,12 +145,20 @@ func generatorFit(a, symptom Anomaly, s Series, kind string, generators int, win
 		default:
 			return fit(dependencyFit{})
 		}
+	} else if rose := usualDuring(s, a, symptom, reached, params.Detect.ConfirmBuckets) - a.from; rose < m.Pressing*GeneratorRiseShare {
+		reason := fmt.Sprintf("%s of %s rose by only %s, to %s, when the symptom began", metric, target, amount(rose, m.Unit), amount(reached, m.Unit))
+		if m.Limit > 0 && reached >= m.Limit {
+			return fit(dependencyFit{ceiling: ConfidenceLow, reason: reason})
+		}
+		return fit(dependencyFit{slight: true, reason: reason})
 	}
 	switch {
 	case m.Shared:
 		return fit(dependencyFit{ceiling: ConfidenceMedium, reason: metric + " of " + target + " counts its whole host's packets, and the network or the system can cause it too"})
 	case generators > 1:
 		return fit(dependencyFit{ceiling: ConfidenceMedium, reason: "the run had several load generators, and its results do not say which of them the symptom came through"})
+	case reached < m.Limit:
+		return fit(dependencyFit{ceiling: ConfidenceMedium, reason: fmt.Sprintf("%s of %s was at %s when the symptom began, still within its limit of %s", metric, target, amount(reached, m.Unit), amount(m.Limit, m.Unit))})
 	}
 	return fit(dependencyFit{ceiling: ConfidenceHigh})
 }
@@ -239,6 +247,21 @@ func useBefore(s Series, at time.Time, n int) (float64, bool) {
 	return medianOf(pointValues(points)), true
 }
 
+// usualDuring is a series' usual use in the change's first minute with the symptom,
+// or else what is given. The highest that useAround finds holds some noise, which
+// is no rise.
+func usualDuring(s Series, a, symptom Anomaly, otherwise float64, n int) float64 {
+	from := latest(a.Onset, symptom.Onset.Add(-symptom.OnsetUncertainty))
+	to := from.Add(max(GeneratorUseLookback, time.Duration(n)*s.Bucket))
+	if a.End.Before(to) {
+		to = a.End
+	}
+	if points := usableBetween(s, from, to); len(points) >= n {
+		return medianOf(pointValues(points))
+	}
+	return otherwise
+}
+
 // passed is when a series first held a level between two times, or the later
 // one.
 func passed(s Series, level float64, from, to time.Time, n int) time.Time {
@@ -286,8 +309,9 @@ func aboutSystem(signature string) bool {
 }
 
 // ConfidenceCap says why a hypothesis is less certain than its evidence
-// allows. Window is the stretch of the symptom's time it comes from, absent
-// when it holds for the whole run.
+// allows. Window is the stretch of the symptom's time it comes from, from the first
+// to the last when Reason says there were several, absent when it holds for the
+// whole run.
 type ConfidenceCap struct {
 	Reason string     `json:"reason"`
 	Window *TimeRange `json:"window,omitempty"`
@@ -395,6 +419,8 @@ func (v *Validity) doubtDuring(symptom Anomaly, signature string) (ceiling strin
 	}
 	from := symptom.Onset.Add(-symptom.OnsetUncertainty)
 	var during validityDoubt
+	// times are the separate stretches, for what lay between them was trustworthy.
+	times := 0
 	for _, d := range v.doubts {
 		if d.End.Before(from) || !d.Start.Before(symptom.End) {
 			continue
@@ -407,6 +433,9 @@ func (v *Validity) doubtDuring(symptom Anomaly, signature string) (ceiling strin
 		if during.verdict == "" {
 			during.Start, during.verdict = d.Start, verdict
 		}
+		if times == 0 || d.Start.After(during.End) {
+			times++
+		}
 		during.End, during.verdict = d.End, worseVerdict(during.verdict, verdict)
 		during.rules = uniqueSorted(append(slices.Clone(during.rules), d.rules...))
 	}
@@ -416,8 +445,12 @@ func (v *Validity) doubtDuring(symptom Anomaly, signature string) (ceiling strin
 		if !slices.ContainsFunc(during.rules, func(rule string) bool { return !DeviceRule(rule) }) {
 			where = "the devices or the way to them"
 		}
-		reason = ConfidenceCap{Window: &TimeRange{Start: during.Start, End: during.End}, Reason: fmt.Sprintf("the run was %s from %s to %s (%s), during the symptom, so it may come from %s rather than the system",
-			during.verdict, during.Start.UTC().Format(time.TimeOnly), during.End.UTC().Format(time.TimeOnly), strings.Join(during.rules, ", "), where)}
+		often := ""
+		if times > 1 {
+			often = fmt.Sprintf("at %d separate times ", times)
+		}
+		reason = ConfidenceCap{Window: &TimeRange{Start: during.Start, End: during.End}, Reason: fmt.Sprintf("the run was %s %sfrom %s to %s (%s), during the symptom, so it may come from %s rather than the system",
+			during.verdict, often, during.Start.UTC().Format(time.TimeOnly), during.End.UTC().Format(time.TimeOnly), strings.Join(during.rules, ", "), where)}
 	}
 	return ceiling, reason, byGenerator
 }

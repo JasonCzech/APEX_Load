@@ -296,3 +296,13 @@ func TestStepWindowsWiderThanTheChangeAreSaid(t *testing.T) {
 		t.Fatalf("%+v", limitations)
 	}
 }
+
+// A step that failed less, for what fails before it stops the transaction, leaves
+// no failures for others to account for.
+func TestAStepThatFailsLessAddsNoOtherFailures(t *testing.T) {
+	change := &stepChange{totalErrors: 5, errors: map[string]float64{"pay": 100, "ship": -95}}
+	got := contributions(change, false, ContributionEarlierIntervals, 1)
+	if len(got) != 2 || got[0].Action != "pay" || got[0].SharePct != 100 || got[1].Action != "ship" || got[1].DeltaErrors != -95 {
+		t.Fatalf("%+v", got)
+	}
+}

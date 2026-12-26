@@ -142,6 +142,17 @@ func TestAutoscalingLagNeedsTheReadyReplicas(t *testing.T) {
 			Observations: []Observation{{Series: "wanted", Kind: KindReplicasDesired, Direction: Increase, PeakZ: 8, Order: Precedes, Connected: true, Replicas: gap}}})
 	}
 	both := availableFor(AutoscalingLag, KindReplicasDesired)
+	// Replicas that were only wanted, or taken away, served nothing cold.
+	atStep := latencySymptom()
+	atStep.LoadCoincident = true
+	for _, o := range []Observation{
+		{Kind: KindReplicasDesired, Direction: Increase, PeakZ: 8, Order: Precedes, Connected: true, Replicas: &ReplicaGap{Short: true}},
+		{Kind: KindReplicasReady, Direction: Decrease, PeakZ: 8, Order: Precedes, Connected: true},
+	} {
+		if r := ColdStart.Judge(Context{Symptom: atStep, Available: both, Observations: []Observation{o}}); r.Verdict == Supported {
+			t.Errorf("%s %s is no cold start: %+v", o.Kind, o.Direction, r)
+		}
+	}
 	short := judge(both, &ReplicaGap{Short: true})
 	if short.Verdict != Supported || len(short.Reasons) != 0 {
 		t.Errorf("short: %+v", short)
@@ -184,5 +195,17 @@ func TestNetworkLossExplainsServerTime(t *testing.T) {
 		Phase:        &PhaseShift{Transaction: "checkout", Source: PhaseSourceBaseline, DeltaMs: 200, Dominant: PhaseServer, Grown: []PhaseGrowth{{Phase: PhaseServer, DeltaMs: 180, Share: 0.9}}}})
 	if r.PhaseContradicted || !r.PhaseSupported || len(r.Reasons) != 0 {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// How long messages waited adds to a queue that filled, and says nothing alone.
+func TestMessageAgeAddsToABacklog(t *testing.T) {
+	available := map[string]Availability{KindQueueDepth: {Any: true, Connected: true}, KindResidenceTime: {Any: true, Connected: true}}
+	judge := func(observed ...Observation) Result {
+		return BrokerBacklog.Judge(Context{Symptom: latencySymptom(), Available: available, Observations: observed})
+	}
+	depth, age := cause(KindQueueDepth, true), cause(KindResidenceTime, true)
+	if both, alone := judge(depth, age), judge(depth); both.Score <= alone.Score || judge(age).Verdict == Supported {
+		t.Errorf("with the age %g, without %g", both.Score, alone.Score)
 	}
 }

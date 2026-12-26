@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/rand"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -203,6 +204,14 @@ func TestAttributionSaysWhenItCannot(t *testing.T) {
 	for name, instances := range map[string]*InstanceEvidence{"nothing that adds up rose": instanceRun(10, 0, steady), "half unknown": unjoined, "too few": few, "none": {}} {
 		if out := Analyze(attributionInput(t, instances), nil); len(out.Attributions) != 0 || !hasLimitation(out.Limitations, LimitationAttributionThin) {
 			t.Errorf("%s: %+v %+v", name, out.Attributions, out.Limitations)
+		}
+	}
+	// What was not compared is not said to have stood still.
+	for n, compared := range map[int]bool{10: true, 1: false} {
+		out := Analyze(attributionInput(t, instanceRun(n, 0, steady)), nil)
+		at := slices.IndexFunc(out.Limitations, func(l Limitation) bool { return l.Code == LimitationAttributionThin })
+		if at < 0 || strings.Contains(out.Limitations[at].Detail, "nor that of the slowest 5%") != compared || strings.Contains(out.Limitations[at].Detail, "slowest 5% were not compared") == compared {
+			t.Errorf("%d a window: %+v", n, out.Limitations)
 		}
 	}
 	// A healthy run has nothing to divide and nothing to excuse.

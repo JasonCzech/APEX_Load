@@ -428,3 +428,41 @@ func TestDetectAChangeAfterNoiseKeepsItsOnset(t *testing.T) {
 		t.Error("no seed cut an anomaly")
 	}
 }
+
+// A bucket of a few results raises the alarm by less, and dates it by as much less.
+func TestDetectAFewResultsDoNotDateAnOnset(t *testing.T) {
+	values := stepped(rand.New(rand.NewSource(4)), 90, 43, 200, 240, 3)
+	values[40] = 400
+	s := detectSeries("transaction/a/p95_ms", values)
+	for i := range s.Points {
+		s.Points[i].Count = 100
+	}
+	s.Points[40].Count = 2
+	anomalies, _, _ := detect(t, DetectionInput{Levels: oneLevel(90), Series: []Series{s}})
+	if len(anomalies) != 1 || bucketOf(anomalies[0].Onset) != 43 {
+		t.Fatalf("%+v", anomalies)
+	}
+}
+
+// Detection judges the levels of one load together. What it judged is in order all
+// the same, so a level between two others was judged.
+func TestJudgedThroughALevelBetweenTwoOfAnotherLoad(t *testing.T) {
+	levels := make([]LoadLevel, 3)
+	for i, vusers := range []float64{10, 50, 10} {
+		levels[i] = LoadLevel{Start: detectStart.Add(time.Duration(i*60) * detectBucket), End: detectStart.Add(time.Duration(i*60+60) * detectBucket), VUsers: vusers}
+	}
+	s := detectSeries("monitor/cpu", noisy(rand.New(rand.NewSource(6)), 180, 200, 5))
+	_, detection, _ := detect(t, DetectionInput{Levels: levels, Series: []Series{s}})
+	for i, l := range levels {
+		from := l.Start
+		if i < 2 {
+			from = from.Add(10 * detectBucket) // its baseline
+		}
+		if !detection.Judged.JudgedThrough(ScopeTime, s.ID, from, l.End, levels, 1) {
+			t.Errorf("level %d was not judged through", i)
+		}
+	}
+	if spans := detection.Judged.spans[ScopeTime][s.ID]; len(spans) > 3 {
+		t.Errorf("%v", spans)
+	}
+}

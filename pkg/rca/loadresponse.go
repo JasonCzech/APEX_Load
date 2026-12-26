@@ -22,8 +22,10 @@ const (
 	// lines whatever they are.
 	MinKneeLevels = 4
 	// KneeMinImprovement is how much less the squared error, in standard
-	// errors, must be with the bend than along one line (chance passes it one
-	// time in a hundred, for one more parameter).
+	// errors, must be with the bend than along one line. Chance passes it one time
+	// in a hundred at one load, and more often at the best of several; with the
+	// slopes and the rise a bend also needs, at most about one straight series in a
+	// hundred is taken to bend (TestFitLoadResponseSeldomBendsALine).
 	KneeMinImprovement = 6.6
 	// KneeLevelError is how well a load's median is known at best, as a part
 	// of it: two holds of one load differ by more than their buckets show.
@@ -531,7 +533,7 @@ func (l loadResponses) capacities(series []Series) []Capacity {
 	out := []Capacity{}
 	for _, s := range series {
 		r := l.bySeries[s.ID]
-		if r == nil || r.Role != RoleSymptom || r.Kind != signatures.KindLatency || len(out) >= MaxCapacityResults {
+		if r == nil || r.Role != RoleSymptom || r.Kind != signatures.KindLatency {
 			continue
 		}
 		c := Capacity{Series: r.Series, LoadUnit: r.LoadUnit, Levels: make([]CapacityLevel, len(r.Levels)), Knee: r.LastGoodLoad, LoadFit: r.LoadFit}
@@ -553,14 +555,15 @@ type bentResource struct {
 	ranOut    bool
 	before    int
 	connected bool
+	placed    bool
 	// doubt is why it is weak evidence, "" when it is not.
 	doubt string
 }
 
 func (b bentResource) state(entity string) signatures.State {
-	out := signatures.State{ID: b.bend, Series: b.Series, Kind: b.Kind, Entity: entity, Connected: b.connected}
+	out := signatures.State{ID: b.bend, Series: b.Series, Kind: b.Kind, Entity: entity, Connected: b.connected, Placed: b.placed}
 	if b.ranOut {
-		out = b.held.signature(b.connected, entity)
+		out = b.held.signature(out)
 	}
 	return out
 }
@@ -593,7 +596,7 @@ func (l loadResponses) near(symptom Anomaly, byID map[string]Series, walker grap
 		if walk.excludes(s.ID, r.Kind, connected) {
 			continue
 		}
-		b := bentResource{LoadResponse: r, series: s, connected: connected}
+		b := bentResource{LoadResponse: r, series: s, connected: connected, placed: walker.placed(seriesNodes(s), reached)}
 		within := func(place int) bool { b.before = at - place; return place >= 0 && (b.before == 0 || b.before == 1) }
 		b.ranOut = within(r.bound)
 		bends := b.ranOut || r.bend != "" && within(r.bent)

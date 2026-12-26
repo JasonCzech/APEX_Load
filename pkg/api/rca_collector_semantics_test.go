@@ -166,6 +166,30 @@ func TestRCACollectorPacksAreJudged(t *testing.T) {
 	}
 }
 
+// The room of a group's average is not each instance's. A point says which it is
+// only by naming the instance.
+func TestRCACloudAveragesOfAGroupAreBlended(t *testing.T) {
+	m := newRCAMetricSemantics(&RunArchiveManifest{}, nil)
+	for name, tc := range map[string]struct {
+		pack, metric string
+		dimensions   map[string]string
+		want         bool
+	}{
+		"average":          {"cloudwatch", "CPUUtilization", map[string]string{"statistic": "Average"}, true},
+		"minimum":          {"cloudwatch", "CPUUtilization", map[string]string{"statistic": "Minimum"}, true},
+		"maximum":          {"cloudwatch", "CPUUtilization", map[string]string{"statistic": "Maximum"}, false},
+		"most free":        {"cloudwatch", "FreeableMemory", map[string]string{"statistic": "Maximum"}, true},
+		"one instance":     {"cloudwatch", "CPUUtilization", map[string]string{"statistic": "Average", "InstanceId": "i-1"}, false},
+		"a scale set":      {"azure-monitor", "Percentage CPU", map[string]string{"statistic": "Average"}, true},
+		"a server":         {"azure-monitor", "cpu_percent", map[string]string{"statistic": "Average"}, false},
+		"another's metric": {"linux-hosts", "load_avg_1m", nil, false},
+	} {
+		if s, _ := m.collected(tc.pack, analysis.MetricPoint{Source: "src", MetricName: tc.metric, Kind: analysis.KindSummary, Dimensions: tc.dimensions}); s.Blended != tc.want {
+			t.Errorf("%s: %+v", name, s)
+		}
+	}
+}
+
 // A new collector pack must say how its points are observed, unless it has
 // evidence of its own.
 func TestRCACollectorPacksAreComplete(t *testing.T) {

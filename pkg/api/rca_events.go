@@ -68,6 +68,15 @@ const (
 type eventEntity struct {
 	source, label string
 	nodes         []string
+	// also are the other sources that watched one of its events.
+	also []string
+}
+
+// seenEvent is a rare event as one source had it.
+type seenEvent struct {
+	source string
+	starts []time.Time
+	entity *eventEntity
 }
 
 // eventStart is one rare event at the time it began.
@@ -100,7 +109,8 @@ type providerEvents struct {
 	observe   func(analysis.MetricPoint)
 
 	rare  []eventStart
-	seen  map[string]bool
+	seen  map[string][]*seenEvent
+	known int
 	logs  map[string]*eventLogs
 	cells int
 	refs  int
@@ -122,7 +132,7 @@ type providerEvents struct {
 
 func newProviderEvents(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, levels []rca.LoadLevel, observe func(analysis.MetricPoint)) *providerEvents {
 	e := &providerEvents{file: manifest.MonitorDiagnosticsFile, levels: levels, bucket: rca.EventMinBucket, providers: map[string]string{}, observe: observe,
-		seen: map[string]bool{}, logs: map[string]*eventLogs{}, ids: map[uint64]bool{}, alike: map[uint64][]*alikeLog{}, entities: map[string]*eventEntity{}}
+		seen: map[string][]*seenEvent{}, logs: map[string]*eventLogs{}, ids: map[uint64]bool{}, alike: map[uint64][]*alikeLog{}, entities: map[string]*eventEntity{}}
 	for _, c := range manifest.MonitorCoverage {
 		e.providers[c.SourceID] = coverageProvider(c)
 		if eventsSampled(c) {
@@ -426,18 +436,59 @@ func eventLink(link string) string {
 	return u.String()
 }
 
+func eventKey(provider string, d monitorprovider.Diagnostic) string {
+	return provider + "\x00" + d.Kind + "\x00" + d.ID
+}
+
+// unseen leaves out the starts that were counted already, and says whether
+// another source had one: what it watched is then this source's too. The ID of an
+// alert or a target is of its labels alone, which two environments can share, so
+// it is the same one only when it began at the same time: an alert's own, and a
+// target's as closely as two polls tell.
+func (e *providerEvents) unseen(source, provider string, d monitorprovider.Diagnostic, starts []time.Time) (left []time.Time, elsewhere bool) {
+	left = slices.Clone(starts)
+	for _, other := range e.seen[eventKey(provider, d)] {
+		if other.source == source {
+			return nil, false
+		}
+		before := len(left)
+		left = slices.DeleteFunc(left, func(at time.Time) bool {
+			switch d.Kind {
+			case "alert":
+				return slices.ContainsFunc(other.starts, at.Equal)
+			case "target":
+				return slices.ContainsFunc(other.starts, func(o time.Time) bool { return at.Sub(o).Abs() <= rca.EventPollUncertainty })
+			}
+			return true
+		})
+		if len(left) == before {
+			continue
+		}
+		elsewhere = true
+		if other.entity != nil && !slices.Contains(other.entity.also, source) {
+			other.entity.also = append(other.entity.also, source)
+		}
+	}
+	return left, elsewhere
+}
+
 func (e *providerEvents) addRare(source, provider string, d monitorprovider.Diagnostic, kind string, starts ...time.Time) {
 	if len(starts) == 0 {
 		return
 	}
 	// Counted once however many sources watched the same environment.
-	if key := provider + "\x00" + d.Kind + "\x00" + d.ID; e.seen[key] {
+	starts, elsewhere := e.unseen(source, provider, d, starts)
+	if len(starts) == 0 {
 		e.repeated++
 		return
-	} else if len(e.seen) < 10*rca.MaxEventRecords {
-		e.seen[key] = true
 	}
-	if count, err := strconv.Atoi(d.Properties[diagnosticFaultCount]); err == nil && count > len(starts) {
+	this := &seenEvent{source: source, starts: starts}
+	if e.known < 10*rca.MaxEventRecords {
+		key := eventKey(provider, d)
+		e.seen[key] = append(e.seen[key], this)
+		e.known++
+	}
+	if count, err := strconv.Atoi(d.Properties[diagnosticFaultCount]); err == nil && !elsewhere && count > len(starts) {
 		e.cutRare += count - len(starts)
 	}
 	for _, at := range starts {
@@ -450,6 +501,7 @@ func (e *providerEvents) addRare(source, provider string, d monitorprovider.Diag
 			e.cutRare++
 			continue
 		}
+		this.entity = entity
 		e.rare = append(e.rare, eventStart{entity: entity, kind: kind, record: rca.SeriesEventRecord{At: at.UTC(), Ref: e.reference(source, d)}})
 	}
 	if len(e.rare) >= 2*rca.MaxEventRecords {
@@ -610,7 +662,7 @@ func (e *providerEvents) series(limit int) ([]rca.Series, []rca.Limitation) {
 		} else if found.entity != entity {
 			// Two sets of entities whose labels read alike.
 			merged := *found.entity
-			merged.nodes = addSeriesNodes(slices.Clone(merged.nodes), entity.nodes)
+			merged.nodes, merged.also = addSeriesNodes(slices.Clone(merged.nodes), entity.nodes), append(slices.Clone(merged.also), entity.also...)
 			found.entity = &merged
 		}
 		return found
@@ -662,8 +714,10 @@ func (e *providerEvents) series(limit int) ([]rca.Series, []rca.Limitation) {
 		case eventAlertPending:
 			s.Role = rca.RoleDetail
 		}
-		if e.bindings[x.entity.source] != "" {
-			s.Nodes = append(s.Nodes, rca.SourceNodeID(x.entity.source))
+		for _, source := range append([]string{x.entity.source}, x.entity.also...) {
+			if node := rca.SourceNodeID(source); e.bindings[source] != "" && !slices.Contains(s.Nodes, node) {
+				s.Nodes = append(s.Nodes, node)
+			}
 		}
 		slices.SortFunc(s.Records, func(a, b rca.SeriesEventRecord) int {
 			return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.Ref.ID, b.Ref.ID))

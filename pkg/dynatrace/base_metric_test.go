@@ -2,6 +2,20 @@ package dynatrace
 
 import "testing"
 
+func TestMerged(t *testing.T) {
+	for selector, want := range map[string]bool{
+		"builtin:host.cpu.usage":                                                         false,
+		"builtin:host.cpu.usage:splitBy():avg":                                           true,
+		`builtin:host.disk.utilTime:merge("dt.entity.disk"):max`:                         true,
+		`builtin:host.cpu.usage:filter(eq("dt.entity.host","HOST-1")):splitBy():avg`:     false,
+		`builtin:host.cpu.usage:filter(eq("dt.entity.host_group","HG-1")):splitBy():avg`: true,
+	} {
+		if got := Merged(selector); got != want {
+			t.Errorf("%s: %v", selector, got)
+		}
+	}
+}
+
 func TestBaseMetricReadsTheKeyOfASelector(t *testing.T) {
 	for _, tc := range []struct {
 		selector, key string

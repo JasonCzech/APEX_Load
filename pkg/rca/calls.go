@@ -414,8 +414,18 @@ func (f dependencyFit) capped(ceiling, reason string) dependencyFit {
 
 // fit compares a change of a dependency the symptom calls with the symptom's
 // own. A dependency's series pools every call to it, so one that others call
-// too may have changed only for them.
-func (w symptomWalk) fit(symptom, cause Anomaly, nodes []string, kind, evidence string, change *stepChange) dependencyFit {
+// too may have changed only for them. slower, nil when there is none, is how
+// much longer the symptom's own transaction took meanwhile, which is what a
+// slow dependency must explain of a fall in throughput.
+func (w symptomWalk) fit(symptom, cause Anomaly, nodes []string, kind, evidence string, change *stepChange, slower *Anomaly, slowerChange *stepChange) dependencyFit {
+	timed := evidence == signatures.KindDownstreamLatency || evidence == signatures.KindPayloadSize || evidence == signatures.KindConsumerLag && cause.Unit == "ms"
+	if kind == signatures.KindThroughput && timed && slower != nil {
+		fit := w.fit(*slower, cause, nodes, signatures.KindLatency, evidence, slowerChange, nil, nil)
+		if fit.reason != "" {
+			fit.reason = "judged by how much longer the symptom's transaction took: " + fit.reason
+		}
+		return fit
+	}
 	name := causeDependency(cause.Series, nodes)
 	dependency := DependencyNodeID(name)
 	others := w.otherCallers(dependency)
@@ -441,6 +451,12 @@ func (w symptomWalk) fit(symptom, cause Anomaly, nodes []string, kind, evidence 
 		// A queue's state is the same for all of its clients.
 		shared = dependencyFit{ceiling: ConfidenceHigh}
 	}
+	atMost := func(ceiling, reason string) dependencyFit {
+		if confidenceOrder(shared.ceiling) >= confidenceOrder(ceiling) {
+			return shared
+		}
+		return dependencyFit{ceiling: ceiling, reason: reason}
+	}
 	slowed := evidence == signatures.KindDownstreamLatency || evidence == signatures.KindPayloadSize
 	failed := evidence == signatures.KindDownstreamErrors
 	switch {
@@ -456,7 +472,25 @@ func (w symptomWalk) fit(symptom, cause Anomaly, nodes []string, kind, evidence 
 			return shared
 		}
 		return f
-	case others > 0 && known && (slowed && evidence == signatures.KindDownstreamLatency && ms >= cause.Effect*DependencyMaterialShare || failed && failures >= ContributionMinFailures):
+	case kind == signatures.KindErrors && failed && percentScale(cause.Unit) > 0 && percentScale(symptom.Unit) > 0 && symptom.Effect > 0:
+		// Its steps do not say which of its failures were calls to it.
+		rose, added := cause.Effect*percentScale(cause.Unit), symptom.Effect*percentScale(symptom.Unit)
+		f := bySize(rose*DependencyAssumedCalls/added, fmt.Sprintf("the error rate of %s rose by %.1f points against the symptom's %.1f, too little to explain it unless each transaction calls it many times", name, rose, added), others == 0)
+		if f.ceiling == ConfidenceHigh {
+			return shared
+		}
+		return f
+	case kind == signatures.KindLatency && failed && known && change.grew(symptom.Effect):
+		// Calls that fail may also be waited for between them, which no step says.
+		if f := bySize(ms/change.totalMs, fmt.Sprintf("the symptom's own calls to %s account for %s of the %s its mean changed by (%.0f%%)", name, millis(ms), millis(change.totalMs), ms/change.totalMs*100), false); f.ceiling != ConfidenceHigh {
+			return f
+		}
+		return dependencyFit{ceiling: ConfidenceHigh}
+	case failed && kind != signatures.KindErrors:
+		return atMost(ConfidenceMedium, fmt.Sprintf("nothing measured shows how much time or throughput the failures of %s cost the symptom", name))
+	case kind == signatures.KindThroughput && timed:
+		return atMost(ConfidenceMedium, fmt.Sprintf("the symptom's transaction was not seen to take longer, so how much of the lost throughput %s explains is not known", name))
+	case others > 0 && known && evidence == signatures.KindDownstreamLatency && ms >= cause.Effect*DependencyMaterialShare:
 		return dependencyFit{ceiling: ConfidenceHigh}
 	}
 	return shared

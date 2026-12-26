@@ -243,6 +243,50 @@ func TestStepsThatCoverASlowerTailStay(t *testing.T) {
 	}
 }
 
+// A short rise of every result is all there is of the slower tail its pool shows,
+// so it stays with its own onset. One in a slower tail stays too.
+func TestAShortStepInsideAPoolStays(t *testing.T) {
+	for name, c := range map[string]struct {
+		perBucket int
+		slowest   func(int) (float64, float64)
+		tails     bool
+	}{
+		"alone": {20, func(i int) (float64, float64) {
+			if i >= 120 && i < 125 {
+				return 1, 3
+			}
+			return 0, 1
+		}, false},
+		"in a slower tail": {40, func(i int) (float64, float64) {
+			switch {
+			case i >= 120 && i < 125:
+				return 1, 3
+			case i >= 90:
+				return .02, 8
+			}
+			return 0, 1
+		}, true},
+	} {
+		stepped, tails := 0, 0
+		for seed := range int64(10) {
+			series, evidence := tailRunOf(seed, c.perBucket, c.slowest)
+			anomalies, _, _ := detect(t, DetectionInput{Levels: oneLevel(180), Series: []Series{series}, percentiles: evidence})
+			for _, a := range anomalies {
+				switch {
+				case a.Direction != DirectionIncrease || a.FDRRejected:
+				case a.Pattern == PatternTail:
+					tails++
+				case bucketOf(a.Onset) == 120 && a.OnsetUncertainty <= 2*detectBucket:
+					stepped++
+				}
+			}
+		}
+		if stepped < 9 || c.tails != (tails > 0) {
+			t.Errorf("%s: %d steps and %d tails of 10", name, stepped, tails)
+		}
+	}
+}
+
 // A p95 that fell tells nothing of a p99 that rose: fewer results are slow, and
 // those far slower. Both are reported.
 func TestAFallOfTheP95HidesNoSlowerTail(t *testing.T) {
@@ -415,6 +459,21 @@ func TestSpikesAtTheUsualRateAreNoBurst(t *testing.T) {
 					t.Errorf("%s, by %g, seed %d: a burst from %d", name, by, seed, began)
 				}
 			}
+		}
+	}
+}
+
+// A load the baseline run never had is no test of its slowest results.
+func TestATailIsNotTestedAtALoadTheBaselineLacks(t *testing.T) {
+	series, evidence := tailRun(1, 100, 0, 1)
+	base, before := tailRun(2, 100, 0, 1)
+	for vusers, tested := range map[float64]int{50: 2, 10: 1} {
+		levels := oneLevel(180)
+		levels[0].VUsers = vusers
+		_, detection, _ := detect(t, DetectionInput{Levels: oneLevel(180), Series: []Series{series}, percentiles: evidence, baselinePercentiles: before,
+			Baseline: &DetectionBaseline{TestID: "base", Qualification: BaselineQualified, Levels: levels, Series: []Series{base}}})
+		if got := detection.Tests[0]; got.Family != RoleSymptom || got.Tested != tested {
+			t.Errorf("a baseline at %g users: %+v, want %d tested", vusers, got, tested)
 		}
 	}
 }

@@ -127,6 +127,63 @@ func TestATinyDependencyChangeIsNotACauseOfALargeOne(t *testing.T) {
 	}
 }
 
+// What a slow dependency must explain of lost throughput is the time that the
+// transaction itself took longer, when that is known.
+func TestASlowDependencyIsSizedAgainstTheTimeBehindLostThroughput(t *testing.T) {
+	graph := GraphInput{Calls: []GraphCall{call("checkout", "POST /pay", "payments")}}
+	rng := rand.New(rand.NewSource(1))
+	rate := onSeconds(detectSeries("transaction/checkout/throughput", stepped(rng, callsSeconds, callsCauseAt+10, 50, 8, 1)))
+	rate.Kind, rate.Unit = SeriesThroughput, "1/s"
+	explains := func(h *Hypothesis, out Assessment) bool {
+		return h != nil && slices.ContainsFunc(out.Anomalies, func(a Anomaly) bool { return a.Series == rate.ID && slices.Contains(h.Symptoms, a.ID) })
+	}
+	out := analyzeCalls(graph, nil, rate, symptomP95(rng, "checkout", 300, 3000), serverTime(rng, "http:payments", 20, 45))
+	if h := hypothesisFor(out.Hypotheses, "downstream_slowdown"); h != nil {
+		t.Fatalf("25 ms: %+v", h)
+	}
+	out = analyzeCalls(graph, nil, rate, symptomP95(rng, "checkout", 300, 3000), serverTime(rng, "http:payments", 20, 2600))
+	if h := hypothesisFor(out.Hypotheses, "downstream_slowdown"); !explains(h, out) || h.Confidence != ConfidenceMedium {
+		t.Fatalf("2.6 s: %+v", h)
+	}
+	// Without that time nothing says how much it explains.
+	out = analyzeCalls(graph, nil, rate, serverTime(rng, "http:payments", 20, 45))
+	if h := hypothesisFor(out.Hypotheses, "downstream_slowdown"); !explains(h, out) || h.Confidence != ConfidenceMedium || !reasonWith(h.ConfidenceReasons, "was not seen to take longer") {
+		t.Fatalf("no latency: %+v", h)
+	}
+}
+
+// Failures of a dependency are sized in points where the steps do not say which
+// were its, and by the time of the symptom's own calls for a slowdown.
+func TestFailuresOfADependencyAreSized(t *testing.T) {
+	graph := GraphInput{Calls: []GraphCall{call("checkout", "POST /pay", "payments")}}
+	rng := rand.New(rand.NewSource(3))
+	failing := func(before, after float64) Series {
+		s := onSeconds(downstreamSeries("http:payments", "error_rate", signatures.KindDownstreamErrors, stepped(rng, callsSeconds, callsCauseAt, before, after, 0.05)))
+		s.Kind, s.Unit = SeriesErrorRate, "%"
+		return s
+	}
+	failures := onSeconds(detectSeries("transaction/checkout/error_rate", stepped(rng, callsSeconds, callsCauseAt+10, 1, 81, 0.5)))
+	failures.Kind, failures.Unit = SeriesErrorRate, "%"
+	for _, test := range []struct {
+		name       string
+		symptom    Series
+		steps      *StepEvidence
+		rate       float64
+		confidence string
+		reason     string
+	}{
+		{"2 points of 80", failures, nil, 3, ConfidenceLow, "points against the symptom's 80"},
+		{"30 points of 80", failures, nil, 31, ConfidenceMedium, ""},
+		{"a slowdown", symptomP95(rng, "checkout", 300, 3300), nil, 3, ConfidenceMedium, "nothing measured shows how much time"},
+		{"a slowdown elsewhere", symptomP95(rng, "checkout", 300, 3300), stepSeconds("checkout", fromCause(200, 2900), map[string]func(int) float64{"POST /pay": fromCause(20, 50)}), 3, ConfidenceLow, "account for 30 ms of the 2700 ms"},
+	} {
+		h := hypothesisFor(analyzeCalls(graph, test.steps, test.symptom, failing(1, test.rate)).Hypotheses, "downstream_errors")
+		if h == nil || h.Confidence != test.confidence || !reasonWith(h.ConfidenceReasons, test.reason) {
+			t.Errorf("%s: %+v", test.name, h)
+		}
+	}
+}
+
 // Two transactions name a step alike; each still calls only its own
 // dependency.
 func TestSameNamedStepsKeepTheirOwnDependencies(t *testing.T) {

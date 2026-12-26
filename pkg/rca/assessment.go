@@ -87,11 +87,12 @@ func (p Params) ScoringFingerprint() string {
 		Chains     []any
 		Chance     []any
 		Impact     []any
+		Judging    []any
 		Browser    BrowserBaselineParams
 		Metrics    string
 	}{
 		DefaultBudget, p.Detect, p.Validity,
-		[]any{p.LeadMargin, MaxGraphHops, MaxHypotheses, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, arrivalShare, maxDeviceBursts,
+		[]any{p.LeadMargin, MaxGraphHops, MaxHypotheses, MaxCausesApart, MaxVerdictSymptoms, MaxVerdictAnomalies, FlatMinJudged, FlatLookback, baselineAdmitZ, incidentZ, incidentMaxShare, onsetSupport, arrivalShare, maxDeviceBursts,
 			EventLead, eventHabitStretches, eventHabitMin, eventHabitSize, eventScheduleBuckets, eventScheduleBursts, maxEventCitations, maxUnconnectedEvents, bonusProviderEvent, MaxEventSeries, MaxEventRecords, EventPollUncertainty, EventMinBucket,
 			generatorMetrics(p.Validity), maxFindingDevices, GeneratorPressureShare, GeneratorUseLookback, GeneratorRiseShare, GeneratorRefusedPct, MaxGenerators, maxSlightGenerators, ThreadsNearBound, QueueNearBound, ReplicasShortShare, DeviceMetrics, MaxDeviceTimeLabels, DeviceMinSpread, DeviceApartSDs},
 		[]any{PhaseMinInstances, PhaseMinTailInstances, PhaseMinMedianInstances, PhaseMinJoinCoverage, PhaseMinDeltaMs, PhaseMinDeltaRatio, PhaseMinGrowthMs, PhaseMinShare, PhaseDominantShare, PhaseHandshakeShiftPct, MaxPhaseAttributions},
@@ -105,12 +106,14 @@ func (p Params) ScoringFingerprint() string {
 		[]any{MaxAnomalyTargets, MaxTargetDevices, MaxStateSymptoms, TargetLoadChange, StateMinShare, StateMinBuckets, StateLimitAge, MaxStateEvidence},
 		[]any{P50MinSamples, P95MinSamples, P99MinSamples, ThinSeriesShare, MaxPercentileTransactions, PercentileMinRowShare, ShapeWholeShare, ShapeStillRatio, ShapeModeRatio, ShapeModeShare, ShapeModeMinSamples,
 			ShapeValleyShare, shapeBinRatio, shapeValleySigmas},
-		[]any{BaselineSelectionVersion, MaxBaselineInventory, MaxBaselineInspections, RollingRuns, RollingMinRuns, changeOrder, MaxRunChanges, MaxChangesNamed, scoreOneChange, scoreManyChange},
+		[]any{BaselineSelectionVersion, MaxBaselineInventory, MaxBaselineInspections, RollingRuns, RollingMinRuns, RunApartSDs, changeOrder, MaxRunChanges, MaxChangesNamed, scoreOneChange, scoreManyChange},
 		[]any{LagMinPairs, LagMinCorrelation, LagMinSigmas, LagPeakWidth, LagMinSideShare, LagStretches, MaxLevelShifts, LagMaxShifts, LagMinCoverage, CoRecoveryBuckets, MaxTemporalCauses, MaxTemporalPairs},
 		[]any{AttributionTailShare, AttributionMinTail, AttributionMinErrors, MaxAttributions, MaxAttributionComponents, MaxAttributedTransactions, MaxAttributedCalls},
 		[]any{MaxChainHops, SecondaryFactor, ClusterOverlap, MaxChainEvidence, MaxChainComparisons, MaxUnexplainedSymptoms},
 		[]any{minChance, spreadFreedom, tailSuspect, maxCurveWeight, p.nullTableDigest()},
 		[]any{ImpactCriticalSharePct, ImpactMaterialPct, ImpactMaterialPoints, MaxImpactNames},
+		[]any{DiskBusyMaterial, ThrottleMaterial, ReplicationLagMaterial, evictionFloor, waitFloor, GeneratorPacketRate, maxJudgedSlices, minJudgedSlice, MaxMeasuredLoci,
+			maxNamedDependencies, maxNamedBindings, browserBaselineUnscoredDetailLimit, MaxBrowserSelectionCandidates, OfferedLoadTolerance, MixDistanceTolerance},
 		DefaultBrowserBaselineParams,
 		metricsemantics.Fingerprint(),
 	})
@@ -507,6 +510,10 @@ type AnalysisInput struct {
 	// Changes are the differences in how the run and its baseline were set up,
 	// in any order.
 	Changes []RunChange
+	// LoadGroups are the load groups that ran each transaction and action, by the
+	// start of its series' IDs (transaction/checkout); without one where that is
+	// not known.
+	LoadGroups map[string][]string
 }
 
 // Analyze builds an assessment within budget (its coverage guidance names what
@@ -634,11 +641,14 @@ func analyze(input AnalysisInput, params Params, budgeter *Budgeter, confidence 
 	var cutResponses []Limitation
 	out.LoadResponse, cutResponses = states.load.list()
 	out.Limitations = append(out.Limitations, cutResponses...)
-	out.Capacity, out.LittlesLaw = states.load.capacities(input.Detection.Series), []LittlesLaw{}
+	out.Capacity, cutResponses = boundedResults(states.load.capacities(input.Detection.Series), "latencies against the load")
+	out.Limitations = append(out.Limitations, cutResponses...)
+	out.LittlesLaw = []LittlesLaw{}
 	if budgeter.Exhausted() {
 		out.Limitations = append(out.Limitations, Limitation{Code: LimitationStageSkipped, Detail: "Little's law: the analysis budget ran out first"})
 	} else {
-		out.LittlesLaw = LittlesLawChecks(input.Detection.Series, out.Detection.Levels)
+		out.LittlesLaw, cutResponses = boundedResults(LittlesLawChecks(input.Detection.Series, out.Detection.Levels), "checks of Little's law")
+		out.Limitations = append(out.Limitations, cutResponses...)
 	}
 	// Last, for it judges the hypotheses again for each mapping awaiting a
 	// decision: what else the budget allows comes first.
@@ -651,7 +661,7 @@ func analyze(input AnalysisInput, params Params, budgeter *Budgeter, confidence 
 	if input.Detection.Baseline != nil && out.Detection.Status != DetectionUnavailable && out.Detection.Status != DetectionSkipped {
 		out.listChanges(input.Changes)
 		if hypothesized {
-			out.introduce(input.Detection.Series)
+			out.introduce(input.Detection.Series, input.LoadGroups)
 		}
 	}
 	keepLeadingProbability(out.Hypotheses)

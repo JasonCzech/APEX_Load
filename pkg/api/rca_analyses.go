@@ -1523,6 +1523,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 		Validity:    archiveValidityInput(manifest, counter.counted(), summaries, resources, rows.validity.evidence()),
 		Phases:      phaseAttributions,
 		Steps:       rows.steps.evidence(),
+		LoadGroups:  rows.steps.loadGroups(),
 		Instances:   rows.instances.evidence(),
 		Errors:      rows.errors.evidence(),
 		Percentiles: rows.percentiles.evidence(),

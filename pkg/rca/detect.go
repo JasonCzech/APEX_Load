@@ -428,15 +428,17 @@ func (j *JudgedSeries) markSpan(scope, series string, from, to time.Time) {
 	if j.spans[scope] == nil {
 		j.spans[scope] = map[string][]timeSpan{}
 	}
+	// Levels of one load are judged together, so a later span may come first.
 	spans := j.spans[scope][series]
+	n := sort.Search(len(spans), func(i int) bool { return spans[i].from.After(from) })
 	// Coalesce consecutive buckets, allowing a tenth of a bucket of jitter.
-	if n := len(spans); n > 0 && !from.Before(spans[n-1].from) && !from.After(spans[n-1].to.Add(to.Sub(from)/10)) {
+	if n > 0 && !from.After(spans[n-1].to.Add(to.Sub(from)/10)) {
 		if to.After(spans[n-1].to) {
 			spans[n-1].to = to
 		}
 		return
 	}
-	j.spans[scope][series] = append(spans, timeSpan{from, to})
+	j.spans[scope][series] = slices.Insert(spans, n, timeSpan{from, to})
 }
 
 // JudgedThrough reports whether detection judged a series in a scope through
@@ -455,7 +457,7 @@ func (j JudgedSeries) JudgedThrough(scope, series string, from, to time.Time, le
 		}
 		steady += end.Sub(start)
 		spans := j.spans[scope][series]
-		// Spans are recorded in time order.
+		// Spans are kept in time order.
 		for _, span := range spans[sort.Search(len(spans), func(i int) bool { return spans[i].to.After(start) }):] {
 			if !span.from.Before(end) {
 				break
@@ -586,7 +588,7 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 		}
 	}
 	tails, baselineTails := tailsOf(input.percentiles), tailsOf(input.baselinePercentiles)
-	out := &detectOutput{params: params, lead: cmp.Or(input.lead, LeadMargin), null: cmp.Or(input.null, nullScores()), judged: JudgedSeries{}, insufficient: map[string]bool{}, references: map[string][]timeSpan{}}
+	out := &detectOutput{params: params, lead: cmp.Or(input.lead, LeadMargin), null: cmp.Or(input.null, nullScores()), judged: JudgedSeries{}, insufficient: map[string]bool{}, unlikeHistory: map[string]bool{}, references: map[string][]timeSpan{}}
 	// matched counts the series compared with the baseline's: those that can
 	// be a symptom apart from the rest, as only they start an analysis.
 	matched, symptomSeries, symptomsMatched := 0, 0, 0
@@ -673,6 +675,9 @@ func Detect(input DetectionInput, params DetectParams, budgeter *Budgeter) ([]An
 	}
 	if len(out.insufficient) > 0 {
 		limitations = append(limitations, Limitation{Code: LimitationInsufficientBaseline, Detail: fmt.Sprintf("%d series had fewer baseline buckets at some level than their resolution needs (%d buckets, or enough to span %s, at least %d)", len(out.insufficient), params.MinBaselineBuckets, params.MinBaselineSpan, params.MinBaselineBucketsFloor)})
+	}
+	if len(out.unlikeHistory) > 0 {
+		limitations = append(limitations, Limitation{Code: LimitationRollingInsufficient, Detail: fmt.Sprintf("%d series were compared with the newest earlier run alone at some level: too few others had them on buckets as wide, as runs of another length may not", len(out.unlikeHistory))})
 	}
 	kindOf := make(map[string]Series, len(series))
 	for _, s := range series {
@@ -1048,6 +1053,9 @@ type detectOutput struct {
 	// insufficient names the series that lacked baseline at some level, in
 	// either scope, each once.
 	insufficient map[string]bool
+	// unlikeHistory names the series compared with the baseline run alone, as
+	// earlier ones had them on buckets of another width.
+	unlikeHistory map[string]bool
 	// references are the baseline buckets behind each explained anomaly
 	// (explainedSeries).
 	references map[string][]timeSpan
@@ -1072,7 +1080,8 @@ type reference struct {
 	spread  float64
 	buckets int
 	// apart is how far from the median a value may lie and say nothing: a
-	// device's place among its kind (Series.Between).
+	// device's place among its kind (Series.Between), or a run's among the runs
+	// of a rolling baseline (rolling).
 	apart float64
 }
 
@@ -1579,24 +1588,29 @@ func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, b
 			short = true
 			continue
 		}
-		refs := []reference{o.reference(used, s)}
+		refs, unlike := []reference{o.reference(used, s)}, false
 		for _, run := range history {
 			if b.Between > 0 {
 				// They hold other devices of its name, or none.
 				break
 			}
-			if r, ok := run.at(s, level, p.LevelTolerance); ok {
+			r, ok, otherWidth := run.find(s, level, p.LevelTolerance)
+			if ok {
 				refs = append(refs, r)
 			}
+			unlike = unlike || otherWidth
 		}
 		usual, runs := o.rolling(refs)
 		ref.Runs = runs
+		if unlike && runs == 0 {
+			o.unlikeHistory[s.ID] = true
+		}
 		d := o.newDetector(s, ScopeLoad, level.Label(), ref, len(spans[index]))
 		d.before, d.beforeBucket = func(time.Time) []SeriesPoint { return used }, b.Bucket
 		d.baselineBuckets = len(used)
 		d.line(used)
 		d.ref = usual
-		d.ref.apart = DeviceApartSDs * b.Between
+		d.ref.apart = math.Max(d.ref.apart, DeviceApartSDs*b.Between)
 		if runs > 0 {
 			d.newest = &refs[0].median
 		}
@@ -1806,15 +1820,17 @@ func (d *detector) step(dir *direction, i int, weight float64) bool {
 // likelihood change point of a mean shift in the standardized scores since
 // the CUSUM last left zero: the start t maximizing S(t)^2/n(t) over the
 // suffix from t to i. Every start within two log-likelihood units of the
-// best widens the onset's uncertainty.
+// best widens the onset's uncertainty. A bucket that weighs less in the CUSUM
+// does so here: its score varies by one over its weight.
 func (d *detector) open(dir *direction, i int) {
 	floor := dir.lastZero + 1
 	scores := make([]float64, i-floor+1)
-	best, onset, sum := 0.0, i, 0.0
+	best, onset, sum, known := 0.0, i, 0.0, 0.0
 	for j := i; j >= floor; j-- {
-		sum += dir.sign * d.zs[j]
+		weight := countWeight(d.ref, d.points[j])
+		sum, known = sum+weight*weight*dir.sign*d.zs[j], known+weight*weight
 		if sum > 0 {
-			scores[j-floor] = sum * sum / float64(i-j+1)
+			scores[j-floor] = sum * sum / known
 		}
 		if scores[j-floor] > best {
 			best, onset = scores[j-floor], j

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jasonczech/apexload/pkg/rca/internal/constcheck"
 )
 
 func cause(kind string, connected bool) Observation {
@@ -79,7 +81,7 @@ func TestEverySignatureHasACheck(t *testing.T) {
 		if indicator.Direction != "" {
 			o.Direction = indicator.Direction
 		}
-		o.AtBound, o.Beside, o.Replicas = true, besideFor(s), &ReplicaGap{Short: true, ReadyFor: time.Minute}
+		o.AtBound, o.Placed, o.Beside, o.Replicas = true, true, besideFor(s), &ReplicaGap{Short: true, ReadyFor: time.Minute}
 		ctx.Symptom.Recovered, ctx.Observations = true, []Observation{o}
 		r := s.Judge(ctx)
 		r.PhaseExplained = true
@@ -166,6 +168,37 @@ func TestFalsifyWhenTheCauseEndedFirst(t *testing.T) {
 	}
 }
 
+// Whether pods ran on a node is what node pressure's check asks. A cluster-wide
+// source bound to a dependency connects every node's conditions to it, and says
+// nothing of that.
+func TestNodePressureIsCheckedOnlyWherePlacementIsKnown(t *testing.T) {
+	bound, placed := cause(KindNodeCondition, true), cause(KindNodeCondition, true)
+	placed.AnomalyID, placed.Placed = "placed", true
+	atLimit := State{ID: "state", Series: "node", Kind: KindNodeCondition, Connected: true}
+	placedLimit := atLimit
+	placedLimit.Placed = true
+	for name, tc := range map[string]struct {
+		r    Result
+		want string
+		refs []string
+	}{
+		"only its source": {Result{Supporting: []Observation{bound}}, FalsificationNotChecked, []string{"cause"}},
+		"the pods' node":  {Result{Supporting: []Observation{placed}}, FalsificationHolds, []string{"placed"}},
+		"both":            {Result{Supporting: []Observation{bound, placed}}, FalsificationHolds, []string{"placed"}},
+		"a state":         {Result{States: []State{atLimit}}, FalsificationNotChecked, []string{"state"}},
+		"a placed state":  {Result{States: []State{atLimit, placedLimit}}, FalsificationHolds, []string{"state"}},
+	} {
+		if got := NodePressure.Falsify(Context{}, tc.r); got.Status != tc.want || !slices.Equal(got.References, tc.refs) {
+			t.Errorf("%s: %+v", name, got)
+		}
+		if len(tc.r.States) > 0 {
+			if got := NodePressure.FalsifyState(nil, tc.r); got.Status != tc.want {
+				t.Errorf("%s throughout: %+v", name, got)
+			}
+		}
+	}
+}
+
 func TestFalsifyState(t *testing.T) {
 	near, elsewhere := State{ID: "near", Series: "a/pool", Kind: KindPool, Connected: true}, State{ID: "other", Series: "b/pool", Kind: KindPool}
 	for name, tc := range map[string]struct {
@@ -205,6 +238,14 @@ func TestEverySignatureHasAPlaybook(t *testing.T) {
 }
 
 // Advice is no part of what is judged; how a check is judged is.
+// A number that shapes a judgement and is not in the fingerprint can change
+// while the engine keeps its name.
+func TestEveryNumberIsInTheFingerprint(t *testing.T) {
+	for _, name := range constcheck.Missing(t, ".", "Fingerprint") {
+		t.Errorf("%s is in no fingerprint", name)
+	}
+}
+
 func TestFingerprintLeavesPlaybooksOut(t *testing.T) {
 	before, book := Fingerprint(), playbooks["retries"]
 	playbooks["retries"] = Playbook{Owner: "someone else"}

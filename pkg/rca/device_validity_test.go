@@ -22,6 +22,16 @@ func deviceFault(session string, from, to int) DeviceFault {
 	return f
 }
 
+func TestDeviceLossesLeftOutAreSaid(t *testing.T) {
+	input := validityRun(10)
+	for more, want := range map[int]bool{0: false, 2: true} {
+		input.Devices = &DeviceEvidence{Sessions: 10, Lost: []DeviceFault{deviceFault("a", 4, 7)}, MoreLost: more}
+		if got := AssessValidity(input, DefaultValidityRules).Limitations; slices.Contains(got, LimitationDeviceLossesTruncated) != want {
+			t.Errorf("%d more: %v", more, got)
+		}
+	}
+}
+
 func TestDeviceValidityRules(t *testing.T) {
 	ten := func(lost ...DeviceFault) *DeviceEvidence { return &DeviceEvidence{Sessions: 10, Lost: lost} }
 	for name, tc := range map[string]struct {

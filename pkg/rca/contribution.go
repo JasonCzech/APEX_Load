@@ -365,7 +365,8 @@ func contributions(change *stepChange, latency bool, basis string, effect float6
 	out = out[:min(len(out), MaxContributions)]
 	rest := total
 	for _, c := range out {
-		rest -= c.DeltaMs + c.DeltaErrors
+		// Failures a step had fewer of are in no part of the added ones.
+		rest -= c.DeltaMs + math.Max(c.DeltaErrors, 0)
 	}
 	other := item(ContributionOther, "", rest)
 	if latency && math.Abs(rest) < ContributionMinRestMs && math.Abs(other.SharePct) < ContributionMinRestPct || !latency && math.Abs(rest) < ContributionMinRestMs {

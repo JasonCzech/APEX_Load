@@ -82,7 +82,8 @@ intervals that were not valid and any limitations.
     with `device_step.answered`. Any other failed step (cut short, one that sent
     nothing, or one only the hub is known to have answered) proves nothing, so the
     loss goes on. Generators from before that key was added write it on no step, so
-    with them only a step that succeeded ends a loss.
+    with them only a step that succeeded ends a loss. Of one VUser the first 63
+    losses and the last are told; `device_losses_truncated` says there were more.
   - `device_samples_missing`: skipped sampling ticks and dropped samples, as a
     share of all that were due over the whole run (long steps skip some, so no
     shorter stretch is judged). Never invalid. It lowers only what rests on those
@@ -206,7 +207,8 @@ evidence.
   sources whose observation semantics are not known are skipped, and the sources
   are named with their packs and counts (`monitor_semantics_unknown`). A series longer
   than the point budget is judged on wider buckets over its whole span, not
-  cut at its start (`series_coarsened`). Every
+  cut at its start (`series_coarsened`); a rate or mean of requests is then the
+  mean over all of them, not over its buckets. Every
   transaction and action series also carries the identity of its MetricPoint
   projection; its readable ID is unchanged. Equal identities name the same
   measurement but never by themselves authorize a baseline comparison, which
@@ -657,7 +659,8 @@ evidence.
   None near a symptom says nothing about the hub. `device_session_rows_excluded`
   gives their number, because the run's error rate and SLAs still count them. If the
   script has an action of the same name, that action's latency, error rate and
-  throughput keep both, which the limitation says.
+  throughput keep both, which the limitation says. The 20 hubs with the most have a
+  series; the limitation says how many more there were.
 - **Devices at the symptom.** Beside the assessment, an analysis keeps what the
   devices it is about logged and showed around the onset. It is there to read: it
   changes no score, and nothing in the assessment rests on it. The devices are those
@@ -706,7 +709,10 @@ evidence.
   (error-level logs of one service or host). `alert_pending`, an alert that
   never fired, is detail. Spans, healthy targets and other log levels are not
   events. An event counts once (an error log by its document, when the source names it, and otherwise by its time, entities, trace and text, of which there are as many as the query that returned most of them has; two sources' logs are one only when a trace or a Dynatrace entity ID says so), where it began (a problem's start, an alert's
-  `active_at`), however often it was polled or by how many sources. The
+  `active_at`), however often it was polled or by how many sources, and what one
+  of them is bound to connects it. An alert or target is known by its labels, which
+  two environments can share, so two sources' are one only when they began at the
+  same time (targets within a minute, the poll uncertainty). The
   archive keeps only an alert's or target's last state, so each also carries
   `fault_starts_utc`, when it began to fire or was first seen down (the first
   time and the latest three), and `fault_count`; an older archive's down target
@@ -790,10 +796,13 @@ evidence.
   (`insufficient_baseline`).
 - **Rolling baseline.** When three to five earlier runs were selected
   automatically, a symptom's `load` anomaly is judged by all of them: around
-  the median of the runs' medians, with a scale that adds how much the runs
-  differ from each other to how much one varies (root of the sum of squares),
-  so what differs from run to run anyway is no change (`detect.v7`).
-  `baseline.runs` says how many there were. Causes compare with the selected
+  the median of the runs' medians, on the scale by which one run varies. A run's
+  place among the others is one draw, however many buckets it has, so only what
+  lies more than two standard deviations of the runs' medians (robust, as below)
+  from the middle counts: what differs from run to run anyway is no change.
+  `baseline.runs` says how many there were. Runs that had the series on buckets of
+  another width, as a much longer run may, do not compare; with fewer than three
+  left the baseline run stands alone, and `rolling_baseline_insufficient` says so. Causes compare with the selected
   run. Only summaries of the other runs are kept, never their points.
 - **Statistic.** Robust z = (x − median) / max(1.4826 × MAD, 5% of the median,
   unit floor): 5 ms of latency, 0.5 points of error rate, 0.1 requests per
@@ -858,7 +867,9 @@ evidence.
     and the results beyond the baseline's percentile are compared. The anomaly
     is on the p95 series, its effect the change of the percentile that moved.
     A slower tail that also raised the bucket p95s is a step, unless the steps
-    up together cover less than half of it. A p95 that fell meanwhile, as when
+    up together cover less than half of it. They stay even then when nothing looks
+    slower without them, and so does one that began with typical results slower
+    too. A p95 that fell meanwhile, as when
     fewer results are slow but those far slower, is reported beside the tail.
 
   A pattern's start is less certain than a step's, so a hypothesis that
@@ -1237,7 +1248,9 @@ device's launch and screen times.
      `max`, `rate`, `irate`, `increase` and multiplication or division by a
      positive constant; a ratio or `1 - x` can turn a metric around, so none
      is looked up through it. When the followed metric and the query ID
-     disagree, the metric wins. A shipped query edited into another ratio is
+     disagree, the metric wins. A shipped query keeps its limit only while it gives one
+     thing's share on the scale it was shipped with: several added up have
+     none. A shipped query edited into another ratio is
      read by the way its value now moves with the metric it was shipped with:
      turned around (a free share, a miss ratio), it worsens the other way and
      has no bound; where the expression does not say, only its name is read. Dynatrace selectors are looked up by metric key, and a
@@ -1246,7 +1259,8 @@ device's launch and screen times.
      part of a metric a series is (`mode="idle"`, `state="free"` or
      `system.memory.state="free"`, a node's `condition="Ready"` with
      `status!="true"`), by the query's matchers or the series' own labels.
-     Imported metrics are looked up by their name and labels;
+     Imported metrics are looked up by their name and labels, and one with a
+     cloud's name has the cloud's limit only when the dataset states its unit;
   3. the keywords in its name (next item), listed as
      `metric_semantics_keyword_only`;
   4. nothing: the series is shown and is evidence of no kind.
@@ -1271,7 +1285,11 @@ device's launch and screen times.
   of a CPU, a sum of shares, and a limit that only says there is none (zero or
   less, or the largest number its type holds). The room of a value that stands
   for several pods or hosts (their average, or the best of them) is not each
-  one's, so it counts for nothing.
+  one's, so it counts for nothing. That goes for a Dynatrace selector with
+  `splitBy` or `merge` whose series names no host, process or pod, and for a
+  CloudWatch or Azure Monitor average that is not known to be of one instance: a
+  CloudWatch point names its `InstanceId`, `DBInstanceIdentifier` or `CacheNodeId`,
+  and one an older collector sent does not.
   - `saturated`: at least 80% of the buckets are at or above 90% of the limit
     (CPU 85%, pool and KV cache 95%, CPU throttled periods 50%).
     `headroom`: at most 20% of them are above 70% (throttling 10%, a breaker or
@@ -1301,7 +1319,8 @@ device's launch and screen times.
     in `symptoms`; reports print both.
 - **Load response.** How each symptom and cause answered the load as the run
   ramped up (`load_response`, `pkg/rca/loadresponse.go`; at most 200, what ran
-  out or bends first; `load_response_truncated`).
+  out or bends first; `load_response_truncated`, which also says when `capacity`
+  or `littles_law` was cut to 200).
   - One function, `FitLoadResponse`, finds a knee for the engine, the run
     report's scalability curve and the capacity sweep. It compares one line
     with two that join at a load, by squared error weighted by each median's
@@ -1311,7 +1330,9 @@ device's launch and screen times.
     second slope is at least three times the first (for throughput, at most a
     third of it), the highest load is away from what the loads before predict
     by more than the unit's floor and 10%, and the squared error falls by at
-    least 6.6. It takes 4 different loads. It is `strong` with 5 or more when
+    least 6.6. At most about one straight series in a hundred passes all of that by
+    chance; bends are not among the changes that false-discovery control tests.
+    It takes 4 different loads. It is `strong` with 5 or more when
     leaving out any one moves it by at most one load, and `adequate` otherwise.
   - The loads are those up to the run's peak, in one unit: VUsers, or the
     arrival rate when VUsers do not tell the loads apart. Each needs 5 usable
@@ -1389,12 +1410,15 @@ device's launch and screen times.
     generators holds for every group.
   - A generator that did not answer when the inventory was taken has no size on
     record, so `generators` is then `unrecorded`, not changed.
+  - A data pool whose rows were written again is `uncertain`: a run records the
+    revision of its rows, which loading the same data anew changes too.
   - What only one of the runs recorded is `unrecorded`, last in the list, and
     never a cause. That includes every such field of older runs.
   - `change_introduced` explains the symptoms that differ from the baseline
     and that nothing in the run explains. All of them get one hypothesis. It
     is medium when exactly one thing changed and a rolling baseline shows the
-    shift, and low otherwise. A shift from the rolling baseline that the newest
+    shift, and low otherwise, as it is for a symptom that only other load groups
+    than the changed one ran. A shift from the rolling baseline that the newest
     run already had, at least half of it, came before these changes and is not
     explained by them. When the budget ran out before the hypotheses were
     judged, the changes are listed and explain nothing.
@@ -1471,7 +1495,11 @@ device's launch and screen times.
   How much of the symptom a dependency's change can account for limits its
   confidence: with the calling step's share of the change known, under 5% is
   no support and under a quarter is at most `low`; without it, the
-  dependency's change over an assumed five calls is judged the same way. A
+  dependency's change over an assumed five calls is judged the same way (its
+  points of failures for an error symptom). For throughput, a slower dependency
+  is held against how much longer the same transaction took meanwhile; without a
+  rise of that it is at most `medium`, as failures behind a slowdown or lost
+  throughput are unless the steps show the time they cost. A
   dependency other transactions also call (one around the symptom only when it
   calls it for itself), whose change this one's steps do
   not confirm, is at most `medium`. Only series detection judged in the symptom's scope
@@ -1880,7 +1908,9 @@ device's launch and screen times.
   began after the onset is weak support, as a device's crash is, and `low`.
   - `node_pressure`: a node reported memory, disk or process ID pressure or was
     not ready, or pods were evicted. Competes with `resource_pressure` and
-    `cold_start`; wrong if affected pods ran on other nodes.
+    `cold_start`; wrong if affected pods ran on other nodes, which is checked only
+    where the graph leads from the dependency to the node or pod itself, not only
+    to the monitor source bound to it.
   - `autoscaling_lag`: the replicas a workload wanted rose, and over 10% of
     them were not ready as the symptom began (or as they were wanted, if
     later). It needs both counts of the same workload from the same source: an
@@ -1888,7 +1918,8 @@ device's launch and screen times.
     ready then is a reason against it. A symptom that lasted over five minutes
     more once they were ready costs it 0.5 and keeps it from `high`. Competes
     with `cpu_throttling` and `cold_start`; wrong if latency stayed high once
-    replicas were ready. Both counts still are evidence of a `cold_start`.
+    replicas were ready. Ready replicas that rose are evidence of a `cold_start` too;
+    replicas only wanted, or taken away, are not.
   - `deployment_change`: a provider's `deployment` event (Dynatrace, or a
     `kubernetes` source's rollout), or a measured
     Kubernetes rollout, on what the symptom depends on. An event on something
@@ -1968,7 +1999,10 @@ device's launch and screen times.
   before the symptom began, is a reason against it. What counts is the use
   around the symptom's onset, not over the whole rise: a later saturation
   explains nothing, and a use that climbed for long counts from when it passed
-  that level, however early it began to climb. For an error symptom, refused
+  that level, however early it began to climb. The use must also have risen by a
+  tenth of that level: a smaller rise is a reason against it, or `low` when the
+  use is over its limit. Between that level and the limit, where validity still
+  calls the generator healthy, it is at most `medium`. For an error symptom, refused
   requests are sized by the part they are of the added failures it began with
   (its first minute, or longer until 20 were added): a quarter or more allows
   `high`, less is `low`, and under 5% no cause. Where those
@@ -2002,7 +2036,8 @@ device's launch and screen times.
   of what else was measured, so it does not turn `insufficient_evidence` into
   `no_supported_hypothesis`.
 - **Message queues.** `broker_backlog` explains latency and throughput by a
-  queue whose depth grew. Consumer lag and the arrival rate only add to it: with
+  queue whose depth grew. Consumer lag, the arrival rate and how long the broker's
+  messages waited only add to it: with
   no growing depth they support nothing, though lag alone still supports
   `consumer_lag`. A depth is evidence only when its series names a queue, never
   a disk's or a thread pool's, and one that drained before the symptom began is
@@ -2031,10 +2066,9 @@ device's launch and screen times.
   measured; without a model they show neither. The
   model only lowers a word; the rules and the validity caps stay as ceilings,
   and what comes from what is still decided by the evidence. A model records the
-  scoring fingerprint it was fitted to (`rca.ScoringFingerprint`: the engine
-  version without the model). On any other it is not used, and
-  `confidence_model_stale` says so. The fingerprint does not cover the archive
-  adapter's version, so a change of adapter that moves scores needs a new fit too.
+  scoring fingerprint it was fitted to (`rca.Params.ConfidenceFingerprint`: the
+  engine version without the model, and the archive adapter's). On any other it is not used, and
+  `confidence_model_stale` says so.
   `apexctl rca confidence fit` makes the file from a corpus that meets its
   minimums ([how](qa/rca-eval/README.md#fitting-the-confidence-model)).
 - **Hypotheses** carry the symptoms they explain (one cause behind several
@@ -2067,9 +2101,16 @@ device's launch and screen times.
   symptoms explained. A supported cause that
   lies behind a slow or failing dependency and explains one of the same
   symptoms then ranks just above that dependency's own hypothesis, because it
-  says why the dependency slowed. The best 100 are kept.
+  says why the dependency slowed. The two are one fault only when that cause's
+  evidence earned no less confidence and it lies behind every dependency the
+  other names. The best 100 are kept.
 - **What is one cause.** A symptom's connected evidence identifies its cause, so
-  two databases that wait behind different transactions are two hypotheses.
+  two databases that wait behind different transactions are two hypotheses. So are
+  two behind one transaction, and two pools or two slow or failing dependencies of
+  it, unless the graph relates them (one behind the other): each is judged by
+  itself, and the signature's verdict names the surest. When more than four
+  changed (`MaxCausesApart`), or one would not be supported alone, they stay one
+  hypothesis.
   Evidence connected to one symptom and not to another says nothing certain of
   the other, so the two never share a hypothesis or its confidence. Where a
   connected cause of at least `medium` confidence (other than one that only
@@ -2480,7 +2521,9 @@ summary's view lists its own findings the same way, with no hypothesis.
   then the browser policy's (`pinned_run`, `latest_compatible`), then this one.
   - It is the newest completed run of the same project, application and
     scenario that ended before the run began, whose validity is `valid`, whose
-    workload is `qualified` or `partial` and recorded, and which passed its
+    workload is `qualified` or `partial` and recorded, whose recorded CI
+    environment is not another than the run's (`environment_changed`; one that
+    either run did not record refuses nothing), and which passed its
     SLA. A run without an SLA is accepted only when no run passed one. Ties go
     by run ID. A run that breached its SLA is never one.
   - Up to 4,096 runs are listed (`baseline_inventory_incomplete`) and 16
@@ -2494,8 +2537,10 @@ summary's view lists its own findings the same way, with no hypothesis.
     next request goes by the last one that completed, or makes it again.
   - When the chosen run is gone or its evidence changed, another is selected.
     When it only cannot be read just now, a request fails and can be repeated.
-  - A run of the rolling baseline that could not be read whole, or in time, is
-    left out of it (`rolling_baseline_cut`); the analysis goes on.
+  - A run of the rolling baseline that could not be read whole is left out of it
+    (`rolling_baseline_cut`); the analysis goes on. When time, memory or its
+    archive's store failed instead, `rolling_baseline_interrupted` says so, and
+    the same request analyzes the run again rather than get this answer.
   - With no qualified run, no saved scenario, or a selection that failed or
     ran out of time, the analysis runs without a baseline and says so
     (`no_qualified_baseline`).
@@ -2504,7 +2549,7 @@ summary's view lists its own findings the same way, with no hypothesis.
   requested, its revision), the run's validity, the series judged, a
   sentence saying how to read the outcome, and the hypotheses in their ranked order (highest
   confidence first, except that a cause ranks above the dependency it lies
-  behind and what follows from a cause directly after it), with
+  behind, unless it is less certain and only began after the symptom, and what follows from a cause directly after it), with
   their confidence reasons, evidence chain, contradicting evidence,
   competing hypotheses and the check that would disprove each. With no
   hypothesis open, the panel draws the run's largest changes (the anomalies
@@ -2663,7 +2708,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   the newest earlier run whose workload the baseline qualification does not refuse.
   A cause in both is `recurring`. One in only one of them is `new` or `resolved`
   only when the other analysis could have found it: it could judge the signature for
-  every symptom, it judged every kind of evidence that showed the cause, at that
+  every symptom, it has no cause of the signature elsewhere with evidence at that
+  place too, it judged every kind of evidence that showed the cause, at that
   place and against the same, its list of hypotheses and its changes were not cut, its
   budget did not run out before the hypotheses, its run was not invalid and the same
   engine version made both. Against the same means that what showed within the run

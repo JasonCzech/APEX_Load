@@ -258,6 +258,9 @@ func TestGeneratorUseIsReadAtTheSymptomsOnset(t *testing.T) {
 		"ramp over six minutes":     {ramp(30, 96, 840, 1200), ConfidenceHigh},
 		"at its limit long before":  {step(30, 95, 600), ConfidenceLow},
 		"busy long before":          {step(30, 74, 600), ""},
+		"a small rise when busy":    {step(66, 71, 1140), ""},
+		"a small rise to its limit": {step(83, 88, 1140), ConfidenceLow},
+		"busy but within its limit": {step(30, 76, 1140), ConfidenceMedium},
 	} {
 		for seed := range int64(3) {
 			r := newGeneratorRun(20+seed, 1200, "gen-1")
@@ -373,6 +376,24 @@ func TestRefusedRequestsAreSizedAtTheSymptomsOnset(t *testing.T) {
 		h := hypothesisFor(a.Hypotheses, "load_generator")
 		if c.confidence == "" && h != nil || c.confidence != "" && (h == nil || h.Confidence != c.confidence) {
 			t.Errorf("%s: %+v\n%+v", name, h, a.Anomalies)
+		}
+	}
+}
+
+// Two blips far apart are not one long stretch of trouble.
+func TestSeparateTimesOfDoubtAreSaidToBe(t *testing.T) {
+	at := func(minute int) time.Time { return detectStart.Add(time.Duration(minute) * time.Minute) }
+	busy := []ValidityFinding{{Rule: RuleGeneratorCPU}}
+	symptom := Anomaly{Onset: at(0), End: at(60)}
+	apart, joined := &Validity{assessed: true}, &Validity{assessed: true}
+	apart.doubt(at(5), at(6), ValiditySuspect, busy)
+	apart.doubt(at(50), at(51), ValiditySuspect, busy)
+	joined.doubt(at(5), at(6), ValiditySuspect, busy)
+	joined.doubt(at(6), at(7), ValidityInvalid, busy)
+	for v, several := range map[*Validity]bool{apart: true, joined: false} {
+		ceiling, reason, _ := v.doubtDuring(symptom, "resource_pressure")
+		if ceiling == ConfidenceHigh || reason.Window == nil || strings.Contains(reason.Reason, "at 2 separate times from ") != several {
+			t.Errorf("%s %+v", ceiling, reason)
 		}
 	}
 }

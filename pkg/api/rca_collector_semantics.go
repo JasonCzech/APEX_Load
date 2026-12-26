@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/analysis"
+	"github.com/jasonczech/apexload/pkg/collectoragent"
 	"github.com/jasonczech/apexload/pkg/metricsemantics"
 	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
@@ -153,6 +154,7 @@ func (m *rcaMetricSemantics) collected(pack string, point analysis.MetricPoint) 
 		summed := point.Dimensions["statistic"] == "Sum"
 		semantics, role = typedSemantics(boundThrough(entry, 1, point.Kind == analysis.KindCounter || summed), point.Unit)
 		semantics.Summed = summed
+		semantics.Blended = cloudBlends(pack, point, semantics.Polarity)
 	}
 	if decision, as, ok := m.decided(key, point.Unit, semantics); ok {
 		return decision, as
@@ -161,6 +163,32 @@ func (m *rcaMetricSemantics) collected(pack string, point analysis.MetricPoint) 
 		return semantics, role
 	}
 	return m.named(key, partWords(point.MetricName, point.Dimensions))
+}
+
+// azureOneServer are the Azure metrics of one server, whatever resource has them;
+// those of the others may be of a scale set's or a plan's instances together.
+var azureOneServer = map[string]bool{"cpu_percent": true, "memory_percent": true}
+
+// cloudBlends reports whether a cloud's statistic may stand for several
+// instances. A minute's Average of an Auto Scaling group is one, and so is that
+// of anything whose point does not say it is of one instance.
+func cloudBlends(pack string, point analysis.MetricPoint, polarity string) bool {
+	switch pack {
+	case "cloudwatch":
+		for _, name := range collectoragent.CloudInstanceDimensions {
+			if point.Dimensions[name] != "" {
+				return false
+			}
+		}
+	case "azure-monitor":
+		if azureOneServer[point.MetricName] {
+			return false
+		}
+	default:
+		return false
+	}
+	statistic := point.Dimensions["statistic"]
+	return statistic != "Sum" && standsForSeveral(statistic, polarity)
 }
 
 // sampledMetricsSource names, for decisions and series, the source of what a

@@ -75,6 +75,56 @@ func TestRCAEventsCountOnceAtTheirStart(t *testing.T) {
 	}
 }
 
+// An alert's or a target's ID is of its labels alone, so two environments'
+// alerts are told apart by when they fired. What two sources of one environment
+// saw is one event, connected by either's binding.
+func TestRCAEventsOfTwoEnvironmentsAreTwo(t *testing.T) {
+	at := func(seconds float64) string { return eventAt(seconds).Format(time.RFC3339Nano) }
+	fault := func(kind string, seconds ...float64) monitorprovider.Diagnostic {
+		var starts []string
+		for _, s := range seconds {
+			starts = append(starts, at(s))
+		}
+		return monitorprovider.Diagnostic{ID: "labels", Provider: monitorprovider.ProviderPrometheus, Kind: kind, Status: "firing", TimestampUTC: eventAt(3500), EntityIDs: map[string]string{"job": "checkout"},
+			Properties: map[string]string{"first_observed_utc": at(5), diagnosticFaultStarts: strings.Join(starts, ","), diagnosticFaultCount: fmt.Sprint(len(starts))}}
+	}
+	for name, c := range map[string]struct {
+		one, two monitorprovider.Diagnostic
+		// events are what each source's series counts, and bound whether each
+		// is connected by the second source's binding.
+		events [2]float64
+		bound  [2]bool
+	}{
+		"one alert":             {fault("alert", 900), fault("alert", 900), [2]float64{1, 0}, [2]bool{true, false}},
+		"alerts of two":         {fault("alert", 900), fault("alert", 901), [2]float64{1, 1}, [2]bool{false, true}},
+		"one more seen by one":  {fault("alert", 900), fault("alert", 900, 2000), [2]float64{1, 1}, [2]bool{true, true}},
+		"one target":            {fault("target", 900), fault("target", 930), [2]float64{1, 0}, [2]bool{true, false}},
+		"targets of two":        {fault("target", 900), fault("target", 1200), [2]float64{1, 1}, [2]bool{false, true}},
+		"a problem of one name": {problemAt("p1", 900, "SERVICE-1"), problemAt("p1", 900, "SERVICE-1"), [2]float64{1, 0}, [2]bool{true, false}},
+	} {
+		e := eventCollector()
+		e.bindings = map[string]string{"two": "http:payments"}
+		e.add("one", c.one)
+		e.add("two", c.two)
+		// Another row of the same event is not another event.
+		e.add("two", c.two)
+		series, _ := e.series(-1)
+		var events [2]float64
+		var bound [2]bool
+		for _, s := range series {
+			i := 0
+			if strings.HasPrefix(s.ID, "event/two/") {
+				i = 1
+			}
+			events[i] += eventTotal(s)
+			bound[i] = slices.Contains(s.Nodes, rca.SourceNodeID("two"))
+		}
+		if events != c.events || bound != c.bound || e.cutRare != 0 {
+			t.Errorf("%s: %v events, bound %v, %d cut", name, events, bound, e.cutRare)
+		}
+	}
+}
+
 // Titles are text anyone could have written, and links go only to web pages.
 func TestRCAEventTitlesAndLinksAreBounded(t *testing.T) {
 	e := eventCollector()

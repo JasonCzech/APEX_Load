@@ -36,6 +36,9 @@ const (
 	LimitationBaselineInventoryIncomplete = "baseline_inventory_incomplete"
 	LimitationNoQualifiedBaseline         = "no_qualified_baseline"
 	LimitationRollingInsufficient         = "rolling_baseline_insufficient"
+	// LimitationRollingInterrupted: time, memory or a passing read error kept
+	// runs out of the rolling baseline that another analysis may read.
+	LimitationRollingInterrupted = "rolling_baseline_interrupted"
 )
 
 // Reasons a run is not taken as a baseline, besides those of its workload
@@ -46,6 +49,9 @@ const (
 	ReasonSLANotConfigured  = "sla_not_configured"
 	ReasonRunNotValid       = "run_not_valid"
 	ReasonArchiveUnreadable = "candidate_archive_unavailable"
+	// ReasonEnvironmentChanged is of a run made in another environment than
+	// this one: they differ by more than what is being compared.
+	ReasonEnvironmentChanged = "environment_changed"
 )
 
 // RunBaselineSelection is the receipt of an automatic baseline: which run was
@@ -87,6 +93,8 @@ type RunBaselineInspection struct {
 	Acceptance    string
 	Qualification WorkloadQualification
 	Reasons       []string
+	// OtherEnvironment says both runs recorded where they ran, and it differs.
+	OtherEnvironment bool
 }
 
 // RunBaselineInspector opens candidates: Inspect reads a manifest, and
@@ -214,6 +222,9 @@ func (i RunBaselineInspection) refusals(started time.Time) []string {
 	var out []string
 	if i.CompletedAt.IsZero() || !i.CompletedAt.Before(started) {
 		out = append(out, ReasonNotBeforeStart)
+	}
+	if i.OtherEnvironment {
+		out = append(out, ReasonEnvironmentChanged)
 	}
 	if i.Digest == "" {
 		out = append(out, ReasonArchiveUnreadable)

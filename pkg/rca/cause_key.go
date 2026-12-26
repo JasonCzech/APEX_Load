@@ -324,6 +324,10 @@ type MeasuredCauses struct {
 	LociUnknown bool     `json:"loci_unknown,omitempty"`
 	// HypothesesCut says more causes were found, or may have been, than are listed.
 	HypothesesCut bool `json:"hypotheses_cut,omitempty"`
+	// Beside are the keys of the causes that evidence of those found would name in
+	// its other places: two databases behind one symptom are one cause, keyed by
+	// the one that moved more.
+	Beside []string `json:"beside,omitempty"`
 	// Shown is what showed each cause found, by its key.
 	Shown map[string][]CauseEvidence `json:"shown,omitempty"`
 }
@@ -342,6 +346,9 @@ const causeHeld = "held"
 const (
 	// CauseNotMeasured: not all the evidence that showed it was judged there.
 	CauseNotMeasured = "not_measured"
+	// CauseBeside: a cause found has evidence there too, though it is keyed by
+	// another place.
+	CauseBeside = "beside_another"
 	// CauseOtherBaseline: it showed against a baseline run, and this analysis had
 	// none or another, which may have the cause itself.
 	CauseOtherBaseline = "other_baseline"
@@ -354,6 +361,9 @@ const (
 // from a baseline run by the same baseline. The baseline itself is what the other
 // was compared with, so what it judged of its own run is enough.
 func (m MeasuredCauses) Missed(by MeasuredCauses, key, signature, locus string) string {
+	if slices.Contains(m.Beside, key) {
+		return CauseBeside
+	}
 	shown := by.Shown[key]
 	if m.HypothesesCut || len(shown) == 0 || !slices.Contains(m.Signatures, signature) {
 		return CauseNotMeasured
@@ -443,7 +453,7 @@ func MeasureCauses(a *Assessment, input AnalysisInput) MeasuredCauses {
 			}
 		}
 	}
-	out.Shown = a.shownCauses(evidence, where)
+	out.Shown, out.Beside = a.shownCauses(evidence, where)
 	if a.interrupted() {
 		return out
 	}
@@ -469,8 +479,9 @@ func MeasureCauses(a *Assessment, input AnalysisInput) MeasuredCauses {
 
 // shownCauses is what showed each hypothesis's cause at its locus: the changes of
 // the kinds its signature is known by or, without any, what stayed at its limit.
-// where are the places a series says something of.
-func (a *Assessment) shownCauses(series map[string]Series, where func(Series) []string) map[string][]CauseEvidence {
+// where are the places a series says something of; beside are the keys its
+// causes would have at those of the rest of their evidence.
+func (a *Assessment) shownCauses(series map[string]Series, where func(Series) []string) (shown map[string][]CauseEvidence, beside []string) {
 	required := map[string][]string{}
 	for _, sig := range signatures.All() {
 		required[sig.Name] = sig.Required
@@ -487,10 +498,15 @@ func (a *Assessment) shownCauses(series map[string]Series, where func(Series) []
 		var found []CauseEvidence
 		add := func(id, scope string) {
 			s, ok := series[id]
-			if !ok || !slices.Contains(where(s), h.CauseLocus) {
+			kind := measures(s)
+			if !ok || !slices.Contains(required[h.Signature], kind) {
 				return
 			}
-			if kind := measures(s); slices.Contains(required[h.Signature], kind) {
+			if places := where(s); !slices.Contains(places, h.CauseLocus) {
+				for _, place := range places {
+					beside = append(beside, CauseKey(h.Signature, place))
+				}
+			} else {
 				found = append(found, CauseEvidence{kind, scope})
 			}
 		}
@@ -518,7 +534,7 @@ func (a *Assessment) shownCauses(series map[string]Series, where func(Series) []
 			out[h.CauseKey] = found
 		}
 	}
-	return out
+	return out, uniqueSorted(beside)
 }
 
 // MeasuredCausesOf says which signatures a stored analysis that did not record

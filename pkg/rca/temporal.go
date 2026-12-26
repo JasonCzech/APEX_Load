@@ -554,7 +554,9 @@ func holdsThroughout(none, lagged lagPairs, sign float64, reach int) bool {
 		at[place{lagged.level[i], lagged.index[i]}] = x
 	}
 	rises, falls := 0.0, 0.0
-	for p, x := range at {
+	// In the pairs' order: a sum of floats depends on it.
+	for i, x := range lagged.x {
+		p := place{lagged.level[i], lagged.index[i]}
 		from, okFrom := at[place{p.level, p.index - reach}]
 		to, okTo := at[place{p.level, p.index + reach}]
 		if !okFrom {

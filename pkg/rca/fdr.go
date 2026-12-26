@@ -257,8 +257,9 @@ func nullTableDigest() string {
 
 // nullParams are the parameters the scores of an unchanged series depend on.
 func nullParams(p DetectParams) string {
-	return fmt.Sprintf("k=%g h=%g spike=%g/%d/%g quiet=%g mad=%g baseline=%d..%d confirm=%d recover=%d admit=%g",
-		p.K, p.H, p.SpikeH, p.SpikeBuckets, p.SpikeReturn, p.QuietH, p.MADScale, p.MinBaselineBucketsFloor, p.MaxBaselineBuckets, p.ConfirmBuckets, p.RecoveryBuckets, float64(baselineAdmitZ))
+	return fmt.Sprintf("k=%g h=%g spike=%g/%d/%g quiet=%g mad=%g baseline=%d..%d confirm=%d recover=%d admit=%g start=%d/%s floor=%g freedom=%g",
+		p.K, p.H, p.SpikeH, p.SpikeBuckets, p.SpikeReturn, p.QuietH, p.MADScale, p.MinBaselineBucketsFloor, p.MaxBaselineBuckets, p.ConfirmBuckets, p.RecoveryBuckets, float64(baselineAdmitZ),
+		p.MinBaselineBuckets, p.MinBaselineSpan, p.RelativeFloor, float64(spreadFreedom))
 }
 
 func (t *nullTable) stale(p DetectParams) bool {

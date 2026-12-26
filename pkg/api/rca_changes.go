@@ -175,7 +175,8 @@ func rcaRunChanges(current, baseline *RunArchiveManifest) []rca.RunChange {
 		data = slices.CompactFunc(data, func(x, y rca.RunChange) bool { return x.Subject == y.Subject })
 		for _, c := range data {
 			explained[name] = true
-			add(rca.ChangeData, name, c.Subject, c.Before, c.After)
+			c.Kind, c.Scope = rca.ChangeData, name
+			changes = append(changes, c)
 		}
 		if script, changed := changedScript(old, now, explained[name]); changed {
 			script.Kind, script.Scope = rca.ChangeScript, name
@@ -523,7 +524,9 @@ func changedData(a, b TestGroup) []rca.RunChange {
 		case old.RowsRevision == "" || now.RowsRevision == "":
 			out = append(out, rca.RunChange{Subject: name, Before: rca.ChangeUnrecorded, After: rca.ChangeUnrecorded})
 		case old.RowsRevision != now.RowsRevision:
-			out = append(out, rca.RunChange{Subject: name})
+			// The revision is of the rows' own IDs and states too, so loading
+			// the same data again changes it.
+			out = append(out, rca.RunChange{Subject: name, Uncertain: true})
 		}
 	}
 	for name, now := range after {
