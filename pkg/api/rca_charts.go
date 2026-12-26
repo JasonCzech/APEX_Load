@@ -255,13 +255,12 @@ func rcaChartChanges(a *rca.Assessment, h rca.Hypothesis) map[string]*rca.Anomal
 	changes := make(map[string]*rca.Anomaly, len(a.Anomalies))
 	for i, x := range a.Anomalies {
 		changes[x.ID] = &a.Anomalies[i]
-		for _, among := range [][]string{h.Symptoms, causes} {
-			if !slices.Contains(among, x.ID) {
-				continue
-			}
-			if course, ok := rcaCourseOf(a.Anomalies, among, x.ID); ok {
+	}
+	for _, among := range [][]string{h.Symptoms, causes} {
+		for _, id := range among {
+			if course, ok := rcaCourseOf(a.Anomalies, among, id); ok {
 				change := course.change()
-				changes[x.ID] = &change
+				changes[id] = &change
 			}
 		}
 	}
@@ -518,6 +517,7 @@ func rcaChartsOf(payload rcaAnalysisPayload) []RCAHypothesisChart {
 			continue
 		}
 		chart.Series = slices.Clone(chart.Series)
+		changes := rcaChartChanges(a, h)
 		for i := range chart.Series {
 			s := &chart.Series[i]
 			s.Title, s.RoleTitle = words.title(s.Series), rcaChartRoleTitles[s.Role]
@@ -528,7 +528,7 @@ func rcaChartsOf(payload rcaAnalysisPayload) []RCAHypothesisChart {
 				s.Title = "Steady load"
 			}
 			if s.Onset != nil {
-				rcaChartOnset(a, h, s)
+				rcaChartOnset(a, h, changes, s)
 			}
 		}
 		out = append(out, chart)
@@ -537,20 +537,24 @@ func rcaChartsOf(payload rcaAnalysisPayload) []RCAHypothesisChart {
 }
 
 // rcaChartOnset states a charted change as the texts do: its first onset, which a
-// chart stored before they were one may not have, and how often it came.
-func rcaChartOnset(a *rca.Assessment, h rca.Hypothesis, s *RCAChartSeries) {
-	changes := rcaChartChanges(a, h)
-	among := h.Symptoms
+// chart stored before they were one may not have, and how often it came. changes are
+// the hypothesis's (rcaChartChanges).
+func rcaChartOnset(a *rca.Assessment, h rca.Hypothesis, changes map[string]*rca.Anomaly, s *RCAChartSeries) {
 	for _, x := range a.Anomalies {
+		if x.Series != s.Series {
+			continue
+		}
 		first := changes[x.ID]
-		if x.Series != s.Series || !x.Onset.Equal(*s.Onset) && !first.Onset.Equal(*s.Onset) {
+		if !x.Onset.Equal(*s.Onset) && !first.Onset.Equal(*s.Onset) {
 			continue
 		}
 		onset := first.Onset.UTC()
 		s.Onset, s.OnsetUncertaintyMs, s.ChangedThroughout = &onset, first.OnsetUncertainty.Milliseconds(), rcaChangedThroughout(a, *first)
-		if course, ok := rcaCourseOf(a.Anomalies, among, x.ID); ok && slices.Contains(among, x.ID) {
-			s.Episodes = course.episodes()
-			return
+		if slices.Contains(h.Symptoms, x.ID) {
+			if course, ok := rcaCourseOf(a.Anomalies, h.Symptoms, x.ID); ok {
+				s.Episodes = course.episodes()
+				return
+			}
 		}
 	}
 }
@@ -611,7 +615,8 @@ func halveRCACharts(charts *[]RCAHypothesisChart, fits func() bool) bool {
 }
 
 // handleGetRCACharts returns a completed analysis's charts, or the one of the
-// hypothesis the request names. A hypothesis below the leading five has none.
+// hypothesis the request names, where rcaUnexplainedChartID names that of what no
+// hypothesis explains. A hypothesis below the leading five has none.
 func (s *Server) handleGetRCACharts(w http.ResponseWriter, r *http.Request) {
 	analysis, ok := s.rcaAnalysisForRequest(w, r)
 	if !ok {
@@ -624,7 +629,8 @@ func (s *Server) handleGetRCACharts(w http.ResponseWriter, r *http.Request) {
 	}
 	out := RCAHypothesisCharts{AnalysisID: analysis.ID, Charts: append([]RCAHypothesisChart{}, rcaChartsOf(payload)...)}
 	if id := strings.TrimSpace(r.URL.Query().Get("hypothesis")); id != "" {
-		if !slices.ContainsFunc(payload.Assessment.Hypotheses, func(h rca.Hypothesis) bool { return h.ID == id }) {
+		named := func(h rca.Hypothesis) bool { return h.ID == id }
+		if !slices.ContainsFunc(payload.Assessment.Hypotheses, named) && !slices.ContainsFunc(rcaChartHypotheses(payload.Assessment), named) {
 			writeError(w, http.StatusNotFound, "hypothesis not found")
 			return
 		}

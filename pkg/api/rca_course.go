@@ -15,8 +15,14 @@ type rcaSpan struct {
 	recovered, superseded bool
 }
 
-// rcaSpansOf are the stretches in which the changes were there, in order. Only a
-// recovery of everything parts one from the next.
+// rcaStretchGap is how long nothing must be known to be changed, after a load level
+// ended with a change still there, for the next one to be another stretch. A level is
+// judged only once it has settled, so a change that went on is found again later.
+var rcaStretchGap = 2 * rca.DefaultDetectParams.LevelSettle
+
+// rcaSpansOf are the stretches in which the changes were there, in order. A recovery
+// of everything parts one from the next, and so does a gap after a load level that
+// ended before one had recovered. A larger change that took over goes on.
 func rcaSpansOf(changes []rca.Anomaly) []rcaSpan {
 	var all, out []rcaSpan
 	for _, x := range changes {
@@ -28,7 +34,7 @@ func rcaSpansOf(changes []rca.Anomaly) []rcaSpan {
 	for _, s := range all {
 		last := len(out) - 1
 		switch {
-		case last < 0 || out[last].recovered && !out[last].end.IsZero() && s.start.After(out[last].end):
+		case last < 0 || !out[last].end.IsZero() && (out[last].recovered && s.start.After(out[last].end) || !out[last].superseded && s.start.Sub(out[last].end) > rcaStretchGap):
 			out = append(out, s)
 		case s.end.After(out[last].end):
 			out[last].end, out[last].recovered, out[last].superseded = s.end, s.recovered, s.superseded
@@ -62,7 +68,7 @@ func rcaCourseOf(anomalies []rca.Anomaly, among []string, id string) (rcaCourse,
 	of := anomalies[at]
 	changes := []rca.Anomaly{of}
 	for _, x := range anomalies {
-		if x.ID != id && slices.Contains(among, x.ID) && x.Series == of.Series && x.Scope == of.Scope && (x.Effect < 0) == (of.Effect < 0) && !x.Onset.IsZero() {
+		if x.ID != id && x.Series == of.Series && x.Scope == of.Scope && (x.Effect < 0) == (of.Effect < 0) && !x.Onset.IsZero() && slices.Contains(among, x.ID) {
 			changes = append(changes, x)
 		}
 	}
@@ -104,8 +110,10 @@ func (c rcaCourse) recovery() string {
 	switch {
 	case last.end.IsZero():
 		return ""
-	case last.recovered && again:
+	case last.recovered && again && c.eachRecovered():
 		return "recovered each time"
+	case last.recovered && again:
+		return "recovered the last time"
 	case last.recovered:
 		return "recovered"
 	case again:
@@ -115,6 +123,11 @@ func (c rcaCourse) recovery() string {
 		return text + " when a larger change took over"
 	}
 	return text + " when its load level ended"
+}
+
+// eachRecovered says whether every stretch ended in a recovery.
+func (c rcaCourse) eachRecovered() bool {
+	return !slices.ContainsFunc(c.spans, func(s rcaSpan) bool { return !s.recovered })
 }
 
 // episodes is how often the change came, 0 when it came once.
