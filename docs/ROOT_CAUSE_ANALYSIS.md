@@ -1557,8 +1557,10 @@ device's launch and screen times.
   KV cache and rate-limit evidence its fall supports the signature. Some declared
   metrics run low, or grow, in health, so they are detail and never a cause: free
   memory and memory in use with the page cache counted in (what is available, and
-  the working set, are the causes), and the CPU credits a burstable instance has
-  left. CPU
+  the working set, are the causes), also as a share in a query of your own that does
+  not take the page cache out, and the CPU credits a burstable instance has
+  left. The page cache itself is evidence of nothing, and so is a count of
+  unavailable replicas: measure those ready and those wanted. CPU
   throttling is a kind of its own (`cpu_throttle`), apart from CPU, a memory or
   buffer pool is memory, a GPU's
   memory is never the host's, and replication lag is not consumer lag. The

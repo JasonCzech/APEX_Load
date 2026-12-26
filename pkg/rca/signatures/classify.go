@@ -226,6 +226,9 @@ func preclassify(n tokenized) (string, bool) {
 		return KindDBReplicationLag, true
 	case n.any(replicaTokens) && n.set["desired"]:
 		return KindReplicasDesired, true
+	case n.any(replicaTokens) && n.set["unavailable"]:
+		// Some may have been lost, started, or be replaced.
+		return "", true
 	case n.any(replicaTokens) && n.any([]string{"available", "ready"}):
 		return KindReplicasReady, true
 	case n.any([]string{"eviction", "evictions", "evicted"}) && n.any([]string{"pod", "pods", "node", "kubelet"}):

@@ -67,6 +67,33 @@ func (e Entry) inverse() Entry {
 	return e
 }
 
+// pageCacheParts are the Prometheus metrics of memory that files fill, or that the
+// kernel gives back when asked. They grow in health.
+var pageCacheParts = []Entry{
+	entry("node_memory_Cached_bytes", "", "bytes", "Host page cache"),
+	entry("node_memory_Buffers_bytes", "", "bytes", "Host buffers"),
+	entry("node_memory_Active_bytes", "", "bytes", "Host memory used lately, page cache included"),
+	entry("node_memory_Active_file_bytes", "", "bytes", "Host page cache used lately"),
+	entry("node_memory_Inactive_bytes", "", "bytes", "Host memory not used lately, page cache included"),
+	entry("node_memory_Inactive_file_bytes", "", "bytes", "Host page cache not used lately"),
+	entry("node_memory_Mapped_bytes", "", "bytes", "Host memory of mapped files"),
+	entry("node_memory_SReclaimable_bytes", "", "bytes", "Host reclaimable kernel memory"),
+	entry("node_memory_KReclaimable_bytes", "", "bytes", "Host reclaimable kernel memory, all of it"),
+	entry("node_memory_Slab_bytes", "", "bytes", "Host kernel memory, reclaimable included"),
+	entry("container_memory_cache", "", "bytes", "Container page cache"),
+	entry("container_memory_mapped_file", "", "bytes", "Container memory of mapped files"),
+	entry("container_memory_total_active_file_bytes", "", "bytes", "Container page cache used lately"),
+	entry("container_memory_total_inactive_file_bytes", "", "bytes", "Container page cache not used lately"),
+}
+
+var pageCache = func() map[string]bool {
+	out := map[string]bool{}
+	for _, e := range pageCacheParts {
+		out[e.Key] = true
+	}
+	return out
+}()
+
 // memoryStates are the parts of an OpenTelemetry host memory metric that are
 // not memory in use, under the attribute's name now and before: what is left,
 // and what the kernel gives back when asked. Memory that is free falls as the page
@@ -222,6 +249,7 @@ var table = slices.Concat(
 		entry("otel_genai_token_usage_rate", signatures.KindThroughput, "tokens/s", "Tokens used").reads("gen_ai_client_token_usage_sum"),
 	),
 
+	in(PrometheusMetric, nil, pageCacheParts...),
 	in(PrometheusMetric, nil,
 		// Node exporter.
 		entry("node_cpu_seconds_total", signatures.KindCPU, "seconds", "Host CPU time"),
@@ -233,8 +261,6 @@ var table = slices.Concat(
 		// The page cache fills free memory and gives it back.
 		entry("node_memory_MemFree_bytes", signatures.KindMemory, "bytes", "Host memory free").falling().within("node_memory_MemTotal_bytes").detail(),
 		entry("node_memory_MemTotal_bytes", "", "bytes", "Host memory installed"),
-		entry("node_memory_Cached_bytes", "", "bytes", "Host page cache"),
-		entry("node_memory_Buffers_bytes", "", "bytes", "Host buffers"),
 		entry("node_disk_io_time_seconds_total", signatures.KindDiskBusy, "seconds", "Disk time in use"),
 		entry("node_disk_io_time_weighted_seconds_total", signatures.KindDiskQueue, "seconds", "Disk time in use, weighted by the requests waiting"),
 		entry("node_netstat_Tcp_RetransSegs", signatures.KindNetLoss, "segments", "TCP segments sent again"),
@@ -253,12 +279,14 @@ var table = slices.Concat(
 		// It counts the page cache in, which the working set leaves out.
 		entry("container_memory_usage_bytes", signatures.KindMemory, "bytes", "Container memory with its page cache").within("container_spec_memory_limit_bytes").detail(),
 		entry("container_memory_rss", signatures.KindMemory, "bytes", "Container resident memory").within("container_spec_memory_limit_bytes"),
-		entry("container_memory_cache", "", "bytes", "Container page cache"),
 		entry("container_oom_events_total", signatures.KindScaling, "count", "Out-of-memory kills"),
 		entry("machine_cpu_cores", "", "cores", "Machine CPU cores"),
 		entry("machine_memory_bytes", "", "bytes", "Machine memory installed"),
 		entry("kube_pod_container_status_restarts_total", signatures.KindScaling, "count", "Container restarts"),
 		entry("kube_deployment_spec_replicas", signatures.KindReplicasDesired, "replicas", "Replicas wanted"),
+		// How many are not there yet says neither that some were lost nor that some were
+		// started; those ready, held against those wanted, do.
+		entry("kube_deployment_status_replicas_unavailable", "", "replicas", "Unavailable replicas"),
 		entry("kube_deployment_status_replicas_ready", signatures.KindReplicasReady, "replicas", "Ready replicas"),
 		// A condition holds one series for each status it may have.
 		entry(`kube_node_status_condition{condition="Ready",status="true"}`, signatures.KindNodeCondition, "ratio", "Node ready").falling(),

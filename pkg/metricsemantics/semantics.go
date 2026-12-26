@@ -168,6 +168,23 @@ func Metric(namespace, name string, part Part) (Entry, bool) {
 	return Lookup(namespace, name)
 }
 
+// CountsPageCache reports whether an expression that reads these Prometheus metrics
+// takes the page cache for memory in use: all it reads of memory counts it in, and
+// nothing it reads could take it out again.
+func CountsPageCache(reads []string) bool {
+	counts := false
+	for _, name := range reads {
+		e, _ := Lookup(PrometheusMetric, name)
+		switch {
+		case e.Kind == signatures.KindMemory && e.Role != RoleDetail, pageCache[name]:
+			return false
+		case e.Kind == signatures.KindMemory:
+			counts = true
+		}
+	}
+	return counts
+}
+
 // Flipped is the entry read the other way around, as an edit of its query
 // made it: no bound survives that.
 func (e Entry) Flipped() Entry {

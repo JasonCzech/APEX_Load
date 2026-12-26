@@ -243,7 +243,12 @@ func (m *rcaMetricSemantics) provider(point analysis.MetricPoint) (signatures.Se
 		return decision, as
 	}
 	if words != "" {
-		return m.named(key, words)
+		semantics, role = m.named(key, words)
+		read := m.read[sourceMetric{point.Source, point.Provider.QueryID}]
+		if semantics.Kind == signatures.KindMemory && metricsemantics.CountsPageCache(read.names) {
+			role = metricsemantics.RoleDetail
+		}
+		return semantics, role
 	}
 	return over.of(semantics), role
 }

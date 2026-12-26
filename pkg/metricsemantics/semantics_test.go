@@ -168,6 +168,11 @@ func TestWhatRunsLowInHealthIsNoCause(t *testing.T) {
 	}{
 		{PrometheusMetric, "node_memory_MemFree_bytes", nil, RoleDetail},
 		{PrometheusMetric, "node_memory_MemAvailable_bytes", nil, RoleCause},
+		{PrometheusMetric, "node_memory_Inactive_file_bytes", nil, RoleContext},
+		{PrometheusMetric, "node_memory_Inactive_bytes", nil, RoleContext},
+		{PrometheusMetric, "node_memory_Active_file_bytes", nil, RoleContext},
+		{PrometheusMetric, "node_memory_SReclaimable_bytes", nil, RoleContext},
+		{PrometheusMetric, "kube_deployment_status_replicas_unavailable", nil, RoleContext},
 		{PrometheusMetric, "container_memory_usage_bytes", nil, RoleDetail},
 		{PrometheusMetric, "container_memory_working_set_bytes", nil, RoleCause},
 		{OTelMetric, "system.memory.utilization", free, RoleDetail},
