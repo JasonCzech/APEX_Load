@@ -267,6 +267,10 @@ func TestRCAAppBuildFromTheArchive(t *testing.T) {
 			if slower != tc.compared || unmatched == tc.compared {
 				t.Fatalf("%+v\n%+v\n%+v", assessment.Anomalies, assessment.Limitations, assessment.Coverage)
 			}
+			// How large a change beside one device of its kind must be is said.
+			if row := rcaCoverageRow(assessment, "baseline"); row == nil || strings.Contains(row.Detail, "the launch or screen times of 1 devices") != tc.compared || strings.Contains(row.Detail, "a change below about 42% is not seen") != tc.compared {
+				t.Fatalf("%+v", row)
+			}
 			h := rcaHypothesis(assessment, "change_introduced")
 			if (h != nil) != tc.candidate {
 				t.Fatalf("%+v\n%+v", h, assessment.Changes)

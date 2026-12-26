@@ -242,7 +242,7 @@ func TestRCADeviceLossEndsWhenTheDeviceAnswers(t *testing.T) {
 // A device whose samples are partly missing gives partial series.
 func TestRCADeviceSamplesMissing(t *testing.T) {
 	reader := newRCASeriesReader(-1, 0)
-	addDeviceMetricSeries(reader, nil, deviceTestSummaries(30, func(i int, d *protocol.DeviceSummary) {
+	limitations := addDeviceMetricSeries(reader, nil, deviceTestSummaries(30, func(i int, d *protocol.DeviceSummary) {
 		for _, label := range []string{"Pixel 8", "Galaxy S24"} {
 			sampleDevice(d, label, i, 3, map[string]float64{protocol.DeviceMetricCPUPct: 50})
 		}
@@ -251,6 +251,10 @@ func TestRCADeviceSamplesMissing(t *testing.T) {
 	series := reader.list()
 	if len(series) != 2 || series[0].ID != "device/Galaxy S24/cpu_pct" || series[0].MissingShare != 0 || series[1].MissingShare != 0.25 {
 		t.Fatalf("%+v", series)
+	}
+	i := slices.IndexFunc(limitations, func(l rca.Limitation) bool { return l.Code == rca.RuleDeviceSamplesMissing })
+	if i < 0 || !strings.Contains(limitations[i].Detail, "of 1 devices were not taken or were lost") || !strings.Contains(limitations[i].Detail, "(25% of Pixel 8)") {
+		t.Fatalf("%+v", limitations)
 	}
 }
 

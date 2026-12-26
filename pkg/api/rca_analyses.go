@@ -39,8 +39,11 @@ const (
 	// budget starts: materializing it, its manifest, summaries and resources
 	// and one pass over its rows. It is the archive's size that sets this,
 	// not the analysis, so it is kept apart from the engine's wall time.
-	rcaMaxEvidenceReadTime = 10 * time.Minute
+	defaultRCAEvidenceReadTime = 10 * time.Minute
 )
+
+// rcaMaxEvidenceReadTime is defaultRCAEvidenceReadTime but in tests.
+var rcaMaxEvidenceReadTime = defaultRCAEvidenceReadTime
 
 // rcaArchiveAdapterVersion names how this package reads an archive into the
 // engine's inputs: which series, load levels and evidence it offers. It
@@ -1773,6 +1776,10 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	}
 	var targetLimitations []rca.Limitation
 	input.Targets, targetLimitations = archiveTargets(manifest, rows.names, rows.devices, input.Detection.Series)
+	input.Detection.Limitations = append(input.Detection.Limitations, boundSeriesNodes(input.Detection.Series)...)
+	if input.Detection.Baseline != nil {
+		boundSeriesNodes(input.Detection.Baseline.Series)
+	}
 	attachBoundSources(input.Detection.Series, bindings)
 	return &rcaAnalysisEvidence{input: input, budgeter: budgeter, workload: comparisonWorkloadKey(&baselineComparisonRun{manifest: manifest}, nil, ""), environment: recordedEnvironment(manifest), deviceFiles: manifest.DeviceEvidenceFile != "", complete: func(assessment *rca.Assessment) {
 		var limitations []rca.Limitation

@@ -844,6 +844,48 @@ func TestRCABaselineHistoryLeavesOutWhatWasCut(t *testing.T) {
 	}
 }
 
+// slowRunArchives does not answer for the runs named before the reader gives up.
+type slowRunArchives struct {
+	archiveService
+	slow []string
+}
+
+func (s slowRunArchives) GetRunArchiveContext(ctx context.Context, id string) (*storage.RunArchiveRecord, bool) {
+	if slices.Contains(s.slow, id) {
+		<-ctx.Done()
+		return nil, false
+	}
+	return s.archiveService.GetRunArchiveContext(ctx, id)
+}
+
+// A history that takes all of its time costs the history and not the analysis,
+// which still compares with the newest run and reads where the time went.
+func TestRCASlowHistoryLeavesTheAnalysis(t *testing.T) {
+	server, store := baselineTestServer(t)
+	scenarioRun(t, server, store, "rca-run", "scenario", 0, 100, changeFlow)
+	for i := range 3 {
+		scenarioRun(t, server, store, fmt.Sprintf("good-%d", i+1), "scenario", 3+i, 0, nil)
+	}
+	t.Setenv(envRCAV2Projects, storage.DefaultProjectID)
+	t.Setenv(envRCAAutoAnalyzeProjects, storage.DefaultProjectID)
+	server.autoQueueRCAAnalysis("rca-run")
+	server.archiveService = slowRunArchives{server.archiveDomainService(), []string{"good-2", "good-3"}}
+	limit := rcaMaxEvidenceReadTime
+	t.Cleanup(func() { rcaMaxEvidenceReadTime = limit })
+	rcaMaxEvidenceReadTime = 10 * time.Second
+	if !runRCA(t, server) {
+		t.Fatal("nothing ran")
+	}
+	_, payload := latestRCA(t, store)
+	a := payload.Assessment
+	if a == nil || !rcaLimitation(a, rca.LimitationRollingInterrupted) || payload.BaselineSelection.SelectedTestID != "good-1" || rcaHypothesis(a, "change_introduced") == nil {
+		t.Fatalf("%s: %+v", payload.Error, a)
+	}
+	if slices.ContainsFunc(a.Limitations, func(l rca.Limitation) bool { return l.Code == rca.LimitationPhaseAttributionInterrupted }) {
+		t.Fatalf("no time was left to say where the time went: %+v", a.Limitations)
+	}
+}
+
 // The commit and environment a CI job started a run for are in its archive
 // from the start.
 func TestRunArchiveKeepsItsCISource(t *testing.T) {
