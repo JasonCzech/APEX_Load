@@ -299,12 +299,42 @@ func TestRCABrokerSeries(t *testing.T) {
 	if gaps != 5 || len(depth.Points) != 36 || dead.Points[0].Value != 2 || dead.Measures != signatures.KindDeadLetters {
 		t.Fatalf("%d gaps: %+v\n%+v", gaps, depth, dead)
 	}
-	// A name that differs in case is another queue.
+	// A Kafka topic of the name is not the Service Bus queue.
 	if other, ok := series["broker/bus-1/Orders/depth"]; !ok || !slices.Equal(other.Nodes, []string{rca.InfrastructureNodeID("queue", "Orders")}) || len(series) != 6 {
 		t.Fatalf("%d series: %+v", len(series), other)
 	}
 	if codes := limitationCodes(limitations); codes != strings.Join([]string{limitationBrokerSnapshotStale, limitationBrokerEntityUnmatched, limitationMessagingIncomplete}, ",") {
 		t.Fatalf("%+v", limitations)
+	}
+}
+
+// Service Bus takes a name in any case, and a client may write one with a slash
+// at its end; IBM MQ does not.
+func TestRCABrokerServiceBusNamesInAnyCase(t *testing.T) {
+	polls := brokerPolls("bus-1", analysis.ManagementKindServiceBus, 60, func(int) []analysis.MessagingManagementRow {
+		billing := serviceBusRow("", 7, 0)
+		billing.Entity.ServiceBus = &analysis.ServiceBusManagementEntity{Topic: "Orders", Subscription: "Billing"}
+		return []analysis.MessagingManagementRow{serviceBusRow("Invoices", 4, 0), billing}
+	})
+	series, _ := readBrokers(t, polls, -1, messagingRow("Send", "jms_queue", "invoices/"), messagingRow("Consume", "jms_topic", "orders/Subscriptions/billing"))
+	for dependency, depth := range map[string]float64{rca.DependencyLabel("jms_queue", "invoices/"): 4, rca.DependencyLabel("jms_topic", "orders/Subscriptions/billing"): 7} {
+		found := false
+		for id, s := range series {
+			found = found || strings.HasPrefix(id, "dependency/"+dependency+"/broker/") && strings.HasSuffix(id, "depth") && s.Points[0].Value == depth
+		}
+		if !found {
+			t.Errorf("%s: %v", dependency, slices.Sorted(maps.Keys(series)))
+		}
+	}
+	mq := brokerPolls("mq-1", analysis.ManagementKindIBMMQ, 60, func(int) []analysis.MessagingManagementRow {
+		return []analysis.MessagingManagementRow{{Entity: analysis.ManagementEntity{IBMMQ: &analysis.IBMMQManagementEntity{QueueManager: "QM1", Queue: "INVOICES"}},
+			IBMMQQueue: &analysis.IBMMQQueue{Depth: observedCount(4), MaxDepth: observedCount(5000), OldestMessageAgeSeconds: observedCount(1)}}}
+	})
+	for i := range mq {
+		mq[i].Evidence.MessagingManagement.IntervalSeconds = 30
+	}
+	if series, _ := readBrokers(t, mq, -1, messagingRow("Send", "jms_queue", "invoices")); len(series) == 0 || slices.ContainsFunc(slices.Collect(maps.Keys(series)), func(id string) bool { return strings.HasPrefix(id, "dependency/") }) {
+		t.Errorf("%v", slices.Sorted(maps.Keys(series)))
 	}
 }
 
