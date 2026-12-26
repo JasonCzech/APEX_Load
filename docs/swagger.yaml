@@ -22785,6 +22785,10 @@ paths:
                               type: string
                             disproof_status:
                               type: string
+                              enum:
+                                - holds
+                                - fails
+                                - not_checked
                             ended_at:
                               type: string
                               format: date-time
@@ -22821,6 +22825,10 @@ paths:
                                     type: string
                                   kind:
                                     type: string
+                                    enum:
+                                      - check
+                                      - link
+                                      - fix
                                   provider:
                                     type: string
                                   text:
@@ -22893,16 +22901,33 @@ paths:
                               format: date-time
                             origin:
                               type: string
+                              enum:
+                                - requested
+                                - automatic
                             revision:
                               type: integer
                               format: int64
                             state:
                               type: string
+                              enum:
+                                - none
+                                - queued
+                                - running
+                                - completed
+                                - failed
+                                - cancelled
                           nullable: true
                         origin:
                           type: string
+                          enum:
+                            - requested
+                            - automatic
                         outcome:
                           type: string
+                          enum:
+                            - supported
+                            - insufficient_evidence
+                            - no_supported_hypothesis
                         presented:
                           type: boolean
                         revision:
@@ -22910,6 +22935,14 @@ paths:
                           format: int64
                         state:
                           type: string
+                          enum:
+                            - not_enabled
+                            - none
+                            - queued
+                            - running
+                            - completed
+                            - failed
+                            - cancelled
                         top_hypothesis:
                           type: object
                           properties:
@@ -22954,6 +22987,10 @@ paths:
                               type: string
                             disproof_status:
                               type: string
+                              enum:
+                                - holds
+                                - fails
+                                - not_checked
                             ended_at:
                               type: string
                               format: date-time
@@ -22990,6 +23027,10 @@ paths:
                                     type: string
                                   kind:
                                     type: string
+                                    enum:
+                                      - check
+                                      - link
+                                      - fix
                                   provider:
                                     type: string
                                   text:
@@ -23046,6 +23087,11 @@ paths:
                           format: int64
                         validity:
                           type: string
+                          enum:
+                            - valid
+                            - suspect
+                            - invalid
+                            - unknown
                       nullable: true
                     root_cause_view:
                       type: object
@@ -23261,6 +23307,11 @@ paths:
                                       type: string
                               status:
                                 type: string
+                                enum:
+                                  - complete
+                                  - partial
+                                  - missing
+                                  - not_used
                         coverage_guidance:
                           type: array
                           items:
@@ -23344,6 +23395,10 @@ paths:
                                 type: string
                               disproof_status:
                                 type: string
+                                enum:
+                                  - holds
+                                  - fails
+                                  - not_checked
                               ended_at:
                                 type: string
                                 format: date-time
@@ -23380,6 +23435,10 @@ paths:
                                       type: string
                                     kind:
                                       type: string
+                                      enum:
+                                        - check
+                                        - link
+                                        - fix
                                     provider:
                                       type: string
                                     text:
@@ -23450,6 +23509,15 @@ paths:
                                     type: string
                                   kind:
                                     type: string
+                                    enum:
+                                      - what
+                                      - when
+                                      - magnitude
+                                      - affected
+                                      - certainty
+                                      - ruled_out
+                                      - next_check
+                                      - missing
                                   references:
                                     type: array
                                     items:
@@ -23481,6 +23549,11 @@ paths:
                               type: string
                             template:
                               type: string
+                              enum:
+                                - supported
+                                - no_supported_hypothesis
+                                - no_symptom
+                                - insufficient_evidence
                             version:
                               type: string
                           nullable: true
@@ -23518,6 +23591,9 @@ paths:
                           type: string
                         source:
                           type: string
+                          enum:
+                            - v1
+                            - v2
                         summary:
                           type: string
                         targets:
@@ -24910,6 +24986,11 @@ paths:
                                 format: int64
                         verdict:
                           type: string
+                          enum:
+                            - valid
+                            - suspect
+                            - invalid
+                            - unknown
                         windows:
                           type: array
                           items:
@@ -24944,6 +25025,11 @@ paths:
                                 format: date-time
                               verdict:
                                 type: string
+                                enum:
+                                  - valid
+                                  - suspect
+                                  - invalid
+                                  - unknown
                       nullable: true
                     verdict:
                       type: object
@@ -44710,8 +44796,16 @@ paths:
                                   properties:
                                     after:
                                       type: string
+                                      enum:
+                                        - high
+                                        - medium
+                                        - low
                                     before:
                                       type: string
+                                      enum:
+                                        - high
+                                        - medium
+                                        - low
                                     connects:
                                       type: boolean
                                     hypothesis_id:
@@ -44773,8 +44867,16 @@ paths:
                             properties:
                               after:
                                 type: string
+                                enum:
+                                  - high
+                                  - medium
+                                  - low
                               before:
                                 type: string
+                                enum:
+                                  - high
+                                  - medium
+                                  - low
                               connects:
                                 type: boolean
                               hypothesis_id:
@@ -44867,6 +44969,9 @@ paths:
                       properties:
                         decision:
                           type: string
+                          enum:
+                            - approved
+                            - rejected
                         dependency:
                           type: string
                         entity_id:
@@ -45006,6 +45111,9 @@ paths:
                   properties:
                     decision:
                       type: string
+                      enum:
+                        - approved
+                        - rejected
                     dependency:
                       type: string
                     entity_id:
@@ -45052,6 +45160,9 @@ paths:
                     properties:
                       decision:
                         type: string
+                        enum:
+                          - approved
+                          - rejected
                       dependency:
                         type: string
                       entity_id:
@@ -45193,6 +45304,9 @@ paths:
                     properties:
                       decision:
                         type: string
+                        enum:
+                          - approved
+                          - rejected
                       dependency:
                         type: string
                       entity_id:
@@ -45338,6 +45452,9 @@ paths:
                     properties:
                       decision:
                         type: string
+                        enum:
+                          - approved
+                          - rejected
                       dependency:
                         type: string
                       entity_id:
@@ -45482,6 +45599,9 @@ paths:
                   properties:
                     decision:
                       type: string
+                      enum:
+                        - approved
+                        - rejected
                     dependency:
                       type: string
                     entity_id:
@@ -45529,6 +45649,9 @@ paths:
                     properties:
                       decision:
                         type: string
+                        enum:
+                          - approved
+                          - rejected
                       dependency:
                         type: string
                       entity_id:
@@ -45681,10 +45804,56 @@ paths:
                           nullable: true
                         kind:
                           type: string
+                          enum:
+                            - none
+                            - cpu
+                            - cpu_throttle
+                            - memory
+                            - gc
+                            - pool
+                            - threads
+                            - thread_queue
+                            - disk_busy
+                            - disk_queue
+                            - net_loss
+                            - db_wait
+                            - db_query_time
+                            - db_replication_lag
+                            - cache_hit
+                            - breaker_open
+                            - scaling
+                            - replicas_desired
+                            - replicas_ready
+                            - node_condition
+                            - eviction
+                            - deploy_event
+                            - retries
+                            - rate_limit
+                            - consumer_lag
+                            - rebalance
+                            - dead_letters
+                            - queue_depth
+                            - arrival_rate
+                            - residence_time
+                            - kv_cache
+                            - gpu_compute
+                            - inference_queue
+                            - preemption
+                            - inference_phase_time
+                            - gpu_thermal
+                            - ttft
+                            - tpot
+                            - latency
+                            - errors
+                            - throughput
                         metric:
                           type: string
                         polarity:
                           type: string
+                          enum:
+                            - higher_is_worse
+                            - lower_is_worse
+                            - neutral
                         source_id:
                           type: string
                         unit:
@@ -45822,10 +45991,56 @@ paths:
                       format: double
                     kind:
                       type: string
+                      enum:
+                        - none
+                        - cpu
+                        - cpu_throttle
+                        - memory
+                        - gc
+                        - pool
+                        - threads
+                        - thread_queue
+                        - disk_busy
+                        - disk_queue
+                        - net_loss
+                        - db_wait
+                        - db_query_time
+                        - db_replication_lag
+                        - cache_hit
+                        - breaker_open
+                        - scaling
+                        - replicas_desired
+                        - replicas_ready
+                        - node_condition
+                        - eviction
+                        - deploy_event
+                        - retries
+                        - rate_limit
+                        - consumer_lag
+                        - rebalance
+                        - dead_letters
+                        - queue_depth
+                        - arrival_rate
+                        - residence_time
+                        - kv_cache
+                        - gpu_compute
+                        - inference_queue
+                        - preemption
+                        - inference_phase_time
+                        - gpu_thermal
+                        - ttft
+                        - tpot
+                        - latency
+                        - errors
+                        - throughput
                     metric:
                       type: string
                     polarity:
                       type: string
+                      enum:
+                        - higher_is_worse
+                        - lower_is_worse
+                        - neutral
                     source_id:
                       type: string
                     unit:
@@ -45871,10 +46086,56 @@ paths:
                         nullable: true
                       kind:
                         type: string
+                        enum:
+                          - none
+                          - cpu
+                          - cpu_throttle
+                          - memory
+                          - gc
+                          - pool
+                          - threads
+                          - thread_queue
+                          - disk_busy
+                          - disk_queue
+                          - net_loss
+                          - db_wait
+                          - db_query_time
+                          - db_replication_lag
+                          - cache_hit
+                          - breaker_open
+                          - scaling
+                          - replicas_desired
+                          - replicas_ready
+                          - node_condition
+                          - eviction
+                          - deploy_event
+                          - retries
+                          - rate_limit
+                          - consumer_lag
+                          - rebalance
+                          - dead_letters
+                          - queue_depth
+                          - arrival_rate
+                          - residence_time
+                          - kv_cache
+                          - gpu_compute
+                          - inference_queue
+                          - preemption
+                          - inference_phase_time
+                          - gpu_thermal
+                          - ttft
+                          - tpot
+                          - latency
+                          - errors
+                          - throughput
                       metric:
                         type: string
                       polarity:
                         type: string
+                        enum:
+                          - higher_is_worse
+                          - lower_is_worse
+                          - neutral
                       source_id:
                         type: string
                       unit:
@@ -46015,10 +46276,56 @@ paths:
                         nullable: true
                       kind:
                         type: string
+                        enum:
+                          - none
+                          - cpu
+                          - cpu_throttle
+                          - memory
+                          - gc
+                          - pool
+                          - threads
+                          - thread_queue
+                          - disk_busy
+                          - disk_queue
+                          - net_loss
+                          - db_wait
+                          - db_query_time
+                          - db_replication_lag
+                          - cache_hit
+                          - breaker_open
+                          - scaling
+                          - replicas_desired
+                          - replicas_ready
+                          - node_condition
+                          - eviction
+                          - deploy_event
+                          - retries
+                          - rate_limit
+                          - consumer_lag
+                          - rebalance
+                          - dead_letters
+                          - queue_depth
+                          - arrival_rate
+                          - residence_time
+                          - kv_cache
+                          - gpu_compute
+                          - inference_queue
+                          - preemption
+                          - inference_phase_time
+                          - gpu_thermal
+                          - ttft
+                          - tpot
+                          - latency
+                          - errors
+                          - throughput
                       metric:
                         type: string
                       polarity:
                         type: string
+                        enum:
+                          - higher_is_worse
+                          - lower_is_worse
+                          - neutral
                       source_id:
                         type: string
                       unit:
@@ -46163,10 +46470,56 @@ paths:
                         nullable: true
                       kind:
                         type: string
+                        enum:
+                          - none
+                          - cpu
+                          - cpu_throttle
+                          - memory
+                          - gc
+                          - pool
+                          - threads
+                          - thread_queue
+                          - disk_busy
+                          - disk_queue
+                          - net_loss
+                          - db_wait
+                          - db_query_time
+                          - db_replication_lag
+                          - cache_hit
+                          - breaker_open
+                          - scaling
+                          - replicas_desired
+                          - replicas_ready
+                          - node_condition
+                          - eviction
+                          - deploy_event
+                          - retries
+                          - rate_limit
+                          - consumer_lag
+                          - rebalance
+                          - dead_letters
+                          - queue_depth
+                          - arrival_rate
+                          - residence_time
+                          - kv_cache
+                          - gpu_compute
+                          - inference_queue
+                          - preemption
+                          - inference_phase_time
+                          - gpu_thermal
+                          - ttft
+                          - tpot
+                          - latency
+                          - errors
+                          - throughput
                       metric:
                         type: string
                       polarity:
                         type: string
+                        enum:
+                          - higher_is_worse
+                          - lower_is_worse
+                          - neutral
                       source_id:
                         type: string
                       unit:
@@ -46309,10 +46662,56 @@ paths:
                       format: double
                     kind:
                       type: string
+                      enum:
+                        - none
+                        - cpu
+                        - cpu_throttle
+                        - memory
+                        - gc
+                        - pool
+                        - threads
+                        - thread_queue
+                        - disk_busy
+                        - disk_queue
+                        - net_loss
+                        - db_wait
+                        - db_query_time
+                        - db_replication_lag
+                        - cache_hit
+                        - breaker_open
+                        - scaling
+                        - replicas_desired
+                        - replicas_ready
+                        - node_condition
+                        - eviction
+                        - deploy_event
+                        - retries
+                        - rate_limit
+                        - consumer_lag
+                        - rebalance
+                        - dead_letters
+                        - queue_depth
+                        - arrival_rate
+                        - residence_time
+                        - kv_cache
+                        - gpu_compute
+                        - inference_queue
+                        - preemption
+                        - inference_phase_time
+                        - gpu_thermal
+                        - ttft
+                        - tpot
+                        - latency
+                        - errors
+                        - throughput
                     metric:
                       type: string
                     polarity:
                       type: string
+                      enum:
+                        - higher_is_worse
+                        - lower_is_worse
+                        - neutral
                     source_id:
                       type: string
                     unit:
@@ -46359,10 +46758,56 @@ paths:
                         nullable: true
                       kind:
                         type: string
+                        enum:
+                          - none
+                          - cpu
+                          - cpu_throttle
+                          - memory
+                          - gc
+                          - pool
+                          - threads
+                          - thread_queue
+                          - disk_busy
+                          - disk_queue
+                          - net_loss
+                          - db_wait
+                          - db_query_time
+                          - db_replication_lag
+                          - cache_hit
+                          - breaker_open
+                          - scaling
+                          - replicas_desired
+                          - replicas_ready
+                          - node_condition
+                          - eviction
+                          - deploy_event
+                          - retries
+                          - rate_limit
+                          - consumer_lag
+                          - rebalance
+                          - dead_letters
+                          - queue_depth
+                          - arrival_rate
+                          - residence_time
+                          - kv_cache
+                          - gpu_compute
+                          - inference_queue
+                          - preemption
+                          - inference_phase_time
+                          - gpu_thermal
+                          - ttft
+                          - tpot
+                          - latency
+                          - errors
+                          - throughput
                       metric:
                         type: string
                       polarity:
                         type: string
+                        enum:
+                          - higher_is_worse
+                          - lower_is_worse
+                          - neutral
                       source_id:
                         type: string
                       unit:
@@ -111866,6 +112311,10 @@ paths:
                                 type: string
                               confidence:
                                 type: string
+                                enum:
+                                  - high
+                                  - medium
+                                  - low
                               hypothesis_id:
                                 type: string
                               place:
@@ -111879,6 +112328,11 @@ paths:
                                 type: string
                               status:
                                 type: string
+                                enum:
+                                  - new
+                                  - recurring
+                                  - resolved
+                                  - unknown
                               status_text:
                                 type: string
                               title:
@@ -111919,6 +112373,10 @@ paths:
                                 type: string
                               confidence:
                                 type: string
+                                enum:
+                                  - high
+                                  - medium
+                                  - low
                               hypothesis_id:
                                 type: string
                               place:
@@ -111932,6 +112390,11 @@ paths:
                                 type: string
                               status:
                                 type: string
+                                enum:
+                                  - new
+                                  - recurring
+                                  - resolved
+                                  - unknown
                               status_text:
                                 type: string
                               title:
@@ -588751,6 +589214,10 @@ paths:
                             type: string
                           disproof_status:
                             type: string
+                            enum:
+                              - holds
+                              - fails
+                              - not_checked
                           ended_at:
                             type: string
                             format: date-time
@@ -588787,6 +589254,10 @@ paths:
                                   type: string
                                 kind:
                                   type: string
+                                  enum:
+                                    - check
+                                    - link
+                                    - fix
                                 provider:
                                   type: string
                                 text:
@@ -588865,11 +589336,21 @@ paths:
                             format: date-time
                           origin:
                             type: string
+                            enum:
+                              - requested
+                              - automatic
                           revision:
                             type: integer
                             format: int64
                           state:
                             type: string
+                            enum:
+                              - none
+                              - queued
+                              - running
+                              - completed
+                              - failed
+                              - cancelled
                         required:
                           - analysis_id
                           - created_at
@@ -588878,8 +589359,15 @@ paths:
                         nullable: true
                       origin:
                         type: string
+                        enum:
+                          - requested
+                          - automatic
                       outcome:
                         type: string
+                        enum:
+                          - supported
+                          - insufficient_evidence
+                          - no_supported_hypothesis
                       presented:
                         type: boolean
                       revision:
@@ -588887,6 +589375,14 @@ paths:
                         format: int64
                       state:
                         type: string
+                        enum:
+                          - not_enabled
+                          - none
+                          - queued
+                          - running
+                          - completed
+                          - failed
+                          - cancelled
                       top_hypothesis:
                         type: object
                         properties:
@@ -588936,6 +589432,10 @@ paths:
                             type: string
                           disproof_status:
                             type: string
+                            enum:
+                              - holds
+                              - fails
+                              - not_checked
                           ended_at:
                             type: string
                             format: date-time
@@ -588972,6 +589472,10 @@ paths:
                                   type: string
                                 kind:
                                   type: string
+                                  enum:
+                                    - check
+                                    - link
+                                    - fix
                                 provider:
                                   type: string
                                 text:
@@ -589034,6 +589538,11 @@ paths:
                         format: int64
                       validity:
                         type: string
+                        enum:
+                          - valid
+                          - suspect
+                          - invalid
+                          - unknown
                     required:
                       - analysis_enabled
                       - anomaly_count
@@ -589292,6 +589801,11 @@ paths:
                                   - id
                             status:
                               type: string
+                              enum:
+                                - complete
+                                - partial
+                                - missing
+                                - not_used
                           required:
                             - evidence
                             - status
@@ -589390,6 +589904,10 @@ paths:
                               type: string
                             disproof_status:
                               type: string
+                              enum:
+                                - holds
+                                - fails
+                                - not_checked
                             ended_at:
                               type: string
                               format: date-time
@@ -589426,6 +589944,10 @@ paths:
                                     type: string
                                   kind:
                                     type: string
+                                    enum:
+                                      - check
+                                      - link
+                                      - fix
                                   provider:
                                     type: string
                                   text:
@@ -589502,6 +590024,15 @@ paths:
                                   type: string
                                 kind:
                                   type: string
+                                  enum:
+                                    - what
+                                    - when
+                                    - magnitude
+                                    - affected
+                                    - certainty
+                                    - ruled_out
+                                    - next_check
+                                    - missing
                                 references:
                                   type: array
                                   items:
@@ -589539,6 +590070,11 @@ paths:
                             type: string
                           template:
                             type: string
+                            enum:
+                              - supported
+                              - no_supported_hypothesis
+                              - no_symptom
+                              - insufficient_evidence
                           version:
                             type: string
                         required:
@@ -589586,6 +590122,9 @@ paths:
                         type: string
                       source:
                         type: string
+                        enum:
+                          - v1
+                          - v2
                       summary:
                         type: string
                       targets:
@@ -591669,6 +592208,11 @@ paths:
                             - wait_total_ns
                       verdict:
                         type: string
+                        enum:
+                          - valid
+                          - suspect
+                          - invalid
+                          - unknown
                       windows:
                         type: array
                         items:
@@ -591707,6 +592251,11 @@ paths:
                               format: date-time
                             verdict:
                               type: string
+                              enum:
+                                - valid
+                                - suspect
+                                - invalid
+                                - unknown
                           required:
                             - end
                             - findings
@@ -592258,6 +592807,9 @@ paths:
                                   - share_pct
                             direction:
                               type: string
+                              enum:
+                                - increase
+                                - decrease
                             effect:
                               type: number
                               format: double
@@ -592370,6 +592922,10 @@ paths:
                               type: string
                             scope:
                               type: string
+                              enum:
+                                - time
+                                - load
+                                - level
                             series:
                               type: string
                             shape:
@@ -593096,6 +593652,10 @@ paths:
                                   nullable: true
                                 word:
                                   type: string
+                                  enum:
+                                    - high
+                                    - medium
+                                    - low
                               required:
                                 - minimum_probability
                                 - word
@@ -593139,6 +593699,11 @@ paths:
                                   - id
                             status:
                               type: string
+                              enum:
+                                - complete
+                                - partial
+                                - missing
+                                - not_used
                           required:
                             - evidence
                             - status
@@ -593160,6 +593725,13 @@ paths:
                                 properties:
                                   action:
                                     type: string
+                                    enum:
+                                      - check_source
+                                      - add_metric
+                                      - add_pack
+                                      - connect_source
+                                      - custom_metric
+                                      - run_evidence
                                   kind:
                                     type: string
                                   label:
@@ -593470,6 +594042,11 @@ paths:
                                 - z
                           status:
                             type: string
+                            enum:
+                              - complete
+                              - partial
+                              - skipped
+                              - unavailable
                           tests:
                             type: array
                             items:
@@ -593668,6 +594245,10 @@ paths:
                                 type: string
                             confidence:
                               type: string
+                              enum:
+                                - high
+                                - medium
+                                - low
                             confidence_cap:
                               type: object
                               properties:
@@ -593751,6 +594332,10 @@ paths:
                                     type: string
                                 status:
                                   type: string
+                                  enum:
+                                    - holds
+                                    - fails
+                                    - not_checked
                               required:
                                 - reason
                                 - status
@@ -594035,6 +594620,10 @@ paths:
                                 properties:
                                   confidence:
                                     type: string
+                                    enum:
+                                      - high
+                                      - medium
+                                      - low
                                   id:
                                     type: string
                                   score:
@@ -594240,8 +594829,16 @@ paths:
                                 properties:
                                   after:
                                     type: string
+                                    enum:
+                                      - high
+                                      - medium
+                                      - low
                                   before:
                                     type: string
+                                    enum:
+                                      - high
+                                      - medium
+                                      - low
                                   connects:
                                     type: boolean
                                   hypothesis_id:
@@ -594269,6 +594866,10 @@ paths:
                             - target
                       outcome:
                         type: string
+                        enum:
+                          - supported
+                          - insufficient_evidence
+                          - no_supported_hypothesis
                       revision:
                         type: integer
                         format: int64
@@ -594592,6 +595193,11 @@ paths:
                                 - wait_total_ns
                           verdict:
                             type: string
+                            enum:
+                              - valid
+                              - suspect
+                              - invalid
+                              - unknown
                           windows:
                             type: array
                             items:
@@ -594630,6 +595236,11 @@ paths:
                                   format: date-time
                                 verdict:
                                   type: string
+                                  enum:
+                                    - valid
+                                    - suspect
+                                    - invalid
+                                    - unknown
                               required:
                                 - end
                                 - findings
@@ -594892,8 +595503,26 @@ paths:
                       - engine
                       - evidence_revision
                     nullable: true
+                  link_problems:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        connection_id:
+                          type: string
+                        provider:
+                          type: string
+                        reason:
+                          type: string
+                      required:
+                        - connection_id
+                        - provider
+                        - reason
                   origin:
                     type: string
+                    enum:
+                      - requested
+                      - automatic
                   presented:
                     type: boolean
                   request:
@@ -594917,6 +595546,13 @@ paths:
                       type: string
                   state:
                     type: string
+                    enum:
+                      - none
+                      - queued
+                      - running
+                      - completed
+                      - failed
+                      - cancelled
                   telemetry_acceptance:
                     type: object
                     properties:
@@ -595642,6 +596278,11 @@ paths:
                                   - id
                             status:
                               type: string
+                              enum:
+                                - complete
+                                - partial
+                                - missing
+                                - not_used
                           required:
                             - evidence
                             - status
@@ -595740,6 +596381,10 @@ paths:
                               type: string
                             disproof_status:
                               type: string
+                              enum:
+                                - holds
+                                - fails
+                                - not_checked
                             ended_at:
                               type: string
                               format: date-time
@@ -595776,6 +596421,10 @@ paths:
                                     type: string
                                   kind:
                                     type: string
+                                    enum:
+                                      - check
+                                      - link
+                                      - fix
                                   provider:
                                     type: string
                                   text:
@@ -595852,6 +596501,15 @@ paths:
                                   type: string
                                 kind:
                                   type: string
+                                  enum:
+                                    - what
+                                    - when
+                                    - magnitude
+                                    - affected
+                                    - certainty
+                                    - ruled_out
+                                    - next_check
+                                    - missing
                                 references:
                                   type: array
                                   items:
@@ -595889,6 +596547,11 @@ paths:
                             type: string
                           template:
                             type: string
+                            enum:
+                              - supported
+                              - no_supported_hypothesis
+                              - no_symptom
+                              - insufficient_evidence
                           version:
                             type: string
                         required:
@@ -595936,6 +596599,9 @@ paths:
                         type: string
                       source:
                         type: string
+                        enum:
+                          - v1
+                          - v2
                       summary:
                         type: string
                       targets:
@@ -596098,6 +596764,9 @@ paths:
                                   - share_pct
                             direction:
                               type: string
+                              enum:
+                                - increase
+                                - decrease
                             effect:
                               type: number
                               format: double
@@ -596210,6 +596879,10 @@ paths:
                               type: string
                             scope:
                               type: string
+                              enum:
+                                - time
+                                - load
+                                - level
                             series:
                               type: string
                             shape:
@@ -596936,6 +597609,10 @@ paths:
                                   nullable: true
                                 word:
                                   type: string
+                                  enum:
+                                    - high
+                                    - medium
+                                    - low
                               required:
                                 - minimum_probability
                                 - word
@@ -596979,6 +597656,11 @@ paths:
                                   - id
                             status:
                               type: string
+                              enum:
+                                - complete
+                                - partial
+                                - missing
+                                - not_used
                           required:
                             - evidence
                             - status
@@ -597000,6 +597682,13 @@ paths:
                                 properties:
                                   action:
                                     type: string
+                                    enum:
+                                      - check_source
+                                      - add_metric
+                                      - add_pack
+                                      - connect_source
+                                      - custom_metric
+                                      - run_evidence
                                   kind:
                                     type: string
                                   label:
@@ -597310,6 +597999,11 @@ paths:
                                 - z
                           status:
                             type: string
+                            enum:
+                              - complete
+                              - partial
+                              - skipped
+                              - unavailable
                           tests:
                             type: array
                             items:
@@ -597508,6 +598202,10 @@ paths:
                                 type: string
                             confidence:
                               type: string
+                              enum:
+                                - high
+                                - medium
+                                - low
                             confidence_cap:
                               type: object
                               properties:
@@ -597591,6 +598289,10 @@ paths:
                                     type: string
                                 status:
                                   type: string
+                                  enum:
+                                    - holds
+                                    - fails
+                                    - not_checked
                               required:
                                 - reason
                                 - status
@@ -597875,6 +598577,10 @@ paths:
                                 properties:
                                   confidence:
                                     type: string
+                                    enum:
+                                      - high
+                                      - medium
+                                      - low
                                   id:
                                     type: string
                                   score:
@@ -598080,8 +598786,16 @@ paths:
                                 properties:
                                   after:
                                     type: string
+                                    enum:
+                                      - high
+                                      - medium
+                                      - low
                                   before:
                                     type: string
+                                    enum:
+                                      - high
+                                      - medium
+                                      - low
                                   connects:
                                     type: boolean
                                   hypothesis_id:
@@ -598109,6 +598823,10 @@ paths:
                             - target
                       outcome:
                         type: string
+                        enum:
+                          - supported
+                          - insufficient_evidence
+                          - no_supported_hypothesis
                       revision:
                         type: integer
                         format: int64
@@ -598432,6 +599150,11 @@ paths:
                                 - wait_total_ns
                           verdict:
                             type: string
+                            enum:
+                              - valid
+                              - suspect
+                              - invalid
+                              - unknown
                           windows:
                             type: array
                             items:
@@ -598470,6 +599193,11 @@ paths:
                                   format: date-time
                                 verdict:
                                   type: string
+                                  enum:
+                                    - valid
+                                    - suspect
+                                    - invalid
+                                    - unknown
                               required:
                                 - end
                                 - findings
@@ -598879,6 +599607,9 @@ paths:
                                   - share_pct
                             direction:
                               type: string
+                              enum:
+                                - increase
+                                - decrease
                             effect:
                               type: number
                               format: double
@@ -598991,6 +599722,10 @@ paths:
                               type: string
                             scope:
                               type: string
+                              enum:
+                                - time
+                                - load
+                                - level
                             series:
                               type: string
                             shape:
@@ -599717,6 +600452,10 @@ paths:
                                   nullable: true
                                 word:
                                   type: string
+                                  enum:
+                                    - high
+                                    - medium
+                                    - low
                               required:
                                 - minimum_probability
                                 - word
@@ -599760,6 +600499,11 @@ paths:
                                   - id
                             status:
                               type: string
+                              enum:
+                                - complete
+                                - partial
+                                - missing
+                                - not_used
                           required:
                             - evidence
                             - status
@@ -599781,6 +600525,13 @@ paths:
                                 properties:
                                   action:
                                     type: string
+                                    enum:
+                                      - check_source
+                                      - add_metric
+                                      - add_pack
+                                      - connect_source
+                                      - custom_metric
+                                      - run_evidence
                                   kind:
                                     type: string
                                   label:
@@ -600091,6 +600842,11 @@ paths:
                                 - z
                           status:
                             type: string
+                            enum:
+                              - complete
+                              - partial
+                              - skipped
+                              - unavailable
                           tests:
                             type: array
                             items:
@@ -600289,6 +601045,10 @@ paths:
                                 type: string
                             confidence:
                               type: string
+                              enum:
+                                - high
+                                - medium
+                                - low
                             confidence_cap:
                               type: object
                               properties:
@@ -600372,6 +601132,10 @@ paths:
                                     type: string
                                 status:
                                   type: string
+                                  enum:
+                                    - holds
+                                    - fails
+                                    - not_checked
                               required:
                                 - reason
                                 - status
@@ -600656,6 +601420,10 @@ paths:
                                 properties:
                                   confidence:
                                     type: string
+                                    enum:
+                                      - high
+                                      - medium
+                                      - low
                                   id:
                                     type: string
                                   score:
@@ -600861,8 +601629,16 @@ paths:
                                 properties:
                                   after:
                                     type: string
+                                    enum:
+                                      - high
+                                      - medium
+                                      - low
                                   before:
                                     type: string
+                                    enum:
+                                      - high
+                                      - medium
+                                      - low
                                   connects:
                                     type: boolean
                                   hypothesis_id:
@@ -600890,6 +601666,10 @@ paths:
                             - target
                       outcome:
                         type: string
+                        enum:
+                          - supported
+                          - insufficient_evidence
+                          - no_supported_hypothesis
                       revision:
                         type: integer
                         format: int64
@@ -601213,6 +601993,11 @@ paths:
                                 - wait_total_ns
                           verdict:
                             type: string
+                            enum:
+                              - valid
+                              - suspect
+                              - invalid
+                              - unknown
                           windows:
                             type: array
                             items:
@@ -601251,6 +602036,11 @@ paths:
                                   format: date-time
                                 verdict:
                                   type: string
+                                  enum:
+                                    - valid
+                                    - suspect
+                                    - invalid
+                                    - unknown
                               required:
                                 - end
                                 - findings
@@ -601513,8 +602303,26 @@ paths:
                       - engine
                       - evidence_revision
                     nullable: true
+                  link_problems:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        connection_id:
+                          type: string
+                        provider:
+                          type: string
+                        reason:
+                          type: string
+                      required:
+                        - connection_id
+                        - provider
+                        - reason
                   origin:
                     type: string
+                    enum:
+                      - requested
+                      - automatic
                   presented:
                     type: boolean
                   request:
@@ -601538,6 +602346,13 @@ paths:
                       type: string
                   state:
                     type: string
+                    enum:
+                      - none
+                      - queued
+                      - running
+                      - completed
+                      - failed
+                      - cancelled
                   telemetry_acceptance:
                     type: object
                     properties:
@@ -602263,6 +603078,11 @@ paths:
                                   - id
                             status:
                               type: string
+                              enum:
+                                - complete
+                                - partial
+                                - missing
+                                - not_used
                           required:
                             - evidence
                             - status
@@ -602361,6 +603181,10 @@ paths:
                               type: string
                             disproof_status:
                               type: string
+                              enum:
+                                - holds
+                                - fails
+                                - not_checked
                             ended_at:
                               type: string
                               format: date-time
@@ -602397,6 +603221,10 @@ paths:
                                     type: string
                                   kind:
                                     type: string
+                                    enum:
+                                      - check
+                                      - link
+                                      - fix
                                   provider:
                                     type: string
                                   text:
@@ -602473,6 +603301,15 @@ paths:
                                   type: string
                                 kind:
                                   type: string
+                                  enum:
+                                    - what
+                                    - when
+                                    - magnitude
+                                    - affected
+                                    - certainty
+                                    - ruled_out
+                                    - next_check
+                                    - missing
                                 references:
                                   type: array
                                   items:
@@ -602510,6 +603347,11 @@ paths:
                             type: string
                           template:
                             type: string
+                            enum:
+                              - supported
+                              - no_supported_hypothesis
+                              - no_symptom
+                              - insufficient_evidence
                           version:
                             type: string
                         required:
@@ -602557,6 +603399,9 @@ paths:
                         type: string
                       source:
                         type: string
+                        enum:
+                          - v1
+                          - v2
                       summary:
                         type: string
                       targets:
@@ -602689,6 +603534,9 @@ paths:
                                 format: int64
                               extreme:
                                 type: string
+                                enum:
+                                  - highest
+                                  - lowest
                               flat:
                                 type: boolean
                               onset:
@@ -602700,6 +603548,11 @@ paths:
                                 format: int64
                               role:
                                 type: string
+                                enum:
+                                  - symptom
+                                  - cause
+                                  - contradicting
+                                  - load
                               role_title:
                                 type: string
                               series:
@@ -602881,6 +603734,9 @@ paths:
                     type: string
                   author_kind:
                     type: string
+                    enum:
+                      - agent
+                      - analyst
                   check:
                     type: object
                     properties:
@@ -603098,6 +603954,10 @@ paths:
                           type: string
                         change:
                           type: string
+                          enum:
+                            - added
+                            - removed
+                            - changed
                         confidence_after:
                           type: string
                         confidence_before:
@@ -603710,6 +604570,10 @@ paths:
                           type: string
                         verdict:
                           type: string
+                          enum:
+                            - confirmed
+                            - rejected
+                            - actual_cause
                       required:
                         - analysis_id
                         - author
@@ -603794,6 +604658,10 @@ paths:
                   type: string
                 verdict:
                   type: string
+                  enum:
+                    - confirmed
+                    - rejected
+                    - actual_cause
               required:
                 - verdict
       responses:
@@ -603850,6 +604718,10 @@ paths:
                     type: string
                   verdict:
                     type: string
+                    enum:
+                      - confirmed
+                      - rejected
+                      - actual_cause
                 required:
                   - analysis_id
                   - author
@@ -604088,6 +604960,9 @@ paths:
                                   - share_pct
                             direction:
                               type: string
+                              enum:
+                                - increase
+                                - decrease
                             effect:
                               type: number
                               format: double
@@ -604200,6 +605075,10 @@ paths:
                               type: string
                             scope:
                               type: string
+                              enum:
+                                - time
+                                - load
+                                - level
                             series:
                               type: string
                             shape:
@@ -604926,6 +605805,10 @@ paths:
                                   nullable: true
                                 word:
                                   type: string
+                                  enum:
+                                    - high
+                                    - medium
+                                    - low
                               required:
                                 - minimum_probability
                                 - word
@@ -604969,6 +605852,11 @@ paths:
                                   - id
                             status:
                               type: string
+                              enum:
+                                - complete
+                                - partial
+                                - missing
+                                - not_used
                           required:
                             - evidence
                             - status
@@ -604990,6 +605878,13 @@ paths:
                                 properties:
                                   action:
                                     type: string
+                                    enum:
+                                      - check_source
+                                      - add_metric
+                                      - add_pack
+                                      - connect_source
+                                      - custom_metric
+                                      - run_evidence
                                   kind:
                                     type: string
                                   label:
@@ -605300,6 +606195,11 @@ paths:
                                 - z
                           status:
                             type: string
+                            enum:
+                              - complete
+                              - partial
+                              - skipped
+                              - unavailable
                           tests:
                             type: array
                             items:
@@ -605498,6 +606398,10 @@ paths:
                                 type: string
                             confidence:
                               type: string
+                              enum:
+                                - high
+                                - medium
+                                - low
                             confidence_cap:
                               type: object
                               properties:
@@ -605581,6 +606485,10 @@ paths:
                                     type: string
                                 status:
                                   type: string
+                                  enum:
+                                    - holds
+                                    - fails
+                                    - not_checked
                               required:
                                 - reason
                                 - status
@@ -605865,6 +606773,10 @@ paths:
                                 properties:
                                   confidence:
                                     type: string
+                                    enum:
+                                      - high
+                                      - medium
+                                      - low
                                   id:
                                     type: string
                                   score:
@@ -606070,8 +606982,16 @@ paths:
                                 properties:
                                   after:
                                     type: string
+                                    enum:
+                                      - high
+                                      - medium
+                                      - low
                                   before:
                                     type: string
+                                    enum:
+                                      - high
+                                      - medium
+                                      - low
                                   connects:
                                     type: boolean
                                   hypothesis_id:
@@ -606099,6 +607019,10 @@ paths:
                             - target
                       outcome:
                         type: string
+                        enum:
+                          - supported
+                          - insufficient_evidence
+                          - no_supported_hypothesis
                       revision:
                         type: integer
                         format: int64
@@ -606422,6 +607346,11 @@ paths:
                                 - wait_total_ns
                           verdict:
                             type: string
+                            enum:
+                              - valid
+                              - suspect
+                              - invalid
+                              - unknown
                           windows:
                             type: array
                             items:
@@ -606460,6 +607389,11 @@ paths:
                                   format: date-time
                                 verdict:
                                   type: string
+                                  enum:
+                                    - valid
+                                    - suspect
+                                    - invalid
+                                    - unknown
                               required:
                                 - end
                                 - findings
@@ -606722,8 +607656,26 @@ paths:
                       - engine
                       - evidence_revision
                     nullable: true
+                  link_problems:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        connection_id:
+                          type: string
+                        provider:
+                          type: string
+                        reason:
+                          type: string
+                      required:
+                        - connection_id
+                        - provider
+                        - reason
                   origin:
                     type: string
+                    enum:
+                      - requested
+                      - automatic
                   presented:
                     type: boolean
                   request:
@@ -606747,6 +607699,13 @@ paths:
                       type: string
                   state:
                     type: string
+                    enum:
+                      - none
+                      - queued
+                      - running
+                      - completed
+                      - failed
+                      - cancelled
                   telemetry_acceptance:
                     type: object
                     properties:
@@ -607472,6 +608431,11 @@ paths:
                                   - id
                             status:
                               type: string
+                              enum:
+                                - complete
+                                - partial
+                                - missing
+                                - not_used
                           required:
                             - evidence
                             - status
@@ -607570,6 +608534,10 @@ paths:
                               type: string
                             disproof_status:
                               type: string
+                              enum:
+                                - holds
+                                - fails
+                                - not_checked
                             ended_at:
                               type: string
                               format: date-time
@@ -607606,6 +608574,10 @@ paths:
                                     type: string
                                   kind:
                                     type: string
+                                    enum:
+                                      - check
+                                      - link
+                                      - fix
                                   provider:
                                     type: string
                                   text:
@@ -607682,6 +608654,15 @@ paths:
                                   type: string
                                 kind:
                                   type: string
+                                  enum:
+                                    - what
+                                    - when
+                                    - magnitude
+                                    - affected
+                                    - certainty
+                                    - ruled_out
+                                    - next_check
+                                    - missing
                                 references:
                                   type: array
                                   items:
@@ -607719,6 +608700,11 @@ paths:
                             type: string
                           template:
                             type: string
+                            enum:
+                              - supported
+                              - no_supported_hypothesis
+                              - no_symptom
+                              - insufficient_evidence
                           version:
                             type: string
                         required:
@@ -607766,6 +608752,9 @@ paths:
                         type: string
                       source:
                         type: string
+                        enum:
+                          - v1
+                          - v2
                       summary:
                         type: string
                       targets:

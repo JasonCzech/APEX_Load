@@ -2054,6 +2054,7 @@ func openAPISchemaForASTTypeInPackage(expr ast.Expr, typeDefinitions map[string]
 		applyBrowserEvidenceWireNullability(currentPackage, value.Name, &schema)
 		applyScriptDebugRequestDocs(currentPackage, value.Name, &schema)
 		applyRuntimeSettingsOverrideDocs(currentPackage, value.Name, &schema)
+		applyRCAEnums(currentPackage, value.Name, &schema)
 		delete(visiting, definitionKey)
 		return schema
 	case *ast.StarExpr:
@@ -2120,6 +2121,7 @@ func openAPISchemaForASTTypeInPackage(expr ast.Expr, typeDefinitions map[string]
 				}
 				schema := openAPISchemaForASTTypeInPackage(definition, typeDefinitions, visiting, modelDepth, pkg.Name)
 				applyBrowserEvidenceWireNullability(pkg.Name, value.Sel.Name, &schema)
+				applyRCAEnums(pkg.Name, value.Sel.Name, &schema)
 				delete(visiting, definitionKey)
 				return schema
 			}

@@ -217,6 +217,25 @@ func TestRCANextStepLinks(t *testing.T) {
 	if strings.Contains(strings.Join(out.View.NextActions, " "), "Dynatrace") || strings.Contains(stepKinds(of().View.Hypotheses[0].NextSteps), rcaStepLink) {
 		t.Error("links are in what is exported")
 	}
+	// A template that no longer fits its connection, as after its address changed,
+	// gives no link, and the answer says whose and why.
+	if len(out.LinkProblems) != 0 {
+		t.Errorf("problems of sound templates: %+v", out.LinkProblems)
+	}
+	settings, revision, err := server.loadConnectionLinkSettings(project, "dynatrace", "dt-links")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.EntityTemplate = "https://old.live.dynatrace.com/ui/entity/{entity_id}"
+	body, _ := json.Marshal(settings)
+	if _, err := store.SaveAnalysisDefinition(storage.AnalysisDefinition{ID: connectionLinksDefinitionID("dynatrace", "dt-links"), ProjectID: project, Kind: connectionLinksDefinitionKind, Name: "links", Definition: body}, revision); err != nil {
+		t.Fatal(err)
+	}
+	moved := of()
+	server.attachRCANextStepLinks("step-run", moved)
+	if want := []RunLinkProblem{{Provider: "dynatrace", ConnectionID: "dt-links", Reason: "entity_template: link must point at its connection's own host"}}; !slices.Equal(moved.LinkProblems, want) || stepKinds(moved.View.Hypotheses[0].NextSteps) != "check check link fix fix" {
+		t.Errorf("%+v %s", moved.LinkProblems, stepKinds(moved.View.Hypotheses[0].NextSteps))
+	}
 	// Neither an unknown run nor one without an onset fails.
 	server.attachRCANextStepLinks("missing", out)
 	a.Anomalies[1].Onset, a.Anomalies[1].End = time.Time{}, time.Time{}

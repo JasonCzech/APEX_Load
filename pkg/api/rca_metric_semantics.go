@@ -27,6 +27,7 @@ const (
 	limitationMetricSemanticsKeywordOnly      = "metric_semantics_keyword_only"
 	limitationMetricSemanticsOverrideConflict = "metric_semantics_override_conflict"
 	limitationMetricSemanticsBoundUnit        = "metric_semantics_bound_unit"
+	limitationMetricSemanticsUnmatched        = "metric_semantics_decision_unmatched"
 )
 
 // Bounds on an operator's decision about a metric. A metric name is as long
@@ -142,6 +143,10 @@ type rcaMetricSemantics struct {
 	// otherUnits are the metrics whose decided limit was not used, for it is in
 	// another unit than theirs, and both units.
 	otherUnits map[sourceMetric]string
+	// met are the metrics met in the run that a decision names, and sources the
+	// sources of all that were met.
+	met     map[sourceMetric]bool
+	sources map[string]bool
 }
 
 type readExpression struct {
@@ -160,7 +165,8 @@ type readExpression struct {
 // decisions, which are in ID order: the first about a metric applies.
 func newRCAMetricSemantics(manifest *RunArchiveManifest, decisions []rcaMetricKind) *rcaMetricSemantics {
 	m := &rcaMetricSemantics{queries: map[sourceMetric]prometheus.Query{}, read: map[sourceMetric]readExpression{}, overrides: map[sourceMetric]rcaMetricKind{},
-		repeated: map[sourceMetric]bool{}, conflicts: map[sourceMetric]bool{}, keywords: map[sourceMetric]string{}, otherUnits: map[sourceMetric]string{}}
+		repeated: map[sourceMetric]bool{}, conflicts: map[sourceMetric]bool{}, keywords: map[sourceMetric]string{}, otherUnits: map[sourceMetric]string{},
+		met: map[sourceMetric]bool{}, sources: map[string]bool{}}
 	for _, coverage := range manifest.MonitorCoverage {
 		if coverage.PrometheusSelection == nil {
 			continue
@@ -180,13 +186,23 @@ func newRCAMetricSemantics(manifest *RunArchiveManifest, decisions []rcaMetricKi
 	return m
 }
 
+// decision is what an operator decided about a metric that the run has.
+func (m *rcaMetricSemantics) decision(key sourceMetric) (rcaMetricKind, bool) {
+	m.sources[key.source] = true
+	decision, ok := m.overrides[key]
+	if ok {
+		m.met[key] = true
+	}
+	return decision, ok
+}
+
 // decided is the operator's decision about a metric, over what that is declared
 // to be. It says what the metric measures and leaves what it does not speak of:
 // that the metric is the limit of another, what its value stands for and, where
 // the two agree on the kind and which way it worsens, the limit it has. A limit
 // decided in another unit than the metric's is none, and is said to be.
 func (m *rcaMetricSemantics) decided(key sourceMetric, unit string, declared signatures.Semantics, over combined) (signatures.Semantics, string, bool) {
-	decision, ok := m.overrides[key]
+	decision, ok := m.decision(key)
 	if !ok {
 		return signatures.Semantics{}, "", false
 	}
@@ -472,7 +488,7 @@ func (m *rcaMetricSemantics) imported(source, metric, unit string, dimensions ma
 // importedRole is the role imported gives a series, for one that is not read:
 // it notes nothing of how the metric was read.
 func (m *rcaMetricSemantics) importedRole(source, metric string, dimensions map[string]string) string {
-	if decision, ok := m.overrides[sourceMetric{source, metric}]; ok {
+	if decision, ok := m.decision(sourceMetric{source, metric}); ok {
 		return seriesRole(metricsemantics.RoleOf(decision.Kind))
 	}
 	_, role, _, _ := importedDeclares(metric, "", dimensions)
@@ -529,8 +545,8 @@ func partWords(metric string, dimensions map[string]string) string {
 	return strings.Join([]string{metric, dimensions["state"], dimensions["mode"]}, " ")
 }
 
-// limitations say which metrics were read by name alone and which more than
-// one decision named.
+// limitations say which metrics were read by name alone, which more than one
+// decision named and which decisions found nothing to be about.
 func (m *rcaMetricSemantics) limitations() []rca.Limitation {
 	var out []rca.Limitation
 	if len(m.keywords) > 0 {
@@ -544,6 +560,23 @@ func (m *rcaMetricSemantics) limitations() []rca.Limitation {
 	if len(m.otherUnits) > 0 {
 		out = append(out, rca.Limitation{Code: limitationMetricSemanticsBoundUnit, Detail: fmt.Sprintf("the limit that an rca_metric_kind decision gives %d metrics was not used, for it is in another unit than the metric: %s; give it in the metric's unit",
 			len(m.otherUnits), listSourceMetrics(m.otherUnits, func(units string) string { return units }))})
+	}
+	unmatched := map[sourceMetric]string{}
+	for key := range m.overrides {
+		query, isQuery := m.queries[key]
+		switch {
+		case m.met[key]:
+		case isQuery && query.Name != key.metric:
+			unmatched[key] = " (the ID of a query whose metric is " + printableSource(query.Name) + ")"
+		case !m.sources[key.source]:
+			unmatched[key] = " (nothing of this source was read)"
+		default:
+			unmatched[key] = ""
+		}
+	}
+	if len(unmatched) > 0 {
+		out = append(out, rca.Limitation{Code: limitationMetricSemanticsUnmatched, Detail: "no series of this run is of the metrics these decisions name: " + listSourceMetrics(unmatched, func(note string) string { return note }) +
+			"; a decision is found by the source and the metric name that the run recorded"})
 	}
 	return out
 }

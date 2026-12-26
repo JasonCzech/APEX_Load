@@ -1,12 +1,15 @@
 package api
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jasonczech/apexload/pkg/internal/rcafixture"
 	yaml "gopkg.in/yaml.v3"
 )
 
@@ -182,5 +185,87 @@ func TestRCAOperationsNameTheirRefusalsAndRequiredFields(t *testing.T) {
 		if got := paths[path][method].RequestBody.Content["application/json"].Schema.Required; !slices.Equal(got, want) {
 			t.Errorf("%s %s requires %v, want %v", method, path, got, want)
 		}
+	}
+}
+
+// misvalued finds the first value of an answer that its published schema does not list.
+func misvalued(value, schema any, at string) string {
+	node, _ := schema.(map[string]any)
+	if values, _ := node["enum"].([]any); len(values) > 0 && value != nil && !slices.Contains(values, value) {
+		return fmt.Sprintf("%s is %v, not one of %v", at, value, values)
+	}
+	switch value := value.(type) {
+	case map[string]any:
+		properties, _ := node["properties"].(map[string]any)
+		for name, inner := range value {
+			if found := misvalued(inner, properties[name], at+"/"+name); found != "" {
+				return found
+			}
+		}
+	case []any:
+		for _, inner := range value {
+			if found := misvalued(inner, node["items"], at); found != "" {
+				return found
+			}
+		}
+	}
+	return ""
+}
+
+// Every value an analysis answers with, where the contract lists the values, is listed.
+func TestRCAAnswersHoldPublishedValues(t *testing.T) {
+	data, err := os.ReadFile(swaggerOutputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, fields := range rcaContractEnums() {
+		for field, values := range fields {
+			if len(values) == 0 || slices.Contains(values, "") {
+				t.Errorf("%s.%s: %q", name, field, values)
+			}
+		}
+	}
+	var spec struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema map[string]any `yaml:"schema"`
+				} `yaml:"content"`
+			} `yaml:"responses"`
+		} `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
+	schema := func(path, method string) map[string]any {
+		out := spec.Paths[path][method].Responses["200"].Content["application/json"].Schema
+		if out == nil {
+			t.Fatalf("no answer of %s %s", method, path)
+		}
+		return out
+	}
+	enableSyntheticRCA(t)
+	server, store := syntheticRCAServer(t)
+	const base = "/api/v1/tests/{id}/archive/root-cause"
+	for _, shape := range []rcafixture.Shape{rcafixture.ShapeStep, rcafixture.ShapeHealthy, rcafixture.ShapeGeneratorSaturated} {
+		run := syntheticArchive(t, server, store, shape, 1, nil)
+		completedRCAAssessment(t, server, run.id, map[string]any{})
+		var id string
+		for _, path := range []string{base + "/v2", base + "/analyses/{analysis_id}/charts"} {
+			reply := timeslotRequest(t, server, http.MethodGet, strings.NewReplacer("{id}", run.id, "{analysis_id}", id).Replace(path), nil)
+			var answer any
+			if err := json.Unmarshal(reply.Body.Bytes(), &answer); err != nil || reply.Code != http.StatusOK {
+				t.Fatalf("%s: %d %v %s", path, reply.Code, err, reply.Body)
+			}
+			if id == "" {
+				id, _ = answer.(map[string]any)["analysis_id"].(string)
+			}
+			if found := misvalued(answer, schema(path, "get"), ""); found != "" {
+				t.Errorf("%s of %s: %s", path, shape, found)
+			}
+		}
+	}
+	if misvalued(map[string]any{"state": "odd"}, schema(base+"/v2", "get"), "") == "" {
+		t.Error("a value that is not published passes")
 	}
 }

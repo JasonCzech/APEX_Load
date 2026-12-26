@@ -24,8 +24,8 @@ const DELETED = 'An analysis no longer uses it once its run is analyzed again.'
 // What the decisions' own heading is named among its entries.
 const HEADING = 'decisions'
 
-const EMPTY = { source: '', metric: '', kind: '', polarity: '', bound: '', unit: '' }
-type Draft = typeof EMPTY
+type Draft = Record<'source' | 'metric' | 'kind' | 'bound' | 'unit', string> & { polarity: RcaMetricKindDefinition['polarity'] | '' }
+const EMPTY: Draft = { source: '', metric: '', kind: '', polarity: '', bound: '', unit: '' }
 const sameDraft = (a: Draft, b: Draft) => (Object.keys(EMPTY) as Array<keyof Draft>).every(key => a[key] === b[key])
 
 const kindNamed = (name: string) => RCA_METRIC_KINDS.find(kind => kind.name === name)

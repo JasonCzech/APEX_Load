@@ -1542,7 +1542,12 @@ device's launch and screen times.
   evidence revision with their digest, the analysis's `metric_kinds` input, so
   a changed decision makes a new analysis. A metric has one decision, and a
   second is refused with 409. Of two saved before that was so, the one with the
-  lowest ID applies (`metric_semantics_override_conflict`).
+  lowest ID applies (`metric_semantics_override_conflict`). A decision that no
+  series of the run matched is named with its source and metric
+  (`metric_semantics_decision_unmatched`), and so is that it names the ID of a
+  Prometheus query rather than the query's name. A decision saved under such an ID
+  before the form offered names has no effect: enter it again under the name, and
+  delete the old one.
 - **Evidence kinds.** A metric nothing declares is classified by keywords in
   its name (`signatures.Classify`), written with underscores or camel case,
   singular or plural. A measure of what is left (available, free, idle,
@@ -2898,6 +2903,12 @@ summary's view lists its own findings the same way, with no hypothesis.
   and accepting one accepts no other. How many generators or devices ran, what may be
   of no consequence and what a run did not record are left out of the key, unless
   there is nothing else.
+  These keys are made with each analysis, so an analysis from before the engine told
+  such changes apart holds another key for the same cause. That is so of causes that
+  name a change since the baseline, and of some that rest on a device or on a
+  comparison with a baseline. **After the upgrade such a cause has to be accepted
+  again**, for the old acceptance names a key that no new analysis has, and the
+  history may show it as `new` once, and the old one as gone.
   `pkg/api/rca_history.go` compares each run, by its latest completed analysis, with
   the newest earlier run whose workload the baseline qualification does not refuse
   and whose recorded CI environment is not another; the last good run is looked for

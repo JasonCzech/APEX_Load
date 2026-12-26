@@ -8307,7 +8307,7 @@ export interface operations {
                 "contradicting"?: Array<string>;
                 "detail"?: string;
                 "disproof"?: string;
-                "disproof_status"?: string;
+                "disproof_status"?: "holds" | "fails" | "not_checked";
                 "ended_at"?: (string) | null;
                 "episodes"?: number;
                 "evidence"?: Array<string>;
@@ -8318,7 +8318,7 @@ export interface operations {
                 "limitations"?: Array<string>;
                 "next_steps"?: Array<{
                   "connection_id"?: string;
-                  "kind"?: string;
+                  "kind"?: "check" | "link" | "fix";
                   "provider"?: string;
                   "text"?: string;
                   "url"?: string;
@@ -8346,15 +8346,15 @@ export interface operations {
               "latest"?: ({
                 "analysis_id"?: string;
                 "created_at"?: string;
-                "origin"?: string;
+                "origin"?: "requested" | "automatic";
                 "revision"?: number;
-                "state"?: string;
+                "state"?: "none" | "queued" | "running" | "completed" | "failed" | "cancelled";
               }) | null;
-              "origin"?: string;
-              "outcome"?: string;
+              "origin"?: "requested" | "automatic";
+              "outcome"?: "supported" | "insufficient_evidence" | "no_supported_hypothesis";
               "presented"?: boolean;
               "revision"?: number;
-              "state"?: string;
+              "state"?: "not_enabled" | "none" | "queued" | "running" | "completed" | "failed" | "cancelled";
               "top_hypothesis"?: ({
                 "accepted"?: ({
                   "accepted_by"?: string;
@@ -8372,7 +8372,7 @@ export interface operations {
                 "contradicting"?: Array<string>;
                 "detail"?: string;
                 "disproof"?: string;
-                "disproof_status"?: string;
+                "disproof_status"?: "holds" | "fails" | "not_checked";
                 "ended_at"?: (string) | null;
                 "episodes"?: number;
                 "evidence"?: Array<string>;
@@ -8383,7 +8383,7 @@ export interface operations {
                 "limitations"?: Array<string>;
                 "next_steps"?: Array<{
                   "connection_id"?: string;
-                  "kind"?: string;
+                  "kind"?: "check" | "link" | "fix";
                   "provider"?: string;
                   "text"?: string;
                   "url"?: string;
@@ -8405,7 +8405,7 @@ export interface operations {
                 "window_end"?: (string) | null;
               }) | null;
               "unexplained_target_count"?: number;
-              "validity"?: string;
+              "validity"?: "valid" | "suspect" | "invalid" | "unknown";
             }) | null;
             "root_cause_view"?: ({
               "acceptance"?: string;
@@ -8486,7 +8486,7 @@ export interface operations {
                   "required"?: boolean;
                   "state"?: string;
                 }>;
-                "status"?: string;
+                "status"?: "complete" | "partial" | "missing" | "not_used";
               }>;
               "coverage_guidance"?: Array<{
                 "suggestions"?: Array<string>;
@@ -8518,7 +8518,7 @@ export interface operations {
                 "contradicting"?: Array<string>;
                 "detail"?: string;
                 "disproof"?: string;
-                "disproof_status"?: string;
+                "disproof_status"?: "holds" | "fails" | "not_checked";
                 "ended_at"?: (string) | null;
                 "episodes"?: number;
                 "evidence"?: Array<string>;
@@ -8529,7 +8529,7 @@ export interface operations {
                 "limitations"?: Array<string>;
                 "next_steps"?: Array<{
                   "connection_id"?: string;
-                  "kind"?: string;
+                  "kind"?: "check" | "link" | "fix";
                   "provider"?: string;
                   "text"?: string;
                   "url"?: string;
@@ -8555,7 +8555,7 @@ export interface operations {
               "narrative"?: ({
                 "claims"?: Array<{
                   "hypothesis_id"?: string;
-                  "kind"?: string;
+                  "kind"?: "what" | "when" | "magnitude" | "affected" | "certainty" | "ruled_out" | "next_check" | "missing";
                   "references"?: Array<string>;
                   "text"?: string;
                   "values"?: Array<{
@@ -8568,7 +8568,7 @@ export interface operations {
                   }>;
                 }>;
                 "headline"?: string;
-                "template"?: string;
+                "template"?: "supported" | "no_supported_hypothesis" | "no_symptom" | "insufficient_evidence";
                 "version"?: string;
               }) | null;
               "next_actions"?: Array<string>;
@@ -8583,7 +8583,7 @@ export interface operations {
               "outcome"?: string;
               "revision"?: number;
               "schema_version"?: string;
-              "source"?: string;
+              "source"?: "v1" | "v2";
               "summary"?: string;
               "targets"?: Array<{
                 "findings"?: Array<string>;
@@ -9093,7 +9093,7 @@ export interface operations {
                 "wait_count"?: number;
                 "wait_total_ns"?: number;
               }>;
-              "verdict"?: string;
+              "verdict"?: "valid" | "suspect" | "invalid" | "unknown";
               "windows"?: Array<{
                 "end"?: string;
                 "findings"?: Array<{
@@ -9105,7 +9105,7 @@ export interface operations {
                   "value"?: number;
                 }>;
                 "start"?: string;
-                "verdict"?: string;
+                "verdict"?: "valid" | "suspect" | "invalid" | "unknown";
               }>;
             }) | null;
             "verdict"?: ({
@@ -15669,7 +15669,7 @@ export interface operations {
           "application/json": Array<{
             "created_at": string;
             "definition": {
-              "decision": string;
+              "decision": "approved" | "rejected";
               "dependency": string;
               "entity_id"?: string;
               "entity_name"?: string;
@@ -15744,7 +15744,7 @@ export interface operations {
         "application/json": {
           "created_at"?: string;
           "definition": {
-            "decision": string;
+            "decision": "approved" | "rejected";
             "dependency": string;
             "entity_id"?: string;
             "entity_name"?: string;
@@ -15766,7 +15766,7 @@ export interface operations {
           "application/json": {
             "created_at": string;
             "definition": {
-              "decision": string;
+              "decision": "approved" | "rejected";
               "dependency": string;
               "entity_id"?: string;
               "entity_name"?: string;
@@ -15846,7 +15846,7 @@ export interface operations {
           "application/json": {
             "created_at": string;
             "definition": {
-              "decision": string;
+              "decision": "approved" | "rejected";
               "dependency": string;
               "entity_id"?: string;
               "entity_name"?: string;
@@ -15926,7 +15926,7 @@ export interface operations {
           "application/json": {
             "created_at": string;
             "definition": {
-              "decision": string;
+              "decision": "approved" | "rejected";
               "dependency": string;
               "entity_id"?: string;
               "entity_name"?: string;
@@ -16087,7 +16087,7 @@ export interface operations {
         "application/json": {
           "created_at"?: string;
           "definition": {
-            "decision": string;
+            "decision": "approved" | "rejected";
             "dependency": string;
             "entity_id"?: string;
             "entity_name"?: string;
@@ -16109,7 +16109,7 @@ export interface operations {
           "application/json": {
             "created_at": string;
             "definition": {
-              "decision": string;
+              "decision": "approved" | "rejected";
               "dependency": string;
               "entity_id"?: string;
               "entity_name"?: string;
@@ -16187,9 +16187,9 @@ export interface operations {
             "created_at": string;
             "definition": {
               "bound"?: (number) | null;
-              "kind": string;
+              "kind": "none" | "cpu" | "cpu_throttle" | "memory" | "gc" | "pool" | "threads" | "thread_queue" | "disk_busy" | "disk_queue" | "net_loss" | "db_wait" | "db_query_time" | "db_replication_lag" | "cache_hit" | "breaker_open" | "scaling" | "replicas_desired" | "replicas_ready" | "node_condition" | "eviction" | "deploy_event" | "retries" | "rate_limit" | "consumer_lag" | "rebalance" | "dead_letters" | "queue_depth" | "arrival_rate" | "residence_time" | "kv_cache" | "gpu_compute" | "inference_queue" | "preemption" | "inference_phase_time" | "gpu_thermal" | "ttft" | "tpot" | "latency" | "errors" | "throughput";
               "metric": string;
-              "polarity"?: string;
+              "polarity"?: "higher_is_worse" | "lower_is_worse" | "neutral";
               "source_id": string;
               "unit"?: string;
             };
@@ -16262,9 +16262,9 @@ export interface operations {
           "created_at"?: string;
           "definition": {
             "bound"?: number;
-            "kind": string;
+            "kind": "none" | "cpu" | "cpu_throttle" | "memory" | "gc" | "pool" | "threads" | "thread_queue" | "disk_busy" | "disk_queue" | "net_loss" | "db_wait" | "db_query_time" | "db_replication_lag" | "cache_hit" | "breaker_open" | "scaling" | "replicas_desired" | "replicas_ready" | "node_condition" | "eviction" | "deploy_event" | "retries" | "rate_limit" | "consumer_lag" | "rebalance" | "dead_letters" | "queue_depth" | "arrival_rate" | "residence_time" | "kv_cache" | "gpu_compute" | "inference_queue" | "preemption" | "inference_phase_time" | "gpu_thermal" | "ttft" | "tpot" | "latency" | "errors" | "throughput";
             "metric": string;
-            "polarity"?: string;
+            "polarity"?: "higher_is_worse" | "lower_is_worse" | "neutral";
             "source_id": string;
             "unit"?: string;
           };
@@ -16284,9 +16284,9 @@ export interface operations {
             "created_at": string;
             "definition": {
               "bound"?: (number) | null;
-              "kind": string;
+              "kind": "none" | "cpu" | "cpu_throttle" | "memory" | "gc" | "pool" | "threads" | "thread_queue" | "disk_busy" | "disk_queue" | "net_loss" | "db_wait" | "db_query_time" | "db_replication_lag" | "cache_hit" | "breaker_open" | "scaling" | "replicas_desired" | "replicas_ready" | "node_condition" | "eviction" | "deploy_event" | "retries" | "rate_limit" | "consumer_lag" | "rebalance" | "dead_letters" | "queue_depth" | "arrival_rate" | "residence_time" | "kv_cache" | "gpu_compute" | "inference_queue" | "preemption" | "inference_phase_time" | "gpu_thermal" | "ttft" | "tpot" | "latency" | "errors" | "throughput";
               "metric": string;
-              "polarity"?: string;
+              "polarity"?: "higher_is_worse" | "lower_is_worse" | "neutral";
               "source_id": string;
               "unit"?: string;
             };
@@ -16364,9 +16364,9 @@ export interface operations {
             "created_at": string;
             "definition": {
               "bound"?: (number) | null;
-              "kind": string;
+              "kind": "none" | "cpu" | "cpu_throttle" | "memory" | "gc" | "pool" | "threads" | "thread_queue" | "disk_busy" | "disk_queue" | "net_loss" | "db_wait" | "db_query_time" | "db_replication_lag" | "cache_hit" | "breaker_open" | "scaling" | "replicas_desired" | "replicas_ready" | "node_condition" | "eviction" | "deploy_event" | "retries" | "rate_limit" | "consumer_lag" | "rebalance" | "dead_letters" | "queue_depth" | "arrival_rate" | "residence_time" | "kv_cache" | "gpu_compute" | "inference_queue" | "preemption" | "inference_phase_time" | "gpu_thermal" | "ttft" | "tpot" | "latency" | "errors" | "throughput";
               "metric": string;
-              "polarity"?: string;
+              "polarity"?: "higher_is_worse" | "lower_is_worse" | "neutral";
               "source_id": string;
               "unit"?: string;
             };
@@ -16444,9 +16444,9 @@ export interface operations {
             "created_at": string;
             "definition": {
               "bound"?: (number) | null;
-              "kind": string;
+              "kind": "none" | "cpu" | "cpu_throttle" | "memory" | "gc" | "pool" | "threads" | "thread_queue" | "disk_busy" | "disk_queue" | "net_loss" | "db_wait" | "db_query_time" | "db_replication_lag" | "cache_hit" | "breaker_open" | "scaling" | "replicas_desired" | "replicas_ready" | "node_condition" | "eviction" | "deploy_event" | "retries" | "rate_limit" | "consumer_lag" | "rebalance" | "dead_letters" | "queue_depth" | "arrival_rate" | "residence_time" | "kv_cache" | "gpu_compute" | "inference_queue" | "preemption" | "inference_phase_time" | "gpu_thermal" | "ttft" | "tpot" | "latency" | "errors" | "throughput";
               "metric": string;
-              "polarity"?: string;
+              "polarity"?: "higher_is_worse" | "lower_is_worse" | "neutral";
               "source_id": string;
               "unit"?: string;
             };
@@ -16522,9 +16522,9 @@ export interface operations {
           "created_at"?: string;
           "definition": {
             "bound"?: number;
-            "kind": string;
+            "kind": "none" | "cpu" | "cpu_throttle" | "memory" | "gc" | "pool" | "threads" | "thread_queue" | "disk_busy" | "disk_queue" | "net_loss" | "db_wait" | "db_query_time" | "db_replication_lag" | "cache_hit" | "breaker_open" | "scaling" | "replicas_desired" | "replicas_ready" | "node_condition" | "eviction" | "deploy_event" | "retries" | "rate_limit" | "consumer_lag" | "rebalance" | "dead_letters" | "queue_depth" | "arrival_rate" | "residence_time" | "kv_cache" | "gpu_compute" | "inference_queue" | "preemption" | "inference_phase_time" | "gpu_thermal" | "ttft" | "tpot" | "latency" | "errors" | "throughput";
             "metric": string;
-            "polarity"?: string;
+            "polarity"?: "higher_is_worse" | "lower_is_worse" | "neutral";
             "source_id": string;
             "unit"?: string;
           };
@@ -16544,9 +16544,9 @@ export interface operations {
             "created_at": string;
             "definition": {
               "bound"?: (number) | null;
-              "kind": string;
+              "kind": "none" | "cpu" | "cpu_throttle" | "memory" | "gc" | "pool" | "threads" | "thread_queue" | "disk_busy" | "disk_queue" | "net_loss" | "db_wait" | "db_query_time" | "db_replication_lag" | "cache_hit" | "breaker_open" | "scaling" | "replicas_desired" | "replicas_ready" | "node_condition" | "eviction" | "deploy_event" | "retries" | "rate_limit" | "consumer_lag" | "rebalance" | "dead_letters" | "queue_depth" | "arrival_rate" | "residence_time" | "kv_cache" | "gpu_compute" | "inference_queue" | "preemption" | "inference_phase_time" | "gpu_thermal" | "ttft" | "tpot" | "latency" | "errors" | "throughput";
               "metric": string;
-              "polarity"?: string;
+              "polarity"?: "higher_is_worse" | "lower_is_worse" | "neutral";
               "source_id": string;
               "unit"?: string;
             };
@@ -37019,7 +37019,7 @@ export interface operations {
                   "node"?: string;
                   "share_pct": number;
                 }>;
-                "direction": string;
+                "direction": "increase" | "decrease";
                 "effect": number;
                 "end": string;
                 "errors"?: Array<{
@@ -37059,7 +37059,7 @@ export interface operations {
                 "recurring"?: boolean;
                 "reference_median"?: (number) | null;
                 "role"?: string;
-                "scope": string;
+                "scope": "time" | "load" | "level";
                 "series": string;
                 "shape"?: ({
                   "kind": string;
@@ -37293,7 +37293,7 @@ export interface operations {
                     "total": number;
                     "value": number;
                   }) | null;
-                  "word": string;
+                  "word": "high" | "medium" | "low";
                 }>;
                 "version": string;
               }) | null;
@@ -37307,13 +37307,13 @@ export interface operations {
                   "required"?: boolean;
                   "state"?: string;
                 }>;
-                "status": string;
+                "status": "complete" | "partial" | "missing" | "not_used";
               }>;
               "coverage_guidance"?: Array<{
                 "missing_kinds": Array<string>;
                 "signature": string;
                 "suggestions": Array<{
-                  "action": string;
+                  "action": "check_source" | "add_metric" | "add_pack" | "connect_source" | "custom_metric" | "run_evidence";
                   "kind": string;
                   "label"?: string;
                   "metric"?: string;
@@ -37401,7 +37401,7 @@ export interface operations {
                   "value": number;
                   "z": number;
                 }>;
-                "status": string;
+                "status": "complete" | "partial" | "skipped" | "unavailable";
                 "tests"?: Array<{
                   "family": string;
                   "level": number;
@@ -37461,7 +37461,7 @@ export interface operations {
                   "to": string;
                 }>;
                 "competing": Array<string>;
-                "confidence": string;
+                "confidence": "high" | "medium" | "low";
                 "confidence_cap"?: ({
                   "reason": string;
                   "window"?: ({
@@ -37490,7 +37490,7 @@ export interface operations {
                   "kinds"?: Array<string>;
                   "reason": string;
                   "references"?: Array<string>;
-                  "status": string;
+                  "status": "holds" | "fails" | "not_checked";
                 }) | null;
                 "id": string;
                 "impact"?: ({
@@ -37584,7 +37584,7 @@ export interface operations {
                 }>;
                 "symptoms": Array<string>;
                 "variants"?: Array<{
-                  "confidence": string;
+                  "confidence": "high" | "medium" | "low";
                   "id": string;
                   "score": number;
                   "symptoms": Array<string>;
@@ -37651,8 +37651,8 @@ export interface operations {
                 "gain": number;
                 "id": string;
                 "impact"?: Array<{
-                  "after"?: string;
-                  "before"?: string;
+                  "after"?: "high" | "medium" | "low";
+                  "before"?: "high" | "medium" | "low";
                   "connects"?: boolean;
                   "hypothesis_id": string;
                   "signature": string;
@@ -37663,7 +37663,7 @@ export interface operations {
                 "target": string;
                 "type"?: string;
               }>;
-              "outcome": string;
+              "outcome": "supported" | "insufficient_evidence" | "no_supported_hypothesis";
               "revision": number;
               "schema_version": string;
               "state_evidence"?: Array<{
@@ -37765,7 +37765,7 @@ export interface operations {
                   "wait_count": number;
                   "wait_total_ns": number;
                 }>;
-                "verdict": string;
+                "verdict": "valid" | "suspect" | "invalid" | "unknown";
                 "windows": Array<{
                   "end": string;
                   "findings": Array<{
@@ -37777,7 +37777,7 @@ export interface operations {
                     "value": number;
                   }>;
                   "start": string;
-                  "verdict": string;
+                  "verdict": "valid" | "suspect" | "invalid" | "unknown";
                 }>;
               };
               "verdicts"?: Array<{
@@ -37860,7 +37860,12 @@ export interface operations {
               "policy"?: string;
               "signature_set"?: string;
             }) | null;
-            "origin"?: string;
+            "link_problems"?: Array<{
+              "connection_id": string;
+              "provider": string;
+              "reason": string;
+            }>;
+            "origin"?: "requested" | "automatic";
             "presented": boolean;
             "request"?: ({
               "baseline_test_id"?: string;
@@ -37869,7 +37874,7 @@ export interface operations {
             }) | null;
             "revision"?: number;
             "series_titles"?: Record<string, string>;
-            "state": string;
+            "state": "none" | "queued" | "running" | "completed" | "failed" | "cancelled";
             "telemetry_acceptance"?: ({
               "criteria": Array<{
                 "advisory"?: boolean;
@@ -38095,7 +38100,7 @@ export interface operations {
                   "required"?: boolean;
                   "state"?: string;
                 }>;
-                "status": string;
+                "status": "complete" | "partial" | "missing" | "not_used";
               }>;
               "coverage_guidance"?: Array<{
                 "suggestions": Array<string>;
@@ -38127,7 +38132,7 @@ export interface operations {
                 "contradicting"?: Array<string>;
                 "detail"?: string;
                 "disproof"?: string;
-                "disproof_status"?: string;
+                "disproof_status"?: "holds" | "fails" | "not_checked";
                 "ended_at"?: (string) | null;
                 "episodes"?: number;
                 "evidence"?: Array<string>;
@@ -38138,7 +38143,7 @@ export interface operations {
                 "limitations"?: Array<string>;
                 "next_steps"?: Array<{
                   "connection_id"?: string;
-                  "kind": string;
+                  "kind": "check" | "link" | "fix";
                   "provider"?: string;
                   "text": string;
                   "url"?: string;
@@ -38164,7 +38169,7 @@ export interface operations {
               "narrative"?: ({
                 "claims": Array<{
                   "hypothesis_id"?: string;
-                  "kind": string;
+                  "kind": "what" | "when" | "magnitude" | "affected" | "certainty" | "ruled_out" | "next_check" | "missing";
                   "references"?: Array<string>;
                   "text": string;
                   "values"?: Array<{
@@ -38177,7 +38182,7 @@ export interface operations {
                   }>;
                 }>;
                 "headline": string;
-                "template": string;
+                "template": "supported" | "no_supported_hypothesis" | "no_symptom" | "insufficient_evidence";
                 "version": string;
               }) | null;
               "next_actions"?: Array<string>;
@@ -38192,7 +38197,7 @@ export interface operations {
               "outcome": string;
               "revision"?: number;
               "schema_version": string;
-              "source": string;
+              "source": "v1" | "v2";
               "summary": string;
               "targets"?: Array<{
                 "findings": Array<string>;
@@ -49855,7 +49860,7 @@ export interface operations {
         content: {
           "application/json": {
             "analysis_id": string;
-            "author_kind": string;
+            "author_kind": "agent" | "analyst";
             "check": {
               "advisories"?: Array<{
                 "detail": string;
@@ -49945,7 +49950,7 @@ export interface operations {
           "fault_start"?: (string) | null;
           "hypothesis_id"?: string;
           "note"?: string;
-          "verdict": string;
+          "verdict": "confirmed" | "rejected" | "actual_cause";
         };
       };
     };
@@ -49971,7 +49976,7 @@ export interface operations {
             "superseded_at"?: (string) | null;
             "text": string;
             "title"?: string;
-            "verdict": string;
+            "verdict": "confirmed" | "rejected" | "actual_cause";
           };
         };
       };
@@ -97358,7 +97363,7 @@ export interface operations {
                   "node"?: string;
                   "share_pct": number;
                 }>;
-                "direction": string;
+                "direction": "increase" | "decrease";
                 "effect": number;
                 "end": string;
                 "errors"?: Array<{
@@ -97398,7 +97403,7 @@ export interface operations {
                 "recurring"?: boolean;
                 "reference_median"?: (number) | null;
                 "role"?: string;
-                "scope": string;
+                "scope": "time" | "load" | "level";
                 "series": string;
                 "shape"?: ({
                   "kind": string;
@@ -97632,7 +97637,7 @@ export interface operations {
                     "total": number;
                     "value": number;
                   }) | null;
-                  "word": string;
+                  "word": "high" | "medium" | "low";
                 }>;
                 "version": string;
               }) | null;
@@ -97646,13 +97651,13 @@ export interface operations {
                   "required"?: boolean;
                   "state"?: string;
                 }>;
-                "status": string;
+                "status": "complete" | "partial" | "missing" | "not_used";
               }>;
               "coverage_guidance"?: Array<{
                 "missing_kinds": Array<string>;
                 "signature": string;
                 "suggestions": Array<{
-                  "action": string;
+                  "action": "check_source" | "add_metric" | "add_pack" | "connect_source" | "custom_metric" | "run_evidence";
                   "kind": string;
                   "label"?: string;
                   "metric"?: string;
@@ -97740,7 +97745,7 @@ export interface operations {
                   "value": number;
                   "z": number;
                 }>;
-                "status": string;
+                "status": "complete" | "partial" | "skipped" | "unavailable";
                 "tests"?: Array<{
                   "family": string;
                   "level": number;
@@ -97800,7 +97805,7 @@ export interface operations {
                   "to": string;
                 }>;
                 "competing": Array<string>;
-                "confidence": string;
+                "confidence": "high" | "medium" | "low";
                 "confidence_cap"?: ({
                   "reason": string;
                   "window"?: ({
@@ -97829,7 +97834,7 @@ export interface operations {
                   "kinds"?: Array<string>;
                   "reason": string;
                   "references"?: Array<string>;
-                  "status": string;
+                  "status": "holds" | "fails" | "not_checked";
                 }) | null;
                 "id": string;
                 "impact"?: ({
@@ -97923,7 +97928,7 @@ export interface operations {
                 }>;
                 "symptoms": Array<string>;
                 "variants"?: Array<{
-                  "confidence": string;
+                  "confidence": "high" | "medium" | "low";
                   "id": string;
                   "score": number;
                   "symptoms": Array<string>;
@@ -97990,8 +97995,8 @@ export interface operations {
                 "gain": number;
                 "id": string;
                 "impact"?: Array<{
-                  "after"?: string;
-                  "before"?: string;
+                  "after"?: "high" | "medium" | "low";
+                  "before"?: "high" | "medium" | "low";
                   "connects"?: boolean;
                   "hypothesis_id": string;
                   "signature": string;
@@ -98002,7 +98007,7 @@ export interface operations {
                 "target": string;
                 "type"?: string;
               }>;
-              "outcome": string;
+              "outcome": "supported" | "insufficient_evidence" | "no_supported_hypothesis";
               "revision": number;
               "schema_version": string;
               "state_evidence"?: Array<{
@@ -98104,7 +98109,7 @@ export interface operations {
                   "wait_count": number;
                   "wait_total_ns": number;
                 }>;
-                "verdict": string;
+                "verdict": "valid" | "suspect" | "invalid" | "unknown";
                 "windows": Array<{
                   "end": string;
                   "findings": Array<{
@@ -98116,7 +98121,7 @@ export interface operations {
                     "value": number;
                   }>;
                   "start": string;
-                  "verdict": string;
+                  "verdict": "valid" | "suspect" | "invalid" | "unknown";
                 }>;
               };
               "verdicts"?: Array<{
@@ -98199,7 +98204,12 @@ export interface operations {
               "policy"?: string;
               "signature_set"?: string;
             }) | null;
-            "origin"?: string;
+            "link_problems"?: Array<{
+              "connection_id": string;
+              "provider": string;
+              "reason": string;
+            }>;
+            "origin"?: "requested" | "automatic";
             "presented": boolean;
             "request"?: ({
               "baseline_test_id"?: string;
@@ -98208,7 +98218,7 @@ export interface operations {
             }) | null;
             "revision"?: number;
             "series_titles"?: Record<string, string>;
-            "state": string;
+            "state": "none" | "queued" | "running" | "completed" | "failed" | "cancelled";
             "telemetry_acceptance"?: ({
               "criteria": Array<{
                 "advisory"?: boolean;
@@ -98434,7 +98444,7 @@ export interface operations {
                   "required"?: boolean;
                   "state"?: string;
                 }>;
-                "status": string;
+                "status": "complete" | "partial" | "missing" | "not_used";
               }>;
               "coverage_guidance"?: Array<{
                 "suggestions": Array<string>;
@@ -98466,7 +98476,7 @@ export interface operations {
                 "contradicting"?: Array<string>;
                 "detail"?: string;
                 "disproof"?: string;
-                "disproof_status"?: string;
+                "disproof_status"?: "holds" | "fails" | "not_checked";
                 "ended_at"?: (string) | null;
                 "episodes"?: number;
                 "evidence"?: Array<string>;
@@ -98477,7 +98487,7 @@ export interface operations {
                 "limitations"?: Array<string>;
                 "next_steps"?: Array<{
                   "connection_id"?: string;
-                  "kind": string;
+                  "kind": "check" | "link" | "fix";
                   "provider"?: string;
                   "text": string;
                   "url"?: string;
@@ -98503,7 +98513,7 @@ export interface operations {
               "narrative"?: ({
                 "claims": Array<{
                   "hypothesis_id"?: string;
-                  "kind": string;
+                  "kind": "what" | "when" | "magnitude" | "affected" | "certainty" | "ruled_out" | "next_check" | "missing";
                   "references"?: Array<string>;
                   "text": string;
                   "values"?: Array<{
@@ -98516,7 +98526,7 @@ export interface operations {
                   }>;
                 }>;
                 "headline": string;
-                "template": string;
+                "template": "supported" | "no_supported_hypothesis" | "no_symptom" | "insufficient_evidence";
                 "version": string;
               }) | null;
               "next_actions"?: Array<string>;
@@ -98531,7 +98541,7 @@ export interface operations {
               "outcome": string;
               "revision"?: number;
               "schema_version": string;
-              "source": string;
+              "source": "v1" | "v2";
               "summary": string;
               "targets"?: Array<{
                 "findings": Array<string>;
@@ -98605,7 +98615,7 @@ export interface operations {
                   "node"?: string;
                   "share_pct": number;
                 }>;
-                "direction": string;
+                "direction": "increase" | "decrease";
                 "effect": number;
                 "end": string;
                 "errors"?: Array<{
@@ -98645,7 +98655,7 @@ export interface operations {
                 "recurring"?: boolean;
                 "reference_median"?: (number) | null;
                 "role"?: string;
-                "scope": string;
+                "scope": "time" | "load" | "level";
                 "series": string;
                 "shape"?: ({
                   "kind": string;
@@ -98879,7 +98889,7 @@ export interface operations {
                     "total": number;
                     "value": number;
                   }) | null;
-                  "word": string;
+                  "word": "high" | "medium" | "low";
                 }>;
                 "version": string;
               }) | null;
@@ -98893,13 +98903,13 @@ export interface operations {
                   "required"?: boolean;
                   "state"?: string;
                 }>;
-                "status": string;
+                "status": "complete" | "partial" | "missing" | "not_used";
               }>;
               "coverage_guidance"?: Array<{
                 "missing_kinds": Array<string>;
                 "signature": string;
                 "suggestions": Array<{
-                  "action": string;
+                  "action": "check_source" | "add_metric" | "add_pack" | "connect_source" | "custom_metric" | "run_evidence";
                   "kind": string;
                   "label"?: string;
                   "metric"?: string;
@@ -98987,7 +98997,7 @@ export interface operations {
                   "value": number;
                   "z": number;
                 }>;
-                "status": string;
+                "status": "complete" | "partial" | "skipped" | "unavailable";
                 "tests"?: Array<{
                   "family": string;
                   "level": number;
@@ -99047,7 +99057,7 @@ export interface operations {
                   "to": string;
                 }>;
                 "competing": Array<string>;
-                "confidence": string;
+                "confidence": "high" | "medium" | "low";
                 "confidence_cap"?: ({
                   "reason": string;
                   "window"?: ({
@@ -99076,7 +99086,7 @@ export interface operations {
                   "kinds"?: Array<string>;
                   "reason": string;
                   "references"?: Array<string>;
-                  "status": string;
+                  "status": "holds" | "fails" | "not_checked";
                 }) | null;
                 "id": string;
                 "impact"?: ({
@@ -99170,7 +99180,7 @@ export interface operations {
                 }>;
                 "symptoms": Array<string>;
                 "variants"?: Array<{
-                  "confidence": string;
+                  "confidence": "high" | "medium" | "low";
                   "id": string;
                   "score": number;
                   "symptoms": Array<string>;
@@ -99237,8 +99247,8 @@ export interface operations {
                 "gain": number;
                 "id": string;
                 "impact"?: Array<{
-                  "after"?: string;
-                  "before"?: string;
+                  "after"?: "high" | "medium" | "low";
+                  "before"?: "high" | "medium" | "low";
                   "connects"?: boolean;
                   "hypothesis_id": string;
                   "signature": string;
@@ -99249,7 +99259,7 @@ export interface operations {
                 "target": string;
                 "type"?: string;
               }>;
-              "outcome": string;
+              "outcome": "supported" | "insufficient_evidence" | "no_supported_hypothesis";
               "revision": number;
               "schema_version": string;
               "state_evidence"?: Array<{
@@ -99351,7 +99361,7 @@ export interface operations {
                   "wait_count": number;
                   "wait_total_ns": number;
                 }>;
-                "verdict": string;
+                "verdict": "valid" | "suspect" | "invalid" | "unknown";
                 "windows": Array<{
                   "end": string;
                   "findings": Array<{
@@ -99363,7 +99373,7 @@ export interface operations {
                     "value": number;
                   }>;
                   "start": string;
-                  "verdict": string;
+                  "verdict": "valid" | "suspect" | "invalid" | "unknown";
                 }>;
               };
               "verdicts"?: Array<{
@@ -99446,7 +99456,12 @@ export interface operations {
               "policy"?: string;
               "signature_set"?: string;
             }) | null;
-            "origin"?: string;
+            "link_problems"?: Array<{
+              "connection_id": string;
+              "provider": string;
+              "reason": string;
+            }>;
+            "origin"?: "requested" | "automatic";
             "presented": boolean;
             "request"?: ({
               "baseline_test_id"?: string;
@@ -99455,7 +99470,7 @@ export interface operations {
             }) | null;
             "revision"?: number;
             "series_titles"?: Record<string, string>;
-            "state": string;
+            "state": "none" | "queued" | "running" | "completed" | "failed" | "cancelled";
             "telemetry_acceptance"?: ({
               "criteria": Array<{
                 "advisory"?: boolean;
@@ -99681,7 +99696,7 @@ export interface operations {
                   "required"?: boolean;
                   "state"?: string;
                 }>;
-                "status": string;
+                "status": "complete" | "partial" | "missing" | "not_used";
               }>;
               "coverage_guidance"?: Array<{
                 "suggestions": Array<string>;
@@ -99713,7 +99728,7 @@ export interface operations {
                 "contradicting"?: Array<string>;
                 "detail"?: string;
                 "disproof"?: string;
-                "disproof_status"?: string;
+                "disproof_status"?: "holds" | "fails" | "not_checked";
                 "ended_at"?: (string) | null;
                 "episodes"?: number;
                 "evidence"?: Array<string>;
@@ -99724,7 +99739,7 @@ export interface operations {
                 "limitations"?: Array<string>;
                 "next_steps"?: Array<{
                   "connection_id"?: string;
-                  "kind": string;
+                  "kind": "check" | "link" | "fix";
                   "provider"?: string;
                   "text": string;
                   "url"?: string;
@@ -99750,7 +99765,7 @@ export interface operations {
               "narrative"?: ({
                 "claims": Array<{
                   "hypothesis_id"?: string;
-                  "kind": string;
+                  "kind": "what" | "when" | "magnitude" | "affected" | "certainty" | "ruled_out" | "next_check" | "missing";
                   "references"?: Array<string>;
                   "text": string;
                   "values"?: Array<{
@@ -99763,7 +99778,7 @@ export interface operations {
                   }>;
                 }>;
                 "headline": string;
-                "template": string;
+                "template": "supported" | "no_supported_hypothesis" | "no_symptom" | "insufficient_evidence";
                 "version": string;
               }) | null;
               "next_actions"?: Array<string>;
@@ -99778,7 +99793,7 @@ export interface operations {
               "outcome": string;
               "revision"?: number;
               "schema_version": string;
-              "source": string;
+              "source": "v1" | "v2";
               "summary": string;
               "targets"?: Array<{
                 "findings": Array<string>;
@@ -99854,7 +99869,7 @@ export interface operations {
                   "node"?: string;
                   "share_pct": number;
                 }>;
-                "direction": string;
+                "direction": "increase" | "decrease";
                 "effect": number;
                 "end": string;
                 "errors"?: Array<{
@@ -99894,7 +99909,7 @@ export interface operations {
                 "recurring"?: boolean;
                 "reference_median"?: (number) | null;
                 "role"?: string;
-                "scope": string;
+                "scope": "time" | "load" | "level";
                 "series": string;
                 "shape"?: ({
                   "kind": string;
@@ -100128,7 +100143,7 @@ export interface operations {
                     "total": number;
                     "value": number;
                   }) | null;
-                  "word": string;
+                  "word": "high" | "medium" | "low";
                 }>;
                 "version": string;
               }) | null;
@@ -100142,13 +100157,13 @@ export interface operations {
                   "required"?: boolean;
                   "state"?: string;
                 }>;
-                "status": string;
+                "status": "complete" | "partial" | "missing" | "not_used";
               }>;
               "coverage_guidance"?: Array<{
                 "missing_kinds": Array<string>;
                 "signature": string;
                 "suggestions": Array<{
-                  "action": string;
+                  "action": "check_source" | "add_metric" | "add_pack" | "connect_source" | "custom_metric" | "run_evidence";
                   "kind": string;
                   "label"?: string;
                   "metric"?: string;
@@ -100236,7 +100251,7 @@ export interface operations {
                   "value": number;
                   "z": number;
                 }>;
-                "status": string;
+                "status": "complete" | "partial" | "skipped" | "unavailable";
                 "tests"?: Array<{
                   "family": string;
                   "level": number;
@@ -100296,7 +100311,7 @@ export interface operations {
                   "to": string;
                 }>;
                 "competing": Array<string>;
-                "confidence": string;
+                "confidence": "high" | "medium" | "low";
                 "confidence_cap"?: ({
                   "reason": string;
                   "window"?: ({
@@ -100325,7 +100340,7 @@ export interface operations {
                   "kinds"?: Array<string>;
                   "reason": string;
                   "references"?: Array<string>;
-                  "status": string;
+                  "status": "holds" | "fails" | "not_checked";
                 }) | null;
                 "id": string;
                 "impact"?: ({
@@ -100419,7 +100434,7 @@ export interface operations {
                 }>;
                 "symptoms": Array<string>;
                 "variants"?: Array<{
-                  "confidence": string;
+                  "confidence": "high" | "medium" | "low";
                   "id": string;
                   "score": number;
                   "symptoms": Array<string>;
@@ -100486,8 +100501,8 @@ export interface operations {
                 "gain": number;
                 "id": string;
                 "impact"?: Array<{
-                  "after"?: string;
-                  "before"?: string;
+                  "after"?: "high" | "medium" | "low";
+                  "before"?: "high" | "medium" | "low";
                   "connects"?: boolean;
                   "hypothesis_id": string;
                   "signature": string;
@@ -100498,7 +100513,7 @@ export interface operations {
                 "target": string;
                 "type"?: string;
               }>;
-              "outcome": string;
+              "outcome": "supported" | "insufficient_evidence" | "no_supported_hypothesis";
               "revision": number;
               "schema_version": string;
               "state_evidence"?: Array<{
@@ -100600,7 +100615,7 @@ export interface operations {
                   "wait_count": number;
                   "wait_total_ns": number;
                 }>;
-                "verdict": string;
+                "verdict": "valid" | "suspect" | "invalid" | "unknown";
                 "windows": Array<{
                   "end": string;
                   "findings": Array<{
@@ -100612,7 +100627,7 @@ export interface operations {
                     "value": number;
                   }>;
                   "start": string;
-                  "verdict": string;
+                  "verdict": "valid" | "suspect" | "invalid" | "unknown";
                 }>;
               };
               "verdicts"?: Array<{
@@ -100751,11 +100766,11 @@ export interface operations {
               "series": Array<{
                 "changed_throughout"?: boolean;
                 "episodes"?: number;
-                "extreme"?: string;
+                "extreme"?: "highest" | "lowest";
                 "flat"?: boolean;
                 "onset"?: (string) | null;
                 "onset_uncertainty_ms"?: number;
-                "role": string;
+                "role": "symptom" | "cause" | "contradicting" | "load";
                 "role_title"?: string;
                 "series": string;
                 "title"?: string;
@@ -100967,13 +100982,13 @@ export interface operations {
                   "text": string;
                 }) | null;
                 "cause_key": string;
-                "confidence": string;
+                "confidence": "high" | "medium" | "low";
                 "hypothesis_id": string;
                 "place"?: string;
                 "rank": number;
                 "severity"?: string;
                 "signature": string;
-                "status": string;
+                "status": "new" | "recurring" | "resolved" | "unknown";
                 "status_text": string;
                 "title": string;
               }>;
@@ -100985,13 +101000,13 @@ export interface operations {
                   "text": string;
                 }) | null;
                 "cause_key": string;
-                "confidence": string;
+                "confidence": "high" | "medium" | "low";
                 "hypothesis_id": string;
                 "place"?: string;
                 "rank": number;
                 "severity"?: string;
                 "signature": string;
-                "status": string;
+                "status": "new" | "recurring" | "resolved" | "unknown";
                 "status_text": string;
                 "title": string;
               }>;
@@ -101165,7 +101180,7 @@ export interface operations {
             };
             "hypotheses": Array<{
               "cause_key": string;
-              "change": string;
+              "change": "added" | "removed" | "changed";
               "confidence_after"?: string;
               "confidence_before"?: string;
               "place"?: string;
@@ -118437,7 +118452,7 @@ export interface operations {
                 "contradicting"?: Array<string>;
                 "detail"?: string;
                 "disproof"?: string;
-                "disproof_status"?: string;
+                "disproof_status"?: "holds" | "fails" | "not_checked";
                 "ended_at"?: (string) | null;
                 "episodes"?: number;
                 "evidence"?: Array<string>;
@@ -118448,7 +118463,7 @@ export interface operations {
                 "limitations"?: Array<string>;
                 "next_steps"?: Array<{
                   "connection_id"?: string;
-                  "kind": string;
+                  "kind": "check" | "link" | "fix";
                   "provider"?: string;
                   "text": string;
                   "url"?: string;
@@ -118476,15 +118491,15 @@ export interface operations {
               "latest"?: ({
                 "analysis_id": string;
                 "created_at": string;
-                "origin"?: string;
+                "origin"?: "requested" | "automatic";
                 "revision": number;
-                "state": string;
+                "state": "none" | "queued" | "running" | "completed" | "failed" | "cancelled";
               }) | null;
-              "origin"?: string;
-              "outcome"?: string;
+              "origin"?: "requested" | "automatic";
+              "outcome"?: "supported" | "insufficient_evidence" | "no_supported_hypothesis";
               "presented": boolean;
               "revision"?: number;
-              "state": string;
+              "state": "not_enabled" | "none" | "queued" | "running" | "completed" | "failed" | "cancelled";
               "top_hypothesis"?: ({
                 "accepted"?: ({
                   "accepted_by": string;
@@ -118502,7 +118517,7 @@ export interface operations {
                 "contradicting"?: Array<string>;
                 "detail"?: string;
                 "disproof"?: string;
-                "disproof_status"?: string;
+                "disproof_status"?: "holds" | "fails" | "not_checked";
                 "ended_at"?: (string) | null;
                 "episodes"?: number;
                 "evidence"?: Array<string>;
@@ -118513,7 +118528,7 @@ export interface operations {
                 "limitations"?: Array<string>;
                 "next_steps"?: Array<{
                   "connection_id"?: string;
-                  "kind": string;
+                  "kind": "check" | "link" | "fix";
                   "provider"?: string;
                   "text": string;
                   "url"?: string;
@@ -118535,7 +118550,7 @@ export interface operations {
                 "window_end"?: (string) | null;
               }) | null;
               "unexplained_target_count"?: number;
-              "validity"?: string;
+              "validity"?: "valid" | "suspect" | "invalid" | "unknown";
             }) | null;
             "root_cause_view"?: ({
               "acceptance"?: string;
@@ -118616,7 +118631,7 @@ export interface operations {
                   "required"?: boolean;
                   "state"?: string;
                 }>;
-                "status": string;
+                "status": "complete" | "partial" | "missing" | "not_used";
               }>;
               "coverage_guidance"?: Array<{
                 "suggestions": Array<string>;
@@ -118648,7 +118663,7 @@ export interface operations {
                 "contradicting"?: Array<string>;
                 "detail"?: string;
                 "disproof"?: string;
-                "disproof_status"?: string;
+                "disproof_status"?: "holds" | "fails" | "not_checked";
                 "ended_at"?: (string) | null;
                 "episodes"?: number;
                 "evidence"?: Array<string>;
@@ -118659,7 +118674,7 @@ export interface operations {
                 "limitations"?: Array<string>;
                 "next_steps"?: Array<{
                   "connection_id"?: string;
-                  "kind": string;
+                  "kind": "check" | "link" | "fix";
                   "provider"?: string;
                   "text": string;
                   "url"?: string;
@@ -118685,7 +118700,7 @@ export interface operations {
               "narrative"?: ({
                 "claims": Array<{
                   "hypothesis_id"?: string;
-                  "kind": string;
+                  "kind": "what" | "when" | "magnitude" | "affected" | "certainty" | "ruled_out" | "next_check" | "missing";
                   "references"?: Array<string>;
                   "text": string;
                   "values"?: Array<{
@@ -118698,7 +118713,7 @@ export interface operations {
                   }>;
                 }>;
                 "headline": string;
-                "template": string;
+                "template": "supported" | "no_supported_hypothesis" | "no_symptom" | "insufficient_evidence";
                 "version": string;
               }) | null;
               "next_actions"?: Array<string>;
@@ -118713,7 +118728,7 @@ export interface operations {
               "outcome": string;
               "revision"?: number;
               "schema_version": string;
-              "source": string;
+              "source": "v1" | "v2";
               "summary": string;
               "targets"?: Array<{
                 "findings": Array<string>;
@@ -119348,7 +119363,7 @@ export interface operations {
                 "wait_count": number;
                 "wait_total_ns": number;
               }>;
-              "verdict": string;
+              "verdict": "valid" | "suspect" | "invalid" | "unknown";
               "windows": Array<{
                 "end": string;
                 "findings": Array<{
@@ -119360,7 +119375,7 @@ export interface operations {
                   "value": number;
                 }>;
                 "start": string;
-                "verdict": string;
+                "verdict": "valid" | "suspect" | "invalid" | "unknown";
               }>;
             }) | null;
             "verdict"?: ({
@@ -151026,7 +151041,7 @@ export interface operations {
               "superseded_at"?: (string) | null;
               "text": string;
               "title"?: string;
-              "verdict": string;
+              "verdict": "confirmed" | "rejected" | "actual_cause";
             }>;
           };
         };
@@ -182586,8 +182601,8 @@ export interface operations {
                 "enrich"?: boolean;
                 "gain": number;
                 "impact"?: Array<{
-                  "after"?: string;
-                  "before"?: string;
+                  "after"?: "high" | "medium" | "low";
+                  "before"?: "high" | "medium" | "low";
                   "connects"?: boolean;
                   "hypothesis_id": string;
                   "signature": string;
@@ -182607,8 +182622,8 @@ export interface operations {
               "enrich"?: boolean;
               "gain": number;
               "impact"?: Array<{
-                "after"?: string;
-                "before"?: string;
+                "after"?: "high" | "medium" | "low";
+                "before"?: "high" | "medium" | "low";
                 "connects"?: boolean;
                 "hypothesis_id": string;
                 "signature": string;

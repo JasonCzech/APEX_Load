@@ -273,8 +273,11 @@ type RCAAnalysisResponse struct {
 	// View is the completed assessment as every report presents it, its
 	// narrative included, and the commits of a changed build, which reports
 	// leave out; it is made for the response too.
-	View  *ReportRootCause `json:"view,omitempty"`
-	Error string           `json:"error,omitempty"`
+	View *ReportRootCause `json:"view,omitempty"`
+	// LinkProblems name the run's connections with a link template that no longer
+	// fits them, whose links are left out.
+	LinkProblems []RunLinkProblem `json:"link_problems,omitempty"`
+	Error        string           `json:"error,omitempty"`
 	// Presented says whether the project presents v2 in Summary,
 	// Diagnostics and reports.
 	Presented bool `json:"presented"`
@@ -818,10 +821,13 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 		return nil, false, &rcaRequestError{Status: http.StatusConflict, Message: err.Error()}
 	}
 	if err != nil {
-		return nil, false, &rcaRequestError{Status: http.StatusServiceUnavailable, Message: "failed to queue root-cause analysis"}
+		return nil, false, &rcaRequestError{Status: http.StatusServiceUnavailable, Message: rcaQueueFailedText}
 	}
 	return analysis, created, nil
 }
+
+// rcaQueueFailedText says that storage did not take an analysis.
+const rcaQueueFailedText = "the analysis was not started: the controller could not save it just now. Try again"
 
 // rcaQueueErrorStatus maps a queueRCAAnalysis error to its HTTP status.
 func rcaQueueErrorStatus(err error) (int, string) {
@@ -832,7 +838,7 @@ func rcaQueueErrorStatus(err error) (int, string) {
 	case errors.As(err, &refused):
 		return refused.Status, refused.Message
 	}
-	return http.StatusServiceUnavailable, "failed to queue root-cause analysis"
+	return http.StatusServiceUnavailable, rcaQueueFailedText
 }
 
 // handleCreateRCAAnalysis queues an analysis of the run's archive, or returns
@@ -1284,7 +1290,7 @@ func (s *Server) handleCancelRCAAnalysis(w http.ResponseWriter, r *http.Request)
 	store := s.store.(storage.RCAStore)
 	cancelled, err := store.CancelRCAAnalysis(analysis.ProjectID, analysis.TestID, analysis.ID, time.Now())
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "failed to cancel root-cause analysis")
+		writeError(w, http.StatusServiceUnavailable, "the controller could not save that just now. Try again")
 		return
 	}
 	if !cancelled {
@@ -2243,7 +2249,7 @@ func (s *Server) rcaBaselineEvidence(ctx context.Context, b *rcaBaselineArchive,
 // that evidence was missing or cut, so they do not make the detection
 // coverage partial.
 var rcaInformationalDetectionLimitations = map[string]bool{limitationActionsJudged: true, limitationCumulativeSeriesRated: true, limitationActionDetailCut: true, limitationDependencyDetailCut: true, limitationRowWindowsWidened: true, rca.LimitationSeriesCoarsened: true,
-	limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true, limitationMetricSemanticsKeywordOnly: true, limitationMetricSemanticsOverrideConflict: true, limitationMetricSemanticsBoundUnit: true,
+	limitationErrorClassSeriesCut: true, limitationGeneratorFailures: true, limitationMetricSemanticsKeywordOnly: true, limitationMetricSemanticsOverrideConflict: true, limitationMetricSemanticsBoundUnit: true, limitationMetricSemanticsUnmatched: true,
 	// The provider_events row says these.
 	limitationProviderEventsCut: true, limitationProviderEventSample: true, limitationGeneratorMetricsMissing: true,
 	limitationByteEvidenceMissing: true, limitationConnectionClassUnknown: true, limitationBrokerEntityUnmatched: true, limitationDatabaseUnresolved: true,

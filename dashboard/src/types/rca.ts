@@ -416,7 +416,7 @@ export interface RcaMetricKindDefinition {
   source_id: string
   metric: string
   kind: string
-  polarity?: string
+  polarity?: 'higher_is_worse' | 'lower_is_worse' | 'neutral'
   bound?: number
   unit?: string
 }
@@ -821,6 +821,8 @@ export interface RcaAnalysisResponse {
   device_media_expired?: boolean
   device_media_expires_at?: string
   device_evidence_restricted?: boolean
+  // Connections whose saved link template no longer works, so they give no links.
+  link_problems?: { provider: string; connection_id: string; reason: string }[]
 }
 
 // RcaDeviceMoment is a device session and the anomaly it is shown for.
@@ -1096,11 +1098,19 @@ export interface ReportRootCauseHypothesis {
   owner?: string
   limitations?: string[]
   evidence?: string[]
-  // onset is the earliest symptom's start (the earliest cause's when no
-  // symptom is recorded); window_end the latest end among them.
+  // onset is when onset_symptom, the symptom the confidence is for, first began;
+  // window_end when the last of all its symptoms and causes ended.
   onset?: string
   onset_uncertainty_ms?: number
+  onset_symptom?: string
   window_end?: string
+  // episodes is how often onset_symptom came, absent for once; recovery says
+  // whether it had recovered in the end, and ended_at when that was.
+  episodes?: number
+  recovery?: string
+  ended_at?: string
+  // It is where the symptom's own requests changed; what caused it is not known.
+  place_only?: boolean
   // Nothing began at onset: it already differed from the baseline run when its
   // load level was first judged.
   changed_throughout?: boolean

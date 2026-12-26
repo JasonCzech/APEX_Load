@@ -410,9 +410,29 @@ func (s *Server) runLinkConnections(test *ManagedTest) ([]runLinkConnection, err
 	return out, nil
 }
 
+// RunLinkProblem says why a run's connection has fewer links than it is set up
+// for: a template that no longer fits it.
+type RunLinkProblem struct {
+	Provider     string `json:"provider"`
+	ConnectionID string `json:"connection_id"`
+	Reason       string `json:"reason"`
+}
+
+// runLinkProblems are the connections with a template compileRunLinkTargets
+// leaves out.
+func runLinkProblems(connections []runLinkConnection) []RunLinkProblem {
+	var out []RunLinkProblem
+	for _, c := range connections {
+		if err := validateConnectionLinkSettings(c.target, c.settings); err != nil {
+			out = append(out, RunLinkProblem{Provider: c.provider, ConnectionID: c.connectionID, Reason: err.Error()})
+		}
+	}
+	return out
+}
+
 // compileRunLinkTargets compiles one template of each of a run's
 // connections; a connection without that template, or whose saved template
-// no longer fits its hosts, has no links.
+// no longer fits its hosts, has no links (runLinkProblems).
 func compileRunLinkTargets(connections []runLinkConnection, template func(runLinkConnection) string) []traceLinkTarget {
 	var out []traceLinkTarget
 	for _, connection := range connections {

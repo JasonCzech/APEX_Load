@@ -128,13 +128,14 @@ func settleSampledBucket(s *rca.Series) {
 
 // collected is what a collector's point measures, and its series' role.
 func (m *rcaMetricSemantics) collected(pack string, point analysis.MetricPoint) (signatures.Semantics, string) {
+	key := sourceMetric{point.Source, point.MetricName}
 	if pack == packGoRuntime {
+		m.decision(key)
 		// Whatever a decision calls it, it is of the collector agent.
 		entry, _ := metricsemantics.Lookup(metricsemantics.Collector, pack+"/"+point.MetricName)
 		semantics, _ := typedSemantics(entry, point.Unit)
 		return semantics, rca.RoleContext
 	}
-	key := sourceMetric{point.Source, point.MetricName}
 	var entry metricsemantics.Entry
 	var found bool
 	switch namespace := collectorPacks[pack].namespace; namespace {

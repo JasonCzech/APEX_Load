@@ -508,6 +508,10 @@ without links and with `links_unavailable`.
   validated like the others and has no default. An analysis's response offers it
   among a hypothesis's next steps for the entities its evidence measured, beside
   the window link, when the run used one connection of that provider.
+- **Settings that no longer fit.** Saved settings are checked again whenever links
+  are made, so a template that no longer fits its connection, for example after the
+  connection's address changed, gives none. An analysis's response names each such
+  connection of the run, with the reason, in `link_problems`, and the panel says so.
 - **Budget.** Link settings are one definition per connection and do not count
   toward the project's 1000 mappings and comparisons. They outlive a deleted
   connection unused, since connection IDs are never reused.

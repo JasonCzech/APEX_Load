@@ -240,7 +240,8 @@ func (p rcaPlan) steps(links ...ReportNextStep) []ReportNextStep {
 // what they are about in the run's monitoring products, for this response alone:
 // a monitored entity where the connection has a template for one, and the
 // hypothesis's window. Links are secondary, so an analysis is shown without them
-// when the link settings cannot be read.
+// when the link settings cannot be read, and it says which connection's template
+// gives none.
 func (s *Server) attachRCANextStepLinks(testID string, out *RCAAnalysisResponse) {
 	if out.Assessment == nil || out.View == nil || len(out.View.Hypotheses) == 0 {
 		return
@@ -254,6 +255,7 @@ func (s *Server) attachRCANextStepLinks(testID string, out *RCAAnalysisResponse)
 		slog.Warn("root-cause next-step links unavailable", "test_id", testID, "error", err)
 		return
 	}
+	out.LinkProblems = runLinkProblems(connections)
 	windows := compileRunLinkTargets(connections, func(c runLinkConnection) string { return c.target.windowTemplate(c.settings) })
 	entities := compileRunLinkTargets(connections, func(c runLinkConnection) string { return c.settings.EntityTemplate })
 	if len(windows)+len(entities) == 0 {

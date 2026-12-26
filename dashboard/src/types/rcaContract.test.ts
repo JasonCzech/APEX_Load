@@ -4,7 +4,7 @@ import type { IsUntypedJsonObject, RequiredKeysOf } from './contractGuards'
 import type { JsonRequestBody, JsonSuccessResponseBody } from './generated/openapi'
 import type {
   RcaAcceptCauseRequest, RcaAcceptedCause, RcaAnalysisResponse, RcaAnalystVerdict, RcaCritique, RcaHistory, RcaHypothesisCharts,
-  RcaMappingCandidates, RcaMetricKindDecision, ReportRootCauseSummary, RcaRevisionDiff, RcaVerdictRequest, RcaWindowLinks,
+  RcaMappingCandidates, RcaMappingDecision, RcaMetricKindDecision, ReportRootCauseSummary, RcaRevisionDiff, RcaVerdictRequest, RcaWindowLinks,
 } from './rca'
 
 // types/rca.ts is written by hand, and so is every fixture made of it. These
@@ -61,9 +61,8 @@ type Verdict = JsonSuccessResponseBody<'handleCreateRCAVerdict', '201'>
 type Accepted = JsonSuccessResponseBody<'handleAcceptRCACause', '200'>
 type Candidates = JsonSuccessResponseBody<'handleRCAMappingCandidates', '200'>
 type Summary = NonNullable<NonNullable<JsonSuccessResponseBody<'handleGetRunArchiveReport', '200'>>['root_cause_summary']>
-// The controller publishes one record for the definitions of every kind, and does
-// not say what a definition holds.
 type MetricKind = JsonSuccessResponseBody<'handleAnalysisDefinitions_22', '200'>
+type Mapping = JsonSuccessResponseBody<'handleAnalysisDefinitions_17', '200'>
 type VerdictBody = JsonRequestBody<'handleCreateRCAVerdict'>
 type AcceptBody = JsonRequestBody<'handleAcceptRCACause'>
 
@@ -94,7 +93,9 @@ describe('the dashboard root-cause types', () => {
     expectTypeOf<Mistyped<RcaAcceptCauseRequest, AcceptBody>>().toEqualTypeOf<never>()
     expectTypeOf<Mistyped<RcaMappingCandidates, Candidates>>().toEqualTypeOf<never>()
     expectTypeOf<Mistyped<ReportRootCauseSummary, Summary>>().toEqualTypeOf<never>()
-    expectTypeOf<Mistyped<RcaMetricKindDecision, MetricKind>>().toEqualTypeOf<never>()
+    // The form offers the kinds of RCA_METRIC_KINDS, which is generated.
+    expectTypeOf<Mistyped<RcaMetricKindDecision, MetricKind>>().toEqualTypeOf<'definition.kind'>()
+    expectTypeOf<Mistyped<RcaMappingDecision, Mapping>>().toEqualTypeOf<never>()
   })
 
   it('declare no field that the controller does not send', () => {
@@ -112,7 +113,8 @@ describe('the dashboard root-cause types', () => {
     expectTypeOf<Unsent<RcaMappingCandidates, Candidates>>().toEqualTypeOf<never>()
     expectTypeOf<Unsent<Candidates, RcaMappingCandidates>>().toEqualTypeOf<never>()
     expectTypeOf<Unsent<ReportRootCauseSummary, Summary>>().toEqualTypeOf<never>()
-    expectTypeOf<Unsent<Omit<RcaMetricKindDecision, 'definition'>, MetricKind>>().toEqualTypeOf<never>()
+    expectTypeOf<Unsent<RcaMetricKindDecision, MetricKind>>().toEqualTypeOf<never>()
+    expectTypeOf<Unsent<RcaMappingDecision, Mapping>>().toEqualTypeOf<never>()
   })
 
   it('do not count on a field that the controller may leave out', () => {

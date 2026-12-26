@@ -276,12 +276,32 @@ func TestRCAImportedRoleOfAnUnreadSeriesIsTheReadOnes(t *testing.T) {
 	} {
 		m := newRCAMetricSemantics(&RunArchiveManifest{}, decisions)
 		role := m.importedRole(c.source, c.metric, nil)
-		if limitations := m.limitations(); len(limitations) != 0 {
-			t.Errorf("%s/%s: %+v", c.source, c.metric, limitations)
+		for _, l := range m.limitations() {
+			if l.Code != limitationMetricSemanticsUnmatched || strings.Contains(l.Detail, c.source+"/"+c.metric) {
+				t.Errorf("%s/%s: %+v", c.source, c.metric, l)
+			}
 		}
 		if _, read := m.imported(c.source, c.metric, "", nil); role != c.role || read != c.role {
 			t.Errorf("%s/%s: unread %q, read %q, want %q", c.source, c.metric, role, read, c.role)
 		}
+	}
+}
+
+// A decision nothing in the run is about is named, with why when that is known.
+func TestRCAMetricDecisionsThatMatchNothingAreNamed(t *testing.T) {
+	decide := func(id, source, metric string) rcaMetricKind {
+		return rcaMetricKind{ID: id, rcaMetricKindDefinition: rcaMetricKindDefinition{SourceID: source, Metric: metric, Kind: signatures.KindPool}}
+	}
+	query := prometheus.Query{ID: "pool_busy", Name: "Pool in use", Unit: "%", Expression: "avg(x)"}
+	manifest := &RunArchiveManifest{MonitorCoverage: []RunMonitorCoverage{{SourceID: "prom", PrometheusSelection: &prometheus.Selection{Queries: []prometheus.Query{query}}}}}
+	m := newRCAMetricSemantics(manifest, []rcaMetricKind{decide("a", "prom", "Pool in use"), decide("b", "prom", "pool_busy"), decide("c", "prom", "gone"), decide("d", "other", "x"), decide("e", "csv", "unread"), decide("f", "agent", "heap")})
+	m.provider(analysis.MetricPoint{Source: "prom", MetricName: "Pool in use", Unit: "%", Provider: &analysis.ProviderMeasurement{QueryID: "pool_busy"}})
+	m.importedRole("csv", "unread", nil)
+	m.collected(packGoRuntime, analysis.MetricPoint{Source: "agent", MetricName: "heap"})
+	limitations := m.limitations()
+	want := "no series of this run is of the metrics these decisions name: other/x (nothing of this source was read), prom/gone, prom/pool_busy (the ID of a query whose metric is Pool in use); a decision is found by the source and the metric name that the run recorded"
+	if len(limitations) != 1 || limitations[0].Code != limitationMetricSemanticsUnmatched || limitations[0].Detail != want {
+		t.Fatalf("%+v", limitations)
 	}
 }
 
@@ -358,12 +378,12 @@ func TestRCAMetricKindDecisionsComeFirst(t *testing.T) {
 	if got, _, _ := promSemantics(size, nil, of("size", rcaMetricKindDefinition{Kind: metricsemantics.KindNone})); got.Metric != "prometheus_metric/hikaricp_connections_max" || got.Kind != "" {
 		t.Fatalf("a limit called nothing: %+v", got)
 	}
-	// A repeated decision no series was read by says nothing of this run.
+	// A repeated decision no series was read by is no conflict of this run.
 	other := decision("c", rcaMetricKindDefinition{Kind: signatures.KindGC})
 	other.Metric = "elsewhere"
 	again := other
 	again.ID = "d"
-	if _, _, m := promSemantics(shipped, nil, other, again); len(m.limitations()) != 0 {
+	if _, _, m := promSemantics(shipped, nil, other, again); limitationCodes(m.limitations()) != limitationMetricSemanticsUnmatched {
 		t.Fatalf("%v", m.limitations())
 	}
 }
