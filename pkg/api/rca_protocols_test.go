@@ -85,7 +85,7 @@ func TestRCAPageHostsOnSecondWindows(t *testing.T) {
 // is detail.
 func TestRCAProtocolSeries(t *testing.T) {
 	ptr := func(v float64) *float64 { return &v }
-	status := int32(4)
+	status, size, encoded := int32(4), int64(300), int64(400)
 	c := newTestProtocolCollector(600)
 	for i := range 6000 {
 		at := float64(i) / 10
@@ -102,7 +102,10 @@ func TestRCAProtocolSeries(t *testing.T) {
 		c.add(row("grpc", &protocol.ServerTelemetry{GRPC: unary}))
 		c.add(row("grpc", &protocol.ServerTelemetry{GRPC: stream}))
 		c.add(row("grpc", nil))
-		c.add(row("websocket", &protocol.ServerTelemetry{WebSocket: &protocol.WebSocketDiagnostics{Operation: "ws_send", WriteWaitMs: ptr(1), HandshakeMs: ptr(30), PingRTTMs: []float64{4, 6}}}))
+		c.add(row("websocket", &protocol.ServerTelemetry{WebSocket: &protocol.WebSocketDiagnostics{Operation: "ws_send", WriteWaitMs: ptr(1), HandshakeMs: ptr(30), PingRTTMs: []float64{4, 6}, Reconnects: int64(i % 2)}}))
+		java := &protocol.JavaHTTPDiagnostics{Version: 1, Mode: "embedded_opaque_bytes", InputState: "decoded", RequestEncodedBytes: 400, RequestDecodedBytes: &size, PreparedRequestBodyBytes: &size, AppliedRequestCompression: "none",
+			ResponseState: "complete", ResponseRetainedBytes: &size, ResponseBase64Bytes: &encoded, Base64DecodeMs: ptr(2), Base64EncodeMs: ptr(3), EnclosingMs: 45, ObjectFootprint: "unavailable_embedded_opaque_bytes"}
+		c.add(row("java_http", &protocol.ServerTelemetry{JavaHTTP: java}))
 		c.add(row("database", nil))
 	}
 	causes, detail, limitations := c.series()
@@ -116,6 +119,9 @@ func TestRCAProtocolSeries(t *testing.T) {
 		"dependency/websocket:svc.local:9000/websocket/handshake_ms":  {30, signatures.KindConnect},
 		"dependency/websocket:svc.local:9000/websocket/ping_rtt_ms":   {5, signatures.KindDownstreamLatency},
 		"dependency/websocket:svc.local:9000/websocket/write_wait_ms": {1, signatures.KindDownstreamLatency},
+		"dependency/websocket:svc.local:9000/websocket/reconnects":    {50, ""},
+		"dependency/java_http:svc.local:9000/java_http/enclosing_ms":  {45, signatures.KindDownstreamLatency},
+		"dependency/java_http:svc.local:9000/java_http/encoding_ms":   {5, ""},
 		"dependency/database:svc.local:9000/database/query_ms":        {20, signatures.KindDownstreamLatency},
 		"dependency/grpc:svc.local:9000/grpc/deadline_exceeded_rate":  {10, ""},
 	} {
@@ -124,7 +130,7 @@ func TestRCAProtocolSeries(t *testing.T) {
 			t.Errorf("%s: %+v", id, s)
 		}
 	}
-	if len(causes) != 6 || len(detail) != 1 || len(limitations) > 0 {
+	if len(causes) != 7 || len(detail) != 3 || len(limitations) > 0 {
 		t.Fatalf("%d causes, %d detail, %+v", len(causes), len(detail), limitations)
 	}
 }

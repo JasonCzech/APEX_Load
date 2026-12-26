@@ -10,6 +10,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -195,6 +196,44 @@ func TestAnalyzeWithFollowsItsParams(t *testing.T) {
 				t.Error("so is the engine's name")
 			}
 		})
+	}
+}
+
+// Each value of Params alone changes the engine's name: one added to a struct and
+// kept out of the fingerprint fails here.
+func TestEveryParamIsInTheFingerprint(t *testing.T) {
+	usual := ScoringFingerprint()
+	changed := 0
+	var walk func(name string, at func(*Params) reflect.Value)
+	walk = func(name string, at func(*Params) reflect.Value) {
+		p := DefaultParams
+		switch v := at(&p); v.Kind() {
+		case reflect.Struct:
+			for i := range v.NumField() {
+				if v.Type().Field(i).IsExported() {
+					walk(name+"."+v.Type().Field(i).Name, func(p *Params) reflect.Value { return at(p).Field(i) })
+				}
+			}
+			return
+		case reflect.Float64:
+			v.SetFloat(v.Float() + 0.125)
+		case reflect.Int, reflect.Int64:
+			v.SetInt(v.Int() + 1)
+		case reflect.String:
+			v.SetString(v.String() + "x")
+		case reflect.Bool:
+			v.SetBool(!v.Bool())
+		default:
+			t.Fatalf("%s is a %s: say how to change it", name, v.Kind())
+		}
+		changed++
+		if p.ScoringFingerprint() == usual {
+			t.Errorf("%s is not in the fingerprint", name)
+		}
+	}
+	walk("Params", func(p *Params) reflect.Value { return reflect.ValueOf(p).Elem() })
+	if changed < 60 {
+		t.Fatalf("only %d values were changed", changed)
 	}
 }
 

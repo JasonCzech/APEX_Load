@@ -119,6 +119,16 @@ func TestRCADeviceAppChanges(t *testing.T) {
 	}
 }
 
+// The key of a device group's workload is what it was before app builds were
+// recorded, so runs from before then stay comparable: any change of these bytes is
+// a new version of the key.
+func TestDeviceWorkloadKeyStaysAsItWas(t *testing.T) {
+	raw, _ := json.Marshal(comparisonWorkloadKey(&baselineComparisonRun{manifest: appBuildManifest("bs://a", shopApp("4.2.0", "120", deviceprovider.AppSourceDevice))}, nil, ""))
+	if want := `{"version":1,"source":"frozen","groups":{"api":{"arrival_model":"closed","unit":"vusers","levels":[1],"script_digest":"v1:a","flow_digest":"v1:a"},"phones":{"arrival_model":"closed","unit":"vusers","levels":[1],"script_digest":"v1:a","flow_digest":"v1:a"}},"runtime_digest":"v1:a9a63b0f9fcc138f685636e72a1d006cf8bacc521b8fe5490cd8b9a69ea72203"}`; string(raw) != want {
+		t.Fatalf("%s\nwant %s", raw, want)
+	}
+}
+
 // Network conditions shape what the load generator sends, so they are context
 // for a group whose phones have a link of their own.
 func TestRCANetworkPresetIsContextForDevices(t *testing.T) {

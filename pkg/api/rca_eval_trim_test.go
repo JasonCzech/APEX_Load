@@ -56,3 +56,18 @@ func TestRCATrimCountsTheHypothesesItCuts(t *testing.T) {
 		t.Fatal("the stored assessment changed")
 	}
 }
+
+// Verdicts restate what was judged, so they are cut before any evidence: those of
+// the smallest symptoms first, and no hypothesis goes with them.
+func TestTrimRCACutsVerdictsBeforeHypotheses(t *testing.T) {
+	a := rca.Assessment{Anomalies: []rca.Anomaly{{ID: "s1"}}, Hypotheses: []rca.Hypothesis{{ID: "h1", Symptoms: []string{"s1"}}, {ID: "h2", Symptoms: []string{"s1"}}},
+		Verdicts: []rca.SymptomVerdicts{{Symptom: "s1"}, {Symptom: "s2"}, {Symptom: "s3"}, {Symptom: "s4"}}}
+	for _, left := range []int{2, 0} {
+		if !trimRCAAssessment(&a, func() bool { return len(a.Verdicts) <= left }) || len(a.Verdicts) != left || len(a.Hypotheses) != 2 || len(a.Anomalies) != 1 {
+			t.Fatalf("%d: %+v", left, a)
+		}
+		if left > 0 && (a.Verdicts[0].Symptom != "s1" || a.Verdicts[1].Symptom != "s2") {
+			t.Fatalf("%+v", a.Verdicts)
+		}
+	}
+}

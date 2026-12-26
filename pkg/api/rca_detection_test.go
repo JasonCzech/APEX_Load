@@ -631,6 +631,34 @@ func TestRCAInstantCounterIsCumulative(t *testing.T) {
 			t.Fatalf("%+v", rated.Points)
 		}
 	}
+	// Detection finds nothing in it, and one change where it counts twice as fast.
+	for faster, want := range map[int]int{1: 0, 2: 1} {
+		series.Points = nil
+		total, last := 0, 0
+		for i := range 121 {
+			at := 30*i + []int{0, 2, -1}[i%3]
+			if rate := 10 * (at - last); i > 60 {
+				total += faster * rate
+			} else {
+				total += rate
+			}
+			last = at
+			series.Points = append(series.Points, rca.SeriesPoint{At: exemplarFixtureStart.Add(time.Duration(at) * time.Second), Value: float64(total), Valid: true})
+		}
+		rated, ok := rateCumulativeSeries(series)
+		if !ok {
+			t.Fatal("not rated")
+		}
+		anomalies, _, _ := rca.Detect(rca.DetectionInput{Series: []rca.Series{rated}, Levels: []rca.LoadLevel{{Start: exemplarFixtureStart, End: exemplarFixtureStart.Add(time.Hour + time.Minute), VUsers: 10}}}, rca.DefaultDetectParams, nil)
+		if len(anomalies) != want {
+			t.Errorf("counting %d times as fast from the middle: %+v", faster, anomalies)
+		}
+		for _, a := range anomalies {
+			if a.Direction != rca.DirectionIncrease || a.Onset.Sub(exemplarFixtureStart.Add(30*time.Minute)).Abs() > time.Minute || a.FDRRejected {
+				t.Errorf("%+v", a)
+			}
+		}
+	}
 }
 
 func TestRCASeriesReaderCoarsensLongSeries(t *testing.T) {

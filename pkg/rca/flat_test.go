@@ -50,7 +50,7 @@ func TestOnlyAJudgedUnmovedIndicatorStayedFlat(t *testing.T) {
 		late.markSpan(ScopeTime, s.ID, detectStart, detectStart.Add(time.Minute))
 	}
 	unjudged := cpuVerdict(t, late)
-	if unjudged.Verdict != signatures.Contradicted && unjudged.Verdict != signatures.MissingEvidence {
+	if unjudged.Verdict != signatures.MissingEvidence || unjudged.Score != 0 {
 		t.Fatalf("unjudged: %+v", unjudged)
 	}
 	if strings.Contains(strings.Join(unjudged.Reasons, " "), "stayed within") {
