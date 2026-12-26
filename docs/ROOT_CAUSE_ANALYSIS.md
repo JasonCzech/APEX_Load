@@ -2522,7 +2522,7 @@ summary's view lists its own findings the same way, with no hypothesis.
 | `POST /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/cancel` | Editor | The cancelled analysis; 409 when it already ended |
 | `GET /api/v1/tests/{id}/archive/root-cause/v2` | Viewer | The latest completed analysis, or `{"state":"none"}` |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/bundle` | Viewer | `apexload.rca_bundle.v2`: the assessment (with its coverage and limitations), the evidence excerpts its reference IDs name and the evidence revision's inventory, at most 256 KiB, or `max_bytes`, from 32,768 to 262,144, where a client needs it smaller (`truncated` when something was cut) |
-| `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/charts?hypothesis=` | Viewer | `{analysis_id, charts[]}`: the charts of the leading hypotheses, or of the one named (see Evidence charts); no chart when that one has none, 404 when the analysis has no such hypothesis, 409 until the analysis completes |
+| `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/charts?hypothesis=` | Viewer | `{analysis_id, charts[]}`: the charts of the leading hypotheses, or of the one named (see Evidence charts), or with `unexplained` that of what no hypothesis explains; no chart when that one has none, 404 when the analysis has no such hypothesis or leaves nothing unexplained, 409 until the analysis completes |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/handoff?hypothesis=&format=markdown\|json` | Viewer | One hypothesis (the leading one unless named) as a ticket, in Markdown or as `apexload.rca_handoff.v1` JSON (see Tickets below); 404 without such a hypothesis, 409 until the analysis completes |
 | `GET /api/v1/tests/{id}/archive/root-cause/analyses/{analysis_id}/diff?against=` | Viewer | `apexload.rca_revision_diff.v1`: what differs from another analysis of the run, by default the one completed before it (see History below), and `revisions`, the others it can be compared with; 404 for an unknown `against`, 409 until both have completed |
 | `GET /api/v1/projects/{id}/scenarios/{scenario_id}/root-cause/history?run=&limit=` | Viewer | `apexload.rca_history.v1`: what the analyses of the scenario's runs found, the newest run first (10 unless `limit` says, at most 50; `truncated` when the scenario has older ones, or analyses not read into the history yet, before which a cause may have been found first), as of `run` when named (see History below) |
@@ -2760,8 +2760,10 @@ summary's view lists its own findings the same way, with no hypothesis.
 - **Hand-offs.** An editor can record a hypothesis as a finding of the
   current report audience (generated evidence an analyst adopts; the
   generated section is never edited), with the severity and the text of its
-  impact (critical becomes `major`, the highest a finding has). They can also add it to the run timeline's
-  annotations at its earliest symptom onset, or open a test note drafted
+  impact (critical becomes `major`, the highest a finding has), and with what the
+  analysis does not claim of it: that the cause is only a place, or that what it explains
+  was there from the first reading. They can also add it to the run timeline's
+  annotations at the onset every surface states, or open a test note drafted
   from it with its link.
 - **Where it shows.** Every archive report response, single and batch,
   carries `root_cause_summary`: whether the project presents root cause, the
@@ -2806,13 +2808,16 @@ summary's view lists its own findings the same way, with no hypothesis.
   was first judged is said to have differed since then, not to have begun.
   Devices are named among what is affected: those that missed a target most, and
   those the cause was measured on. What was trimmed from an assessment is said to
-  be missing, never named by its ID. `magnitude` gives what the symptom was and
+  be missing, never named by its ID. The leading hypothesis is the best ranked one, or,
+  when its disproof check was met, an equally supported one whose was not. One place chooses it
+  (`rcaLeadingFirst`), and the narrative, every report, the Executive headline, the
+  panel, the CI answer and the notifications put it first, with its own rank. `magnitude` gives what the symptom was and
   became, how far past its limits it was, and the impact's severity and why;
   `affected` gives the reach. The narrative is built on each read and is not
   stored, so it is in no engine version and older analyses have it too; the
-  dataset bundle does not carry it. Its times are in UTC in the API, the CSV and
-  PowerPoint; a value's `text` is how the claim writes its moment, which the
-  dashboard and the documents replace with their own zone's. `certainty` says
+  dataset bundle does not carry it. Its times are in UTC in the API and the CSV;
+  a value's `text` is how the claim writes its moment, which the dashboard, the
+  documents and PowerPoint replace with their own zone's. `certainty` says
   whether what would disprove a leading hypothesis was found; when that was not
   checked, `next_check` says what to look for and why it is open, followed by the
   playbook's checks (one for each of several leads) and what would connect the
@@ -2829,7 +2834,9 @@ summary's view lists its own findings the same way, with no hypothesis.
   uncertainty and its confidence reasons in every format. The onset is when the
   symptom the confidence is for (`onset_symptom`) first changed. When it came and went,
   `episodes` counts how often, `recovery` says whether it had recovered the last time
-  and `ended_at` when it was last seen changed. One place works these out
+  and `ended_at` when it was last seen changed. A change that had not recovered when its
+  load level ended is one with the next only when that began within a minute, twice the
+  time a level is given to settle. One place works these out
   (`pkg/api/rca_course.go`), so the narrative, the chart captions, the CI line, the
   hand-off and every export state the same onset and the same recovery; the CSV and the
   ZIP's hypotheses table hold them, with the end of its window, and new
@@ -2846,7 +2853,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   tables only. The Executive profile (`root_cause_detail: decision`) says in every
   format the headline, the decision needed, the run's validity and acceptance, how
   many causes were considered, and the leading hypothesis's title, confidence,
-  impact, chart, onset, recovery, first next step and likely owner; no evidence,
+  impact, chart, onset, recovery, first next step and likely owner, and whether it is
+  only a place or its disproof check was met; no evidence,
   locator, identifier or z-score is in it, and a chart calls a provider's metric what
   the monitoring measured. The same finding is the first of the report's top risks and
   is in its review summary. Of a run
@@ -3027,11 +3035,12 @@ summary's view lists its own findings the same way, with no hypothesis.
   baseline run when its load level was first judged, so no onset is drawn. `load_steps` say when the load changed. A series with
   `flat` is an indicator of the same cause that was judged from when the cause
   began until the symptom ended and did not move; it is drawn for contrast and
-  does not lower the confidence. The panel, HTML, light HTML, PDF, Word and
-  PowerPoint draw one panel per series on one time axis, each on its own
+  does not lower the confidence. The panel, for a hypothesis that is investigated, and
+  HTML, light HTML, PDF, Word and PowerPoint draw one panel per series on one time axis, each on its own
   scale, for the hypotheses the report profile shows. A chart whose scale does not
   start at 0 says where it starts. What no hypothesis explains is drawn after
-  them; the Executive report draws it when there is no hypothesis. An analysis stored
+  them in the reports, and in the Executive report when there is no hypothesis. The
+  panel lists it in words only. An analysis stored
   before `archive.18` is drawn from its excerpts, marked `sampled`, in steps wide
   enough for each to hold a sample, for a sample says nothing of the time after it. When an
   analysis is too large to store, its charts are cut before its excerpts.
