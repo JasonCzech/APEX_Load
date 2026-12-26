@@ -39,10 +39,11 @@ function isRefusal(error: unknown): boolean {
  * the controller lets them go. A controller that did not drive the run cannot
  * say whether they are gone, so it is asked again for as long as they are kept.
  */
-export function useProvisionalReadings({ testId, status, startedAt, streamed, streamEpoch = 0 }: {
+export function useProvisionalReadings({ testId, status, startedAt, endedAt, streamed, streamEpoch = 0 }: {
   testId?: string
   status?: string
   startedAt?: string
+  endedAt?: string
   streamed?: ProvisionalReading
   streamEpoch?: number
 }): ProvisionalReadings {
@@ -52,6 +53,12 @@ export function useProvisionalReadings({ testId, status, startedAt, streamed, st
   const [held, setHeld] = useState<Held>(NOTHING)
   const streamedRef = useRef(streamed)
   streamedRef.current = streamed
+  // When the run ended, as this page first saw it: a stream that reconnects reads
+  // again, and does not start the time over.
+  const endedRef = useRef({ run: '', at: 0 })
+  if (ended && endedRef.current.run !== run) endedRef.current = { run, at: Date.now() }
+  const reportedEnd = useRef(NaN)
+  reportedEnd.current = Date.parse(endedAt ?? '')
   const shownRef = useRef(false)
   shownRef.current = held.run === run && held.readings.length > 0
 
@@ -72,7 +79,6 @@ export function useProvisionalReadings({ testId, status, startedAt, streamed, st
     let tries = 0
     let askedAt = 0
     let hadSome = false
-    const since = Date.now()
     let timer: ReturnType<typeof setTimeout> | undefined
     let controller: AbortController | undefined
 
@@ -93,7 +99,7 @@ export function useProvisionalReadings({ testId, status, startedAt, streamed, st
         if (signal.aborted) return
         const elsewhere = answer.reason === 'not_held_here'
         // Nobody can still have an ended run's readings after that.
-        const expired = ended && Date.now() - since >= PROVISIONAL_KEPT_MS
+        const expired = ended && Date.now() - Math.min(endedRef.current.at, Number.isFinite(reportedEnd.current) ? reportedEnd.current : Infinity) >= PROVISIONAL_KEPT_MS
         const gone = answer.reason === 'disabled' || answer.reason === 'replaced' || (elsewhere && expired)
         const readings = gone ? [] : (answer.readings ?? []).flatMap(value => parseProvisionalReading(value, testId) ?? [])
         const none = ended && !elsewhere && !gone && readings.length === 0

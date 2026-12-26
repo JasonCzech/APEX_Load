@@ -12,7 +12,7 @@ vi.mock('../hooks/api/useProvisionalReadingApi', () => ({ fetchProvisionalReadin
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const answer = (reason: string | undefined, readings: ProvisionalReading[] = []): ProvisionalReadingsResponse =>
+const answer = (reason: ProvisionalReadingsResponse['reason'], readings: ProvisionalReading[] = []): ProvisionalReadingsResponse =>
   ({ schema_version: 'apexload.root_cause_provisional.v1', available: readings.length > 0, reason, readings })
 const second = reading({ sequence: 2, level: { ...reading().level, start: '2026-12-20T10:05:00Z', end: '2026-12-20T10:08:00Z' }, computed_at: '2026-12-20T10:08:02Z' })
 
@@ -173,6 +173,24 @@ describe('useProvisionalReadings', () => {
     const asked = fetchMock.mock.calls.length
     await wait(600_000)
     expect(fetchMock).toHaveBeenCalledTimes(asked)
+  })
+
+  it('counts that time from the end of the run, however often the stream reconnects', async () => {
+    fetchMock.mockResolvedValue(answer('not_held_here'))
+    await render({ streamed: reading() })
+    await render({ streamed: reading(), status: 'COMPLETE' })
+    await wait(PROVISIONAL_KEPT_MS / 2)
+    await render({ streamed: reading(), status: 'COMPLETE', streamEpoch: 1 })
+    expect(sequences()).toEqual([1])
+    await wait(PROVISIONAL_KEPT_MS / 2 + PROVISIONAL_MAX_RETRY_MS)
+    expect(latest.readings).toEqual([])
+  })
+
+  it('knows that a run that ended long ago has none', async () => {
+    fetchMock.mockResolvedValue(answer('not_held_here'))
+    await render({ streamed: reading() })
+    await render({ streamed: reading(), status: 'COMPLETE', endedAt: new Date(Date.now() - PROVISIONAL_KEPT_MS).toISOString() })
+    expect(latest.readings).toEqual([])
   })
 
   it('does not call an analysis that was already there a replacement', async () => {
