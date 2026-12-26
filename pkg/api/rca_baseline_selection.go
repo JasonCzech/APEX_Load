@@ -86,7 +86,6 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 	}
 	query := storage.BrowserBaselineCandidateQuery{ProjectID: project, ApplicationID: current.ApplicationID, ScenarioID: current.ScenarioID, CurrentTestID: testID, Limit: storage.MaxBrowserBaselineCandidatePage}
 	var inventory []rca.BrowserSelectionCandidate
-	completed := map[string]time.Time{}
 	more := true
 	for more && len(inventory) < rca.MaxBaselineInventory {
 		var page []storage.BrowserBaselineCandidate
@@ -95,7 +94,6 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 		}
 		for _, c := range page {
 			inventory = append(inventory, rca.BrowserSelectionCandidate{TestID: c.TestID, CompletedAt: c.CompletedAt})
-			completed[c.TestID] = c.CompletedAt
 		}
 		if len(page) == 0 {
 			break
@@ -189,10 +187,6 @@ func (s *Server) selectRCARunBaseline(ctx context.Context, project, testID strin
 			if selection.Status == rca.BaselineNoneQualified {
 				selection.Status, selection.Reasons = rca.BaselineSelectionIncomplete, []string{rca.ReasonArchiveUnreadable}
 			}
-			// One that comes before the run chosen may be the better baseline.
-			if selection.Status == rca.BaselineSelected && (selection.Acceptance != rca.AcceptancePassed || completed[r.TestID].After(completed[selection.SelectedTestID])) {
-				selection.Reasons = []string{rca.ReasonArchiveUnreadable}
-			}
 		}
 	}
 	return selection, nil
@@ -220,9 +214,10 @@ func environmentsDiffer(a, b string) bool {
 // chosenRCABaseline is the receipt an earlier analysis of the same archive was
 // given, nil when none was. A request that names no baseline, or that one, is
 // about the same comparison, so it is not left without it. A selection that could
-// not complete, that could not read a run it may have preferred, or that was made
-// for the archive as it was before, is not kept to: tried says there was one, and
-// that it may be made again.
+// not complete, or that was made for the archive as it was before, is not kept to:
+// tried says there was one, and that it may be made again. One that chose a run is
+// kept to even if it could not read another it may have preferred: selecting again
+// could lose the comparison there is, and the receipt names the other.
 func chosenRCABaseline(store storage.RCAStore, project, testID, archiveDigest, requested string) (chosen *rca.RunBaselineSelection, tried bool) {
 	var analyses []*storage.RCAAnalysis
 	if latest, err := store.LatestRCAAnalyses(project, []string{testID}); err == nil && latest[testID].Latest != nil {
@@ -243,10 +238,6 @@ func chosenRCABaseline(store storage.RCAStore, project, testID, archiveDigest, r
 			continue
 		}
 		if selection.Status == rca.BaselineSelectionIncomplete || payload.Inputs.Archive != archiveDigest || selection.Version != rca.BaselineSelectionVersion || validateRCABaselineSelection(payload) != nil {
-			tried = true
-			continue
-		}
-		if requested == "" && slices.Contains(selection.Reasons, rca.ReasonArchiveUnreadable) {
 			tried = true
 			continue
 		}

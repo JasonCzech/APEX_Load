@@ -252,6 +252,9 @@ type rcaAnalysisPayload struct {
 	// Attempt counts the analyses of these inputs that a budget cut short
 	// before this one; it tells identical requests apart from the cut ones.
 	Attempt int `json:"attempt,omitempty"`
+	// Unread counts, by what it was, how many of those analyses could not read
+	// some evidence in time or just then (rcaUnreadEvidence).
+	Unread map[string]int `json:"unread,omitempty"`
 	// Enrichment is set on an analysis that first asks the providers about
 	// what an earlier one found.
 	Enrichment *rcaEnrichmentPlan `json:"enrichment,omitempty"`
@@ -797,8 +800,9 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 	}
 	var analysis *storage.RCAAnalysis
 	var created bool
+	unread := map[string]int{}
 	for attempt := 0; ; attempt++ {
-		payload, _ := json.Marshal(rcaAnalysisPayload{Request: request, Inputs: inputs, ArchiveManifest: manifestDigest, Attempt: attempt, BrowserSelection: selection, BaselineSelection: automatic, BaselineNamed: named})
+		payload, _ := json.Marshal(rcaAnalysisPayload{Request: request, Inputs: inputs, ArchiveManifest: manifestDigest, Attempt: attempt, Unread: unread, BrowserSelection: selection, BaselineSelection: automatic, BaselineNamed: named})
 
 		if admission != nil {
 			fenced, ok := s.store.(rcaAutoAdmissionStore)
@@ -815,6 +819,11 @@ func (s *Server) queueRCAAnalysis(ctx context.Context, project, testID string, r
 		// automatic baseline, once a request names that baseline.
 		if err != nil || created || !rcaAnalysisCutByBudget(analysis) && !(named && rcaBaselineGivenUp(analysis)) || attempt >= storage.MaxRCARevisionsPerRun {
 			break
+		}
+		if had := rcaAnalysisPayloadOf(analysis).Assessment; had != nil {
+			for what := range rcaUnreadEvidence(had.Limitations) {
+				unread[what]++
+			}
 		}
 	}
 	if errors.Is(err, storage.ErrRCALimit) {
@@ -887,31 +896,61 @@ func (s *Server) handleCreateRCAAnalysis(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, status, out)
 }
 
-// maxRCAReadAttempts is how many analyses of the same evidence may each find that
-// some of it could not be read in time, or just then, before the next request is
+// maxRCAReadAttempts is how many analyses of the same evidence may find that one
+// kind of it could not be read in time, or just then, before the next request is
 // answered with what they had: what fails so often is too slow for its share,
 // and every further analysis would read the whole run again to say the same.
 const maxRCAReadAttempts = 3
 
-// settleRCAReads makes the limitations of evidence that could not be read just
-// then ones that stand, once the attempts at it are used up.
-func settleRCAReads(limitations []rca.Limitation, attempt int) []rca.Limitation {
-	if attempt < maxRCAReadAttempts-1 {
-		return limitations
-	}
-	out := slices.Clone(limitations)
-	for i := range out {
-		switch out[i].Code {
-		case rca.LimitationStageSkipped:
-			out[i].Code = limitationDetectionEvidenceCut
-		case rca.LimitationRollingInterrupted:
-			out[i].Code = limitationRollingBaselineCut
-		case limitationPhaseAttributionInterrupted:
-			out[i].Code = limitationPhaseAttributionUnavailable
-		default:
-			continue
+// rcaReadsSettled ends a limitation that maxRCAReadAttempts made final.
+const rcaReadsSettled = "so an identical request does not try again"
+
+// rcaRepeatedReads are the kinds of evidence that an identical request reads
+// again, each with the limitation that says so, how its detail begins, and the
+// limitation of what stays unread.
+var rcaRepeatedReads = []struct{ what, passing, detail, standing string }{
+	{"baseline", rca.LimitationStageSkipped, detailBaselineComparison, limitationDetectionEvidenceCut},
+	{"imported series", rca.LimitationStageSkipped, detailImportedSeries, limitationDetectionEvidenceCut},
+	{"rolling baseline", rca.LimitationRollingInterrupted, "", limitationRollingBaselineCut},
+	{"time anatomy", limitationPhaseAttributionInterrupted, detailRunAnatomy, limitationPhaseAttributionUnavailable},
+	{"baseline time anatomy", limitationPhaseAttributionInterrupted, detailBaselineAnatomy, limitationPhaseAttributionUnavailable},
+}
+
+// How the details of the limitations in rcaRepeatedReads begin.
+const (
+	detailBaselineComparison = "baseline comparison: "
+	detailImportedSeries     = "associated datasets: "
+	detailRunAnatomy         = "the run's time anatomy"
+	detailBaselineAnatomy    = "the baseline's time anatomy"
+)
+
+// rcaUnreadEvidence is which kinds of evidence, by their name in
+// rcaRepeatedReads, an analysis with these limitations could not read in time or
+// just then, with the index of the limitation that says so.
+func rcaUnreadEvidence(limitations []rca.Limitation) map[string]int {
+	out := map[string]int{}
+	for i, l := range limitations {
+		for _, read := range rcaRepeatedReads {
+			if strings.HasPrefix(l.Detail, read.detail) && (l.Code == read.passing || l.Code == read.standing && strings.HasSuffix(l.Detail, rcaReadsSettled)) {
+				out[read.what] = i
+			}
 		}
-		out[i].Detail += fmt.Sprintf(". It was so in %d analyses, so an identical request does not try again", attempt+1)
+	}
+	return out
+}
+
+// settleRCAReads makes the limitation of evidence that could not be read just
+// then one that stands, once enough analyses, before counting the earlier ones by
+// kind of evidence, could not read it.
+func settleRCAReads(limitations []rca.Limitation, before map[string]int) []rca.Limitation {
+	out := slices.Clone(limitations)
+	unread := rcaUnreadEvidence(limitations)
+	for _, read := range rcaRepeatedReads {
+		i, ok := unread[read.what]
+		if times := before[read.what] + 1; ok && times >= maxRCAReadAttempts {
+			out[i].Code = read.standing
+			out[i].Detail += fmt.Sprintf(". This evidence could not all be read in %d analyses, %s", times, rcaReadsSettled)
+		}
 	}
 	return out
 }
@@ -1608,7 +1647,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 		if err != nil {
 			return nil, readErr(err)
 		}
-		baselineLimitations = settleRCAReads(baselineLimitations, payload.Attempt)
+		baselineLimitations = settleRCAReads(baselineLimitations, payload.Unread)
 		defer baselineArchive.release()
 		if baselineArchive.comparable() && baselineArchive.rowsErr == nil && baselineArchive.rows != nil {
 			rows.compareWith(baselineArchive.rows)
@@ -1623,7 +1662,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 		historyCtx, cancel := rcaReadShare(readCtx)
 		history, historyLimitations = s.readRCABaselineHistory(historyCtx, payload.BaselineSelection, rca.DefaultBudget)
 		cancel()
-		historyLimitations = settleRCAReads(historyLimitations, payload.Attempt)
+		historyLimitations = settleRCAReads(historyLimitations, payload.Unread)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -1638,7 +1677,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	if err != nil {
 		return nil, err
 	}
-	phaseLimitations = settleRCAReads(phaseLimitations, payload.Attempt)
+	phaseLimitations = settleRCAReads(phaseLimitations, payload.Unread)
 	// The engine's budget starts here, with the evidence in hand; the
 	// detection reads below check it, as the stages do.
 	budget := rca.DefaultBudget
@@ -1711,7 +1750,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 		}
 		input.Detection.Series = append(input.Detection.Series, imported...)
 		input.Detection.LeaveOut(leftOut...)
-		input.Detection.Limitations = append(input.Detection.Limitations, settleRCAReads(limitations, payload.Attempt)...)
+		input.Detection.Limitations = append(input.Detection.Limitations, settleRCAReads(limitations, payload.Unread)...)
 	}
 	input.Detection.Limitations = append(input.Detection.Limitations, semantics.limitations()...)
 	// Browser document metrics join as their measurement tuples' final
@@ -2078,7 +2117,7 @@ func (s *Server) readRCAComparedArchive(ctx, readCtx context.Context, manifest *
 	}
 	// As a stage the budget skipped, it does not answer an identical request.
 	return &rcaBaselineArchive{testID: b.testID, coverage: rca.Coverage{Evidence: "baseline", Status: rca.CoverageMissing, Detail: detail}},
-		[]rca.Limitation{{Code: rca.LimitationStageSkipped, Detail: "baseline comparison: " + detail}}, nil
+		[]rca.Limitation{{Code: rca.LimitationStageSkipped, Detail: detailBaselineComparison + detail}}, nil
 }
 
 // detailBaselineNotRead begins why an automatic baseline was given up.

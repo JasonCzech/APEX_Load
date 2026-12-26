@@ -337,7 +337,7 @@ datasets:
 	if late > 0 {
 		// How busy the controller was decided this, not the evidence, so as a
 		// stage the budget skipped it does not answer an identical request.
-		note(rca.LimitationStageSkipped, fmt.Sprintf("associated datasets: the time to read them ended before %d of their series were read", late))
+		note(rca.LimitationStageSkipped, fmt.Sprintf(detailImportedSeries+"the time to read them ended before %d of their series were read", late))
 	}
 	return series, leftOut, limitations, nil
 }

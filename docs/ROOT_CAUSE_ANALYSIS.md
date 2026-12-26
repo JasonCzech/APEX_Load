@@ -549,7 +549,7 @@ evidence.
   quarter of the analysis's wall-time budget and 128 native queries, so the
   run's own evidence is always judged (what they leave out is
   `detection_evidence_cut`, and `stage_skipped` when time ran out, after which an
-  identical request analyzes the run again, in at most three analyses in all). A read the single native-analysis slot refuses
+  identical request analyzes the run again, until three analyses have lacked some). A read the single native-analysis slot refuses
   is retried with backoff, and concurrent analyses queue their reads in
   arrival order. A slot still busy at the read budget before any imported
   series was read fails the analysis, which an identical request retries,
@@ -2127,7 +2127,8 @@ device's launch and screen times.
   read time, or failed with any other error, is noted as
   `phase_attribution_interrupted`; like a wall-time budget cut, that
   assessment does not answer an identical request, which is analyzed
-  again. Either way the analysis goes on; only the caller's own
+  again. Once three analyses could not build it, it is
+  `phase_attribution_unavailable` and the assessment is reused. Either way the analysis goes on; only the caller's own
   cancellation stops it.
 - **Kind of failure.** When one kind of failure carries at least half of an
   error symptom's added rate, it adds 0.5 to the signature that explains it,
@@ -2698,9 +2699,11 @@ summary's view lists its own findings the same way, with no hypothesis.
     analysis. A later request for the same archive that names no baseline, or
     that one, keeps it. A selection that failed is no choice to keep to: the
     next request goes by the last one that completed, or makes it again. One that
-    chose none while an earlier run could not be read just then failed too, and so
-    did one that could not read a run it may have preferred. Once the run's
-    archive has changed, the next request that names none makes the selection again.
+    chose none while an earlier run could not be read just then failed too. One that
+    chose a run is kept to even if a newer one could not be read: the receipt lists
+    that one as refused (`candidate_archive_unavailable`), and a request can name it.
+    Once the run's archive has changed, the next request that names none makes the
+    selection again.
     An analysis whose baseline was chosen, here or by a browser policy in mode
     `latest_compatible`, says `baseline_automatic`: leave the baseline out to ask
     it again. A run that a `pinned_run` policy names was not chosen, so naming it
@@ -2710,9 +2713,10 @@ summary's view lists its own findings the same way, with no hypothesis.
   - The chosen run's archive has half of what the run's own leaves of the
     evidence read time. Past that, or when its store did not answer just then, the
     analysis goes on without it and says so
-    (`stage_skipped`), and an identical request is analyzed again. After three
-    analyses that could not read it (or the rolling runs, the time anatomy or the
-    imported series) the answer stands. An analysis
+    (`stage_skipped`), and an identical request is analyzed again. Once three
+    analyses could not read it, the answer stands. The rolling runs, the run's time
+    anatomy, the baseline's and the imported series are counted in the same way, each
+    by itself. An analysis
     queued by a request that named its baseline has all of it, and fails past
     it. A request that an analysis already queued, running or completed answers
     changes nothing in that one: naming the baseline it chose does not give it
@@ -2721,8 +2725,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   - A run of the rolling baseline that could not be read whole is left out of it
     (`rolling_baseline_cut`); the analysis goes on. When time, memory or its
     archive's store failed instead, `rolling_baseline_interrupted` says so, and
-    the same request analyzes the run again rather than get this answer, in at
-    most three analyses.
+    the same request analyzes the run again rather than get this answer, until
+    three analyses could not read them all.
   - With no qualified run, no saved scenario, or a selection that failed or
     ran out of time, the analysis runs without a baseline and says so
     (`no_qualified_baseline`).
