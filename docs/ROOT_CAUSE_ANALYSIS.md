@@ -2939,6 +2939,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   its causes, as `cause_record`; analyses from before it have no
   record of the places, so they give `recurring` or `unknown` only. The last good
   run is the newest earlier one that was valid and passed its acceptance criteria.
+  When only older runs than those looked at are left, the text says so and not that
+  there is none.
   Runs without a scenario have no history. The history is read from
   `rca_hypothesis_index` (migration 124), written in the transaction that completes
   or imports an analysis and deleted with the run's other analysis rows; older

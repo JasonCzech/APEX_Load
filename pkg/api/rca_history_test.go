@@ -268,6 +268,53 @@ func TestRCAHistoryKeepsEnvironmentsApart(t *testing.T) {
 	}
 }
 
+// The search for the last good run stops somewhere, and says that instead of that
+// there is none. Of runs that started together it misses neither.
+func TestRCAHistoryLastGoodRunBeyondWhatWasLookedAt(t *testing.T) {
+	entry := func(id, environment string, ago int) rcaHistoryEntry {
+		workload, err := json.Marshal(rcaIndexedWorkload{Environment: environment})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rcaHistoryEntryOf(storage.RCAAnalysisIndex{TestID: id, RunStartedAt: eventAt(float64(-60 * ago)), Acceptance: rca.AcceptancePassed, Validity: rca.ValidityValid, Workload: workload})
+	}
+	of := entry("this", "staging", 0)
+	for name, tc := range map[string]struct {
+		entries, beyond []rcaHistoryEntry
+		good            string
+		older           bool
+	}{
+		"none":                {nil, nil, "", false},
+		"started together":    {[]rcaHistoryEntry{entry("b", "production", 5), entry("a", "staging", 5)}, nil, "a", false},
+		"beyond the entries":  {[]rcaHistoryEntry{entry("b", "production", 5)}, []rcaHistoryEntry{entry("c", "production", 6), entry("d", "staging", 7)}, "d", false},
+		"beyond what is read": {nil, append(slices.Repeat([]rcaHistoryEntry{entry("c", "production", 6)}, rcaHistoryLookback), entry("d", "staging", 7)), "", true},
+	} {
+		good, older, err := lastGoodRCARun(&goodRuns{left: tc.beyond}, "p", "s", append([]rcaHistoryEntry{of}, tc.entries...))
+		id := ""
+		if good != nil {
+			id = good.TestID
+		}
+		if err != nil || id != tc.good || older != tc.older {
+			t.Errorf("%s: %q, older %v, %v", name, id, older, err)
+		}
+	}
+}
+
+// goodRuns gives its runs one after another as the last good one.
+type goodRuns struct {
+	storage.RCAHistoryStore
+	left []rcaHistoryEntry
+}
+
+func (s *goodRuns) LastGoodRCARun(string, string, time.Time, string, string) (*storage.RCAAnalysisIndex, error) {
+	if len(s.left) == 0 {
+		return nil, nil
+	}
+	next := s.left[0].index
+	s.left = s.left[1:]
+	return &next, nil
+}
+
 // rcaHistoryServer has a scenario whose runs, an hour apart, each have an
 // analysis; indexed says whether they were completed with their index.
 func rcaHistoryServer(t *testing.T, indexed bool, payloads ...rcaAnalysisPayload) (*Server, *storage.SQLiteStore, []string) {
