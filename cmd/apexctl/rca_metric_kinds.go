@@ -25,8 +25,9 @@ const rcaMetricKindsUsage = `Usage:
   apexctl rca metric-kinds delete --project ID --id ID --revision N
 
 A decision says what one metric of a monitor source (or of an imported
-dataset's source) measures, where its declaration or its name does not. kinds
-lists the kinds there are; none makes the metric evidence of nothing. set
+dataset's source) measures, where its declaration or its name does not. For
+Prometheus, --metric is the query's name and not its ID. kinds lists the kinds
+there are; none makes the metric evidence of nothing. set
 replaces the metric's decision when it has one, and --revision refuses if it
 changed since you read it. The bound is the value the metric cannot pass, in
 --unit or, without one, in the metric's own unit. A bound in another unit than
@@ -67,7 +68,7 @@ func executeRCAMetricKindsCommand(ctx context.Context, args []string, out io.Wri
 	revision := flags.set.Int64("revision", 0, "revision the decision was read at")
 	var decision rcaMetricKind
 	flags.set.StringVar(&decision.SourceID, "source", "", "monitor source ID, or an imported dataset's source")
-	flags.set.StringVar(&decision.Metric, "metric", "", "metric name; for Prometheus, the query's ID")
+	flags.set.StringVar(&decision.Metric, "metric", "", "metric name; for Prometheus, the query's name, not its ID")
 	flags.set.StringVar(&decision.Kind, "kind", "", "what it measures (apexctl rca metric-kinds kinds)")
 	flags.set.StringVar(&decision.Polarity, "polarity", "", "higher_is_worse or lower_is_worse; the kind's own when absent")
 	flags.set.StringVar(&decision.Unit, "unit", "", "unit the bound is in, which must be the metric's if that has one; its own when absent")
