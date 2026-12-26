@@ -101,6 +101,28 @@ func processorStates(metric, label string) []Entry {
 	return out
 }
 
+// clusterHealth are the measures of an Elasticsearch or OpenSearch cluster's own
+// health.
+func clusterHealth(product, title string) []Entry {
+	return []Entry{
+		entry(product+".node.heap_percent", signatures.KindMemory, "percent", title+" node heap in use").of(100),
+		entry(product+".node.heap_bytes", signatures.KindMemory, "bytes", title+" node heap in use").detail(),
+		entry(product+".node.cpu_percent", signatures.KindCPU, "percent", title+" node process CPU in use").of(100),
+		entry(product+".node.index_total", signatures.KindThroughput, "count", title+" node documents indexed"),
+		entry(product+".node.query_total", signatures.KindThroughput, "count", title+" node searches"),
+		entry(product+".index.index_total", signatures.KindThroughput, "count", title+" index documents indexed"),
+		entry(product+".index.query_total", signatures.KindThroughput, "count", title+" index searches"),
+		entry(product+".index.documents", "", "count", title+" index documents"),
+		entry(product+".index.store_bytes", "", "bytes", title+" index size"),
+		entry(product+".cluster.status", "", "ratio", title+" cluster status"),
+		entry(product+".cluster.nodes", "", "count", title+" cluster nodes"),
+		entry(product+".cluster.active_shards", "", "count", title+" active shards"),
+		entry(product+".cluster.unassigned_shards", "", "count", title+" unassigned shards"),
+		entry(product+".cluster.pending_tasks", "", "count", title+" cluster state changes waiting"),
+		entry(product+".cluster.active_shards_percent", "", "percent", title+" active shards"),
+	}
+}
+
 // table is every metric's meaning. A metric whose words mislead the keywords
 // (a limit, a total, a heap's next collection) is here to say so.
 var table = slices.Concat(
@@ -409,6 +431,24 @@ var table = slices.Concat(
 		entry("oracle.db.parse_rate", "", "parses/s", "Oracle SQL parses"),
 		entry("oracle.db.physical_reads", "", "reads/s", "Oracle physical reads"),
 		entry("oracle.db.redo_mb_s", "", "MB/s", "Oracle redo generated"),
+	),
+
+	in(Canonical, []string{"elasticsearch"}, clusterHealth("elasticsearch", "Elasticsearch")...),
+	in(Canonical, []string{"opensearch"}, clusterHealth("opensearch", "OpenSearch")...),
+	in(Canonical, []string{"elasticsearch", "opensearch"},
+		entry("kibana.status", "", "ratio", "Kibana status"),
+		entry("logstash.heap_percent", signatures.KindMemory, "percent", "Logstash heap in use").of(100),
+		entry("logstash.heap_bytes", signatures.KindMemory, "bytes", "Logstash heap in use").detail(),
+		entry("logstash.threads", signatures.KindThreads, "threads", "Logstash JVM threads"),
+		entry("logstash.cpu_percent", signatures.KindCPU, "percent", "Logstash process CPU in use").of(100),
+		entry("logstash.events_in", signatures.KindThroughput, "count", "Logstash events received"),
+		entry("logstash.events_out", signatures.KindThroughput, "count", "Logstash events sent"),
+		entry("logstash.pipeline.events_in", signatures.KindThroughput, "count", "Logstash pipeline events received"),
+		entry("logstash.pipeline.events_out", signatures.KindThroughput, "count", "Logstash pipeline events sent"),
+		// A total since Logstash started, of all events' time together.
+		entry("logstash.pipeline.event_duration_ms", "", "ms", "Logstash pipeline time spent on events"),
+		entry("logstash.pipeline.queue_events", "", "count", "Logstash pipeline events queued"),
+		entry("logstash.pipeline.queue_bytes", "", "bytes", "Logstash pipeline queue size"),
 	),
 
 	in(Collector, []string{"linux-hosts"},

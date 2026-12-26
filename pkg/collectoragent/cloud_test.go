@@ -48,6 +48,11 @@ func TestCloudWatchEvidenceBoundsAndSemantics(t *testing.T) {
 	if *points[0].Value != 250 || points[0].Unit != "ms" || points[0].Kind != analysis.KindSummary {
 		t.Fatalf("wrong semantics: %+v", points[0])
 	}
+	// An average names the one instance it is of, and not a group.
+	q.Metrics[0].Dimensions = map[string]string{"InstanceId": "i-1", "AutoScalingGroupName": "web"}
+	if points, err = decodeCloudWatch(body, q, start, end); err != nil || points[0].Dimensions["InstanceId"] != "i-1" || points[0].Dimensions["AutoScalingGroupName"] != "" {
+		t.Fatalf("instance: %v %+v", err, points)
+	}
 	for _, body := range []string{`{"NextToken":"next"}`, `{"MetricDataResults":[{"Id":"m0","StatusCode":"PartialData"}]}`, `{"MetricDataResults":[{"Id":"other","StatusCode":"Complete"}]}`, `{"MetricDataResults":[{"Id":"m0","StatusCode":"Complete","Timestamps":[0],"Values":[1]}]}`} {
 		if _, err := decodeCloudWatch([]byte(body), q, start, end); err == nil {
 			t.Fatal("invalid cloud response accepted")

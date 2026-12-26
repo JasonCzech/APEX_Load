@@ -243,6 +243,7 @@ func (m *rcaMetricSemantics) providerDeclares(point analysis.MetricPoint) (seman
 		if entry, ok := metricsemantics.Lookup(metricsemantics.DynatraceSelector, name); ok {
 			semantics, role = typedSemantics(boundThrough(entry, 1, !own || point.Provider.Statistic == "sum"), point.Unit)
 			semantics.Summed = point.Provider.Statistic == "sum"
+			semantics.Blended = !semantics.Summed && dynatrace.Merged(selector) && standsForSeveral(point.Provider.Statistic, semantics.Polarity) && !ofOnePlace(point.Dimensions)
 			return semantics, role, ""
 		}
 		words += " " + name
@@ -252,6 +253,35 @@ func (m *rcaMetricSemantics) providerDeclares(point analysis.MetricPoint) (seman
 		return semantics, role, ""
 	}
 	return signatures.Semantics{}, "", words
+}
+
+// standsForSeveral reports whether a statistic taken over several things hides the
+// one that is worst off.
+func standsForSeveral(statistic, polarity string) bool {
+	switch strings.ToLower(statistic) {
+	case "max", "maximum":
+		return polarity == signatures.LowerIsWorse
+	case "min", "minimum":
+		return polarity != signatures.LowerIsWorse
+	}
+	return true
+}
+
+// onePlaceEntities are the Dynatrace entities that are one host, process or pod.
+var onePlaceEntities = map[string]bool{
+	"dt.entity.host": true, "dt.entity.process_group_instance": true, "dt.entity.container_group_instance": true, "dt.entity.kubernetes_node": true, "dt.entity.cloud_application_instance": true,
+}
+
+// ofOnePlace reports whether a series' labels name the one host, process or pod
+// it is of.
+func ofOnePlace(dimensions map[string]string) bool {
+	for label, value := range dimensions {
+		kind := rca.PlaceDimensions[label]
+		if value != "" && (onePlaceEntities[label] || kind == rca.InfraPod || kind == rca.InfraHost || kind == rca.InfraNode) {
+			return true
+		}
+	}
+	return false
 }
 
 // blends reports whether a query's value stands for several things that may each
@@ -306,6 +336,9 @@ func (m *rcaMetricSemantics) queried(point analysis.MetricPoint) (metricsemantic
 	if expression.follows {
 		if entry, ok := metricsemantics.Metric(metricsemantics.PrometheusMetric, expression.base.Name, selectedPart(expression.base, point.Dimensions)); ok {
 			if isShipped && entry.Kind == shipped.Kind && entry.Polarity == shipped.Polarity {
+				if !keepsShare(shipped, entry, expression.base) {
+					shipped.Bound = nil
+				}
 				return shipped, expression.base.Name, true
 			}
 			entry = boundThrough(entry, expression.base.Scale, expression.base.Reshaped)
@@ -321,6 +354,9 @@ func (m *rcaMetricSemantics) queried(point analysis.MetricPoint) (metricsemantic
 	if expression.direction == 0 {
 		return metricsemantics.Entry{}, expression.lead.Name, false
 	}
+	if expression.lead.Summed && shipped.Bound != nil && *shipped.Bound != 0 {
+		shipped.Bound = nil
+	}
 	turned := (expression.direction < 0) != shipped.Inverse
 	if entry, ok := metricsemantics.Metric(metricsemantics.PrometheusMetric, expression.lead.Name, selectedPart(expression.lead, point.Dimensions)); ok && entry.Kind == shipped.Kind {
 		turned = (expression.direction < 0) == (entry.Polarity == shipped.Polarity)
@@ -330,6 +366,22 @@ func (m *rcaMetricSemantics) queried(point analysis.MetricPoint) (metricsemantic
 		shipped.Unit = point.Unit
 	}
 	return shipped, expression.base.Name, true
+}
+
+// keepsShare reports whether an expression that follows a shipped query's metric
+// still gives the share the query's limit is of: on the scale it was shipped
+// with, and of one thing, for several added up have no limit.
+func keepsShare(shipped, metric metricsemantics.Entry, base prometheus.BaseMetric) bool {
+	if shipped.Bound == nil || *shipped.Bound == 0 {
+		return true
+	}
+	// A metric without a limit of its own, as time in use is, is a share of one
+	// as a rate.
+	scale := *shipped.Bound
+	if metric.Bound != nil {
+		scale /= *metric.Bound
+	}
+	return !base.Summed && !base.Increased && math.Abs(base.Scale-scale) <= 1e-9*scale
 }
 
 // selectedPart reads which part of a metric a series is from its query's
@@ -366,10 +418,23 @@ func (m *rcaMetricSemantics) importedRole(source, metric string, dimensions map[
 	return role
 }
 
+// cloudNamed reports whether a metric's name is a cloud's own. Two of Azure's are
+// what others call theirs too, which may count each processor as 100%.
+func cloudNamed(metric string) bool { return metric != "cpu_percent" && metric != "memory_percent" }
+
 func importedDeclares(metric, unit string, dimensions map[string]string) (signatures.Semantics, string, bool) {
 	for _, namespace := range []string{metricsemantics.Canonical, metricsemantics.PrometheusMetric, metricsemantics.OTelMetric, metricsemantics.DynatraceSelector, metricsemantics.CloudWatch, metricsemantics.AzureMonitor} {
 		if entry, ok := metricsemantics.Metric(namespace, metric, metricsemantics.Labels(dimensions)); ok {
+			cloud := namespace == metricsemantics.CloudWatch || namespace == metricsemantics.AzureMonitor
+			if cloud && !cloudNamed(metric) {
+				continue
+			}
 			semantics, role := typedSemantics(entry, unit)
+			if cloud && unit == "" {
+				// Its name alone does not say that a cloud measured it, nor so
+				// that it is in the cloud's unit.
+				semantics.Bound = signatures.Bound{}
+			}
 			return semantics, role, true
 		}
 	}

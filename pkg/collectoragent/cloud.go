@@ -46,6 +46,11 @@ type CloudMetric struct {
 	Dimensions map[string]string `json:"dimensions,omitempty"`
 }
 
+// CloudInstanceDimensions are the CloudWatch dimensions that name one instance.
+// A point carries them, so that its average is known to be that instance's and
+// not a group's.
+var CloudInstanceDimensions = []string{"InstanceId", "DBInstanceIdentifier", "CacheNodeId"}
+
 var cloudRegion = regexp.MustCompile(`^[a-z]{2}-[a-z]+-[0-9]+$`)
 var cloudAccount = regexp.MustCompile(`^[0-9]{12}$`)
 var cloudUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -149,6 +154,11 @@ func cloudPoint(m CloudMetric, at, start, end time.Time, value *float64) (analys
 	dims := map[string]string{"statistic": m.Statistic, "period_seconds": "60"}
 	if m.Filter != "" {
 		dims["filter"] = m.Filter
+	}
+	for _, name := range CloudInstanceDimensions {
+		if value := m.Dimensions[name]; value != "" {
+			dims[name] = value
+		}
 	}
 	p := analysis.MetricPoint{SchemaVersion: analysis.SchemaVersion, TimestampUTC: at.UTC(), MetricName: metricName, Unit: unit, Kind: analysis.KindSummary, Quality: analysis.QualityValid, Dimensions: dims}
 	if value == nil {

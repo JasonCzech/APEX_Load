@@ -1246,7 +1246,9 @@ device's launch and screen times.
      `max`, `rate`, `irate`, `increase` and multiplication or division by a
      positive constant; a ratio or `1 - x` can turn a metric around, so none
      is looked up through it. When the followed metric and the query ID
-     disagree, the metric wins. A shipped query edited into another ratio is
+     disagree, the metric wins. A shipped query keeps its limit only while it gives one
+     thing's share on the scale it was shipped with: several added up have
+     none. A shipped query edited into another ratio is
      read by the way its value now moves with the metric it was shipped with:
      turned around (a free share, a miss ratio), it worsens the other way and
      has no bound; where the expression does not say, only its name is read. Dynatrace selectors are looked up by metric key, and a
@@ -1255,7 +1257,8 @@ device's launch and screen times.
      part of a metric a series is (`mode="idle"`, `state="free"` or
      `system.memory.state="free"`, a node's `condition="Ready"` with
      `status!="true"`), by the query's matchers or the series' own labels.
-     Imported metrics are looked up by their name and labels;
+     Imported metrics are looked up by their name and labels, and one with a
+     cloud's name has the cloud's limit only when the dataset states its unit;
   3. the keywords in its name (next item), listed as
      `metric_semantics_keyword_only`;
   4. nothing: the series is shown and is evidence of no kind.
@@ -1280,7 +1283,11 @@ device's launch and screen times.
   of a CPU, a sum of shares, and a limit that only says there is none (zero or
   less, or the largest number its type holds). The room of a value that stands
   for several pods or hosts (their average, or the best of them) is not each
-  one's, so it counts for nothing.
+  one's, so it counts for nothing. That goes for a Dynatrace selector with
+  `splitBy` or `merge` whose series names no host, process or pod, and for a
+  CloudWatch or Azure Monitor average that is not known to be of one instance: a
+  CloudWatch point names its `InstanceId`, `DBInstanceIdentifier` or `CacheNodeId`,
+  and one an older collector sent does not.
   - `saturated`: at least 80% of the buckets are at or above 90% of the limit
     (CPU 85%, pool and KV cache 95%, CPU throttled periods 50%).
     `headroom`: at most 20% of them are above 70% (throttling 10%, a breaker or

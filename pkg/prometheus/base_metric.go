@@ -22,6 +22,8 @@ type BaseMetric struct {
 	// Summed says several series were added up, and Averaged, Lowest and Highest
 	// that one value stands for several by its avg, min or max.
 	Summed, Averaged, Lowest, Highest bool
+	// Increased says the value is an increase over a range, not a rate.
+	Increased bool
 	// Window is the longest range the expression reads at each time, whether or
 	// not it follows one metric.
 	Window time.Duration
@@ -125,7 +127,7 @@ func followedMetric(expr parser.Expr) (BaseMetric, bool) {
 		case "rate", "irate", "increase":
 			if matrix, ok := v.Args[0].(*parser.MatrixSelector); ok {
 				base, ok := followedMetric(matrix.VectorSelector)
-				base.Reshaped = true
+				base.Reshaped, base.Increased = true, v.Func.Name == "increase"
 				return base, ok
 			}
 		}
@@ -169,7 +171,8 @@ func positiveConstant(expr parser.Expr) (float64, bool) {
 // LeadingMetric reads which way a query's value moves with the first of the
 // wanted metrics it reads: 1 as the metric does, -1 against it, and 0 when the
 // expression does not say. The numerator of a ratio leads it, also when the
-// metric is part of the denominator. It says nothing of the value's scale.
+// metric is part of the denominator. It says nothing of the value's scale, but
+// Summed says several ratios were added up.
 func LeadingMetric(q Query, wanted []string) (BaseMetric, int) {
 	rendered, err := materializeQuery(q)
 	if err != nil {
@@ -235,6 +238,7 @@ func leadIn(expr parser.Expr, wanted []string) leading {
 		return leadIn(v.Expr, wanted)
 	case *parser.AggregateExpr:
 		lead := leadIn(v.Expr, wanted)
+		lead.base.Summed = lead.base.Summed || v.Op == parser.SUM && hasRatio(v.Expr)
 		switch v.Op {
 		case parser.SUM, parser.AVG, parser.MIN, parser.MAX, parser.QUANTILE, parser.TOPK, parser.BOTTOMK:
 			return lead
@@ -285,6 +289,18 @@ func leadIn(expr parser.Expr, wanted []string) leading {
 		return lead
 	}
 	return leading{}
+}
+
+// hasRatio reports whether an expression divides by anything but a number.
+func hasRatio(expr parser.Expr) bool {
+	found := false
+	parser.Inspect(expr, func(n parser.Node, _ []parser.Node) error {
+		if v, ok := n.(*parser.BinaryExpr); ok && v.Op == parser.DIV && !isConstant(v.RHS) {
+			found = true
+		}
+		return nil
+	})
+	return found
 }
 
 func negativeConstant(expr parser.Expr) bool {

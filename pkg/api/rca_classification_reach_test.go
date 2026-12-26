@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jasonczech/apexload/pkg/collectoragent"
+	"github.com/jasonczech/apexload/pkg/elastic"
 	"github.com/jasonczech/apexload/pkg/metricsemantics"
 	"github.com/jasonczech/apexload/pkg/prometheus"
 	"github.com/jasonczech/apexload/pkg/rca/signatures"
@@ -83,6 +84,13 @@ func TestRCAMetricSemanticsCoverEveryShippedMetric(t *testing.T) {
 	for profile, contract := range map[string][]MonitoringMetricSpec{gpuInferenceMonitoringProfile().ID: gpuInferenceMetricContract(), oracleDBMonitoringProfile().ID: oracleDBMetricContract()} {
 		for _, spec := range contract {
 			check(metricsemantics.Canonical, spec.CanonicalName, profile)
+		}
+	}
+	for _, product := range []string{elastic.ProductElasticsearch, elastic.ProductOpenSearch} {
+		for name, unit := range elastic.HealthMetrics(product) {
+			if entry := check(metricsemantics.Canonical, name, product); !sameUnit(entry.Unit, unit) {
+				t.Errorf("%s is in %s, listed in %s", name, unit, entry.Unit)
+			}
 		}
 	}
 	for pack, metrics := range collectoragent.FixedPackMetrics() {
