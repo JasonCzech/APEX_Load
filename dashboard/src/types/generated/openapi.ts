@@ -37143,9 +37143,11 @@ export interface operations {
                   "digest": string;
                   "test_id": string;
                 }>;
+                "rolling_unread"?: number;
                 "selected_digest"?: string;
                 "selected_test_id"?: string;
                 "status": string;
+                "unread_test_id"?: string;
                 "version": string;
               }) | null;
               "browser_baseline"?: ({
@@ -97488,9 +97490,11 @@ export interface operations {
                   "digest": string;
                   "test_id": string;
                 }>;
+                "rolling_unread"?: number;
                 "selected_digest"?: string;
                 "selected_test_id"?: string;
                 "status": string;
+                "unread_test_id"?: string;
                 "version": string;
               }) | null;
               "browser_baseline"?: ({
@@ -98741,9 +98745,11 @@ export interface operations {
                   "digest": string;
                   "test_id": string;
                 }>;
+                "rolling_unread"?: number;
                 "selected_digest"?: string;
                 "selected_test_id"?: string;
                 "status": string;
+                "unread_test_id"?: string;
                 "version": string;
               }) | null;
               "browser_baseline"?: ({
@@ -99996,9 +100002,11 @@ export interface operations {
                   "digest": string;
                   "test_id": string;
                 }>;
+                "rolling_unread"?: number;
                 "selected_digest"?: string;
                 "selected_test_id"?: string;
                 "status": string;
+                "unread_test_id"?: string;
                 "version": string;
               }) | null;
               "browser_baseline"?: ({

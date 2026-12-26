@@ -43,6 +43,9 @@ const (
 	// LimitationRollingInterrupted: time, memory or a passing read error kept
 	// runs out of the rolling baseline that another analysis may read.
 	LimitationRollingInterrupted = "rolling_baseline_interrupted"
+	// LimitationEarlierRunsUnread: a run that may have been the baseline, or one
+	// of the rolling baseline, could not be read when they were chosen.
+	LimitationEarlierRunsUnread = "earlier_runs_unread"
 )
 
 // Reasons a run is not taken as a baseline, besides those of its workload
@@ -81,6 +84,13 @@ type RunBaselineSelection struct {
 	Reasons []string      `json:"reasons,omitempty"`
 	// Rejected are the runs opened and not taken, newest first.
 	Rejected []BrowserCandidateRejection `json:"rejected,omitempty"`
+	// UnreadTestID is the newest run that could not be read and would have been
+	// chosen instead had it qualified. Without one, and with a complete inventory,
+	// the selected run is the newest that qualifies.
+	UnreadTestID string `json:"unread_test_id,omitempty"`
+	// RollingUnread is how many runs that could not be read just then may have
+	// been in Rolling, which has room for them.
+	RollingUnread int `json:"rolling_unread,omitempty"`
 }
 
 // BaselineRun is a run at the archive evidence it was judged by.
@@ -286,6 +296,16 @@ func (s *RunBaselineSelection) Limitations() []Limitation {
 	}
 	if len(s.Rolling) < RollingMinRuns {
 		out = append(out, Limitation{Code: LimitationRollingInsufficient, Detail: fmt.Sprintf("%d earlier runs qualified; it takes %d to tell a change from how much runs differ by themselves", len(s.Rolling), RollingMinRuns)})
+	}
+	if s.UnreadTestID != "" {
+		out = append(out, Limitation{Code: LimitationEarlierRunsUnread, Detail: fmt.Sprintf("run %s could not be read when the baseline was chosen, so it is not known whether it should have been the baseline. Once its archive can be read, an analysis can be requested with run %[1]s as its baseline", s.UnreadTestID)})
+	}
+	if s.RollingUnread > 0 {
+		runs := "runs"
+		if len(s.Rolling) == 1 {
+			runs = "run"
+		}
+		out = append(out, Limitation{Code: LimitationEarlierRunsUnread, Detail: fmt.Sprintf("the rolling baseline has %d %s, and %d more could not be read when it was chosen. Later analyses that keep this baseline keep to the same runs", len(s.Rolling), runs, s.RollingUnread)})
 	}
 	return out
 }

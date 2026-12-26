@@ -700,6 +700,77 @@ func TestRCAChosenBaselineOutlivesAnUnreadableNewerRun(t *testing.T) {
 	}
 }
 
+// What is said of a chosen baseline is what the selection knew: with an earlier run
+// unread, or not listed, it is not known to be the newest that qualifies, nor that
+// none passed an SLA. The run that was not read is named, for a request to name.
+func TestRCABaselineSaysWhatCouldNotBeRead(t *testing.T) {
+	noSLA := func(m *RunArchiveManifest) { m.SLAEvaluated, m.SLADetails = false, nil }
+	type earlier struct {
+		id     string
+		set    func(*RunArchiveManifest)
+		unread string
+	}
+	const newest, askFor, short = "the newest valid earlier run", "an analysis can be requested with run ", "the rolling baseline has "
+	for name, tc := range map[string]struct {
+		runs   []earlier // The newest first; b is chosen.
+		unread string    // The run to name, "" where b is known to be the newest.
+		short  string
+	}{
+		"all read":                              {[]earlier{{id: "b"}, {id: "c"}}, "", ""},
+		"a newer manifest":                      {[]earlier{{"a", nil, "manifest"}, {id: "b"}}, "a", short + "1 run, and 1 more could not be read"},
+		"a newer run's intervals":               {[]earlier{{"a", nil, "summaries"}, {id: "b"}}, "a", short + "1 run, and 1 more could not be read"},
+		"the newest of two":                     {[]earlier{{"a", nil, "manifest"}, {"a2", nil, "manifest"}, {id: "b"}}, "a", short + "1 run, and 2 more could not be read"},
+		"one that is gone for good":             {[]earlier{{"a", nil, "gone"}, {id: "b"}}, "a", ""},
+		"an older one":                          {[]earlier{{id: "b"}, {id: "c"}, {id: "d"}, {"e", nil, "manifest"}}, "", short + "3 runs, and 1 more could not be read"},
+		"an older one, past a full set":         {[]earlier{{id: "b"}, {id: "c"}, {id: "d"}, {id: "e"}, {id: "f"}, {"g", nil, "manifest"}}, "", ""},
+		"an older one that may have met an SLA": {[]earlier{{id: "b", set: noSLA}, {"c", nil, "manifest"}}, "c", short + "1 run, and 1 more could not be read"},
+		"an older one known to have no SLA":     {[]earlier{{id: "b", set: noSLA}, {"c", noSLA, "summaries"}}, "", short + "1 run, and 1 more could not be read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server, store := baselineTestServer(t)
+			scenarioRun(t, server, store, "rca-run", "scenario", 0, 100, changeFlow)
+			for i, r := range tc.runs {
+				scenarioRun(t, server, store, r.id, "scenario", 2+i, 0, r.set)
+				path := server.runner.archives[r.id].ManifestPath
+				switch r.unread {
+				case "manifest":
+					unreadableFile(t, path)
+				case "summaries":
+					unreadableFile(t, filepath.Join(filepath.Dir(path), "interval_summaries.jsonl"))
+				case "gone":
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			_, payload := automaticAnalysis(t, server, store)
+			if payload.Request.BaselineTestID != "b" {
+				t.Fatalf("%+v", payload.BaselineSelection)
+			}
+			view := reportRootCauseFromV2(payload.Assessment, nil)
+			said, limits := view.BaselineSelection, strings.Join(view.Limitations, "\n")
+			if !strings.HasPrefix(said, "Run b was chosen") || strings.Contains(said, newest) != (tc.unread == "") || strings.Contains(said, "Run "+tc.unread+" could not be read") != (tc.unread != "") {
+				t.Errorf("%s", said)
+			}
+			if strings.Contains(limits, askFor) != (tc.unread != "") || tc.unread != "" && !strings.Contains(limits, askFor+tc.unread+" as its baseline") {
+				t.Errorf("%s", limits)
+			}
+			if strings.Contains(limits, short) != (tc.short != "") || !strings.Contains(limits, tc.short) {
+				t.Errorf("%s", limits)
+			}
+			// It is as true of the next answer, which keeps the baseline, and does not
+			// make the request analyze the run again.
+			if rca.CutByBudget(payload.Assessment.Limitations) {
+				t.Errorf("%+v", payload.Assessment.Limitations)
+			}
+		})
+	}
+	unlisted := rcaBaselineSelectionText(&rca.RunBaselineSelection{Status: rca.BaselineSelected, SelectedTestID: "b", Acceptance: rca.AcceptancePassed, InventoryIncomplete: true})
+	if strings.Contains(unlisted, newest) || !strings.Contains(unlisted, "more completed runs") {
+		t.Errorf("%s", unlisted)
+	}
+}
+
 // Each kind of evidence is counted by itself: what other evidence, or the
 // engine's own budget, cost earlier analyses says nothing of this one.
 func TestRCAReadsAreCountedByKind(t *testing.T) {
@@ -724,7 +795,7 @@ func TestRCAReadsAreCountedByKind(t *testing.T) {
 		before := map[string]int{}
 		for n := 1; n <= maxRCAReadAttempts+1; n++ {
 			got := settleRCAReads([]rca.Limitation{l}, before)
-			if last := n >= maxRCAReadAttempts; rca.CutByBudget(got) == last || last && (got[0].Code != read.standing || !strings.Contains(got[0].Detail, fmt.Sprintf("in %d analyses", n))) {
+			if last := n >= maxRCAReadAttempts; rca.CutByBudget(got) == last || last && (got[0].Code != read.standing || !strings.Contains(got[0].Detail, fmt.Sprintf("in at least %d analyses, so it alone does not make", n))) {
 				t.Errorf("%s, time %d: %+v", read.what, n, got)
 			}
 			// A settled one counts too, so that the next says how often it was so.
@@ -820,6 +891,10 @@ func TestRCABaselineUnreadableWhileAnalyzed(t *testing.T) {
 		restore()
 		if _, named, created := analyze(t, server, store, rcaAnalysisRequest{BaselineTestID: "good"}); !created || named.Assessment == nil || len(named.Assessment.Changes) == 0 || rcaLimitation(named.Assessment, limitationDetectionEvidenceCut) {
 			t.Fatalf("%v %+v", created, named)
+		}
+		// Who does not name it is given that comparison too.
+		if again, created := automatic(t, server, store); created || len(again.Assessment.Changes) == 0 {
+			t.Fatalf("%v %+v", created, again.Assessment.Limitations)
 		}
 	})
 	t.Run("its first failure is not final after the engine's budget cut others", func(t *testing.T) {

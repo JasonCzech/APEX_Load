@@ -493,8 +493,8 @@ evidence.
   throttle rate until they hold 20 of any kind. The summaries keep each interval's
   p95 and not its results, so the p95 of joined intervals takes every result to
   have been as long as its interval's p95, and reads high. A window in which
-  nothing finished, however wide, is no tokens per second, and a gap in the other
-  three. p95 series whose
+  nothing finished, however wide, is no tokens per second (unless a summary in it was
+  incomplete, which makes it a gap there too), and a gap in the other three. p95 series whose
   windows still differ are not compared (`insufficient_baseline`). Each
   transaction (each action, in a run that authored none) also gives
   `transaction/<name>/p50_ms` (5 results in a window) and `p99_ms` (100) as
@@ -555,7 +555,7 @@ evidence.
   quarter of the analysis's wall-time budget and 128 native queries, so the
   run's own evidence is always judged (what they leave out is
   `detection_evidence_cut`, and `stage_skipped` when time ran out, after which an
-  identical request analyzes the run again, until three analyses have lacked some). A read the single native-analysis slot refuses
+  identical request analyzes the run again, until three analyses have lacked some; from then on that alone is no reason to). A read the single native-analysis slot refuses
   is retried with backoff, and concurrent analyses queue their reads in
   arrival order. A slot still busy at the read budget before any imported
   series was read fails the analysis, which an identical request retries,
@@ -2726,8 +2726,11 @@ summary's view lists its own findings the same way, with no hypothesis.
     that one, keeps it. A selection that failed is no choice to keep to: the
     next request goes by the last one that completed, or makes it again. One that
     chose none while an earlier run could not be read just then failed too. One that
-    chose a run is kept to even if a newer one could not be read: the receipt lists
-    that one as refused (`candidate_archive_unavailable`), and a request can name it.
+    chose a run is kept to even if a newer one could not be read. The baseline's
+    description then does not call it the newest, and `earlier_runs_unread` names the
+    run that could not be read (`unread_test_id`), which a request can name as its
+    baseline once it can be read. The same limitation says how many runs the rolling
+    baseline may lack (`rolling_unread`); later analyses keep to the runs it has.
     Once the run's archive has changed, the next request that names none makes the
     selection again.
     An analysis whose baseline was chosen, here or by a browser policy in mode
@@ -2740,14 +2743,14 @@ summary's view lists its own findings the same way, with no hypothesis.
     evidence read time. Past that, or when its store did not answer just then, the
     analysis goes on without it and says so
     (`stage_skipped`), and an identical request is analyzed again. Once three
-    analyses could not read it, the answer stands. The rolling runs, the run's time
+    analyses could not read it, that alone is no reason to analyze the run again. The rolling runs, the run's time
     anatomy, the baseline's and the imported series are counted in the same way, each
     by itself. An analysis
     queued by a request that named its baseline has all of it, and fails past
     it. A request that an analysis already queued, running or completed answers
     changes nothing in that one: naming the baseline it chose does not give it
     more time. Asked again once that analysis has completed without its baseline, it
-    is a new analysis, which does.
+    is a new analysis, which does. Later requests that name none are answered by it.
   - A run of the rolling baseline that could not be read whole is left out of it
     (`rolling_baseline_cut`); the analysis goes on. When time, memory or its
     archive's store failed instead, `rolling_baseline_interrupted` says so, and
