@@ -2801,7 +2801,9 @@ summary's view lists its own findings the same way, with no hypothesis.
     one of the order of two changes cites both. A small number in words is read like
     its digits where it has a unit or counts what an analysis lists or a run has
     (hypotheses, series, devices, hosts and the like); other amounts in words are
-    rejected. A list's own numbering is not checked. Times are UTC.
+    rejected. A list's own numbering is not checked. Times are UTC. A sentence or list
+    item is read up to 400 words; a longer one is refused (`unchecked_wording`), as are
+    letters of a form that looks like others.
   - What the analysis decided (that it supports a cause, which hypothesis leads,
     whether the run is valid) is cited and held against it.
   - A cause is stated no more strongly than its hypothesis's confidence: `most
@@ -2810,7 +2812,11 @@ summary's view lists its own findings the same way, with no hypothesis.
     hypothesis's cause (`wrong_signature`) and one of its symptoms. A sentence that
     names a cause and a series is read as saying that the one made the other,
     whatever its verb, unless it says one of the above, denies it plainly, or only
-    says that the hypothesis leads or how sure it is. A plain denial puts `not`,
+    says that the hypothesis leads or how sure it is. Such a word softens nothing for
+    a verb elsewhere in the sentence (`coincided with resource pressure, which crippled
+    it`), and a cause in a sentence of its own (`Resource pressure crippled it`) is one.
+    Something that is no cause of the analysis's and `slowed` or `raised` a series is
+    refused as well. A confidence in other words (`full confidence`) says at least high. A plain denial puts `not`,
     `never`, `cannot` or `unlikely` right before what it denies (`does not explain`,
     `is not the root cause of`, `is unlikely to have caused`) and denies all of it:
     `not the only cause`, `does not explain all of` and `is not unrelated to` are
@@ -2868,8 +2874,11 @@ summary's view lists its own findings the same way, with no hypothesis.
     pass at any confidence. After a plain denial, a noun or an adjective can give the
     cause its part back: `Resource pressure did not cause the Login errors, it was the
     driver of their growth` passes, and so do `the catalyst for their growth` and
-    `instrumental in their growth`. `TestNarrationClaimsKnownLimits` pins those
-    known. A pass therefore means that the citations, numbers, times and directions
+    `instrumental in their growth`. A cause that is
+    none of the analysis's passes where it is told by when it happened (`rose by 300 ms
+    when the database crashed`), by a verb the check does not know (`the new release
+    strangled Checkout`), or in a sentence that names no change (`The database fell
+    over`). `TestNarrationClaimsKnownLimits` pins examples, not every such wording. A pass therefore means that the citations, numbers, times and directions
     hold and that no overstated cause was recognized, not that there is none; the
     panel says so above the critiques.
 
