@@ -662,17 +662,15 @@ func (s *Server) handleGetRCARevisionDiff(w http.ResponseWriter, r *http.Request
 			return
 		}
 		against = other
-	} else if history, ok := s.store.(completedRCAAnalysesReader); ok {
-		completed, err := history.CompletedRCAAnalyses(analysis.ProjectID, analysis.TestID)
+	} else if history, ok := s.store.(interface {
+		CompletedRCAAnalysisBefore(project, test string, revision int64) (*storage.RCAAnalysis, error)
+	}); ok {
+		earlier, err := history.CompletedRCAAnalysisBefore(analysis.ProjectID, analysis.TestID, analysis.Revision)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "the run's analyses could not be read")
 			return
 		}
-		for _, other := range completed {
-			if other.Revision < analysis.Revision && (against == nil || other.Revision > against.Revision) {
-				against = other
-			}
-		}
+		against = earlier
 	}
 	side := func(a *storage.RCAAnalysis, payload rcaAnalysisPayload) RCADiffRevision {
 		return RCADiffRevision{AnalysisID: a.ID, Revision: a.Revision, CompletedAt: a.CompletedAt, Engine: payload.Inputs.Engine, Outcome: payload.Assessment.Outcome}

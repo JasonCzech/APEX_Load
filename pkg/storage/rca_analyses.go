@@ -395,6 +395,16 @@ func (s *SQLiteStore) LatestCompletedRCAAnalysis(project, test string) (*RCAAnal
 	return analysis, err
 }
 
+// CompletedRCAAnalysisBefore returns a run's newest completed analysis of an
+// earlier revision than the one given, or nil when it has none.
+func (s *SQLiteStore) CompletedRCAAnalysisBefore(project, test string, revision int64) (*RCAAnalysis, error) {
+	analysis, err := scanRCAAnalysis(s.db.QueryRow(`SELECT `+rcaAnalysisColumns+` FROM rca_analyses WHERE project_id = ? AND test_id = ? AND state = ? AND revision < ? ORDER BY revision DESC LIMIT 1`, project, test, RCAStateCompleted, revision))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return analysis, err
+}
+
 // CompletedRCAAnalyses returns a run's completed analyses from newest to oldest.
 func (s *SQLiteStore) CompletedRCAAnalyses(project, test string) ([]*RCAAnalysis, error) {
 	rows, err := s.db.Query(`SELECT `+rcaAnalysisColumns+` FROM rca_analyses WHERE project_id = ? AND test_id = ? AND state = ? ORDER BY revision DESC LIMIT ?`, project, test, RCAStateCompleted, MaxRCARevisionsPerRun)

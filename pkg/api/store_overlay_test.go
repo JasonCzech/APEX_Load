@@ -1461,6 +1461,15 @@ func (o *sqliteStoreOverlay) CompletedRCAAnalyses(a0 string, a1 string) ([]*stor
 	return o.base().CompletedRCAAnalyses(a0, a1)
 }
 
+func (o *sqliteStoreOverlay) CompletedRCAAnalysisBefore(a0 string, a1 string, a2 int64) (*storage.RCAAnalysis, error) {
+	if fake, ok := o.fake.(interface {
+		CompletedRCAAnalysisBefore(string, string, int64) (*storage.RCAAnalysis, error)
+	}); ok {
+		return fake.CompletedRCAAnalysisBefore(a0, a1, a2)
+	}
+	return o.base().CompletedRCAAnalysisBefore(a0, a1, a2)
+}
+
 func (o *sqliteStoreOverlay) ConfigureRunArchiveCollectionCache(a0 string, a1 string, a2 int64, a3 string, a4 string) (*storage.RunArchiveCollectionIntent, bool, error) {
 	if fake, ok := o.fake.(interface {
 		ConfigureRunArchiveCollectionCache(string, string, int64, string, string) (*storage.RunArchiveCollectionIntent, bool, error)
