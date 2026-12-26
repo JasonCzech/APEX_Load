@@ -152,8 +152,10 @@ type protocolCollector struct {
 	// cutRows had more entries than are read, bareRows none, and censored
 	// entries were still loading when their action ended.
 	pageRows, cutRows, bareRows, censored int
-	unresolved                            map[string]bool
-	maxPoints                             int
+	// untiedRows are of actions past the bound on those page metrics are tied to.
+	untiedRows int
+	unresolved map[string]bool
+	maxPoints  int
 }
 
 func newProtocolCollector(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, levels []rca.LoadLevel) *protocolCollector {
@@ -321,8 +323,12 @@ func (c *protocolCollector) addPage(tx *TransactionEvent, window int) {
 		c.bareRows++
 		return
 	}
-	if actions := c.actions[tx.Group]; !slices.Contains(actions, tx.ActionName) && len(actions) < rca.MaxBrowserSymptomActions && len(c.actions) < rca.MaxBrowserSymptomActions {
-		c.actions[tx.Group] = append(actions, tx.ActionName)
+	if actions, known := c.actions[tx.Group]; !slices.Contains(actions, tx.ActionName) {
+		if len(actions) < rca.MaxBrowserSymptomActions && (known || len(c.actions) < rca.MaxBrowserSymptomActions) {
+			c.actions[tx.Group] = append(actions, tx.ActionName)
+		} else {
+			c.untiedRows++
+		}
 	}
 	if len(entries) > rca.MaxBrowserRowEntries {
 		c.cutRows++
@@ -615,6 +621,9 @@ func (c *protocolCollector) limitations(sparse int) []rca.Limitation {
 	}
 	if len(partial) > 0 {
 		out = append(out, rca.Limitation{Code: limitationBrowserPartial, Detail: fmt.Sprintf("of %d browser actions, %s; so what is counted of their hosts is a lower bound", c.pageRows, strings.Join(partial, ", "))})
+	}
+	if c.untiedRows > 0 {
+		out = append(out, rca.Limitation{Code: limitationBrowserPartial, Detail: fmt.Sprintf("%d browser actions were of names past the first %d of their group, or of groups past the first %d; page metrics are tied to none of those", c.untiedRows, rca.MaxBrowserSymptomActions, rca.MaxBrowserSymptomActions)})
 	}
 	if sparse > 0 {
 		out = append(out, rca.Limitation{Code: limitationDependencySparse, Detail: fmt.Sprintf("%d times and rates protocols recorded of their dependencies had fewer than %d requests in most windows, however wide, so changes of those may be missed", sparse, rca.DependencyMinRequests)})

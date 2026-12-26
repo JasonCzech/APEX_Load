@@ -607,8 +607,17 @@ func TestRCABaselineHistoryLeavesOutWhatWasCut(t *testing.T) {
 	// Out of time, the comparison with the newest run is left.
 	late, cancel := context.WithCancel(context.Background())
 	cancel()
-	if history, limitations := server.readRCABaselineHistory(late, selection, rca.DefaultBudget); history != nil || len(limitations) != 1 || limitations[0].Code != rca.LimitationRollingInsufficient {
+	if history, limitations := server.readRCABaselineHistory(late, selection, rca.DefaultBudget); history != nil || len(limitations) != 1 || limitations[0].Code != rca.LimitationRollingInterrupted || !rca.CutByBudget(limitations) {
 		t.Fatalf("%d runs, %+v", len(history), limitations)
+	}
+	for detail, want := range map[string]error{detailIntervalsStopped: errRCABaselineRunInterrupted, detailIntervalsTruncated: errRCABaselineRunUnusable, "": nil} {
+		if got := rcaHistoryCut([]rca.Limitation{{Detail: detail}}); got != want {
+			t.Fatalf("%q: %v", detail, got)
+		}
+	}
+	// What a run lost for good is no reason to read it again.
+	if _, limitations := server.readRCABaselineHistory(context.Background(), selection, rca.DefaultBudget); rca.CutByBudget(limitations) {
+		t.Fatalf("%+v", limitations)
 	}
 }
 

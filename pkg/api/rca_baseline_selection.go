@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -252,18 +254,30 @@ func (s *Server) readRCABaselineHistory(ctx context.Context, selection *rca.RunB
 		return nil, nil
 	}
 	var out []rca.RunHistory
-	others := 0
+	others, interrupted := 0, 0
 	for _, run := range selection.Rolling {
 		if run.TestID == selection.SelectedTestID {
 			continue
 		}
 		others++
 		if ctx.Err() != nil {
+			interrupted++
 			continue
 		}
-		if history, ok := s.summarizeRCABaselineRun(ctx, run, budget); ok {
+		history, err := s.summarizeRCABaselineRun(ctx, run, budget)
+		switch {
+		case err == nil:
 			out = append(out, history)
+		case ctx.Err() != nil || errors.Is(err, errRCABaselineRunInterrupted):
+			interrupted++
 		}
+	}
+	if interrupted > 0 {
+		detail := fmt.Sprintf("%d of the %d runs selected for the rolling baseline could not be read just then, for want of time or memory or because their archive did not answer; another analysis may read them", interrupted, others+1)
+		if len(out)+1 < rca.RollingMinRuns {
+			out, detail = nil, detail+". Too few were left, so the run was compared with the newest alone"
+		}
+		return out, []rca.Limitation{{Code: rca.LimitationRollingInterrupted, Detail: detail}}
 	}
 	if read := len(out) + 1; read < rca.RollingMinRuns {
 		return nil, []rca.Limitation{{Code: rca.LimitationRollingInsufficient, Detail: "too few of the runs selected for the rolling baseline could still be read, so the run was compared with the newest alone"}}
@@ -274,33 +288,57 @@ func (s *Server) readRCABaselineHistory(ctx context.Context, selection *rca.RunB
 	return out, nil
 }
 
-func (s *Server) summarizeRCABaselineRun(ctx context.Context, run rca.BaselineRun, budget rca.Budget) (rca.RunHistory, bool) {
+// rcaHistoryCut is why a run's series cannot stand for the run, if they cannot:
+// their first part alone, often the warm-up, is not what the run usually did.
+func rcaHistoryCut(limitations []rca.Limitation) error {
+	switch {
+	case slices.ContainsFunc(limitations, func(l rca.Limitation) bool { return l.Detail == detailIntervalsStopped }):
+		return errRCABaselineRunInterrupted
+	case intervalsCut(limitations):
+		return errRCABaselineRunUnusable
+	}
+	return nil
+}
+
+var (
+	// errRCABaselineRunUnusable: the run is gone, changed or was cut, and stays so.
+	errRCABaselineRunUnusable = errors.New("the run cannot be used in a rolling baseline")
+	// errRCABaselineRunInterrupted: the run could not be read just now.
+	errRCABaselineRunInterrupted = errors.New("the run could not be read just now")
+)
+
+func (s *Server) summarizeRCABaselineRun(ctx context.Context, run rca.BaselineRun, budget rca.Budget) (rca.RunHistory, error) {
 	record, ok := s.archiveDomainService().GetRunArchiveContext(ctx, run.TestID)
 	if !ok {
-		return rca.RunHistory{}, false
+		return rca.RunHistory{}, errRCABaselineRunUnusable
 	}
 	lease, err := acquireArchiveMaterialized(ctx, record)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return rca.RunHistory{}, errRCABaselineRunInterrupted
+	}
 	if err != nil {
-		return rca.RunHistory{}, false
+		return rca.RunHistory{}, errRCABaselineRunUnusable
 	}
 	defer lease.Release()
 	manifest, err := loadRunArchiveManifestFromRecord(record)
 	if err != nil {
-		return rca.RunHistory{}, false
+		return rca.RunHistory{}, errRCABaselineRunUnusable
 	}
 	if digest, err := rcaEvidenceDigest(manifest); err != nil || digest != run.Digest {
-		return rca.RunHistory{}, false
+		return rca.RunHistory{}, errRCABaselineRunUnusable
 	}
 	summaries, err := readAllArchiveSummariesContext(ctx, record)
 	if err != nil {
-		return rca.RunHistory{}, false
+		return rca.RunHistory{}, errRCABaselineRunUnusable
 	}
 	transactions, _, _, limitations, err := readTransactionSeries(ctx, record, manifest, rca.NewBudgeter(budget, nil, rca.LiveHeapBytes), budget.MaxSeries, budget.MaxSeriesPoints, nil, "")
-	// Its first part alone, often the warm-up, is not what the run usually did.
-	if err != nil || ctx.Err() != nil || intervalsCut(limitations) {
-		return rca.RunHistory{}, false
+	if err != nil {
+		return rca.RunHistory{}, errRCABaselineRunUnusable
+	}
+	if err := rcaHistoryCut(limitations); err != nil {
+		return rca.RunHistory{}, err
 	}
 	addSummaryLLMSeries(transactions, archiveIdentityScope(manifest), summaries)
 	key := comparisonWorkloadKey(&baselineComparisonRun{manifest: manifest}, nil, "")
-	return rca.SummarizeRun(run.TestID, archiveLoadLevels(summaries, archiveRunStarted(manifest), archiveArrivalModel(&key)), transactions.list(), rca.DefaultDetectParams), true
+	return rca.SummarizeRun(run.TestID, archiveLoadLevels(summaries, archiveRunStarted(manifest), archiveArrivalModel(&key)), transactions.list(), rca.DefaultDetectParams), nil
 }

@@ -65,6 +65,8 @@ type DeviceEvidence struct {
 	// Refused are when those failed to open, and Lost when the others were
 	// without the device they had, each VUser's in time order.
 	Refused, Lost []DeviceFault
+	// MoreLost is how many more times a device was lost than Lost tells.
+	MoreLost int
 	// Samples is how many sample rounds were kept, and MissingSamples how many
 	// more were due.
 	Samples, MissingSamples int64

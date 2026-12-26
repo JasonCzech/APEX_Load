@@ -36,6 +36,9 @@ const (
 	LimitationBaselineInventoryIncomplete = "baseline_inventory_incomplete"
 	LimitationNoQualifiedBaseline         = "no_qualified_baseline"
 	LimitationRollingInsufficient         = "rolling_baseline_insufficient"
+	// LimitationRollingInterrupted: time, memory or a passing read error kept
+	// runs out of the rolling baseline that another analysis may read.
+	LimitationRollingInterrupted = "rolling_baseline_interrupted"
 )
 
 // Reasons a run is not taken as a baseline, besides those of its workload

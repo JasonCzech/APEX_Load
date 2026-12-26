@@ -165,12 +165,12 @@ func (b *Budgeter) Truncations() []BudgetTruncation {
 // Such an assessment describes the load on the controller when it ran, not
 // the run, so identical inputs may be analyzed again rather than answered
 // with it. A phase-attribution read the evidence read time stopped counts
-// too. A series or point count the budget cut is not timing and does not
+// too, and so do runs of a rolling baseline that could not be read just then. A series or point count the budget cut is not timing and does not
 // count.
 func CutByBudget(limitations []Limitation) bool {
 	for _, l := range limitations {
 		switch l.Code {
-		case LimitationStageSkipped, LimitationPhaseAttributionInterrupted:
+		case LimitationStageSkipped, LimitationPhaseAttributionInterrupted, LimitationRollingInterrupted:
 			return true
 		case LimitationBudgetTruncated:
 			if strings.HasPrefix(l.Detail, BudgetWallTime+":") || strings.HasPrefix(l.Detail, BudgetHeap+":") {

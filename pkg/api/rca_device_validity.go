@@ -19,7 +19,7 @@ import (
 )
 
 // maxDeviceFaults bounds the times one VUser lost a device that are told
-// apart; later ones lengthen the last.
+// apart: the first ones and the last, which may not be over.
 const maxDeviceFaults = 64
 
 // maxRefusingHubs bounds the hubs with a series of the sessions they did not
@@ -92,12 +92,19 @@ type deviceTrail struct {
 	// faults are the times it lost its device, and lost says the last is not over.
 	faults []rca.DeviceFault
 	lost   bool
+	// more is how many faults are not among faults.
+	more int
 }
 
 // lose notes a row that failed for want of the device.
 func (t *deviceTrail) lose(fault rca.DeviceFault) {
-	if !t.lost && len(t.faults) < maxDeviceFaults {
+	switch {
+	case t.lost:
+	case len(t.faults) < maxDeviceFaults:
 		t.faults = append(t.faults, fault)
+	default:
+		t.faults[len(t.faults)-1] = fault
+		t.more++
 	}
 	t.lost = true
 }
@@ -220,6 +227,7 @@ func (c *deviceValidityCollector) evidence() *rca.DeviceEvidence {
 		}
 		if trail.opened || c.recorded(key) {
 			out.Lost = append(out.Lost, trail.faults...)
+			out.MoreLost += trail.more
 			continue
 		}
 		out.Unopened++
@@ -298,7 +306,14 @@ func (r *refusedSessions) addSeries(reader *rcaSeriesReader, windows []rowWindow
 	hosts := slices.SortedFunc(maps.Keys(r.hubs), func(a, b string) int {
 		return cmp.Or(cmp.Compare(r.hubs[b].total, r.hubs[a].total), cmp.Compare(a, b))
 	})
-	for _, host := range hosts[:min(len(hosts), maxRefusingHubs)] {
+	left := 0
+	for i, host := range hosts {
+		if i >= maxRefusingHubs {
+			if r.hubs[host].total > 0 {
+				left++
+			}
+			continue
+		}
 		hub := r.hubs[host]
 		if hub.total == 0 {
 			continue
@@ -311,6 +326,9 @@ func (r *refusedSessions) addSeries(reader *rcaSeriesReader, windows []rowWindow
 		}
 	}
 	detail := fmt.Sprintf("%d rows the run wrote for device sessions that did not open are in no series but that of the sessions their hub did not open: they are of the device hub, not of the system under test. The run's error rate and SLAs still count them, so its failures are more than those judged here", r.rows)
+	if left > 0 {
+		detail += fmt.Sprintf(". The %d hubs with the most have a series; %d more were left out", maxRefusingHubs, left)
+	}
 	if r.named > 0 {
 		detail += fmt.Sprintf(". The script has an action named %q too, whose latency, error rate and throughput still hold both", metricSLADeviceSessionAction)
 	}

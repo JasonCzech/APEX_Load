@@ -82,7 +82,8 @@ intervals that were not valid and any limitations.
     with `device_step.answered`. Any other failed step (cut short, one that sent
     nothing, or one only the hub is known to have answered) proves nothing, so the
     loss goes on. Generators from before that key was added write it on no step, so
-    with them only a step that succeeded ends a loss.
+    with them only a step that succeeded ends a loss. Of one VUser the first 63
+    losses and the last are told; `device_losses_truncated` says there were more.
   - `device_samples_missing`: skipped sampling ticks and dropped samples, as a
     share of all that were due over the whole run (long steps skip some, so no
     shorter stretch is judged). Never invalid. It lowers only what rests on those
@@ -658,7 +659,8 @@ evidence.
   None near a symptom says nothing about the hub. `device_session_rows_excluded`
   gives their number, because the run's error rate and SLAs still count them. If the
   script has an action of the same name, that action's latency, error rate and
-  throughput keep both, which the limitation says.
+  throughput keep both, which the limitation says. The 20 hubs with the most have a
+  series; the limitation says how many more there were.
 - **Devices at the symptom.** Beside the assessment, an analysis keeps what the
   devices it is about logged and showed around the onset. It is there to read: it
   changes no score, and nothing in the assessment rests on it. The devices are those
@@ -1317,7 +1319,8 @@ device's launch and screen times.
     in `symptoms`; reports print both.
 - **Load response.** How each symptom and cause answered the load as the run
   ramped up (`load_response`, `pkg/rca/loadresponse.go`; at most 200, what ran
-  out or bends first; `load_response_truncated`).
+  out or bends first; `load_response_truncated`, which also says when `capacity`
+  or `littles_law` was cut to 200).
   - One function, `FitLoadResponse`, finds a knee for the engine, the run
     report's scalability curve and the capacity sweep. It compares one line
     with two that join at a load, by squared error weighted by each median's
@@ -2534,8 +2537,10 @@ summary's view lists its own findings the same way, with no hypothesis.
     next request goes by the last one that completed, or makes it again.
   - When the chosen run is gone or its evidence changed, another is selected.
     When it only cannot be read just now, a request fails and can be repeated.
-  - A run of the rolling baseline that could not be read whole, or in time, is
-    left out of it (`rolling_baseline_cut`); the analysis goes on.
+  - A run of the rolling baseline that could not be read whole is left out of it
+    (`rolling_baseline_cut`); the analysis goes on. When time, memory or its
+    archive's store failed instead, `rolling_baseline_interrupted` says so, and
+    the same request analyzes the run again rather than get this answer.
   - With no qualified run, no saved scenario, or a selection that failed or
     ran out of time, the analysis runs without a baseline and says so
     (`no_qualified_baseline`).

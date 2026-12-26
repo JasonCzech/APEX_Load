@@ -59,10 +59,13 @@ const (
 	LimitationThrottlePeriodsUnrecorded   = "throttle_periods_unrecorded"
 	LimitationDroppedResultsUnrecorded    = "dropped_results_unrecorded"
 	LimitationShedArrivalsUnrecorded      = "shed_arrivals_unrecorded"
-	LimitationDataExhaustionUnrecorded    = "data_exhaustion_unrecorded"
-	LimitationArrivalModelUnrecorded      = "arrival_model_unrecorded"
-	LimitationWindowsTruncated            = "windows_truncated"
-	LimitationSharedGenerator             = "shared_generator"
+	// LimitationDeviceLossesTruncated: a VUser lost its device more often than
+	// is told, so some of the time it had none is not in the windows.
+	LimitationDeviceLossesTruncated    = "device_losses_truncated"
+	LimitationDataExhaustionUnrecorded = "data_exhaustion_unrecorded"
+	LimitationArrivalModelUnrecorded   = "arrival_model_unrecorded"
+	LimitationWindowsTruncated         = "windows_truncated"
+	LimitationSharedGenerator          = "shared_generator"
 )
 
 // ArrivalMixed is a run whose groups use both closed and open models.
@@ -515,6 +518,10 @@ func AssessValidity(input ValidityInput, rules ValidityRules) (out Validity) {
 	}
 	if input.ArrivalModel != ArrivalClosed && input.ArrivalModel != ArrivalOpen && input.ArrivalModel != ArrivalMixed {
 		limitations[LimitationArrivalModelUnrecorded] = true
+	}
+
+	if input.Devices != nil && input.Devices.MoreLost > 0 {
+		limitations[LimitationDeviceLossesTruncated] = true
 	}
 
 	devices := input.Devices.judge(intervals, rules, findings)
