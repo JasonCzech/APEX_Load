@@ -395,9 +395,24 @@ UNCONNECTED_EVENTS_TEXT = "series of provider events had one near a symptom"
 UNCONNECTED_EVENTS_CODE = "provider_events_unconnected"
 
 # The text of a kept error answer that the load generator chose from its own words,
-# or an image. The target can have written any other, whatever field holds it, so
-# all of that is fenced; and how much of each is passed on.
-SNAPSHOT_OWN_TEXT = ("response_body_state", "request_method", "method", "request_body_encoding", "failure_kind", "resource_type", "ready_state", "level", "timestamp", "screenshot_base64")
+# or an image, by where it stands in the answer. The target can have written any
+# other, so all of that is fenced: a header may have any name, one of these too. And
+# how much of each is passed on.
+SNAPSHOT_OWN_TEXT = {
+    ("response_body_state",),
+    ("request_method",),
+    ("screenshot_base64",),
+    ("console_entries", "level"),
+    ("console_entries", "timestamp"),
+    ("network_entries", "failure_kind"),
+    ("network_entries", "resource_type"),
+    ("network_entries", "request_body_encoding"),
+    ("resources", "response_body_state"),
+    ("resources", "failure_kind"),
+}
+# A page chooses the methods of its own requests, so only the usual ones pass.
+SNAPSHOT_PAGE_METHOD = ("network_entries", "method")
+SNAPSHOT_METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 SNAPSHOT_TEXT_LIMIT = 64 * 1024
 
 
@@ -440,11 +455,13 @@ def fence_untrusted_rca(data: Any) -> Any:
             item = field(item, key)
         return item
 
-    def snapshot(value: Any) -> Any:
+    def snapshot(value: Any, path: tuple[str, ...] = ()) -> Any:
         if isinstance(value, list):
-            return [snapshot(item) for item in value]
+            return [snapshot(item, path) for item in value]
         if isinstance(value, dict):
-            return {key: item if key in SNAPSHOT_OWN_TEXT and isinstance(item, str) else snapshot(item) for key, item in value.items()}
+            return {key: snapshot(item, (*path, key)) for key, item in value.items()}
+        if path in SNAPSHOT_OWN_TEXT or path == SNAPSHOT_PAGE_METHOD and value in SNAPSHOT_METHODS:
+            return value
         return text(value, SNAPSHOT_TEXT_LIMIT)
 
     def pattern(item: Any) -> Any:
