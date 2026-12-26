@@ -21,7 +21,8 @@
   vertical-align: middle;
 }
 
-.provisional-reading h4 {
+.provisional-reading h4,
+.provisional-reading h5 {
   margin: 0 0 4px;
   font-size: 12.5px;
 }

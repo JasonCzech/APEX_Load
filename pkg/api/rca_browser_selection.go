@@ -180,6 +180,12 @@ func browserSelectionArchiveIdentity(row *storage.TestRecord, record *storage.Ru
 	return manifest.Provenance.ExecutionGeneration == row.ExecutionGeneration && archiveRunTimestampMatches(archiveManifestRequestedAt(manifest), row.StartTime, store) && archiveRunTimestampMatches(manifest.CompletedAt, *row.EndTime, store) && archiveRunTimestampMatches(record.CompletedAt, *row.EndTime, store)
 }
 
+// browserPolicySelectedNone reports whether the browser policy chose no run. The
+// analysis may have an automatic baseline then, which is none of the policy's.
+func browserPolicySelectedNone(payload rcaAnalysisPayload) bool {
+	return payload.BrowserSelection != nil && payload.BrowserSelection.SelectedTestID == ""
+}
+
 // Historical rows without a receipt retain their previous interpretation.
 func validateRCABrowserSelection(payload rcaAnalysisPayload) error {
 	if payload.BrowserSelection == nil && payload.Inputs.BrowserSelection == "" {
@@ -190,6 +196,10 @@ func validateRCABrowserSelection(payload rcaAnalysisPayload) error {
 		return errors.New("the frozen browser selection receipt could not be verified")
 	}
 	receipt := payload.BrowserSelection
+	if browserPolicySelectedNone(payload) && payload.BaselineSelection != nil && receipt.Status != "selected" && receipt.SelectedDigest == "" {
+		// The analysis's baseline is the automatic one.
+		return validateRCABaselineSelection(payload)
+	}
 	if receipt.SelectedTestID != payload.Request.BaselineTestID || receipt.SelectedDigest != payload.Inputs.Baseline || (receipt.Status == "selected") != (receipt.SelectedTestID != "") {
 		return errors.New("the frozen browser selection does not match the baseline inputs")
 	}

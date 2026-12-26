@@ -76,6 +76,21 @@ describe('useProvisionalReadings', () => {
     expect(latest).toEqual({ readings: [], ended: false, replaced: false })
   })
 
+  it('keeps what a controller that restarted no longer holds, while the run goes on', async () => {
+    await render()
+    expect(latest.waiting).toBe('none_yet')
+    fetchMock.mockResolvedValue(answer(undefined, [reading()]))
+    await render({ streamEpoch: 1 })
+    expect(latest.waiting).toBeUndefined()
+    fetchMock.mockResolvedValue(answer('none_yet'))
+    await render({ streamEpoch: 2 })
+    expect(sequences()).toEqual([1])
+    expect(latest.waiting).toBeUndefined()
+    fetchMock.mockResolvedValue(answer(undefined, [second]))
+    await render({ streamEpoch: 3 })
+    expect(sequences()).toEqual([2, 1])
+  })
+
   it('reads again when the page gets focus, not at every focus event', async () => {
     await render()
     await act(async () => { window.dispatchEvent(new Event('focus')) })

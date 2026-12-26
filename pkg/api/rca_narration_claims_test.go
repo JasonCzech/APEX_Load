@@ -782,6 +782,29 @@ func TestNarrationClaimsAreJudgedInTime(t *testing.T) {
 	}
 }
 
+// A sentence that never ends is not read word against word: it is turned away. One
+// that is long for the IDs it cites is read.
+func TestNarrationOfOneEndlessSentenceIsTurnedAway(t *testing.T) {
+	bundle := narrationCorpusBundle(rca.ConfidenceHigh)
+	for _, word := range []string{"cause ", "not cause ", "by ", "10 ms "} {
+		started := time.Now()
+		check := checkRCANarrationClaims(bundle, strings.Repeat(word, maxRCANarrativeBytes/len(word)))
+		if took := time.Since(started); took > 3*time.Second || len(check.Issues) != 1 || check.Issues[0].Kind != narrationUncheckedWording {
+			t.Fatalf("%q took %s: %+v", word, took, check.Issues)
+		}
+		// As many as fit, each as long as is read.
+		started = time.Now()
+		checkRCANarrationClaims(bundle, strings.Repeat(strings.Repeat(word, maxNarrationClaimBytes/len(word)-1)+". ", maxRCANarrativeBytes/maxNarrationClaimBytes))
+		if took := time.Since(started); took > 10*time.Second {
+			t.Fatalf("%q in pieces took %s", word, took)
+		}
+	}
+	ids := strings.Repeat("["+narrationSlowed+"] ", 200)
+	if check := checkRCANarrationClaims(bundle, "Checkout p95 latency rose by 300 ms "+ids); !check.OK {
+		t.Fatalf("%+v", check.Issues)
+	}
+}
+
 // narrationSentence is a sentence and whether it passes.
 type narrationSentence struct {
 	text string

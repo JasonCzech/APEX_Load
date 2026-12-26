@@ -262,6 +262,8 @@ export const RCA_CODE_TITLES: Readonly<Record<string, string>> = {
   "device_log_omitted": "Device log not all shown",
   "device_losses_truncated": "Not every device loss listed",
   "device_metric_sparse": "Too few device samples to judge",
+  "device_metrics_ios": "Not measured on iOS",
+  "device_samples_missing": "Too many device samples missing",
   "device_session_rows_excluded": "Failed device sessions left out",
   "device_sla_unjoined": "Device SLA not joined to its devices",
   "dropped_results_unrecorded": "Dropped results not recorded",

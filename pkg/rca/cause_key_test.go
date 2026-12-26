@@ -135,24 +135,33 @@ func TestLastingSeries(t *testing.T) {
 	}
 }
 
-// What changed is named by its kinds: the next change of the same kind is the
-// same cause, whatever its values.
+// What changed is placed by its kinds and keyed by the changes themselves: the
+// next build is another cause, so accepting one says nothing of the next.
 func TestCauseKeyOfAChangeSinceTheBaseline(t *testing.T) {
 	key := func(changes ...RunChange) (string, string) {
-		a := Assessment{}
+		a := Assessment{Changes: OrderRunChanges(changes)}
 		h := Hypothesis{Signature: signatures.ChangeIntroduced.Name}
-		for _, c := range OrderRunChanges(changes) {
+		// A hypothesis names only the likeliest of them.
+		for _, c := range a.Changes[:min(2, len(a.Changes))] {
 			h.Supporting = append(h.Supporting, c.Evidence...)
 		}
 		a.Hypotheses = []Hypothesis{h}
 		a.keyCauses(nil, nil)
 		return a.Hypotheses[0].CauseKey, a.Hypotheses[0].CauseLocus
 	}
-	first, locus := key(RunChange{Kind: ChangeAppBuild, Scope: "Phones", Before: "1", After: "2"}, RunChange{Kind: ChangeScript, Scope: ChangeScopeRun, Before: "a", After: "b"})
-	again, _ := key(RunChange{Kind: ChangeScript, Scope: ChangeScopeRun, Before: "b", After: "c"}, RunChange{Kind: ChangeAppBuild, Scope: "Tablets", Before: "2", After: "3"})
-	other, _ := key(RunChange{Kind: ChangePacing, Scope: ChangeScopeRun, Before: "1", After: "2"})
-	if locus != "change:app_build+script" || first != again || first == other {
-		t.Fatalf("%s: %s %s %s", locus, first, again, other)
+	app, script := RunChange{Kind: ChangeAppBuild, Scope: "Phones", Before: "1", After: "2"}, RunChange{Kind: ChangeScript, Scope: ChangeScopeRun, Before: "a", After: "b"}
+	first, locus := key(app, script)
+	again, _ := key(script, app, RunChange{Kind: ChangePacing, Scope: ChangeScopeRun, Before: "1", After: "2", Context: true})
+	if locus != "change:app_build+script" || first != again {
+		t.Fatalf("%s: %s %s", locus, first, again)
+	}
+	next := script
+	next.Before, next.After = "b", "c"
+	unnamed := RunChange{Kind: ChangePacing, Scope: ChangeScopeRun, Before: "1", After: "2"}
+	for name, changes := range map[string][]RunChange{"another script": {app, next}, "one more change": {app, script, unnamed}, "one alone": {script}} {
+		if other, _ := key(changes...); other == first {
+			t.Errorf("%s is the same cause", name)
+		}
 	}
 }
 

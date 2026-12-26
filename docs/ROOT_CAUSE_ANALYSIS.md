@@ -88,7 +88,10 @@ intervals that were not valid and any limitations.
     share of all that were due over the whole run (long steps skip some, so no
     shorter stretch is judged). Never invalid. It lowers only what rests on those
     samples: the metric series of a device over that share support `medium` at
-    most, and that one did not move is no evidence against a cause.
+    most, and that one did not move is no evidence against a cause. A device that
+    gave none of those metrics is not counted, so an iOS one never makes a run
+    suspect this way. The limitation of the same name lists the devices and the
+    share each is missing.
 - **Generators.** CPU is the higher of process CPU against allocated cores and
   container CPU against its limit. Distributed archives name each resource
   sample's generator (its target) when generator archives merge, so the rules
@@ -312,7 +315,9 @@ evidence.
   (`broker_snapshot_stale`). A partition whose lag was seldom known is left out
   of its group's (`messaging_evidence_incomplete`). An entity belongs to a
   dependency only when its queue or topic has exactly the dependency's name and
-  a compatible type, and no other broker has one of that name; otherwise its
+  a compatible type, and no other broker has one of that name (a Service Bus
+  subscription by its path, `<topic>/subscriptions/<subscription>`, before its
+  topic's name); otherwise its
   series is `broker/<source>/<entity>/<measure>`, connected to nothing
   (`broker_entity_unmatched`). At most 128 entities are read, the run's own
   first, and series the budget had no room for are counted
@@ -343,6 +348,8 @@ evidence.
   `browser_dependencies_partial` says when resources were over the bound, not
   archived, or still loading as the action ended. The pages' console errors are
   the detail series `event/browser/console_error`.
+  An HTTP, WebSocket or SOAP dependency is one host whatever the letter case, and
+  with or without `:443` or `:80`.
   A database dependency is named by the hosts of its DSN, sorted and joined,
   never by its user, path or anything else of it; by its driver when it has no
   host, as SQLite. Older archives name the driver alone
@@ -595,6 +602,10 @@ evidence.
   from them.
   Device crash series rank with dependencies under the anomaly cap, ahead of
   joint slices; ones the budget leaves out are `detection_evidence_cut`.
+  Nothing on iOS reports an app that hangs, so an iOS device has no
+  `app_not_responding` series. Its crash log is not read either, so a crash shows
+  only when a step fails with the app gone. There, and wherever a device's log
+  could not be read, an `app_crashes` of 0 rules out no crash.
 - **Device metric series.** What a device's observer sampled becomes a
   `device_metric` series, `device/<label>/<metric>`, judged like any other
   measure and never a symptom: `cpu_pct` (the app's share of the whole
@@ -612,6 +623,10 @@ evidence.
   that several VUsers used in turn from several phones of one model.
   Samples of devices without a label, or past the 64 labels an interval
   keeps, are of no single device and are left out (`device_labels_folded`).
+  All five are read on Android only: iOS gives none of them, which
+  `device_metrics_ios` says for the iOS devices of a run, and the guidance on what
+  was not measured says so too. On an iPad or iPhone, launches, screen times, the
+  hub's round trip and the steps themselves are what an analysis has.
 - **Device launches and screen times.** These are symptoms of the device, beside
   the latency of its transactions and actions: `device/<label>/launch_cold_ms`
   and `launch_warm_ms`, never mixed, and `ui_ms`, the time until the screen showed
@@ -629,7 +644,8 @@ evidence.
   further than its command has no `ui_ms`, so its duration cannot be divided
   between the app and the way to the device.
   Against a baseline run, a device is compared with itself when both runs drove
-  it for the same groups, and otherwise with that run's devices of its model,
+  it for the same groups, also after a minor update of its system where the server
+  names the device, and otherwise with that run's devices of its model,
   platform and major system version that ran the same groups, metric by metric.
   Those are never mixed: the one nearest their middle stands for them, moved to
   that middle, and the run's device counts as changed only beyond three standard
@@ -711,7 +727,8 @@ evidence.
   events. An event counts once (an error log by its document, when the source names it, and otherwise by its time, entities, trace and text, of which there are as many as the query that returned most of them has; two sources' logs are one only when a trace or a Dynatrace entity ID says so), where it began (a problem's start, an alert's
   `active_at`), however often it was polled or by how many sources, and what one
   of them is bound to connects it. An alert or target is known by its labels, which
-  two environments can share, so two sources' are one only when they began at the
+  two environments can share, so two sources' are one only when both read it over
+  the same connection and it began at the
   same time (targets within a minute, the poll uncertainty). The
   archive keeps only an alert's or target's last state, so each also carries
   `fault_starts_utc`, when it began to fire or was first seen down (the first
@@ -747,7 +764,8 @@ evidence.
   on long runs. At most 200 series (error logs giving way first) and 5,000
   problems, alerts and changes are kept, and 200,000 counts of error logs
   (`provider_events_cut`). `provider_event_sampled` names sources that recorded
-  only part of their events (a truncated query or polling gaps): their counts
+  only part of their events (a truncated query, polling gaps, evidence dropped
+  at the retention cap, or a Kubernetes namespace not read in full): their counts
   are lower bounds. The `provider_events` coverage row says how many
   diagnostics were used. An anomaly cites up to three of its events, each with
   its `source`, a scrubbed `title` of at most 160 characters and the provider's
@@ -1095,8 +1113,8 @@ decisions frozen into the evidence revision.
 | `measured_by` | A dependency is what a monitor source bound to it measures | explicit |
 | `maps_to` | A dependency is a provider entity, or a workload, service, cluster node or host that points' labels name | explicit (approved) or inferred |
 
-- **Devices.** A step's row names its device only when samples or crash counts
-  came with it, so a VUser's rows are taken to be of the device it last named,
+- **Devices.** A step's row names its device only when its session's record, samples
+  or crash counts came with it, so a VUser's rows are taken to be of the device it last named,
   and those before it named one of the first. A symptom reaches the devices
   that ran its own actions; what another device, known to have run none of
   them, did is no evidence for it. Where a device's rows could not all be
@@ -1377,8 +1395,9 @@ device's launch and screen times.
     first, whatever app ids the sessions reported: the same file is the same build,
     and another file is another. Where a file has none, the same upload at a device
     cloud is the same build, and another version or build is another. An equal
-    version alone does not make two different uploads the same build, as nightly
-    builds keep theirs: that is not known (`app_build_unknown`). The change
+    version alone does not make them the same build, as nightly and TestFlight
+    builds keep theirs: that is not known (`app_build_unknown`). An installed iOS app
+    is known only by what the script declares, so declare its build too. The change
     names both values. It is `uncertain`, so its hypothesis is `low` at most,
     when a version comes only from the script (`declared`, `unknown`) or when a
     run's list of builds may miss one (`device_apps_incomplete`). When the
@@ -2474,6 +2493,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   Only sources the controller queries directly can be asked: Dynatrace answers
   with problems, events and classic topology, within the source's selectors, and
   a Kubernetes source with the events its cluster still holds of its namespaces.
+  Problems or events that a Dynatrace source did not collect during the run are asked
+  about from fifteen minutes before each time, which tells a routine one from a new one.
   A collector's source is `enrichment_provider_unavailable`, as is one whose
   connection was changed, disabled or removed since the run, or that refused. One
   that answers only some of what it is asked is `enrichment_partial` and is
@@ -2518,7 +2539,9 @@ summary's view lists its own findings the same way, with no hypothesis.
   level with the baseline's same level.
 - **Automatic baseline.** An automatic analysis chooses its own
   (`pkg/rca/baseline_selection.go`). A baseline named in a request comes first,
-  then the browser policy's (`pinned_run`, `latest_compatible`), then this one.
+  then the browser policy's (`pinned_run`, `latest_compatible`), then this one,
+  also when `latest_compatible` chose no run. Both receipts are kept then, and
+  the run's browser documents are compared with none.
   - It is the newest completed run of the same project, application and
     scenario that ended before the run began, whose validity is `valid`, whose
     workload is `qualified` or `partial` and recorded, whose recorded CI
@@ -2534,9 +2557,14 @@ summary's view lists its own findings the same way, with no hypothesis.
     chosen, their digests, and why others were refused. It is frozen with the
     analysis. A later request for the same archive that names no baseline, or
     that one, keeps it. A selection that failed is no choice to keep to: the
-    next request goes by the last one that completed, or makes it again.
+    next request goes by the last one that completed, or makes it again. One that
+    chose none while an earlier run could not be read failed too.
   - When the chosen run is gone or its evidence changed, another is selected.
     When it only cannot be read just now, a request fails and can be repeated.
+  - The chosen run's archive has half of what the run's own leaves of the
+    evidence read time. Past that the analysis goes on without it and says so
+    (`stage_skipped`), and an identical request is analyzed again. A baseline
+    the request named has all of it, and the analysis fails past it.
   - A run of the rolling baseline that could not be read whole is left out of it
     (`rolling_baseline_cut`); the analysis goes on. When time, memory or its
     archive's store failed instead, `rolling_baseline_interrupted` says so, and
@@ -2703,7 +2731,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   else a workload (a pod counts as its workload, so a rollout keeps the key), a kind
   of device (never one serial), a dependency or other infrastructure. Without a place
   it is the series, without its source and labels. A cause that names what changed
-  since the baseline is keyed by the kinds of change.
+  since the baseline is keyed by the changes themselves, each with what it was before
+  and after: another build is another cause, and accepting one accepts no other.
   `pkg/api/rca_history.go` compares each run, by its latest completed analysis, with
   the newest earlier run whose workload the baseline qualification does not refuse.
   A cause in both is `recurring`. One in only one of them is `new` or `resolved`
@@ -2736,7 +2765,7 @@ summary's view lists its own findings the same way, with no hypothesis.
   when the fault began and ended if known. `rejected` without a hypothesis says that
   none was right. An author's next verdict on the same thing replaces the one before,
   which is kept with `superseded_at`; other authors' verdicts stand beside it. At most
-  200 are kept per analysis. A verdict belongs to its revision, is not carried to a
+  200 are kept per analysis, 50 of them of one author. A verdict belongs to its revision, is not carried to a
   re-analysis and changes neither the assessment nor any confidence shown. Verdicts
   are stored in `rca_verdicts` (migration 125), go with the run and travel in its
   dataset export, where they keep the author's name and, in place of the account, a
@@ -2831,7 +2860,8 @@ summary's view lists its own findings the same way, with no hypothesis.
   panel marks each that passed only version 1, with how many things version 2 rejects.
   One that version 1 decided with no `advisories` passed both, and has no mark; one
   stored before there were two versions was read by version 1 alone, and has it.
-  Version 2 reads the narrative one sentence or list item at a time:
+  Version 2 reads the narrative one sentence or list item at a time. One of more than
+  2 KiB, without the IDs it cites, is not checked and fails (`unchecked_wording`):
   - A claim with a number, a time, a series' name or a causal word cites the IDs it
     rests on, in the same claim (`missing_citation`).
   - Its numbers, times, directions and names are of what it cites, in the right
@@ -3052,7 +3082,7 @@ valid: it is `unknown` unless something else is known against it.
 
 **Limits.** A controller reads one level at a time, apart from the publication of
 metrics, which never waits for it. A reading may take 5 seconds, and
-64 MiB for its evidence, over 300 series of 3,600 points; its monitor reads may take
+128 MiB for its evidence, over 300 series of 3,600 points; its monitor reads may take
 200 batches, 50,000 points and 2 seconds. The time is checked between database
 calls, so one that does not answer can hold up later readings, but not the
 dropping of old ones. Out of time or memory it keeps nothing it had found:
@@ -3076,8 +3106,10 @@ dropped or shown: the route answers 503 and a level that ends waits.
 **Load level reading** panel marked **Provisional**. It shows the level and its
 load, whether the load generators could carry it, what moved first, possible
 explanations (always "Low confidence") and what is still missing. Earlier levels
-are folded below the latest one. There is no panel until a level was read, or in a
-project that does not show root-cause analyses. A reading changes no run status and
+are folded below the latest one. There is no panel until a level was read, only a line that says
+when one comes, and neither in a project that does not show root-cause analyses.
+Readings already on an open page stay there when the controller restarts or another
+one takes the run over; a page opened later does not have them. A reading changes no run status and
 raises no alert or notification. When the run ends, its report takes over from
 Command Center and shows the analysis of the archive. Where run reports are turned
 off, Command Center keeps the panel until such an analysis completes, or for 30

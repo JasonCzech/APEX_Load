@@ -29,7 +29,7 @@ function RcaMedia({ testId, media, expired, restricted }: { testId: string; medi
       {what}{media.action ? `, ${media.action}` : ''}{' '}
       {expired ? <span className="run-report-muted">expired</span>
         : restricted ? <span className="run-report-muted">needs editor access</span>
-          : <button type="button" className="btn btn-sm btn-ghost" aria-expanded={open} onClick={() => { setOpen(!open); setFailed(false) }}>{open ? 'Hide' : 'Show'}</button>}
+          : <button type="button" className="btn btn-sm btn-ghost" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} ${what}${media.action ? `, ${media.action}` : ''}`} onClick={() => { setOpen(!open); setFailed(false) }}>{open ? 'Hide' : 'Show'}</button>}
       {source.loading && <span role="status"> Loading…</span>}
       {open && error && <p className="run-report-error" role="alert">{error}</p>}
       {open && source.src && !error && (video

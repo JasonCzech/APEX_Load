@@ -35,8 +35,32 @@ func (a *Assessment) keyCauses(nodes map[string][]string, cohorts map[string]str
 	for i := range a.Hypotheses {
 		h := &a.Hypotheses[i]
 		h.CauseLocus = a.causeLocus(*h, places, nodes)
-		h.CauseKey = CauseKey(h.Signature, h.CauseLocus)
+		h.CauseKey = CauseKey(h.Signature, h.CauseLocus+a.changedWhat(*h))
 	}
+}
+
+// changedWhat tells what a hypothesis says changed since the baseline from other
+// changes of the same kinds, and is empty for any other hypothesis: another build
+// is another cause. It covers every change that may be behind it, also those the
+// hypothesis does not name.
+func (a *Assessment) changedWhat(h Hypothesis) string {
+	if h.Signature != signatures.ChangeIntroduced.Name {
+		return ""
+	}
+	refs := slices.Clone(h.Supporting)
+	for _, c := range a.Changes {
+		if !c.Context {
+			refs = append(refs, c.Evidence...)
+		}
+	}
+	var ids []string
+	for _, ref := range refs {
+		// Its ID is a digest of the change's kind, scope, subject, before and after.
+		if strings.Contains(ref.Locator, "#provenance/") && ref.ID != "" {
+			ids = append(ids, ref.ID)
+		}
+	}
+	return "|" + strings.Join(uniqueSorted(ids), "+")
 }
 
 // KeyCauses names the causes of an analysis stored without keys.

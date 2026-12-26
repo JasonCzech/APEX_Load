@@ -1,7 +1,9 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jasonczech/apexload/pkg/rca"
+	"github.com/jasonczech/apexload/pkg/rca/signatures"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -91,6 +94,8 @@ func (f rcaCauseFacts) missed(c rcaCause, by rcaCauseFacts, what string) string 
 		return what + " was analyzed by another version of the engine, which may judge it differently"
 	case f.validity == rca.ValidityInvalid:
 		return what + " was invalid"
+	case c.Signature == signatures.ChangeIntroduced.Name && (f.measured.Run == "" || f.measured.Run != by.measured.Baseline) && f.changed():
+		return what + " differed from its baseline too, by other changes"
 	}
 	switch f.measured.Missed(by.measured, c.CauseKey, c.Signature, c.Locus) {
 	case "":
@@ -101,6 +106,11 @@ func (f rcaCauseFacts) missed(c rcaCause, by rcaCauseFacts, what string) string 
 		return "it showed against a baseline run, and " + what + " was compared with another one or none"
 	}
 	return what + " did not measure what would show it"
+}
+
+// changed reports whether one of the causes is what changed since the baseline.
+func (f rcaCauseFacts) changed() bool {
+	return slices.ContainsFunc(f.causes, func(c rcaCause) bool { return c.Signature == signatures.ChangeIntroduced.Name })
 }
 
 func (f rcaCauseFacts) has(key string) bool {
@@ -304,8 +314,8 @@ func rcaCompareRuns(current rcaCauseFacts, previous *rcaCauseFacts) (found, gone
 }
 
 // newRCAHistory tells of the first limit of a scenario's runs, which are the
-// newest first.
-func newRCAHistory(entries []rcaHistoryEntry, limit int, name func(string) string) RCAHistory {
+// newest first. cut says the scenario may have older ones than entries.
+func newRCAHistory(entries []rcaHistoryEntry, limit int, cut bool, name func(string) string) RCAHistory {
 	out := RCAHistory{Schema: rcaHistorySchema, Runs: []RCAHistoryRun{}, Causes: []RCAHistoryCause{}, Notes: []string{}}
 	ref := func(e rcaHistoryEntry) *RCAHistoryRunRef {
 		return &RCAHistoryRunRef{TestID: e.index.TestID, TestName: name(e.index.TestID), AnalysisID: e.index.AnalysisID, StartedAt: e.index.RunStartedAt}
@@ -340,6 +350,12 @@ func newRCAHistory(entries []rcaHistoryEntry, limit int, name func(string) strin
 			break
 		}
 		run.Found, run.Gone = rcaCompareRuns(e.facts, previous)
+		if previous == nil && cut {
+			run.Comparison = "None of the earlier analyzed runs that were looked at offered a comparable load; older ones were not looked at."
+			for i := range run.Found {
+				run.Found[i].StatusText = "Whether it is new is not known: no comparable run was found among the earlier ones looked at."
+			}
+		}
 		out.Runs = append(out.Runs, run)
 		for _, c := range e.facts.causes {
 			cause := causes[c.CauseKey]
@@ -375,7 +391,8 @@ func (s *Server) backfillRCAHistory(store storage.RCAHistoryStore, project, scen
 			// Its row keeps an unreadable analysis from being read again.
 			index = &storage.RCAAnalysisIndex{}
 		}
-		if err := s.runner.trackDurableWrite(func() error { return store.IndexRCAAnalysis(analysis.ID, index) }); err != nil {
+		err := s.runner.trackDurableWrite(func() error { return store.IndexRCAAnalysis(analysis.ID, index) })
+		if err != nil && !errors.Is(err, sql.ErrNoRows) { // Deleted since it was listed.
 			return false, err
 		}
 	}
@@ -440,7 +457,7 @@ func (s *Server) handleGetRCAHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		return names[id]
 	}
-	out := newRCAHistory(entries, limit, name)
+	out := newRCAHistory(entries, limit, more || len(indexes) == limit+rcaHistoryLookback, name)
 	out.ProjectID, out.ScenarioID = project, scenario.ID
 	out.LastGoodText = "No earlier analyzed run was valid and met its acceptance criteria."
 	if len(entries) > 0 {
@@ -647,17 +664,15 @@ func (s *Server) handleGetRCARevisionDiff(w http.ResponseWriter, r *http.Request
 			return
 		}
 		against = other
-	} else if history, ok := s.store.(completedRCAAnalysesReader); ok {
-		completed, err := history.CompletedRCAAnalyses(analysis.ProjectID, analysis.TestID)
+	} else if history, ok := s.store.(interface {
+		CompletedRCAAnalysisBefore(project, test string, revision int64) (*storage.RCAAnalysis, error)
+	}); ok {
+		earlier, err := history.CompletedRCAAnalysisBefore(analysis.ProjectID, analysis.TestID, analysis.Revision)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "the run's analyses could not be read")
 			return
 		}
-		for _, other := range completed {
-			if other.Revision < analysis.Revision && (against == nil || other.Revision > against.Revision) {
-				against = other
-			}
-		}
+		against = earlier
 	}
 	side := func(a *storage.RCAAnalysis, payload rcaAnalysisPayload) RCADiffRevision {
 		return RCADiffRevision{AnalysisID: a.ID, Revision: a.Revision, CompletedAt: a.CompletedAt, Engine: payload.Inputs.Engine, Outcome: payload.Assessment.Outcome}

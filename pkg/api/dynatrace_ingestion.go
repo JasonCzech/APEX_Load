@@ -13,6 +13,7 @@ import (
 
 	"github.com/jasonczech/apexload/pkg/deeplink"
 	"github.com/jasonczech/apexload/pkg/dynatrace"
+	"github.com/jasonczech/apexload/pkg/rca"
 	"github.com/jasonczech/apexload/pkg/storage"
 )
 
@@ -322,6 +323,13 @@ func (s *Server) pullDynatraceDiagnostics(ctx context.Context, job storage.RunMo
 	}
 	if !selection.Problems && !selection.Events && selection.TopologyMode == "" {
 		return answer, errors.New("it collects neither problems, events nor topology")
+	}
+	// What the run did not collect was never seen before the window, so the time
+	// that says whether it is usual is asked about too.
+	if selection.Problems && !source.Problems || selection.Events && !source.Events {
+		if pull.From = pull.From.Add(-rca.EventHabitSpan); pull.From.Before(job.StartedAt) {
+			pull.From = job.StartedAt.UTC()
+		}
 	}
 	client, err := s.nativeDynatraceClient(ctx, snapshot, "direct:"+s.controllerID, &selection)
 	if err != nil {

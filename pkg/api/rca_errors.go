@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -48,6 +49,9 @@ type errorCollector struct {
 	// refused counts, of all requests and of all transactions, those that
 	// failed that way.
 	refused [2]*errorStats
+	// failing are, per VUser, the failed requests its transactions may still
+	// name as what failed them.
+	failing map[timeAnatomyIdentity][]requestFailure
 	// peer is the collector of the run this one is compared with
 	// (dependencyCollector.peer).
 	peer *errorCollector
@@ -73,7 +77,7 @@ type errorCell struct {
 
 func newErrorCollector(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) *errorCollector {
 	return &errorCollector{rows: newRCARowWindows(manifest, summaries), file: manifest.TransactionsFile, automatic: automaticIterationTransactions(manifest),
-		entries: map[string]*errorStats{}, dropped: map[string]bool{},
+		entries: map[string]*errorStats{}, dropped: map[string]bool{}, failing: map[timeAnatomyIdentity][]requestFailure{},
 		refused: [2]*errorStats{{key: refusedRequests, node: rca.NodeAction}, {key: refusedTransactions, node: rca.NodeTransaction}}}
 }
 
@@ -92,8 +96,17 @@ func (c *errorCollector) add(tx *TransactionEvent) {
 	if !tx.Success {
 		// A transaction often carries only the message of the request that
 		// failed, with its status in it.
-		status = errorStatusCode(tx.StatusCode, tx.ErrorMessage)
+		if httpStatusRow(tx) {
+			status = errorStatusCode(tx.StatusCode, tx.ErrorMessage)
+		}
 		class = engine.ClassifyError(status, tx.ErrorMessage, false)
+	}
+	var cause *requestFailure
+	if population == "transaction" {
+		if found, ok := c.failedBy(tx); ok && status == 0 && class == engine.ErrorClassOther {
+			// One that markers open and close says only that it failed.
+			class, status, cause = found.class, found.status, &found
+		}
 	}
 	// A request the generator itself refused or closed is marked interrupted,
 	// but it fails its transaction, and both error rates count it: it is a
@@ -104,6 +117,9 @@ func (c *errorCollector) add(tx *TransactionEvent) {
 	}
 	if tx.Interrupted && !(limited && population == "action") {
 		return
+	}
+	if class != "" && population == "action" {
+		c.keepFailing(tx, class, status)
 	}
 	window := c.rows.index(tx)
 	if window < 0 {
@@ -131,6 +147,11 @@ func (c *errorCollector) add(tx *TransactionEvent) {
 			clear(c.dropped)
 		}
 		c.count(rca.NodeTransaction, tx.ActionName, window, tx, class, status)
+		if cause != nil {
+			if s := c.entry(rca.NodeTransaction, tx.ActionName); s != nil {
+				c.failed(s, c.cell(s, window), *cause)
+			}
+		}
 	case "action":
 		if !c.authored {
 			c.count(rca.NodeAction, tx.ActionName, window, tx, class, status)
@@ -138,7 +159,7 @@ func (c *errorCollector) add(tx *TransactionEvent) {
 		// The request that failed names its transaction.
 		if class != "" && tx.SourceTransaction != "" && stepOfTransaction(tx) {
 			if s := c.entry(rca.NodeTransaction, tx.SourceTransaction); s != nil {
-				c.failed(s, c.cell(s, window), tx, class, status, tx.ActionName)
+				c.failed(s, c.cell(s, window), requestFailureOf(tx, class, status, tx.ActionName))
 			}
 		}
 	default:
@@ -296,20 +317,38 @@ func (c *errorCollector) count(dimension, name string, window int, tx *Transacti
 	if dimension == rca.NodeAction {
 		action = name
 	}
-	c.failed(s, cell, tx, class, status, action)
+	c.failed(s, cell, requestFailureOf(tx, class, status, action))
+}
+
+// requestFailure is a failed row: of a request, with its action, or of a
+// transaction itself.
+type requestFailure struct {
+	at, started            time.Time
+	class, action, eventID string
+	status                 int
+	message                string
+	iteration              int64
+	// closed says a transaction it failed has ended.
+	closed bool
+}
+
+func requestFailureOf(tx *TransactionEvent, class string, status int, action string) requestFailure {
+	return requestFailure{at: tx.Timestamp.UTC().Add(time.Duration(timeAnatomyMsToNs(min(max(timeAnatomyPos(tx.DurationMs), timeAnatomyPos(tx.ElapsedMs)), timeAnatomyMaxSpanMs)))),
+		started: tx.Timestamp.UTC(), class: class, action: action, eventID: tx.EventID, status: status, message: tx.ErrorMessage, iteration: tx.Iteration}
 }
 
 // failed keeps a window's first failure of each class to complete, of the
 // requests and of the transaction itself apart.
-func (c *errorCollector) failed(s *errorStats, cell *errorCell, tx *TransactionEvent, class string, status int, action string) {
-	at := tx.Timestamp.UTC().Add(time.Duration(timeAnatomyMsToNs(min(max(timeAnatomyPos(tx.DurationMs), timeAnatomyPos(tx.ElapsedMs)), timeAnatomyMaxSpanMs))))
-	i := slices.IndexFunc(cell.first, func(f rca.FirstFailure) bool { return f.Class == class && (f.Action == "") == (action == "") })
+func (c *errorCollector) failed(s *errorStats, cell *errorCell, f requestFailure) {
+	i := slices.IndexFunc(cell.first, func(kept rca.FirstFailure) bool {
+		return kept.Class == f.class && (kept.Action == "") == (f.action == "")
+	})
 	if i >= 0 {
-		if !firstFailureBefore(rca.FirstFailure{At: at, Action: action, EventID: tx.EventID}, cell.first[i]) {
+		if !firstFailureBefore(rca.FirstFailure{At: f.at, Action: f.action, EventID: f.eventID}, cell.first[i]) {
 			return
 		}
 	}
-	first := rca.FirstFailure{At: at, Class: class, StatusCode: status, Signature: rcaErrorSignature(tx.ErrorMessage), Action: action, EventID: timeAnatomyBoundedID(tx.EventID), Started: tx.Timestamp.UTC()}
+	first := rca.FirstFailure{At: f.at, Class: f.class, StatusCode: f.status, Signature: rcaErrorSignature(f.message), Action: f.action, EventID: timeAnatomyBoundedID(f.eventID), Started: f.started}
 	if i >= 0 {
 		c.grow(s, len(first.Signature)-len(cell.first[i].Signature))
 		cell.first[i] = first
@@ -319,18 +358,100 @@ func (c *errorCollector) failed(s *errorStats, cell *errorCell, tx *TransactionE
 	c.grow(s, int(unsafe.Sizeof(first))+len(first.Signature)+len(first.EventID))
 }
 
+// Bounds of errorCollector.failing: VUsers, failures of each and bytes of
+// message; a longer one is kept as its signature.
+const (
+	maxFailingVUsers  = 10_000
+	maxFailingOfVUser = 8
+	maxFailingMessage = 512
+)
+
+// keepFailing remembers a failed request until the transactions it failed
+// have ended.
+func (c *errorCollector) keepFailing(tx *TransactionEvent, class string, status int) {
+	key, quality := timeAnatomyIdentityOf(tx.Group, tx.VUserID, tx.VUserLifetime)
+	if quality == timeAnatomyIdentityNone || timeAnatomyRequestExcluded(tx) {
+		return
+	}
+	kept, seen := c.failing[key]
+	if n := len(kept); n > 0 && kept[n-1].iteration != tx.Iteration {
+		kept = kept[:0]
+	}
+	if n := len(kept); n == maxFailingOfVUser {
+		// The earliest may have failed a transaction around the others: one of
+		// an ended transaction after it gives way, or else the latest.
+		first := slices.IndexFunc(kept, func(f requestFailure) bool { return f.closed })
+		at := n - 1
+		if next := slices.IndexFunc(kept[first+1:], func(f requestFailure) bool { return f.closed }); first >= 0 && next >= 0 {
+			at = first + 1 + next
+		}
+		kept = slices.Delete(kept, at, at+1)
+	}
+	if !seen && len(c.failing) >= maxFailingVUsers {
+		c.forgetFailing()
+	}
+	f := requestFailureOf(tx, class, status, tx.ActionName)
+	if len(f.message) > maxFailingMessage {
+		f.message = rcaErrorSignature(f.message)
+	}
+	c.failing[key] = append(kept, f)
+}
+
+// forgetFailing drops the VUsers whose last failure is oldest, half of them.
+func (c *errorCollector) forgetFailing() {
+	last := make([]time.Time, 0, len(c.failing))
+	for _, kept := range c.failing {
+		last = append(last, kept[len(kept)-1].at)
+	}
+	slices.SortFunc(last, time.Time.Compare)
+	middle := last[len(last)/2]
+	maps.DeleteFunc(c.failing, func(_ timeAnatomyIdentity, kept []requestFailure) bool { return !kept[len(kept)-1].at.After(middle) })
+}
+
+// failedBy is the first request that failed inside a transaction, which any
+// failure of its VUser while it is open fails (noteSourceTransactionResult).
+// A transaction's row follows those of its requests. Of what it held only the
+// first is kept, for a transaction around it.
+func (c *errorCollector) failedBy(tx *TransactionEvent) (requestFailure, bool) {
+	key, quality := timeAnatomyIdentityOf(tx.Group, tx.VUserID, tx.VUserLifetime)
+	if quality == timeAnatomyIdentityNone {
+		return requestFailure{}, false
+	}
+	kept := c.failing[key]
+	i := slices.IndexFunc(kept, func(f requestFailure) bool { return !f.started.Before(tx.Timestamp) })
+	if i < 0 {
+		return requestFailure{}, false
+	}
+	kept[i].closed = true
+	c.failing[key] = slices.Delete(kept, i+1, len(kept))
+	return kept[i], true
+}
+
+// httpStatusRow reports whether a row's status is an HTTP one. Adapters of
+// other protocols record 500 for whatever failed, and gRPC its own codes. A
+// browser's actions and the transactions markers close name no protocol.
+func httpStatusRow(tx *TransactionEvent) bool {
+	switch strings.ToLower(strings.TrimSpace(tx.DependencyType)) {
+	case "", "http", "https", "http1", "http2", "http3", "soap", "java_http", "websocket", "ws", "wss", rca.DependencyBrowser:
+		return true
+	}
+	return false
+}
+
 // firstFailureBefore reports whether a completed before b.
 func firstFailureBefore(a, b rca.FirstFailure) bool {
 	return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.EventID, b.EventID)) < 0
 }
 
 // rcaErrorSignature is error text fit to publish, to agents too: without
-// invisible characters, scrubbed again with the rules for bare tokens the
+// invisible characters and email addresses, scrubbed again with the rules for bare tokens the
 // archive leaves out, and with its numbers and IDs replaced.
 func rcaErrorSignature(message string) string {
-	text := stripAgentUnsafeRunes(strings.ToValidUTF8(message, "\uFFFD"), true)
+	text := emailAddress.ReplaceAllString(stripAgentUnsafeRunes(strings.ToValidUTF8(message, "\uFFFD"), true), "<email>")
 	return truncateRunes(normalizeArchiveErrorSignature(scrub.Value(text, scrub.Policy{})), maxErrorSignatureRunes)
 }
+
+var emailAddress = regexp.MustCompile(`[\w.!%+-]+@[\w-]+(?:\.[\w-]+)+`)
 
 // entry is a transaction's or action's counts, or nil once they gave way.
 func (c *errorCollector) entry(dimension, name string) *errorStats {

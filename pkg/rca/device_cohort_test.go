@@ -27,9 +27,10 @@ func TestDeviceCohort(t *testing.T) {
 
 func TestMatchDeviceCohorts(t *testing.T) {
 	launches := func(label string, ms float64) Series { return deviceSamples(label, "launch_cold_ms", ms, ms, 0) }
-	had := map[string]DeviceKind{"a": {"Pixel 8", "shop"}, "b": {"Pixel 8", "shop"}, "s24": {"Galaxy S24", "shop"}, "x": {"", "shop"},
-		"pay": {"Pixel 8", "pay"}, "moved": {"Pixel 8", "pay"}}
-	ran := map[string]DeviceKind{"a": {"Pixel 8", "shop"}, "b": {"Pixel 8", "shop"}, "c": {"Pixel 8", "shop"}, "y": {"", "shop"}, "moved": {"Pixel 8", "shop"}}
+	had := map[string]DeviceKind{"a": {"Pixel 8", "shop", ""}, "b": {"Pixel 8", "shop", ""}, "s24": {"Galaxy S24", "shop", ""}, "x": {"", "shop", ""},
+		"pay": {"Pixel 8", "pay", ""}, "moved": {"Pixel 8", "pay", ""}, "ipad 18.1": {"", "shop", "aaaaaa iOS 18"}}
+	ran := map[string]DeviceKind{"a": {"Pixel 8", "shop", ""}, "b": {"Pixel 8", "shop", ""}, "c": {"Pixel 8", "shop", ""}, "y": {"", "shop", ""}, "moved": {"Pixel 8", "shop", ""},
+		"ipad 18.2": {"", "shop", "aaaaaa iOS 18"}, "ipad 19.0": {"", "shop", "aaaaaa iOS 19"}, "ipad pay": {"", "pay", "aaaaaa iOS 18"}}
 	for name, tc := range map[string]struct {
 		run, base []Series
 		// value is the median the device is compared with, 0 for none.
@@ -49,6 +50,9 @@ func TestMatchDeviceCohorts(t *testing.T) {
 		"beside others that did":       {[]Series{launches("c", 9)}, []Series{launches("pay", 9000), launches("a", 1000)}, 1000, "c", ""},
 		"itself, but another script":   {[]Series{launches("moved", 9)}, []Series{launches("moved", 9000)}, 0, "", "moved"},
 		"itself, and its kind as now":  {[]Series{launches("moved", 9)}, []Series{launches("moved", 9000), launches("a", 1000)}, 1000, "moved", ""},
+		"itself, after a minor update": {[]Series{launches("ipad 18.2", 9)}, []Series{launches("ipad 18.1", 1000)}, 1000, "", ""},
+		"itself, after a major one":    {[]Series{launches("ipad 19.0", 9)}, []Series{launches("ipad 18.1", 1000)}, 0, "", "ipad 19.0"},
+		"updated, and another script":  {[]Series{launches("ipad pay", 9)}, []Series{launches("ipad 18.1", 1000)}, 0, "", "ipad pay"},
 		"driven, but measured too few": {[]Series{launches("b", 9)}, []Series{deviceSamples("b", "launch_warm_ms", 5, 5, 0), launches("a", 1000)}, 1000, "b", ""},
 	} {
 		base, matched, unmatched := MatchDeviceCohorts(tc.run, ran, tc.base, had)
@@ -84,11 +88,11 @@ func TestDevicesOfAKindDiffer(t *testing.T) {
 			had, base := map[string]DeviceKind{}, []Series(nil)
 			for i := range devices {
 				label := fmt.Sprint("farm ", i)
-				had[label] = DeviceKind{"Pixel 8", "shop"}
+				had[label] = DeviceKind{"Pixel 8", "shop", ""}
 				base = append(base, device(label, 1000*(1+spread*random.NormFloat64()), buckets))
 			}
 			run := []Series{device("new", factor*1000*(1+spread*random.NormFloat64()), buckets)}
-			base, _, _ = MatchDeviceCohorts(run, map[string]DeviceKind{"new": {"Pixel 8", "shop"}}, base, had)
+			base, _, _ = MatchDeviceCohorts(run, map[string]DeviceKind{"new": {"Pixel 8", "shop", ""}}, base, had)
 			levels := oneLevel(buckets * 3)
 			anomalies, _, _ := Detect(DetectionInput{Levels: levels, Series: run, Baseline: &DetectionBaseline{TestID: "before", Levels: levels, Series: base}}, DefaultDetectParams, NewBudgeter(DefaultBudget, nil, nil))
 			if slices.ContainsFunc(anomalies, func(a Anomaly) bool { return a.Scope == ScopeLoad && a.Direction == DirectionIncrease }) {

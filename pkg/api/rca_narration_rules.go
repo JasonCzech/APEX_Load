@@ -291,6 +291,11 @@ func narrationConfidenceRank(confidence string) int {
 	return narrationSaysLow
 }
 
+// maxNarrationClaimBytes bounds one claim without the IDs it cites. Each word of a
+// claim that states a cause is read against the rest of the claim, so the time to
+// judge one grows with the square of its length.
+const maxNarrationClaimBytes = 2 << 10
+
 // checkRCANarrationClaims is version 2 of the check.
 func checkRCANarrationClaims(bundle RCABundle, narrative string) RCANarrationCheck {
 	return newNarrationFacts(bundle).check(narrative, bundle.Truncated)
@@ -368,6 +373,14 @@ func (j *narrationJudge) judge() {
 		return
 	}
 	if len(j.c.cites) == 0 && j.heading() {
+		return
+	}
+	written := j.c.end - j.c.start
+	for _, cite := range j.c.cites {
+		written -= len(cite.id)
+	}
+	if written > maxNarrationClaimBytes {
+		j.claimIssue(narrationUncheckedWording, "a sentence or list item this long is not checked: split it into shorter ones")
 		return
 	}
 	bad := false

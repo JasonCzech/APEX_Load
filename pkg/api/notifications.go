@@ -480,7 +480,7 @@ func buildSlackNotificationPayload(event NotificationEvent) map[string]any {
 		blocks = append(blocks, map[string]any{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": "<" + link + "|" + notificationLinkText + ">"}})
 	}
 	return map[string]any{
-		"text": fmt.Sprintf("%s: %s (%s)", title, event.TestName, event.Status),
+		"text": notificationMarkup.Replace(fmt.Sprintf("%s: %s (%s)", title, event.TestName, event.Status)),
 		"blocks": append(blocks, map[string]any{
 			"type": "context",
 			"elements": []map[string]any{{
@@ -491,21 +491,25 @@ func buildSlackNotificationPayload(event NotificationEvent) map[string]any {
 	}
 }
 
+// notificationMarkup writes what people and targets named so that neither Slack's
+// markup nor HTML reads it as a mention, a link or a tag.
+var notificationMarkup = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
 func notificationSlackFields(event NotificationEvent) []map[string]any {
 	fields := []map[string]any{
-		{"type": "mrkdwn", "text": fmt.Sprintf("*Test*\n%s", event.TestName)},
-		{"type": "mrkdwn", "text": fmt.Sprintf("*Status*\n%s", event.Status)},
-		{"type": "mrkdwn", "text": fmt.Sprintf("*Test ID*\n%s", event.TestID)},
-		{"type": "mrkdwn", "text": fmt.Sprintf("*Project*\n%s", fallbackNotificationValue(event.ProjectID))},
+		{"type": "mrkdwn", "text": fmt.Sprintf("*Test*\n%s", notificationMarkup.Replace(event.TestName))},
+		{"type": "mrkdwn", "text": fmt.Sprintf("*Status*\n%s", notificationMarkup.Replace(event.Status))},
+		{"type": "mrkdwn", "text": fmt.Sprintf("*Test ID*\n%s", notificationMarkup.Replace(event.TestID))},
+		{"type": "mrkdwn", "text": fmt.Sprintf("*Project*\n%s", notificationMarkup.Replace(fallbackNotificationValue(event.ProjectID)))},
 	}
 	if strings.TrimSpace(event.Severity) != "" {
-		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Severity*\n%s", event.Severity)})
+		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Severity*\n%s", notificationMarkup.Replace(event.Severity))})
 	}
 	if strings.TrimSpace(event.Summary) != "" {
-		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Summary*\n%s", event.Summary)})
+		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Summary*\n%s", notificationMarkup.Replace(event.Summary))})
 	}
 	if len(event.Conditions) > 0 {
-		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Conditions*\n%s", strings.Join(event.Conditions, ", "))})
+		fields = append(fields, map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*Conditions*\n%s", notificationMarkup.Replace(strings.Join(event.Conditions, ", ")))})
 	}
 	return fields
 }
@@ -679,8 +683,9 @@ func buildGrafanaNotificationPayload(event NotificationEvent) map[string]any {
 	if strings.TrimSpace(event.Summary) != "" {
 		text += " — " + event.Summary
 	}
+	// Grafana shows an annotation's text as sanitized HTML.
+	text = notificationMarkup.Replace(text)
 	if link := event.rootCauseLink(); link != "" {
-		// Grafana shows an annotation's text as sanitized HTML.
 		text += ` <a href="` + html.EscapeString(link) + `">` + notificationLinkText + `</a>`
 	}
 	return map[string]any{"time": event.Timestamp.UTC().UnixMilli(), "tags": tags, "text": text}

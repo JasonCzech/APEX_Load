@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -565,6 +566,68 @@ func TestRCAAFailedSelectionIsMadeAgain(t *testing.T) {
 			t.Fatalf("%+v %+v", again.Request, again.BaselineSelection)
 		}
 	})
+}
+
+// An earlier run that cannot be read just now is not said to be no baseline.
+func TestRCAUnreadableCandidateIsNoRefusal(t *testing.T) {
+	for _, file := range []string{"manifest", "summaries"} {
+		t.Run(file, func(t *testing.T) {
+			server, store := baselineTestServer(t)
+			scenarioRun(t, server, store, "rca-run", "scenario", 0, 100, changeFlow)
+			scenarioRun(t, server, store, "good", "scenario", 3, 0, nil)
+			path := server.runner.archives["good"].ManifestPath
+			if file == "summaries" {
+				path = filepath.Join(filepath.Dir(path), "interval_summaries.jsonl")
+			}
+			if err := os.Rename(path, path+".away"); err != nil {
+				t.Fatal(err)
+			}
+			_, payload := automaticAnalysis(t, server, store)
+			s := payload.BaselineSelection
+			if s == nil || s.Status != rca.BaselineSelectionIncomplete || len(s.Rejected) != 1 || !slices.Equal(s.Rejected[0].Reasons, []string{rca.ReasonArchiveUnreadable}) {
+				t.Fatalf("%+v", s)
+			}
+			if err := os.Rename(path+".away", path); err != nil {
+				t.Fatal(err)
+			}
+			analysis, _, err := server.queueRCAAnalysis(context.Background(), storage.DefaultProjectID, "rca-run", server.runner.archives["rca-run"], rcaAnalysisRequest{}, storage.RCAOriginRequested)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if again := rcaAnalysisPayloadOf(analysis); again.Request.BaselineTestID != "good" {
+				t.Fatalf("%+v", again.BaselineSelection)
+			}
+		})
+	}
+}
+
+// A browser policy that chooses no run leaves the automatic baseline, which its
+// receipt then does not claim.
+func TestRCAAutomaticBaselineFollowsABrowserPolicyThatChoseNone(t *testing.T) {
+	server, store := baselineTestServer(t)
+	policy := e1Policy(e1LCP)
+	policy.Baseline = BrowserPolicyBaseline{Mode: "latest_compatible"}
+	pin := saveBrowserPolicy(t, store, "web", 1, policy)
+	scenarioRun(t, server, store, "rca-run", "scenario", 0, 100, func(m *RunArchiveManifest) {
+		changeFlow(m)
+		m.Provenance.PolicyPins = []RunPolicyPin{pin}
+	})
+	scenarioRun(t, server, store, "good", "scenario", 3, 0, nil)
+	_, payload := automaticAnalysis(t, server, store)
+	if payload.BrowserSelection == nil || payload.BrowserSelection.Status != "current_unqualified" || payload.Inputs.BrowserSelection == "" ||
+		payload.BaselineSelection == nil || payload.Request.BaselineTestID != "good" || payload.Inputs.Baseline != payload.BaselineSelection.SelectedDigest || len(payload.Assessment.Changes) == 0 {
+		t.Fatalf("%+v %+v", payload.BrowserSelection, payload.BaselineSelection)
+	}
+	if err := validateRCABrowserSelection(payload); err != nil {
+		t.Fatal(err)
+	}
+	if !rcaBrowserBaselineMatchesPolicyDefinition(&RunArchiveManifest{Provenance: RunArchiveProvenance{PolicyPins: []RunPolicyPin{pin}}}, payload, BrowserPolicyRef{ID: pin.ID, Revision: pin.Revision, SHA256: pin.SHA256}, policy) {
+		t.Fatal("the analysis is not the policy's")
+	}
+	payload.Request.BaselineTestID = "other"
+	if validateRCABrowserSelection(payload) == nil {
+		t.Fatal("a baseline neither receipt chose was accepted")
+	}
 }
 
 // A run of the rolling baseline that was not read whole is no member of it.

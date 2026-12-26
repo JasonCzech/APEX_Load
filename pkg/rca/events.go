@@ -49,6 +49,8 @@ const (
 	// EventLead before it, more of them is how the series usually is.
 	eventHabitStretches = 3
 	eventHabitMin       = 2
+	// EventHabitSpan is the time before an event that says whether it is news.
+	EventHabitSpan = eventHabitStretches * EventLead
 	// eventHabitSize is how much of a burst of noisy events, in all and at its
 	// highest, an earlier burst must have had to be another of the same: a
 	// surge that keeps coming back in the time those stretches cover is how

@@ -71,6 +71,16 @@ func TestDeviceAppCrashSupportedByALaterBurst(t *testing.T) {
 	if hypotheses, _, _ := Hypothesize(append([]Anomaly{symptom}, found...), series, allJudged(series), Graph{}, oneLevel(100), DefaultDetectParams); hypothesisFor(hypotheses, "device_app_crash") != nil {
 		t.Fatalf("supported without a crash in the window: %+v", hypotheses)
 	}
+	// That none was counted contradicts it, unless one may have gone unseen.
+	for unseen, want := range map[bool]string{false: signatures.Contradicted, true: signatures.MissingEvidence} {
+		none := deviceCrashes(100)
+		none.SilenceUnproven = unseen
+		series[1] = none
+		_, verdicts, _, _ := hypothesize([]Anomaly{symptom}, series, allJudged(series), Graph{}, oneLevel(100), DefaultParams, nil, nil, nil, runStates{})
+		if v := deviceVerdict(verdicts[0], "device_app_crash"); v.Verdict != want {
+			t.Fatalf("unseen %v: %+v", unseen, v)
+		}
+	}
 	// A backend crash counter rising with the symptom is not a device's.
 	backend := Anomaly{ID: "backend", Series: "monitor/prometheus/worker_crashes", Onset: symptom.Onset.Add(-time.Minute), End: symptom.End, OnsetUncertainty: detectBucket,
 		Scope: ScopeTime, Direction: DirectionIncrease, PeakZ: 9, Evidence: []EvidenceRef{{ID: "e-backend", Kind: "monitor_series"}}}

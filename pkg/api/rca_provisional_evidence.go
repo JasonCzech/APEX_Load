@@ -408,7 +408,7 @@ func rcaProvisionalInput(ctx context.Context, run rcaProvisionalSnapshot, summar
 	limit = max(0, limit-len(generators.series))
 
 	devices := newRCASeriesReader(limit, budget.MaxSeriesPoints)
-	addDeviceCrashSeries(devices, manifest, summaries)
+	addDeviceCrashSeries(devices, manifest, summaries, nil)
 	addDeviceMetricSeries(devices, manifest, summaries, nil)
 	room(devices)
 

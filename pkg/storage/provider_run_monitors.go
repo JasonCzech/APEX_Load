@@ -472,6 +472,8 @@ func (s *SQLiteStore) AcceptProviderMonitorBatch(project, collector string, b Mo
 		return providerHeadWithinLimits(tx, job, p, d)
 	}
 	limited := false
+	// limitedEvents says some evidence had no room, in this batch or before.
+	limitedEvents := job.Coverage["retention"].Reason == RetentionReasonEvidence
 	truncationReasons := map[string]string{}
 	for _, coverage := range job.Coverage {
 		if coverage.Truncated && coverage.QueryID != "" && coverage.Reason != "" {
@@ -532,6 +534,7 @@ func (s *SQLiteStore) AcceptProviderMonitorBatch(project, collector string, b Mo
 		}
 		if !allowed {
 			limited = true
+			limitedEvents = limitedEvents || d.Kind != "span" && d.Kind != "trace"
 			markTruncated(d.QueryID, "retention_quota")
 			continue
 		}
@@ -602,6 +605,9 @@ func (s *SQLiteStore) AcceptProviderMonitorBatch(project, collector string, b Mo
 		job.QueryCoverage = map[string]monitorprovider.Coverage{}
 	}
 	for k, c := range payload.Coverage {
+		if k == "retention" && limitedEvents && job.Source.Pack != "elastic" {
+			c.Reason = RetentionReasonEvidence
+		}
 		if job.Source.Prometheus != nil && job.QueryTime != nil && job.QueryOffset < len(job.Source.Prometheus.Queries) && k == job.Source.Prometheus.Queries[job.QueryOffset].ID {
 			if prior, exists := job.QueryCoverage[k]; exists && prior.From.Equal(c.From) && prior.To.Equal(c.To) {
 				c = mergePrometheusChunkCoverage(prior, c)
@@ -992,6 +998,11 @@ func providerSeriesKey(p analysis.MetricPoint) string {
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
 }
+
+// RetentionReasonEvidence is the reason of a retention row that says problems,
+// events, alerts, targets or logs were dropped, and not only series.
+const RetentionReasonEvidence = "evidence_retention_quota"
+
 func providerHeadWithinLimits(tx *storeTx, job RunMonitorJob, p analysis.MetricPoint, d *monitorprovider.Diagnostic) (bool, error) {
 	if job.Source.Pack == "elastic" {
 		q, err := newElasticQuotaTracker(tx, job)
@@ -1016,6 +1027,9 @@ func providerHeadWithinLimits(tx *storeTx, job RunMonitorJob, p analysis.MetricP
 		}
 		if job.Source.Pack == monitorprovider.PackKubernetes {
 			limit = KubernetesMaxEventsPerRun
+			if d.Properties[KubernetesRepeatedProperty] != "" {
+				limit = KubernetesMaxRepeatsPerRun
+			}
 		}
 		err := tx.QueryRow(`SELECT COUNT(*) FROM run_monitor_observation_heads WHERE job_id=? AND diagnostic_kind=?`, job.ID, d.Kind).Scan(&count)
 		return count < limit, err

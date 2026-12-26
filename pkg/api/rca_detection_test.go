@@ -139,9 +139,10 @@ func TestRCADetectsADifferenceFromTheBaselineRun(t *testing.T) {
 		load.Onset.Sub(exemplarFixtureStart) > 40*time.Second {
 		t.Fatalf("%+v", assessment.Anomalies)
 	}
-	// The baseline's own evidence limits are part of its coverage.
+	// The baseline's own evidence limits are part of its coverage; that its
+	// actions were judged is none.
 	for _, c := range assessment.Coverage {
-		if c.Evidence == "baseline" && (c.Status != rca.CoveragePartial || !strings.Contains(c.Detail, "baseline evidence: actions_judged, interval_distributions_reconstructed")) {
+		if c.Evidence == "baseline" && (c.Status != rca.CoveragePartial || !strings.HasSuffix(c.Detail, "baseline evidence: interval_distributions_reconstructed")) {
 			t.Fatalf("baseline coverage %+v", c)
 		}
 	}

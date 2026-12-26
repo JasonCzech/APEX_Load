@@ -661,7 +661,9 @@ type GitHubCheckLink struct {
 	// the final persisted conclusion.
 	PendingConclusion string `json:"-"`
 	// SummaryAnalysisID is the root-cause analysis the completed Check's summary
-	// was last published with; saving a link without one keeps the stored one.
+	// was last published with. Saving a link without one clears it, as does
+	// saving another over that of a completed Check, so the summary is published
+	// again.
 	SummaryAnalysisID string    `json:"-"`
 	PublishedAt       time.Time `json:"published_at"`
 	UpdatedAt         time.Time `json:"updated_at"`

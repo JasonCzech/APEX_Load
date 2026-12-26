@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -138,7 +139,11 @@ func kubernetesDiagnostics(records []kubeops.EventRecord, namespace string, from
 		if r.Last.After(r.First) {
 			at = append(at, r.Last)
 		}
-		for _, t := range at {
+		for i, t := range at {
+			if i == 1 {
+				properties = maps.Clone(properties)
+				properties[storage.KubernetesRepeatedProperty] = "true"
+			}
 			if t.Before(from) || !t.Before(to) {
 				continue
 			}

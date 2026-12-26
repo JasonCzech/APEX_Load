@@ -106,7 +106,9 @@ type providerEvents struct {
 	from, to  time.Time
 	bucket    time.Duration
 	providers map[string]string
-	observe   func(analysis.MetricPoint)
+	// connections are the sources' connections, by source.
+	connections map[string]string
+	observe     func(analysis.MetricPoint)
 
 	rare  []eventStart
 	seen  map[string][]*seenEvent
@@ -131,12 +133,17 @@ type providerEvents struct {
 }
 
 func newProviderEvents(manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, levels []rca.LoadLevel, observe func(analysis.MetricPoint)) *providerEvents {
-	e := &providerEvents{file: manifest.MonitorDiagnosticsFile, levels: levels, bucket: rca.EventMinBucket, providers: map[string]string{}, observe: observe,
+	e := &providerEvents{file: manifest.MonitorDiagnosticsFile, levels: levels, bucket: rca.EventMinBucket, providers: map[string]string{}, connections: map[string]string{}, observe: observe,
 		seen: map[string][]*seenEvent{}, logs: map[string]*eventLogs{}, ids: map[uint64]bool{}, alike: map[uint64][]*alikeLog{}, entities: map[string]*eventEntity{}}
 	for _, c := range manifest.MonitorCoverage {
 		e.providers[c.SourceID] = coverageProvider(c)
+		e.connections[c.SourceID] = c.ConnectionID
 		if eventsSampled(c) {
-			e.sampled = append(e.sampled, printableSource(c.SourceID))
+			name := printableSource(c.SourceID)
+			if unread := unreadNamespaces(c); len(unread) > 0 {
+				name += " (namespaces not read in full: " + nameSources(unread) + ")"
+			}
+			e.sampled = append(e.sampled, name)
 		}
 	}
 	if len(levels) == 0 {
@@ -158,14 +165,29 @@ func newProviderEvents(manifest *RunArchiveManifest, summaries []IntervalSummary
 // part of what it recorded.
 func eventsSampled(c RunMonitorCoverage) bool {
 	for key, coverage := range c.ProviderCoverage {
-		if coverage.Truncated && (coverage.Evidence > 0 || key == "retention" && c.Pack == monitorprovider.PackKubernetes || key == "archive" || key == "alerts" || key == "targets") {
+		if coverage.Truncated && (coverage.Evidence > 0 || key == "retention" && (c.Pack == monitorprovider.PackKubernetes || coverage.Reason == storage.RetentionReasonEvidence) || key == "archive" || key == "alerts" || key == "targets") {
 			return true
 		}
 		if (key == "alerts_polling" || key == "targets_polling") && coverage.Status != "complete" {
 			return true
 		}
 	}
-	return false
+	return len(unreadNamespaces(c)) > 0
+}
+
+// unreadNamespaces are the namespaces of a kubernetes source whose events were
+// read in part or not at all, whatever was kept of them.
+func unreadNamespaces(c RunMonitorCoverage) []string {
+	if c.Pack != monitorprovider.PackKubernetes {
+		return nil
+	}
+	var out []string
+	for _, key := range slices.Sorted(maps.Keys(c.ProviderCoverage)) {
+		if namespace, ok := strings.CutPrefix(key, kubernetesCoveragePrefix); ok && (c.ProviderCoverage[key].Truncated || c.ProviderCoverage[key].Status != "complete") {
+			out = append(out, printableSource(namespace))
+		}
+	}
+	return out
 }
 
 // readProviderEvents reads the run's archived diagnostics as events, or nil
@@ -443,13 +465,17 @@ func eventKey(provider string, d monitorprovider.Diagnostic) string {
 // unseen leaves out the starts that were counted already, and says whether
 // another source had one: what it watched is then this source's too. The ID of an
 // alert or a target is of its labels alone, which two environments can share, so
-// it is the same one only when it began at the same time: an alert's own, and a
-// target's as closely as two polls tell.
+// it is the same one only when both sources read it over one connection and it
+// began at the same time: an alert's own, and a target's as closely as two polls
+// tell.
 func (e *providerEvents) unseen(source, provider string, d monitorprovider.Diagnostic, starts []time.Time) (left []time.Time, elsewhere bool) {
 	left = slices.Clone(starts)
 	for _, other := range e.seen[eventKey(provider, d)] {
 		if other.source == source {
 			return nil, false
+		}
+		if (d.Kind == "alert" || d.Kind == "target") && e.connections[other.source] != e.connections[source] {
+			continue
 		}
 		before := len(left)
 		left = slices.DeleteFunc(left, func(at time.Time) bool {

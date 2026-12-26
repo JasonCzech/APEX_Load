@@ -38,8 +38,8 @@ func deviceMetricIndex(name string) int {
 // deviceCollector reads, in the single row pass, which actions each device ran,
 // which VUsers reported each device label, and what the steps recorded of their
 // time: until the next screen showed, by device, and of the way to the devices,
-// by hub. A step's row names the device
-// only when samples or crash counts came with it, so a VUser's rows are taken
+// by hub. A step's row names the device only when its session's record, samples
+// or crash counts came with it, so a VUser's rows are taken
 // to be of the device it last named, and those before it named one of the
 // first.
 type deviceCollector struct {
@@ -234,8 +234,9 @@ func (c *deviceCollector) add(tx *TransactionEvent) {
 	if tx.ActionName == metricSLADeviceSessionAction {
 		c.refused.named++
 	}
-	if record, opened := tx.ProtocolEvidence[deviceprovider.EvidenceKey]; opened {
-		c.kinds.add(tx.Group, tx.VUserID, record)
+	var opened string
+	if record, has := tx.ProtocolEvidence[deviceprovider.EvidenceKey]; has {
+		opened = c.kinds.add(tx.Group, tx.VUserID, record)
 	}
 	device := deviceMetricsOf(tx)
 	observed := device != nil || strings.EqualFold(strings.TrimSpace(tx.DependencyType), "appium")
@@ -266,8 +267,13 @@ func (c *deviceCollector) add(tx *TransactionEvent) {
 		vuser = &deviceVUser{pending: map[rca.GraphRun]bool{}}
 		c.vusers[identity] = vuser
 	}
+	// A session's record names its device too, where no sample, launch or crash
+	// watch does.
 	if device != nil && strings.TrimSpace(device.DeviceLabel) != "" {
-		c.name(vuser, protocol.DeviceSummaryLabel(device.DeviceLabel))
+		opened = protocol.DeviceSummaryLabel(device.DeviceLabel)
+	}
+	if opened != "" {
+		c.name(vuser, opened)
 		c.labels.noteLabel(vuser.label, deviceSessionKey{group: tx.Group, vuser: tx.VUserID})
 	}
 	c.judge(tx, vuser)
@@ -389,7 +395,7 @@ func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest
 	origin := windows[0].start
 	cells := map[deviceMeasured][]deviceCell{}
 	folded := map[string]bool{}
-	missing := deviceSamplesMissing(summaries)
+	missing := deviceSampleTotals(summaries)
 	widths := make([]time.Duration, 0, len(windows))
 	for _, w := range windows {
 		widths = append(widths, w.end.Sub(w.start))
@@ -495,7 +501,7 @@ func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest
 		if m.Kind == "" {
 			template.Kind, template.Role = rca.SeriesLatency, rca.RoleSymptom
 		}
-		if share := missing[key.of]; share > rca.DefaultValidityRules.DeviceSamplesMissing && m.Sampled() {
+		if share := missing[key.of].missingShare(); share > rca.DefaultValidityRules.DeviceSamplesMissing && m.Sampled() {
 			template.MissingShare = share
 		}
 		if key.metric == deviceUITime {
@@ -543,31 +549,98 @@ func addDeviceMetricSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest
 	if len(mixed) > 0 {
 		out = append(out, rca.Limitation{Code: rca.LimitationDeviceLabelShared, Detail: fmt.Sprintf("%d device labels were each reported by several VUsers' sessions and name no single device, so their CPU, frames and temperature are averages that may be of several, and explain a symptom with medium confidence at most (%s)", len(mixed), namedSome(slices.Sorted(maps.Keys(mixed))))})
 	}
+	var gaps []string
+	for _, label := range slices.Sorted(maps.Keys(missing)) {
+		if share := missing[label].missingShare(); share > rca.DefaultValidityRules.DeviceSamplesMissing {
+			gaps = append(gaps, fmt.Sprintf("%.0f%% of %s", share*100, label))
+		}
+	}
+	if len(gaps) > 0 {
+		out = append(out, rca.Limitation{Code: rca.RuleDeviceSamplesMissing, Detail: fmt.Sprintf("more than %.0f%% of the samples due of %d devices were not taken or were lost, so a rise in what they sampled supports medium confidence at most and no rise says nothing (%s)", rca.DefaultValidityRules.DeviceSamplesMissing*100, len(gaps), namedSome(gaps))})
+	}
+	if devices != nil {
+		var ios []string
+		for _, label := range slices.Sorted(maps.Keys(devices.named())) {
+			if iosDevice(label) && !slices.ContainsFunc(rca.DeviceMetrics, func(m rca.DeviceMetric) bool {
+				return m.Sampled() && len(cells[deviceMeasured{label, deviceMetricIndex(m.Name)}]) > 0
+			}) {
+				ios = append(ios, label)
+			}
+		}
+		if len(ios) > 0 {
+			out = append(out, rca.Limitation{Code: rca.LimitationDeviceMetricsIOS, Detail: fmt.Sprintf("the app's CPU, memory and late frames, the battery's temperature and hangs of the app are not available on iOS, and an app crash there shows only when a step fails with the app gone, so none of these is ruled out for %d devices (%s)", len(ios), namedSome(ios))})
+		}
+	}
 	if len(folded) > 0 {
 		out = append(out, rca.Limitation{Code: rca.LimitationDeviceLabelsFolded, Detail: fmt.Sprintf("samples of devices without a label, or past the %d labels an interval keeps, were not judged: they are of no single device", protocol.MaxDeviceSummaryLabels)})
 	}
 	return out
 }
 
-// deviceSamplesMissing is the part of each device label's samples that were
-// due over the run and are missing. Long steps leave some out, so no shorter
-// stretch is judged.
-func deviceSamplesMissing(summaries []IntervalSummaryRecord) map[string]float64 {
-	kept, missing := map[string]int64{}, map[string]int64{}
+// deviceSamples is how many of the sample rounds due were kept and are missing.
+type deviceSamples struct{ kept, missing int64 }
+
+func (s deviceSamples) missingShare() float64 { return rca.MissingShare(s.kept, s.missing) }
+
+// deviceSampleTotals counts the sample rounds of each device label over the run.
+// Long steps leave some out, so no shorter stretch is judged. A device that gave
+// none of the metrics evidence is read from (an iOS one has only its battery's
+// charge) is left out: nothing rests on its samples.
+func deviceSampleTotals(summaries []IntervalSummaryRecord) map[string]deviceSamples {
+	out, used := map[string]deviceSamples{}, map[string]bool{}
 	for _, summary := range summaries {
 		if summary.Device == nil {
 			continue
 		}
 		for label, device := range summary.Device.Devices {
-			if device != nil {
-				kept[label] += device.SampleCount
-				missing[label] += device.SkippedTicks + device.DroppedSamples
+			if device == nil {
+				continue
 			}
+			total := out[label]
+			total.kept += device.SampleCount
+			total.missing += device.SkippedTicks + device.DroppedSamples
+			out[label] = total
+			used[label] = used[label] || slices.ContainsFunc(rca.DeviceMetrics, func(m rca.DeviceMetric) bool {
+				found := device.Metrics[m.Name]
+				return m.Sampled() && found != nil && found.Count > 0
+			})
 		}
 	}
-	out := map[string]float64{}
-	for label, n := range missing {
-		out[label] = rca.MissingShare(kept[label], n)
+	maps.DeleteFunc(out, func(label string, total deviceSamples) bool {
+		return !used[label] && (total.kept > 0 || iosDevice(label))
+	})
+	return out
+}
+
+// iosDevice reports whether a device label is of an iOS device: a label holds
+// the platform and its version between the model and the tag
+// (deviceprovider.SessionRecord.DeviceLabel).
+func iosDevice(label string) bool {
+	return slices.ContainsFunc(strings.Split(label, " · "), func(part string) bool { return part == "iOS" || strings.HasPrefix(part, "iOS ") })
+}
+
+// platforms reports whether the run drove iOS devices, and any others.
+func (c *deviceCollector) platforms() (ios, others bool) {
+	if c == nil {
+		return false, false
+	}
+	for label := range c.named() {
+		ios, others = ios || iosDevice(label), others || !iosDevice(label)
+	}
+	return ios, others
+}
+
+// named are the labels of the devices driven, from the session records and the
+// steps' rows.
+func (c *deviceCollector) named() map[string]bool {
+	out := map[string]bool{}
+	for _, session := range c.kinds.sessions {
+		out[session.labels[len(session.labels)-1]] = true
+	}
+	for _, vuser := range c.vusers {
+		if vuser.label != "" {
+			out[vuser.label] = true
+		}
 	}
 	return out
 }

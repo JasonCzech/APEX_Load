@@ -27,7 +27,8 @@ type checkoutStep struct {
 
 // checkoutArchiveFixture archives one checkout a second for six minutes. Its
 // steps run one after another; each also gives an authored transaction row
-// which, as in a real archive, copies the last step's dependency.
+// which copies the last step's dependency and, as the engine's
+// markers do, says of a failure only that there was one.
 func checkoutArchiveFixture(t *testing.T, server *Server, store *storage.SQLiteStore, id string, steps []checkoutStep) *storage.RunArchiveRecord {
 	t.Helper()
 	record := exemplarArchiveFixture(t, server, store, id, nil)
@@ -36,7 +37,7 @@ func checkoutArchiveFixture(t *testing.T, server *Server, store *storage.SQLiteS
 		at := exemplarFixtureStart.Add(time.Duration(i)*time.Second + 100*time.Millisecond)
 		vuser, start, total := i%5+1, at, 0.0
 		var last TransactionEvent
-		var failed *TransactionEvent
+		failed := false
 		for _, step := range steps {
 			ms := step.ms(i)
 			last = TransactionEvent{Timestamp: at, Group: "shop", ActionName: step.action, SourceTransaction: "Checkout", Population: "action", VUserID: vuser, Iteration: int64(i/5 + 1),
@@ -44,16 +45,13 @@ func checkoutArchiveFixture(t *testing.T, server *Server, store *storage.SQLiteS
 			if step.mutate != nil {
 				step.mutate(i, &last)
 			}
-			if !last.Success {
-				copied := last
-				failed = &copied
-			}
+			failed = failed || !last.Success
 			rows = append(rows, last)
 			total += ms
 			at = at.Add(time.Duration(ms * float64(time.Millisecond)))
 		}
-		if failed != nil {
-			last.Success, last.StatusCode, last.ErrorMessage = false, failed.StatusCode, failed.ErrorMessage
+		if failed {
+			last.Success, last.StatusCode, last.ErrorMessage = false, 0, "transaction failed"
 		}
 		last.Timestamp, last.ActionName, last.SourceTransaction, last.Population, last.BusinessTransaction, last.DurationMs = start, "Checkout", "", "transaction", true, total
 		rows = append(rows, last)

@@ -798,9 +798,13 @@ func (b *Browser) recordNetworkTask(task browserNetworkTask) {
 	if finished && auraRequest(request) {
 		auraBatch = summarizeAuraRequest(request, nativeResponse, nativeSizes)
 	}
+	var failure error
+	if !finished {
+		failure = request.Failure()
+	}
 	entry := boundBrowserNetworkEntry(protocol.NetworkEntry{
 		BrowserEvidence:      b.associateResourceEvidence(populateResourceEvidence(task.evidence, request, nativeResponse, nativeSizes), task.join, task.generation),
-		FailureKind:          browserNetworkFailureKind(finished, statusCode),
+		FailureKind:          browserNetworkFailureKind(finished, statusCode, failure),
 		URL:                  request.URL(),
 		Method:               request.Method(),
 		StatusCode:           statusCode,
@@ -855,16 +859,27 @@ func (b *Browser) recordNetworkTask(task browserNetworkTask) {
 // The failed-request event is the evidence for a transport failure. A missing
 // response/status alone is not proof of failure, and raw browser errors can
 // contain URLs or credentials and must never become a diagnostic label.
-func browserNetworkFailureKind(finished bool, statusCode int) string {
+// A request the page gave up, as one still loading when it navigates away, is
+// "canceled": nothing went wrong with what it was for.
+func browserNetworkFailureKind(finished bool, statusCode int, failure error) string {
 	// Browsers can fire a failed-request event for rejected HTTP resources too.
 	// Preserve the observed HTTP failure instead of calling it transport-only.
 	if statusCode >= 400 {
 		return "http"
 	}
-	if !finished {
-		return "transport"
+	if finished {
+		return ""
 	}
-	return ""
+	if failure != nil && canceledRequestErrors[strings.ToLower(strings.TrimSpace(failure.Error()))] {
+		return "canceled"
+	}
+	return "transport"
+}
+
+// canceledRequestErrors are what Chromium, Firefox and WebKit say of a request
+// that was given up. Others only contain the word, as WebKit's of a refused one.
+var canceledRequestErrors = map[string]bool{
+	"net::err_aborted": true, "ns_binding_aborted": true, "cancelled": true, "canceled": true, "load request cancelled": true, "operation was cancelled": true,
 }
 
 func (b *Browser) appendNetworkEntryLocked(entry protocol.NetworkEntry) {

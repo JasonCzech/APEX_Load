@@ -63,10 +63,12 @@ const (
 
 // defaultRCAProvisionalBudget bounds one pass, its evidence reads included. Its
 // memory is what the evidence takes (rcaProvisionalUse), not the process's heap,
-// which grows with everything else the controller does.
+// which grows with everything else the controller does: room for all the
+// intervals, points and series the other bounds allow, and for the samples of
+// some twenty load generators.
 var defaultRCAProvisionalBudget = rca.Budget{
 	MaxSeries: 300, MaxSeriesPoints: 3600, MaxExemplars: 1, MaxGraphNodes: 500, MaxGraphEdges: 2000,
-	MaxWallTime: 5 * time.Second, MaxHeapBytes: 64 << 20,
+	MaxWallTime: 5 * time.Second, MaxHeapBytes: 128 << 20,
 }
 
 // RCAProvisionalResponse are the provisional readings of a run.

@@ -70,7 +70,9 @@ func rcaRunSeriesIdentity(scope rcaIdentityScope, dimension, key, metric, unit, 
 const (
 	detailIntervalsTruncated = "the archived interval distributions were truncated"
 	detailIntervalsStopped   = "the analysis budget stopped the interval read before every interval was collected"
-	detailIntervalsBounded   = ", within bounds that cut some intervals"
+	// detailIntervalsUnreadable starts the detail of a failed read.
+	detailIntervalsUnreadable = "the interval distributions"
+	detailIntervalsBounded    = ", within bounds that cut some intervals"
 )
 
 // intervalsCut reports that readTransactionSeries did not read every interval.
@@ -253,7 +255,7 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		return input, ctxErr
 	}
 	if err != nil {
-		unreadable("the interval distributions", err)
+		unreadable(detailIntervalsUnreadable, err)
 		transactions = newRCASeriesReader(limit, budget.MaxSeriesPoints)
 		joint = newRCASeriesReader(limit, budget.MaxSeriesPoints)
 	}
@@ -366,7 +368,11 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 		deviceLimit = max(0, limit-len(monitors.series))
 	}
 	devices := newRCASeriesReader(deviceLimit, budget.MaxSeriesPoints)
-	addDeviceCrashSeries(devices, manifest, summaries)
+	var kinds *deviceKinds
+	if rows != nil {
+		kinds = rows.devices.kinds
+	}
+	addDeviceCrashSeries(devices, manifest, summaries, kinds)
 	var ran *deviceCollector
 	if rows != nil {
 		ran = rows.devices
@@ -412,7 +418,11 @@ func archiveDetectionInput(ctx context.Context, record *storage.RunArchiveRecord
 // of crashes is its own anomaly. The device summaries (interval and report)
 // hold only these window counts; running totals, for MP7.2's crash SLA, are
 // derived from them (protocol.DeviceCrashRunningTotals).
-func addDeviceCrashSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest, summaries []IntervalSummaryRecord) {
+//
+// Nothing on iOS reports an app that hangs, so its devices have no
+// not-responding series; and where no crash log was read (kinds), a crash shows
+// only at a failed step, so that none was counted rules none out.
+func addDeviceCrashSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest, summaries []IntervalSummaryRecord, kinds *deviceKinds) {
 	windows := archiveIntervalWindows(summaries)
 	if reader == nil || len(windows) == 0 {
 		return
@@ -443,7 +453,7 @@ func addDeviceCrashSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest,
 		}
 		created := &rca.Series{ID: id, Kind: rca.SeriesDevice, Measures: signatures.KindAppCrash, Unit: rca.SeriesUnitEvents,
 			// The events counted in each window.
-			Observation: rca.ObservationInterval, Bucket: bucket,
+			Observation: rca.ObservationInterval, Bucket: bucket, SilenceUnproven: kinds.crashesUnseen(label),
 			Evidence: rca.EvidenceRef{Kind: "interval", Locator: file + "#device=" + label}}
 		templates[id] = created
 		return created
@@ -453,6 +463,9 @@ func addDeviceCrashSeries(reader *rcaSeriesReader, manifest *RunArchiveManifest,
 		for _, label := range slices.Sorted(maps.Keys(counts[i])) {
 			count := counts[i][label]
 			reader.add(series(label, protocol.DeviceCounterAppCrashes), rca.SeriesPoint{At: w.start, Value: float64(count.AppCrashes), Valid: true})
+			if iosDevice(label) && count.AppNotResponding == 0 {
+				continue
+			}
 			reader.add(series(label, protocol.DeviceCounterAppNotResponding), rca.SeriesPoint{At: w.start, Value: float64(count.AppNotResponding), Valid: true})
 		}
 	}
@@ -643,48 +656,30 @@ func (t *transactionSeries) widenStartClock() {
 // streamedCount is how many streamed requests an interval's token times are
 // of, 0 when not recorded.
 func streamedCount(m *LiveLLMMetrics) int32 {
-	sub := m.IntervalSummary
-	if sub == nil {
-		sub = m.Summary
-	}
-	if sub == nil {
+	if m.IntervalSummary == nil {
 		return 0
 	}
-	return addCount(0, sub.StreamedRequests)
+	return addCount(0, m.IntervalSummary.StreamedRequests)
 }
 
+// extractIntervalLLMValues reads what finished in one interval, and is not ok
+// when no request did. The summary and rates beside it are of the last half
+// minute (llmRollingWindow), so they would repeat earlier intervals and hide a
+// stall.
 func extractIntervalLLMValues(m *LiveLLMMetrics, windowSec float64) (ok, streamed bool, ttftP95, tpotP95, outTokSec, throttlePct float64) {
-	if m == nil {
+	if m == nil || m.IntervalSummary == nil || max(m.IntervalRequests, m.IntervalSummary.Requests) <= 0 {
 		return false, false, 0, 0, 0, 0
 	}
 	sub := m.IntervalSummary
-	if sub == nil {
-		sub = m.Summary
-	}
-	reqs := m.IntervalRequests
-	if sub != nil && sub.Requests > reqs {
-		reqs = sub.Requests
-	}
-	if reqs <= 0 {
-		return false, false, 0, 0, 0, 0
-	}
-	if sub != nil {
-		streamed = sub.StreamedRequests > 0 || sub.P95TTFTMs > 0 || sub.P95TPOTMs > 0
-		ttftP95 = sub.P95TTFTMs
-		tpotP95 = sub.P95TPOTMs
-	}
+	streamed = sub.StreamedRequests > 0 || sub.P95TTFTMs > 0 || sub.P95TPOTMs > 0
 	outTokSec = m.IntervalOutputTokensPerSec
-	if outTokSec <= 0 {
-		outTokSec = m.OutputTokensPerSec
-	}
-	if outTokSec <= 0 && sub != nil && windowSec > 0 {
+	if outTokSec <= 0 && windowSec > 0 {
 		outTokSec = float64(sub.CompletionTokens) / windowSec
 	}
-	throttlePct = m.ThrottleRatePct
-	if throttlePct <= 0 && sub != nil && sub.Requests > 0 {
+	if sub.Requests > 0 {
 		throttlePct = float64(sub.ThrottledRequests) / float64(sub.Requests) * 100
 	}
-	return true, streamed, ttftP95, tpotP95, outTokSec, throttlePct
+	return true, streamed, sub.P95TTFTMs, sub.P95TPOTMs, outTokSec, throttlePct
 }
 
 // addSummaryLLMSeries emits run-level LLM interval series (ttft_p95_ms,
@@ -731,12 +726,23 @@ func addSummaryLLMSeries(reader *rcaSeriesReader, scope rcaIdentityScope, summar
 	for _, s := range []*rca.Series{&templates.ttft, &templates.tpot, &templates.outputTokensPerSec, &templates.throttleRate} {
 		s.RunLevel = true
 	}
+	began := false
 	for _, w := range windows {
 		s := summaries[w.summary]
 		ok, streamed, ttftP95, tpotP95, outTokSec, throttlePct := extractIntervalLLMValues(s.LLM, w.end.Sub(w.start).Seconds())
 		if !ok {
+			// Once requests had finished, an interval in which none did gave
+			// no tokens, and has no times or rates.
+			if began {
+				gap := rca.SeriesPoint{At: w.start}
+				reader.add(&templates.ttft, gap)
+				reader.add(&templates.tpot, gap)
+				reader.add(&templates.throttleRate, gap)
+				reader.add(&templates.outputTokensPerSec, rca.SeriesPoint{At: w.start, Valid: s.LLM == nil || !s.LLM.Incomplete})
+			}
 			continue
 		}
+		began = true
 		reader.add(&templates.ttft, rca.SeriesPoint{At: w.start, Value: ttftP95, Valid: streamed && finiteNonNegative(ttftP95), Count: streamedCount(s.LLM)})
 		reader.add(&templates.tpot, rca.SeriesPoint{At: w.start, Value: tpotP95, Valid: streamed && finiteNonNegative(tpotP95), Count: streamedCount(s.LLM)})
 		reader.add(&templates.outputTokensPerSec, rca.SeriesPoint{At: w.start, Value: outTokSec, Valid: finiteNonNegative(outTokSec)})
@@ -1016,13 +1022,19 @@ func (c *monitorCollector) add(point *analysis.MetricPoint) {
 		if template.Measures != "" && template.Role == "" {
 			to = c.causes
 		}
-		// A collector can send a value again that its source has not
-		// changed since.
-		if s := to.series[template.ID]; s != nil && len(s.Points) > 0 && s.Points[len(s.Points)-1].At.Equal(point.TimestampUTC) {
-			return
-		}
 		// Late is how a value arrived; it still holds for its time.
-		addMonitorPoint(to, template, point, point.Quality == analysis.QualityValid || point.Quality == analysis.QualityStale)
+		good := point.Quality == analysis.QualityValid || point.Quality == analysis.QualityStale
+		// A collector can send a value again that its source has not
+		// changed since. One that follows an invalid one takes its place.
+		if s := to.series[template.ID]; s != nil && len(s.Points) > 0 && s.Points[len(s.Points)-1].At.Equal(point.TimestampUTC) {
+			if s.Points[len(s.Points)-1].Valid || !good || point.Value == nil {
+				return
+			}
+			if s.Native == 0 {
+				s.Points = s.Points[:len(s.Points)-1]
+			}
+		}
+		addMonitorPoint(to, template, point, good)
 		return
 	}
 	if c.observe != nil {

@@ -303,10 +303,12 @@ var (
 	narrationEmphasis   = regexp.MustCompile(`^\*{1,3}`)
 	narrationNth        = regexp.MustCompile(`^(\d{2})(?:th|st|nd|rd)[ -]percentile(?:[^\p{L}\p{N}_]|$)`)
 	narrationCiteGroup  = regexp.MustCompile(`^(?:\[[^\[\]()\n]+\]|\([^\[\]()\n]+\))`)
-	narrationWordStart  = regexp.MustCompile(`^[\p{L}_][\p{L}\p{N}_]*(?:['’][\p{L}]+)*`)
-	narrationQuantity   = regexp.MustCompile(`^[-+−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`)
-	narrationRange      = regexp.MustCompile(`^ ?[-–—/×^:] ?\d|^[,.]?\d`)
-	narrationUnit       = regexp.MustCompile(`^ {0,3}(milliseconds?|msecs?|ms|seconds?|secs?|s|minutes?|mins?|hours?|hrs?|h|percentage points?|points?|pts?|pp|percent|per second)(?:[^\p{L}\p{N}_]|$)|^ {0,3}(%|/s)`)
+	// Only here: looking through the rest at every word takes the square of its length.
+	narrationReferenceHere = regexp.MustCompile(`^(?:` + narrationReferencePattern.String() + `)`)
+	narrationWordStart     = regexp.MustCompile(`^[\p{L}_][\p{L}\p{N}_]*(?:['’][\p{L}]+)*`)
+	narrationQuantity      = regexp.MustCompile(`^[-+−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`)
+	narrationRange         = regexp.MustCompile(`^ ?[-–—/×^:] ?\d|^[,.]?\d`)
+	narrationUnit          = regexp.MustCompile(`^ {0,3}(milliseconds?|msecs?|ms|seconds?|secs?|s|minutes?|mins?|hours?|hrs?|h|percentage points?|points?|pts?|pp|percent|per second)(?:[^\p{L}\p{N}_]|$)|^ {0,3}(%|/s)`)
 )
 
 // narrationUnitNames are the units as the bundle writes them.
@@ -589,8 +591,8 @@ func (r *narrationReader) cited() bool {
 	group := narrationCiteGroup.FindString(rest)
 	ids := r.f.citesIn(group)
 	if ids == nil {
-		at := narrationReferencePattern.FindStringIndex(rest)
-		if at == nil || at[0] != 0 || isNarrationWordByte(r.before()) {
+		at := narrationReferenceHere.FindStringIndex(rest)
+		if at == nil || isNarrationWordByte(r.before()) {
 			return false
 		}
 		group = rest[:at[1]]

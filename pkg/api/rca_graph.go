@@ -87,7 +87,7 @@ func loadRCAMappings(store any, project string) ([]rca.GraphMapping, string, err
 		if json.Unmarshal(d.Definition, &m) != nil {
 			return rca.GraphMapping{}, false
 		}
-		return rca.GraphMapping{ID: d.ID, Revision: d.Revision, Dependency: m.Dependency, Provider: m.Provider, EntityID: m.EntityID, EntityName: m.EntityName, NodeID: m.NodeID, Decision: m.Decision}, true
+		return rca.GraphMapping{ID: d.ID, Revision: d.Revision, Dependency: rca.CanonicalDependency(m.Dependency), Provider: m.Provider, EntityID: m.EntityID, EntityName: m.EntityName, NodeID: m.NodeID, Decision: m.Decision}, true
 	}, func(a, b rca.GraphMapping) int { return strings.Compare(a.ID, b.ID) })
 }
 

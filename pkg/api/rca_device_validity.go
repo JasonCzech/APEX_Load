@@ -79,7 +79,7 @@ type deviceValidityCollector struct {
 	refusals int
 	// more are the sessions opened by VUsers past the bound on trails.
 	more    int
-	samples protocol.DeviceSummary
+	samples deviceSamples
 }
 
 // deviceTrail is what one VUser's rows showed of its device so far. A VUser drives
@@ -142,9 +142,10 @@ func newDeviceValidityCollector(manifest *RunArchiveManifest, summaries []Interv
 			continue
 		}
 		c.sessions.mergeFlushed(summary.Device)
-		c.samples.SampleCount += summary.Device.SampleCount
-		c.samples.SkippedTicks += summary.Device.SkippedTicks
-		c.samples.DroppedSamples += summary.Device.DroppedSamples
+	}
+	for _, samples := range deviceSampleTotals(summaries) {
+		c.samples.kept += samples.kept
+		c.samples.missing += samples.missing
 	}
 	return c
 }
@@ -215,7 +216,7 @@ func (c *deviceValidityCollector) evidence() *rca.DeviceEvidence {
 		return nil
 	}
 	out := &rca.DeviceEvidence{Sessions: c.refusals + c.more, Unopened: c.refusals, Refused: slices.Clone(c.refused),
-		Samples: c.samples.SampleCount, MissingSamples: c.samples.SkippedTicks + c.samples.DroppedSamples}
+		Samples: c.samples.kept, MissingSamples: c.samples.missing}
 	for _, key := range slices.SortedFunc(maps.Keys(c.trails), func(a, b timeAnatomyIdentity) int {
 		return cmp.Or(cmp.Compare(a.group, b.group), cmp.Compare(a.vuserID, b.vuserID), cmp.Compare(a.lifetime, b.lifetime))
 	}) {

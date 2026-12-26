@@ -112,6 +112,72 @@ func TestRCAHistoryComparesRuns(t *testing.T) {
 	}
 }
 
+// Two runs that differ from their baseline by other changes do not share a cause,
+// and neither says that the other's is gone.
+func TestRCAHistoryTellsChangesApart(t *testing.T) {
+	facts := func(run, baseline, after string) rcaCauseFacts {
+		changes := rca.OrderRunChanges([]rca.RunChange{{Kind: rca.ChangeBuild, Scope: rca.ChangeScopeRun, Before: "x", After: after}})
+		a := &rca.Assessment{Changes: changes, Hypotheses: []rca.Hypothesis{{ID: "h1", Signature: signatures.ChangeIntroduced.Name, Supporting: changes[0].Evidence}}}
+		a.KeyCauses()
+		payload := rcaAnalysisPayload{Assessment: a, Record: &rcaCauseRecord{Measured: rca.MeasureCauses(a, rca.AnalysisInput{Detection: rca.DetectionInput{Baseline: &rca.DetectionBaseline{TestID: baseline}}})}}
+		payload.Record.Measured.Run = run
+		return rcaCauseFactsOf(payload)
+	}
+	before := facts("night-1", "good", "commit-a")
+	for name, c := range map[string]struct {
+		current     rcaCauseFacts
+		found, gone string
+	}{
+		"the same commit":                     {facts("night-2", "good", "commit-a"), "build recurring", ""},
+		"another commit":                      {facts("night-2", "good", "commit-b"), "build unknown", "build unknown"},
+		"another commit since the run before": {facts("night-2", "night-1", "commit-b"), "build new", "build unknown"},
+	} {
+		found, gone := rcaCompareRuns(c.current, &before)
+		if rcaStatuses(found) != c.found || rcaStatuses(gone) != c.gone {
+			t.Errorf("%s: found %+v, gone %+v", name, found, gone)
+		}
+	}
+	// An accepted commit does not quiet the next one.
+	accepted := map[string]*ReportAcceptedCause{before.causes[0].CauseKey: {Text: "known"}}
+	if next := facts("night-2", "good", "commit-b"); accepted[next.causes[0].CauseKey] != nil {
+		t.Fatal("accepting a build accepted another")
+	}
+}
+
+// deletedRCAHistoryStore lists an analysis that is gone when it is indexed.
+type deletedRCAHistoryStore struct {
+	storage.RCAHistoryStore
+	pending []*storage.RCAAnalysis
+}
+
+func (s deletedRCAHistoryStore) UnindexedRCAAnalyses(string, string, int) ([]*storage.RCAAnalysis, error) {
+	return s.pending, nil
+}
+
+func TestRCAHistoryBackfillPassesOverADeletedAnalysis(t *testing.T) {
+	server, store := baselineTestServer(t)
+	if _, err := server.backfillRCAHistory(deletedRCAHistoryStore{store, []*storage.RCAAnalysis{{ID: "gone"}}}, storage.DefaultProjectID, "scenario"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Runs that were not looked at may compare.
+func TestRCAHistorySaysWhenItStoppedLooking(t *testing.T) {
+	entry := func(id string, at int, level float64) rcaHistoryEntry {
+		payload := rcaHistoryPayload(t, "e2", []float64{level}, []string{"orders"}, [2]string{"retries", "orders"})
+		index := *rcaIndexOf(payload)
+		index.TestID, index.RunStartedAt = id, exemplarFixtureStart.Add(time.Duration(at)*time.Hour)
+		return rcaHistoryEntryOf(index)
+	}
+	entries := []rcaHistoryEntry{entry("night-2", 2, 5), entry("night-1", 1, 50)}
+	for cut, want := range map[bool]string{false: "No earlier analyzed run offered a comparable load.", true: "None of the earlier analyzed runs that were looked at offered a comparable load; older ones were not looked at."} {
+		run := newRCAHistory(entries, 1, cut, func(string) string { return "" }).Runs[0]
+		if run.Comparison != want || len(run.Found) != 1 || strings.Contains(run.Found[0].StatusText, "There is no earlier") == cut {
+			t.Errorf("cut %v: %+v", cut, run)
+		}
+	}
+}
+
 func TestRCAHistoryPlaces(t *testing.T) {
 	a := &rca.Assessment{Graph: rca.Graph{Nodes: []rca.GraphNode{{ID: "entity:dynatrace:SERVICE-1", Label: "checkout"}}}}
 	for locus, want := range map[string]string{
