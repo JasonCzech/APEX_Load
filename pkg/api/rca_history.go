@@ -44,6 +44,15 @@ const (
 type rcaCauseRecord struct {
 	Measured rca.MeasuredCauses `json:"measured"`
 	Workload rca.WorkloadKey    `json:"workload"`
+	// Environment is the CI environment the run was against, where it said one.
+	Environment string `json:"environment,omitempty"`
+}
+
+// rcaIndexedWorkload is what the index holds of a run to tell whether another
+// one compares with it.
+type rcaIndexedWorkload struct {
+	rca.WorkloadKey
+	Environment string `json:"environment,omitempty"`
 }
 
 // rcaCause is a cause an analysis found, as other runs know it.
@@ -77,7 +86,7 @@ func rcaCauseFactsOf(payload rcaAnalysisPayload) rcaCauseFacts {
 	keyed.Hypotheses = slices.Clone(a.Hypotheses)
 	keyed.KeyCauses()
 	for _, h := range keyed.Hypotheses {
-		c := rcaCause{CauseKey: h.CauseKey, Locus: h.CauseLocus, ID: h.ID, Signature: h.Signature, Title: rcaSignatureTitle(h.Signature), Place: rcaCausePlace(a, h.CauseLocus), Confidence: h.Confidence, Rank: h.Rank}
+		c := rcaCause{CauseKey: h.CauseKey, Locus: h.CauseLocus, ID: h.ID, Signature: h.Signature, Title: rcaSignatureTitle(h.Signature), Place: rcaCausePlace(a, h), Confidence: h.Confidence, Rank: h.Rank}
 		if impact := rcaImpactOf(a, h); impact != nil {
 			c.Severity = impact.Severity
 		}
@@ -118,8 +127,79 @@ func (f rcaCauseFacts) has(key string) bool {
 	return slices.ContainsFunc(f.causes, func(c rcaCause) bool { return c.CauseKey == key })
 }
 
-// rcaCausePlace names a cause's locus for people.
-func rcaCausePlace(a *rca.Assessment, locus string) string {
+// maxRCAChangesPlaced bounds the changes a cause's place names, and
+// maxRCAChangeRunes how much of each value.
+const (
+	maxRCAChangesPlaced = 3
+	maxRCAChangeRunes   = 40
+)
+
+// rcaChangedText names what changed since the baseline, so that two causes that
+// are the same kinds of change are told apart as their keys tell them. What it
+// leaves out it replaces by a part of the key. It is empty for an analysis that
+// lists no changes.
+func rcaChangedText(a *rca.Assessment, h rca.Hypothesis) string {
+	named := map[string]bool{}
+	for _, ref := range h.Supporting {
+		named[ref.ID] = true
+	}
+	var changes []rca.RunChange
+	for _, c := range a.Changes {
+		if !c.Context {
+			changes = append(changes, c)
+		}
+	}
+	slices.SortStableFunc(changes, func(x, y rca.RunChange) int {
+		of := func(c rca.RunChange) int {
+			if slices.ContainsFunc(c.Evidence, func(ref rca.EvidenceRef) bool { return named[ref.ID] }) {
+				return 0
+			}
+			return 1
+		}
+		return of(x) - of(y)
+	})
+	if len(changes) == 0 {
+		return ""
+	}
+	left := len(changes) > maxRCAChangesPlaced
+	value := func(text string) string {
+		runes := []rune(text)
+		if len(runes) > maxRCAChangeRunes {
+			left = true
+			return string(runes[:maxRCAChangeRunes]) + "…"
+		}
+		return text
+	}
+	var texts []string
+	for _, c := range changes[:min(len(changes), maxRCAChangesPlaced)] {
+		text := rcaLowerFirst(rcaHumanize(c.Kind))
+		if c.Subject != "" {
+			text += " " + value(c.Subject)
+		}
+		if c.Scope != "" && c.Scope != rca.ChangeScopeRun {
+			text += " of " + value(c.Scope)
+		}
+		if c.Before != "" && c.After != "" && c.Before != c.After {
+			text += " from " + value(c.Before) + " to " + value(c.After)
+		} else {
+			left = true
+		}
+		texts = append(texts, text)
+	}
+	out := strings.Join(texts, ", ")
+	if more := len(changes) - maxRCAChangesPlaced; more > 0 {
+		out += fmt.Sprintf(" and %d more", more)
+	}
+	if left && h.CauseKey != "" {
+		id := strings.TrimPrefix(h.CauseKey, "cause-")
+		out += " (" + id[:min(8, len(id))] + ")"
+	}
+	return out
+}
+
+// rcaCausePlace names where a cause is for people, or what changed.
+func rcaCausePlace(a *rca.Assessment, h rca.Hypothesis) string {
+	locus := h.CauseLocus
 	for _, node := range a.Graph.Nodes {
 		if node.ID == locus && node.Label != "" {
 			return node.Label
@@ -130,7 +210,7 @@ func rcaCausePlace(a *rca.Assessment, locus string) string {
 	case locus == rca.GeneratorsNodeID:
 		return "the load generators"
 	case strings.HasPrefix(locus, rca.CauseLocusChange):
-		return rcaCodesText(strings.Split(rest, "+"))
+		return firstNonEmpty(rcaChangedText(a, h), rcaCodesText(strings.Split(rest, "+")))
 	case kind == "series":
 		parts := strings.Split(rest, "/")
 		if parts[0] == "monitor" && len(parts) > 2 {
@@ -152,7 +232,7 @@ func rcaIndexOf(payload rcaAnalysisPayload) *storage.RCAAnalysisIndex {
 	out := &storage.RCAAnalysisIndex{Outcome: a.Outcome, Engine: facts.engine, Validity: facts.validity, Acceptance: a.Acceptance.Status}
 	out.Measured, _ = json.Marshal(facts.measured)
 	if payload.Record != nil {
-		out.Workload, _ = json.Marshal(payload.Record.Workload)
+		out.Workload, _ = json.Marshal(rcaIndexedWorkload{payload.Record.Workload, payload.Record.Environment})
 	}
 	for _, c := range facts.causes {
 		out.Hypotheses = append(out.Hypotheses, storage.RCAIndexedHypothesis{CauseKey: c.CauseKey, CauseLocus: c.Locus, Hypothesis: c.ID, Signature: c.Signature, Title: c.Title, Place: c.Place, Confidence: c.Confidence, Severity: c.Severity})
@@ -264,7 +344,7 @@ type RCAHistoryCause struct {
 type rcaHistoryEntry struct {
 	index    storage.RCAAnalysisIndex
 	facts    rcaCauseFacts
-	workload rca.WorkloadKey
+	workload rcaIndexedWorkload
 }
 
 func rcaHistoryEntryOf(index storage.RCAAnalysisIndex) rcaHistoryEntry {
@@ -334,13 +414,21 @@ func newRCAHistory(entries []rcaHistoryEntry, limit int, cut bool, name func(str
 		}
 		var previous *rcaCauseFacts
 		run.Comparison = "No earlier analyzed run of the scenario."
+		elsewhere := false
 		for _, earlier := range entries[i+1:] {
 			if earlier.index.Outcome == "" || !earlier.index.RunStartedAt.Before(e.index.RunStartedAt) {
 				continue
 			}
-			qualification := rca.QualifyBaseline(e.workload, earlier.workload)
+			qualification := rca.QualifyBaseline(e.workload.WorkloadKey, earlier.workload.WorkloadKey)
 			if qualification.Status == rca.BaselineUnqualified {
-				run.Comparison = "No earlier analyzed run offered a comparable load."
+				if !elsewhere {
+					run.Comparison = "No earlier analyzed run offered a comparable load."
+				}
+				continue
+			}
+			if environmentsDiffer(e.workload.Environment, earlier.workload.Environment) {
+				elsewhere = true
+				run.Comparison = "No earlier analyzed run offered a comparable load in the environment " + e.workload.Environment + "."
 				continue
 			}
 			previous, run.Previous = &earlier.facts, ref(earlier)
@@ -355,7 +443,11 @@ func newRCAHistory(entries []rcaHistoryEntry, limit int, cut bool, name func(str
 		}
 		run.Found, run.Gone = rcaCompareRuns(e.facts, previous)
 		if previous == nil && cut {
-			run.Comparison = "None of the earlier analyzed runs that were looked at offered a comparable load; older ones were not looked at."
+			run.Comparison = "None of the earlier analyzed runs that were looked at offered a comparable load"
+			if elsewhere {
+				run.Comparison += " in the environment " + e.workload.Environment
+			}
+			run.Comparison += "; older ones were not looked at."
 			for i := range run.Found {
 				run.Found[i].StatusText = "Whether it is new is not known: no comparable run was found among the earlier ones looked at."
 			}
@@ -373,7 +465,7 @@ func newRCAHistory(entries []rcaHistoryEntry, limit int, cut bool, name func(str
 			cause.FirstFound = e.index.RunStartedAt
 		}
 	}
-	out.Truncated = len(entries) > limit
+	out.Truncated = cut || len(entries) > limit
 	for _, key := range order {
 		cause := causes[key]
 		cause.Text = fmt.Sprintf("Found in %d of %s", len(cause.Tests), reportCountNoun(int64(len(out.Runs)), "analyzed run", "analyzed runs"))
@@ -466,10 +558,13 @@ func (s *Server) handleGetRCAHistory(w http.ResponseWriter, r *http.Request) {
 	out.ProjectID, out.ScenarioID = project, scenario.ID
 	out.LastGoodText = "No earlier analyzed run was valid and met its acceptance criteria."
 	if len(entries) > 0 {
-		good, err := store.LastGoodRCARun(project, scenario.ID, entries[0].index.RunStartedAt, rca.AcceptancePassed, rca.ValidityValid)
+		good, err := lastGoodRCARun(store, project, scenario.ID, entries[0])
 		if err != nil {
 			fail(err)
 			return
+		}
+		if environment := entries[0].workload.Environment; environment != "" {
+			out.LastGoodText = "No earlier analyzed run in the environment " + environment + " was valid and met its acceptance criteria."
 		}
 		if good != nil {
 			out.LastGood = &RCAHistoryRunRef{TestID: good.TestID, TestName: name(good.TestID), AnalysisID: good.AnalysisID, StartedAt: good.RunStartedAt}
@@ -482,6 +577,21 @@ func (s *Server) handleGetRCAHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, out)
+}
+
+// lastGoodRCARun is the newest run before one that was valid and met its
+// acceptance criteria, but for those that say they were against another
+// environment. It looks past as many of them as a history looks back.
+func lastGoodRCARun(store storage.RCAHistoryStore, project, scenario string, of rcaHistoryEntry) (*storage.RCAAnalysisIndex, error) {
+	before := of.index.RunStartedAt
+	for range rcaHistoryLookback {
+		good, err := store.LastGoodRCARun(project, scenario, before, rca.AcceptancePassed, rca.ValidityValid)
+		if err != nil || good == nil || !environmentsDiffer(of.workload.Environment, rcaHistoryEntryOf(*good).workload.Environment) {
+			return good, err
+		}
+		before = good.RunStartedAt
+	}
+	return nil, nil
 }
 
 func (h *RCAHistory) markAccepted(accepted map[string]*ReportAcceptedCause) {

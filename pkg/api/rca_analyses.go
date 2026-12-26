@@ -1394,7 +1394,7 @@ func (s *Server) runRCAAnalysis(ctx context.Context, store storage.RCAStore, ana
 			return nil, err
 		}
 		detection := evidence.input.Detection
-		record = &rcaCauseRecord{Measured: rca.MeasureCauses(assessment, evidence.input), Workload: evidence.workload}
+		record = &rcaCauseRecord{Measured: rca.MeasureCauses(assessment, evidence.input), Workload: evidence.workload, Environment: evidence.environment}
 		record.Measured.Run = analysis.TestID
 		excerpts = rcaEvidenceExcerpts(assessment, detection.Series)
 		charts = rcaHypothesisCharts(assessment, detection.Series, detection.Levels, func(h rca.Hypothesis) []string {
@@ -1477,6 +1477,8 @@ type rcaAnalysisEvidence struct {
 	budgeter *rca.Budgeter
 	// workload is the load the run offered.
 	workload rca.WorkloadKey
+	// environment is the CI environment it says it ran against.
+	environment string
 	// deviceFiles says that the run kept devices' logs, video or screenshots.
 	deviceFiles bool
 	// complete adds to an assessment what is known apart from the engine.
@@ -1772,7 +1774,7 @@ func (s *Server) readRCAAnalysisEvidence(ctx context.Context, analysis *storage.
 	var targetLimitations []rca.Limitation
 	input.Targets, targetLimitations = archiveTargets(manifest, rows.names, rows.devices, input.Detection.Series)
 	attachBoundSources(input.Detection.Series, bindings)
-	return &rcaAnalysisEvidence{input: input, budgeter: budgeter, workload: comparisonWorkloadKey(&baselineComparisonRun{manifest: manifest}, nil, ""), deviceFiles: manifest.DeviceEvidenceFile != "", complete: func(assessment *rca.Assessment) {
+	return &rcaAnalysisEvidence{input: input, budgeter: budgeter, workload: comparisonWorkloadKey(&baselineComparisonRun{manifest: manifest}, nil, ""), environment: recordedEnvironment(manifest), deviceFiles: manifest.DeviceEvidenceFile != "", complete: func(assessment *rca.Assessment) {
 		var limitations []rca.Limitation
 		assessment.CoverageGuidance, limitations = guideRCACoverage(assessment.CoverageGuidance, manifest, input.Detection.Series, semantics, rows.devices)
 		assessment.Limitations = append(assessment.Limitations, limitations...)
