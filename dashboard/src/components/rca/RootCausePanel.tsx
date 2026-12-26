@@ -38,6 +38,7 @@ import {
   rcaReasonText,
   rcaRankingSentence,
   rcaSeriesInWords,
+  rcaSentence,
   rcaSeriesLabel,
   rcaServerText,
   rcaSignatureLabel,
@@ -54,6 +55,7 @@ import {
   rcaToldHypothesis,
   rcaWebLink,
 } from './rcaModel'
+import { rcaFindingSeverity } from './rcaActions'
 import { useRcaVerdicts } from './useRcaVerdicts'
 import { useRcaPhases } from './useRcaPhases'
 import type { RootCauseAnalysisModel } from './useRootCauseAnalysis'
@@ -224,7 +226,7 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
       <div className="rca-hypothesis-actions" role="group" aria-label={`Use hypothesis ${hypothesis.rank}`}>
         <button type="button" className="btn btn-sm btn-ghost" disabled={busy} title="What, where, when, evidence, next steps and exemplar traces, for whoever can fix it" onClick={() => void act(copyHandoff)}>Copy as ticket</button>
         {actions && <>
-          <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void act(() => actions.recordFinding(hypothesis, assessment))}>Record as finding</button>
+          <button type="button" className="btn btn-sm btn-ghost" disabled={busy} title={`Adds a ${rcaFindingSeverity(told?.severity || hypothesis.impact?.severity)} finding, which you can change in the report builder`} onClick={() => void act(() => actions.recordFinding(hypothesis, assessment))}>Record as finding</button>
           <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void act(() => actions.annotate(hypothesis, assessment))}>Annotate timeline</button>
           <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => actions.addNote(hypothesis, assessment)}>Add test note</button>
         </>}
@@ -354,12 +356,15 @@ export default function RootCausePanel({ testId, model, report, history, history
   const [metricKindsOpen, setMetricKindsOpen] = useState(false)
   const [mappings, setMappings] = useState<{ open: boolean; linked?: RcaMappingCandidate }>({ open: false })
   // What a cancel here came to; it takes the focus the removed button had.
-  const [cancelNotice, setCancelNotice] = useState<{ testId: string; id: string; text: string } | null>(null)
+  const [cancelNotice, setCancelNotice] = useState<{ testId: string; id: string; route?: string; text: string } | null>(null)
   const shownTestID = useRef(testId)
   shownTestID.current = testId
   const noticeRef = useRef<HTMLParagraphElement>(null)
   useEffect(() => {
-    if (cancelNotice) noticeRef.current?.focus()
+    // Only the focus that the removed button left behind, not that of a reader who
+    // moved on while it was cancelled.
+    const active = document.activeElement
+    if (cancelNotice && (!active || active === document.body || active.closest('[data-rca-cancel]'))) noticeRef.current?.focus()
   }, [cancelNotice])
   useEffect(() => setCancelNotice(null), [testId])
   const { response, loading, error } = model
@@ -411,11 +416,14 @@ export default function RootCausePanel({ testId, model, report, history, history
   const cancel = async (id: string) => {
     const ended = await model.cancel(id)
     // A reply that arrives after the page moved to another run is not its news.
-    if (ended && shownTestID.current === testId) setCancelNotice({ testId, id, text: `Analysis revision ${ended.revision ?? ''} ${ended.state === 'cancelled' ? 'was cancelled before it completed' : 'had already ended'}.` })
+    if (ended && shownTestID.current === testId) setCancelNotice({ testId, id, route: route.analysis, text: `Analysis revision ${ended.revision ?? ''} ${ended.state === 'cancelled' ? 'was cancelled before it completed' : ended.state === 'completed' || ended.state === 'failed' ? `had already ${ended.state}` : 'had already ended'}.` })
   }
   const cancelButton = (id: string | undefined) => canAnalyze && id
-    ? <> <button type="button" className="btn btn-sm btn-ghost" disabled={model.cancelling} onClick={() => void cancel(id)}>{model.cancelling ? 'Cancelling…' : 'Cancel analysis'}</button></>
+    ? <> <button type="button" className="btn btn-sm btn-ghost" data-rca-cancel="" aria-disabled={model.cancelling || undefined} onClick={() => { if (!model.cancelling) void cancel(id) }}>{model.cancelling ? 'Cancelling…' : 'Cancel analysis'}</button></>
     : null
+  // What a cancel came to is news until another analysis is shown or started.
+  const notice = cancelNotice && cancelNotice.testId === testId && cancelNotice.route === route.analysis
+    && !(pending && response?.analysis_id !== cancelNotice.id) && !(newerPending && latest?.analysis_id !== cancelNotice.id) ? cancelNotice : null
   const detection = assessment?.detection
   // The outcome sits beside the heading. A supported outcome says how many
   // hypotheses and how confident the leading one is, so one low-confidence
@@ -460,17 +468,19 @@ export default function RootCausePanel({ testId, model, report, history, history
           </>}
         </div>
       </div>
-      {model.requestError && <p className="run-report-error" role="alert">{model.requestError}</p>}
+      {model.requestError && <p className="run-report-error" role="alert">{rcaSentence(model.requestError)}</p>}
+      {model.cancelError && (pending || newerPending) && <p className="run-report-error" role="alert">The analysis was not cancelled: {model.cancelError}</p>}
       {loading && !response && <p role="status">Loading the root-cause analysis…</p>}
       {error && <p className="run-report-error" role="alert">{error} <button type="button" className="btn btn-sm btn-ghost" onClick={model.reload}>Retry</button></p>}
-      {newerPending && latest && <p><span role="status">{rcaOriginLabel(latest.origin)} analysis revision {latest.revision} is {latest.state}; it replaces this view when it completes.</span>{cancelButton(latest.analysis_id)}</p>}
+      {newerPending && latest && <p><span role="status">{rcaOriginLabel(latest.origin)} analysis revision {latest.revision} is {latest.state}; {route.analysis ? 'this view stays on the analysis you opened. Choose Show latest analysis when it completes.' : 'it replaces this view when it completes.'}</span>{cancelButton(latest.analysis_id)}</p>}
+      {assessment && latest?.state === 'failed' && latest.analysis_id !== response?.analysis_id && <p className="run-report-error" role="note">A newer {rcaOriginLabel(latest.origin).toLowerCase()} analysis, revision {latest.revision}, failed; this is an earlier one.{canAnalyze && analysisEnabled ? ' Re-analyze to try again.' : ''}</p>}
       {response?.state === 'none' && !newerPending && (latest?.state === 'failed'
         ? <p className="run-report-error" role="alert">The run's {rcaOriginLabel(latest.origin).toLowerCase()} analysis failed.{canAnalyze && analysisEnabled ? ' Analyze to try again.' : ''}</p>
         : <p>No root-cause analysis has completed for this run.{canAnalyze && analysisEnabled ? ' Analyze it to rank the likely causes.' : ''}</p>)}
       {pending && <p><span role="status">Analysis revision {response?.revision} is {response?.state}…</span>{cancelButton(response?.analysis_id)}</p>}
-      {cancelNotice?.testId === testId && <p ref={noticeRef} role="status" tabIndex={-1}>{cancelNotice.text}</p>}
+      {notice && <p ref={noticeRef} role="status" tabIndex={-1}>{notice.text}</p>}
       {response?.state === 'failed' && <p className="run-report-error" role="alert">The analysis failed: {response.error || 'no reason was recorded'}.</p>}
-      {response?.state === 'cancelled' && cancelNotice?.id !== response.analysis_id && <p>This analysis was cancelled before it completed.</p>}
+      {response?.state === 'cancelled' && notice?.id !== response.analysis_id && <p>This analysis was cancelled before it completed.</p>}
       {route.rev && response?.revision && String(response.revision) !== route.rev && <p className="run-report-muted" role="note">The link named revision {route.rev}; showing revision {response.revision}.</p>}
       {response?.archive_changed && <p className="run-report-muted" role="note">This analysis judged an earlier revision of the run's archive; evidence archived since is not in it.{canAnalyze && analysisEnabled ? ' Re-analyze to include it.' : ''}</p>}
       {assessment && <>

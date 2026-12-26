@@ -137,6 +137,14 @@ export const rcaObservationText = (o: ReportObservation) => `${RCA_OBSERVATION_T
 // rcaValidityReasonLabel says a run-validity reason code in words.
 export const rcaValidityReasonLabel = (reason: string) => RCA_VALIDITY_REASON_TEXTS[reason] || humanize(reason)
 
+// rcaValidityReasonList joins the first three validity reasons into one phrase and
+// counts the rest (Go rcaValidityReasonList).
+export function rcaValidityReasonList(reasons: readonly string[]): string {
+  const texts = reasons.filter(Boolean).map(rcaValidityReasonLabel)
+  const more = texts.length - 3
+  return [...texts.slice(0, 3).map((text, i) => (i && !/^[A-Z]{2}/.test(text) ? text[0].toLowerCase() + text.slice(1) : text)), ...(more > 0 ? [`${more} more`] : [])].join('; ')
+}
+
 // rcaClaimLabel is the question a claim of the narrative answers.
 export const rcaClaimLabel = (kind: string) => RCA_CLAIM_TITLES[kind] || humanize(kind)
 
@@ -838,6 +846,7 @@ export function rcaSentence(text: string): string {
 export function formatRcaDuration(ns: number): string {
   const seconds = ns / 1e9
   if (!Number.isFinite(seconds) || seconds <= 0) return '0 s'
+  if (seconds < 1) return `${Math.max(1, Math.round(ns / 1e6))} ms`
   return seconds >= 120 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds)} s`
 }
 
@@ -871,13 +880,8 @@ const plural = (count: number, one: string, many: string) => `${count.toLocaleSt
 // supported, that evidence was too thin, or the state of the analysis.
 // Validity is shown beside it, from the report's own verdict.
 export function rcaSummaryLine(summary?: ReportRootCauseSummary | null): RcaSummaryLine | null {
-  if (!summary) return null
+  if (!summary || summary.state === 'not_enabled') return null
   const line = (text: string, tone: RcaTone, action: RcaSummaryAction, pending = false): RcaSummaryLine => ({ text, tone, action, actionLabel: RCA_ACTION_LABELS[action], pending })
-  if (summary.state === 'not_enabled') {
-    return line(summary.analysis_enabled
-      ? 'Root-cause analyses run but are not shown in this project'
-      : 'Root-cause analysis is not enabled for this project', 'info', 'none')
-  }
   const latest = summary.latest
   const pending = summary.state === 'queued' || summary.state === 'running'
   let verdict: RcaSummaryLine | null = null

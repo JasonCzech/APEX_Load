@@ -228,7 +228,7 @@ describe('root cause block', () => {
     expect(first[10]).toBe("The evidence is connected to the symptom through the run's graph; The evidence began before the symptom by more than both onsets' uncertainty")
     expect(snapshot.tables![0].rows[1][10]).toBe("builtin:service.cpu.time · Dynatrace is connected to the symptom through the run's graph")
     expect(snapshot.tables![0].rows).toHaveLength(2)
-    expect(snapshot.notes).toContain('Load generator statistics are missing')
+    expect(snapshot.notes).toContain('Load generator statistics are missing.')
     expect(snapshot.notes?.some(note => note.includes('a cause comes before the dependency it lies behind'))).toBe(true)
     // Without a recorded anomaly there is no onset to give.
     const bare = await snapshotRootCause(context({}, { rootCause: rootCause(true) }))

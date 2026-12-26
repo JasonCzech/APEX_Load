@@ -43,8 +43,8 @@ describe('rcaSummaryLine', () => {
     expect(line({ ...empty, state: 'failed' })).toMatchObject({ text: 'Analysis failed', tone: 'danger' })
     expect(line({ ...empty, state: 'cancelled' })?.text).toBe('Analysis cancelled')
     expect(line({ ...empty, state: 'none' })?.text).toBe('No analysis yet')
-    expect(line({ ...empty, state: 'not_enabled', presented: false, analysis_enabled: true })).toMatchObject({ action: 'none', text: 'Root-cause analyses run but are not shown in this project' })
-    expect(line({ ...empty, state: 'not_enabled', presented: false, analysis_enabled: false })).toMatchObject({ action: 'none', text: 'Root-cause analysis is not enabled for this project' })
+    expect(line({ ...empty, state: 'not_enabled', presented: false, analysis_enabled: true })).toBeNull()
+    expect(line({ ...empty, state: 'not_enabled', presented: false, analysis_enabled: false })).toBeNull()
     expect(rcaSummaryLine(undefined)).toBeNull()
   })
   it('notes a re-analysis, a failed newer analysis and a changed archive beside the verdict', () => {

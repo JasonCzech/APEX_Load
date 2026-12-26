@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { RunArchiveReport } from '../../types'
 import {
+  formatRcaDuration,
   formatRcaEffect,
   rcaMovedText,
   formatRcaWindow,
@@ -41,11 +42,22 @@ import {
   rcaTimelineRows,
   rcaTone,
   rcaValidityConcerns,
+  rcaValidityReasonList,
 } from './rcaModel'
 import { rcaHypothesisNoteDraft, rcaHypothesisSentence } from './rcaActions'
 import { rcaTestAssessment, rcaTestNarrative, rcaTestResponse, rcaTestSummary } from './rcaTestFixture'
 
 describe('rcaModel', () => {
+  it('gives an uncertainty under a second in milliseconds, as the exports do', () => {
+    expect([400e6, 10e9, 180e9].map(formatRcaDuration)).toEqual(['400 ms', '10 s', '3 min'])
+  })
+
+  it('joins validity reasons into one phrase and counts those it leaves out', () => {
+    expect(rcaValidityReasonList(['generator_cpu', 'data_exhausted', 'generator_oom_kill', 'dropped_results', 'no_intervals']))
+      .toBe('A load generator held high CPU; test data ran out; a load generator container was OOM-killed; 2 more')
+    expect(rcaValidityReasonList([])).toBe('')
+  })
+
   it('gathers breached targets, failures first, with or without a change', () => {
     const a = rcaTestAssessment()
     const target = { source: 'transaction_rule', metric: 'p95_duration_ms', comparator: 'lte', threshold: 500, unit: 'ms' }

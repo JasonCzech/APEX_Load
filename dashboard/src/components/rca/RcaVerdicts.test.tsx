@@ -60,7 +60,7 @@ describe('RcaVerdicts', () => {
     const view = rcaTestReportView()
     view.hypotheses = view.hypotheses.map((h, i) => ({ ...h, cause_key: `k${i + 1}`, accepted: accepted.find(c => c.active && c.cause_key === `k${i + 1}`) }))
     const response = rcaTestResponse({ view, analysis_id: analysisId })
-    const model = { response: { ...response, assessment: normalizeRcaAssessment(response.assessment!) }, loading: false, error: '', requesting: false, requestError: '', request: vi.fn(), cancelling: false, cancel: vi.fn(), ended: [],
+    const model = { response: { ...response, assessment: normalizeRcaAssessment(response.assessment!) }, loading: false, error: '', requesting: false, requestError: '', cancelError: '', request: vi.fn(), cancelling: false, cancel: vi.fn(), ended: [],
       reload: () => draw({ canAnalyze, canAcceptCauses, analysisId }) }
     root.render(<RootCausePanel testId="run-1" projectId="shop" model={model} report={null} history={[]} canAnalyze={canAnalyze} canAcceptCauses={canAcceptCauses} route={{}} onRouteChange={vi.fn()} />)
   }

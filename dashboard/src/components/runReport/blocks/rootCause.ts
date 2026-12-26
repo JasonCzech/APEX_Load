@@ -33,7 +33,7 @@ import {
   rcaStatusLabel,
   rcaTone,
   rcaValidityLabel,
-  rcaValidityReasonLabel,
+  rcaValidityReasonList,
   type RcaTone,
   rcaAgainst,
   rcaBaselineSelectionText,
@@ -80,6 +80,10 @@ function hypothesisOnset(assessment: RcaAssessment, hypothesis: RcaHypothesis, t
 }
 
 function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis, told: ReportRootCauseHypothesis | undefined, time: (value: string) => string): string[] {
+  // A cell is cut when it is too long, so what limits the confidence comes first.
+  const words = (reason: string) => rcaSeriesInWords(assessment, reason, rcaReasonText)
+  const limit = hypothesis.confidence_cap ? words(hypothesis.confidence_cap.reason) : ''
+  const reasons = (told?.reasons ?? hypothesis.confidence_reasons.map(words)).filter(reason => reason !== limit)
   return [
     `#${hypothesis.rank}`,
     rcaSignatureLabel(hypothesis.signature),
@@ -91,7 +95,7 @@ function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis, t
     hypothesis.falsification || 'No falsification check is defined for this signature.',
     (told?.contradicting ?? hypothesis.contradicting.map(rcaEvidenceLabel)).join(', ') || 'None found.',
     hypothesisOnset(assessment, hypothesis, time),
-    [...(told?.reasons ?? hypothesis.confidence_reasons.map(reason => rcaSeriesInWords(assessment, reason, rcaReasonText))), ...(told?.probability_text ? [told.probability_text] : [])].join('; ') || 'No reason recorded',
+    [...(limit ? [`Limited: ${limit}`] : []), ...reasons, ...(told?.probability_text ? [told.probability_text] : [])].join('; ') || 'No reason recorded',
     told?.disproof || 'Not recorded',
     rcaStepTexts(told).join(' ') || 'None',
     told?.owner || 'Not known',
@@ -150,7 +154,7 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   if (tested.length) about.push({ name: 'changes tested against chance', text: `Changes tested against chance: ${tested.join(' ')}` })
   if (response?.view?.causes_summary) about.unshift({ name: 'the count of causes considered', text: `Causes considered: ${response.view.causes_summary}` })
   if (response?.archive_changed) notes.push('This analysis judged an earlier revision of the run\'s archive; evidence archived since is not in it.')
-  if (assessment.validity.reasons.length) notes.push(assessment.validity.reasons.map(rcaValidityReasonLabel).join('; '))
+  if (assessment.validity.reasons.length) notes.push(`${rcaValidityReasonList(assessment.validity.reasons)}.`)
   const gaps = assessment.coverage.filter(item => item.status !== 'complete' && item.status !== 'not_used')
   if (gaps.length) notes.push(`Evidence coverage gaps: ${gaps.map(item => `${rcaStatusLabel(item.evidence)} (${rcaStatusLabel(item.status)})`).join(', ')}.`)
   const unexplained = rcaUnexplainedLabels(assessment)
