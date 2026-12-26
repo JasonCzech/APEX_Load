@@ -56,6 +56,28 @@ export function provisionalSummaryText(reading: ProvisionalReading): string {
   return `${changes} ${changes === 1 ? 'change' : 'changes'}`
 }
 
+/**
+ * Why more than one change may have been first. Two that began further apart than
+ * their start times are uncertain are left unordered for one reason only: the
+ * earlier was measured on requests that may belong to what changed later.
+ */
+export function provisionalOrderText({ changes }: ProvisionalReading): string {
+  const first = changes.filter(change => change.may_be_first)
+  let close = false
+  let apart = false
+  first.forEach((a, index) => first.slice(index + 1).forEach(b => {
+    // Each uncertainty was cut to whole milliseconds.
+    const known = (a.onset_uncertainty_ms ?? 0) + (b.onset_uncertainty_ms ?? 0) + 2
+    if (Math.abs(time(a.onset) - time(b.onset)) > known) apart = true
+    else close = true
+  }))
+  const reasons = [
+    ...(close ? [`${apart ? 'some start times' : 'their start times'} are too close for how exactly they are known`] : []),
+    ...(apart ? ['some were measured on requests that may belong to a change that seems to have begun later, whose result only came once they had ended'] : []),
+  ]
+  return `Which of these moved first cannot be told${reasons.length > 0 ? `: ${reasons.join(', and ')}` : ''}.`
+}
+
 /** What a screen reader is told of the latest reading, on its own. */
 export const provisionalAnnouncement = (latest: ProvisionalReading | undefined) =>
   latest ? `Provisional load level reading. ${provisionalLevelText(latest)}: ${provisionalSummaryText(latest)}` : ''

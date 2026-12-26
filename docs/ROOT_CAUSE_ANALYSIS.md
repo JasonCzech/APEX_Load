@@ -3140,7 +3140,7 @@ was not read.
 
 **What moved first.** Every change has the uncertainty of its start
 (`onset_uncertainty_ms`). When more than one may have been first, `order_unclear`
-is set, those have `may_be_first`, and the panel names no first one. What is
+is set, those have `may_be_first`, and the panel names no first one and says why. What is
 measured on the run's own requests (see **The symptom's own requests**) and seems to
 change before a transaction, an action or a device's launch or screen time does not
 order the two, as they may be its own; what changed later is later. `pattern` says
