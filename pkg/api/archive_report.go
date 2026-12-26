@@ -355,10 +355,7 @@ func buildRunArchiveReport(record *storage.RunArchiveRecord) (*RunArchiveReport,
 		auraParity.merge(tx)
 		llmAccumulator.merge(tx)
 		if tx.DNSMs > 0 || tx.ConnectMs > 0 || tx.TLSMs > 0 || tx.TTFBMs > 0 {
-			dependencyKey := tx.DependencyTarget
-			if tx.DependencyType != "" && dependencyKey != "" {
-				dependencyKey = tx.DependencyType + ":" + dependencyKey
-			}
+			dependencyKey := networkPhaseDependency(tx)
 			if _, exists := networkPhases.byDependency[dependencyKey]; dependencyKey != "" && !exists && len(networkPhases.byDependency) >= maxArchiveAnalysisDimensions {
 				return archiveReportBoundErrorf("archive report exceeds %d network phase dependencies", maxArchiveAnalysisDimensions)
 			}

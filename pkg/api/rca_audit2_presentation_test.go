@@ -322,3 +322,16 @@ func TestRCAReasonOfOneOtherHypothesis(t *testing.T) {
 		}
 	}
 }
+
+// Network phases name one host once, as the root-cause analysis does, however the
+// script wrote it.
+func TestNetworkPhasesNameADependencyAsTheAnalysisDoes(t *testing.T) {
+	phases := newRunArchiveNetworkPhaseAccumulator()
+	for _, target := range []string{"Api.Shop.test:443", "api.shop.test"} {
+		phases.merge(TransactionEvent{DependencyType: "http", DependencyTarget: target, TTFBMs: 20})
+	}
+	phases.merge(TransactionEvent{DependencyType: "http", TTFBMs: 20})
+	if key := rca.DependencyLabel("http", "api.shop.test"); len(phases.byDependency) != 1 || phases.byDependency[key] == nil {
+		t.Fatalf("%v", phases.byDependency)
+	}
+}
