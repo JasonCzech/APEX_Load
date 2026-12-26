@@ -1438,20 +1438,7 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 			if judged {
 				d.line(baseline)
 			}
-			for _, point := range spans[index] {
-				if !usableForSeries(s, point) {
-					continue
-				}
-				if !judged {
-					baseline = append(baseline, point)
-					usual.first = append(usual.first, point)
-					if len(baseline) == minimum {
-						ref, judged = rebuild(), true
-						d.line(baseline)
-					}
-					d.skip(point)
-					continue
-				}
+			judge := func(point SeriesPoint) {
 				d.ref = ref
 				z := o.score(ref, point)
 				onset := d.observe(point, z)
@@ -1473,6 +1460,32 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 					ref = rebuild()
 				}
 			}
+			for _, point := range spans[index] {
+				if !usableForSeries(s, point) {
+					continue
+				}
+				if !judged {
+					baseline = append(baseline, point)
+					usual.first = append(usual.first, point)
+					d.skip(point)
+					if len(baseline) < minimum {
+						continue
+					}
+					// What changed before the baseline was full is judged as any other
+					// bucket is.
+					before := o.beforeChange(baseline, s)
+					changed := slices.Clone(baseline[before:])
+					baseline, usual.first = baseline[:before], usual.first[:len(usual.first)-len(changed)]
+					ref, judged = rebuild(), true
+					d.baselineBuckets = len(baseline)
+					d.line(baseline)
+					for _, point := range changed {
+						judge(point)
+					}
+					continue
+				}
+				judge(point)
+			}
 			d.done()
 		}
 		if !judged && !skippedInvalidWindow {
@@ -1482,6 +1495,23 @@ func (o *detectOutput) inRun(s Series, levels []LoadLevel) {
 	if short {
 		o.insufficient[s.ID] = true
 	}
+}
+
+// beforeChange is how many of a baseline's buckets come before a change that began
+// among its last: more of those than TailBuckets are the few that a short baseline's
+// scale is read from, so the change would be its own scale and never be found. They
+// are a change when each lies further to one side than a baseline takes in, measured
+// from the buckets before them, of which there must be enough for a baseline.
+func (o *detectOutput) beforeChange(points []SeriesPoint, s Series) int {
+	p, n := o.params, len(points)
+	for last := min(n/2, n-p.MinBaselineBucketsFloor, p.MinBaselineBucketsFloor); last > p.TailBuckets; last-- {
+		ref := o.reference(points[:n-last], s)
+		side := math.Copysign(1, o.score(ref, points[n-1]))
+		if !slices.ContainsFunc(points[n-last:], func(point SeriesPoint) bool { return side*o.score(ref, point) <= baselineAdmitZ }) {
+			return n - last
+		}
+	}
+	return n
 }
 
 // baselineAdmitZ is how far a quiet bucket may sit from the baseline and
@@ -1599,6 +1629,7 @@ func (o *detectOutput) againstBaseline(s Series, levels []LoadLevel, b Series, b
 			short = true
 			continue
 		}
+		used = used[:o.beforeChange(used, s)]
 		refs, unlike := []reference{o.reference(used, s)}, false
 		for _, run := range history {
 			if b.Between > 0 {

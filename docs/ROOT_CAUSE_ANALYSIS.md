@@ -211,8 +211,9 @@ evidence.
   sources whose observation semantics are not known are skipped, and the sources
   are named with their packs and counts (`monitor_semantics_unknown`). A series longer
   than the point budget is judged on wider buckets over its whole span, not
-  cut at its start (`series_coarsened`); a rate or mean of requests is then the
-  mean over all of them, not over its buckets. Every
+  cut at its start (`series_coarsened`); where a value's results were
+  counted, a wider bucket's is the mean over all of them, not over the buckets
+  it joins. Every
   transaction and action series also carries the identity of its MetricPoint
   projection; its readable ID is unchanged. Equal identities name the same
   measurement but never by themselves authorize a baseline comparison, which
@@ -507,7 +508,10 @@ evidence.
   median, and one of five, as a provider sampled by the minute has, by its median
   deviation alone. A change may begin among so few buckets, and the 90th
   percentile of five is the second largest of them, which would then be the
-  change itself.
+  change itself. Where three to five of a baseline's last buckets, with at least
+  five before them, all lie more than 3 scales to one side of what those five or
+  more usually have, a change began there: they are no baseline, and within a run
+  they are judged like any later bucket, so the change is dated where it began.
   A p95 anomaly carries `shape`: the relative change of p50, p95 and p99
   between all results of its baseline windows and all of its own, the number
   of results, and a `kind`. `whole` is a p50 and p95 past detection's floor
@@ -965,8 +969,8 @@ many, chance takes more of the changes away.
 |---|---|---|---|---|---|
 | Gaussian, latency | 0.066 | 0.014 | 0.004 | 0% | 0% |
 | Gaussian, provider | 0.23 | 0.003 | 0.001 | 0% | 0% |
-| Long-tailed (lognormal), latency | 0.19 | 0.088 | 0.018 | 0% | 0.8% |
-| Long-tailed (lognormal), provider | 1.18 | 0.033 | 0.001 | 0% | 0.8% |
+| Long-tailed (lognormal), latency | 0.19 | 0.092 | 0.018 | 0% | 0.8% |
+| Long-tailed (lognormal), provider | 1.18 | 0.037 | 0.001 | 0% | 0.8% |
 | Long-tailed downward, provider | | 0.039 | 0.005 | | 0.1% |
 
 At most 0.05 kept and 3% missed is what was asked for. An onset is within one
@@ -986,12 +990,17 @@ in its last two buckets.
 | Baseline buckets | False | False and kept | Missed | Missed, begun in the baseline |
 |---|---|---|---|---|
 | 5 | 0.58 | 0.030 | 1.5% | 2.3% |
-| 8 | 0.37 | 0.017 | 0.2% | 0% |
-| 10 | 0.25 | 0.013 | 0% | 0% |
-| 12 | 0.16 | 0.010 | 0% | 0% |
+| 8 | 0.38 | 0.018 | 0.3% | 0% |
+| 10 | 0.25 | 0.013 | 0% | 0.1% |
+| 12 | 0.16 | 0.009 | 0% | 0% |
+| 16 | 0.06 | 0.004 | 0% | 0% |
+| 20 | 0.02 | 0.003 | 0% | 0% |
 
-A change that began in the last three of five buckets is not found: more than half
-of such a baseline is the change. A step of 3σ after five buckets is found in about
+A change that began in the last three or four buckets of a baseline of 8 to 20 is
+found too, where five come before it: of 10σ and 20σ in over 99%, of 6σ in 86% to
+97%. One of 3σ there is mostly taken for the baseline's own spread. With fewer than
+five before it, as in the last three of five to seven, a change is not found: about
+half of such a baseline is the change. A step of 3σ after five buckets is found in about
 three of five.
 
 A spread four times the baseline's for 30 buckets after 60 is

@@ -88,7 +88,7 @@ func TestACauseIsComparedAsOfTheSymptom(t *testing.T) {
 		order  string
 		onset  float64
 	}{
-		"one change":                                {change(5, 15, .1), nil, signatures.Precedes, 5},
+		"one change": {change(5, 15, .1), nil, signatures.Precedes, 5},
 		"its second pulse began with the symptom":   {pulses([2]float64{5, 7}, [2]float64{10, 12}), nil, signatures.Unordered, 10},
 		"its second pulse began before":             {pulses([2]float64{5, 7}, [2]float64{9, 12}), nil, signatures.Precedes, 9},
 		"over, and what came later is not counted":  {pulses([2]float64{5, 7}, [2]float64{11, 12}), nil, signatures.Precedes, 5},

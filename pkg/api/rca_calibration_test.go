@@ -634,6 +634,19 @@ func TestRCACalibrationChoosesByFalseOnsetsWithinMissedOnsets(t *testing.T) {
 	}
 }
 
+// Only the alarm threshold needs a null table made for it: every other candidate is
+// judged with the one there is.
+func TestRCACalibrationNeedsNullTablesForTheAlarmThresholdOnly(t *testing.T) {
+	prepare := rcaNullTables(t.TempDir())
+	for _, stage := range rcaCalibrationStages()[1:] {
+		for _, c := range stage.candidates(rca.DefaultParams) {
+			if _, err := prepare(c.Params); err != nil {
+				t.Errorf("%s: %v", c.Name, err)
+			}
+		}
+	}
+}
+
 // Calibration reads a trial's archive as the controller does, from a copy of its
 // database, and analyzing it with one set of parameters leaves it as it was for
 // the next.
