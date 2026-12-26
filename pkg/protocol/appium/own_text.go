@@ -22,7 +22,7 @@ const (
 	ownNoPerfColumn         = "getPerformanceData answered no %s"
 	ownPerfNoNumber         = "getPerformanceData answered %s %q, not a number"
 	ownNoNetworkColumns     = "getPerformanceData networkinfo has no bucket start, rb or tb column"
-	ownNoTopColumns         = "top's header has no %%CPU column or does not end with the command"
+	ownNoTopColumns         = "top's header has no %CPU column or does not end with the command"
 	ownTopNoNumber          = "top shows %%CPU %q for %s"
 	ownNoTopTotal           = "top's header names no CPU total"
 	ownNoTopTable           = "top answered no process table"
@@ -133,7 +133,7 @@ func OwnTexts() []OwnText {
 		{Text: fmt.Sprintf(ownNoPerfColumn, "totalPss")},
 		{Text: fmt.Sprintf(ownPerfNoNumber, "totalPss", `12 "`+driver), FromDevice: []string{"12", driver}},
 		{Text: ownNoNetworkColumns},
-		{Text: fmt.Sprintf(ownNoTopColumns)},
+		{Text: ownNoTopColumns},
 		{Text: fmt.Sprintf(ownTopNoNumber, `12 "`+driver, app), FromDevice: []string{"12", driver}},
 		{Text: ownNoTopTotal},
 		{Text: ownNoTopTable},

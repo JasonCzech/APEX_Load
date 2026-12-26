@@ -97,7 +97,7 @@ var (
 			}
 			if info.Level == nil || *info.Level < 0 {
 				// A simulator, or a device without a battery, answers -1.
-				return nil, fmt.Errorf(ownNoBatteryLevel)
+				return nil, errors.New(ownNoBatteryLevel)
 			}
 			level := *info.Level
 			if level <= 1 {
@@ -465,7 +465,7 @@ func networkTotals(table perfTable) (map[string]float64, error) {
 	rx := table.column("rb", "rxBytes")
 	tx := table.column("tb", "txBytes")
 	if start < 0 || rx < 0 || tx < 0 {
-		return nil, fmt.Errorf(ownNoNetworkColumns)
+		return nil, errors.New(ownNoNetworkColumns)
 	}
 	var received, sent float64
 	buckets := 0
@@ -525,7 +525,7 @@ func parseAndroidTop(out, app string) (float64, error) {
 				}
 				columns = len(fields)
 				if cpuColumn < 0 || argsColumn != columns-1 {
-					return 0, fmt.Errorf(ownNoTopColumns)
+					return 0, errors.New(ownNoTopColumns)
 				}
 			}
 			continue
@@ -543,12 +543,12 @@ func parseAndroidTop(out, app string) (float64, error) {
 			return 0, fmt.Errorf(ownTopNoNumber, fields[cpuColumn], app)
 		}
 		if cores <= 0 {
-			return 0, fmt.Errorf(ownNoTopTotal)
+			return 0, errors.New(ownNoTopTotal)
 		}
 		return pct / cores, nil
 	}
 	if cpuColumn < 0 {
-		return 0, fmt.Errorf(ownNoTopTable)
+		return 0, errors.New(ownNoTopTable)
 	}
 	return 0, errNoAppProcess
 }
@@ -648,5 +648,5 @@ func parseThermalService(out string) (float64, error) {
 	if cached != nil {
 		return *cached, nil
 	}
-	return 0, fmt.Errorf(ownNoBatteryTemperature)
+	return 0, errors.New(ownNoBatteryTemperature)
 }
