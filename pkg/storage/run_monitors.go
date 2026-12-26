@@ -194,9 +194,12 @@ type RunMonitorJob struct {
 	DynatraceSnapshot                *DynatraceConnectionSnapshot                    `json:"-"`
 	ElasticSnapshot                  *ElasticConnectionSnapshot                      `json:"-"`
 	ProviderCursor                   string                                          `json:"-"`
-	RunTraceIDs                      []string                                        `json:"-"`
-	ScanConsumedBytes                int64                                           `json:"scan_consumed_bytes,omitempty"`
-	ScanReservedBytes                int64                                           `json:"scan_reserved_bytes,omitempty"`
+	// AbandonedCursor is of a query about a time that no longer counts, left to
+	// be cancelled once the job has ended.
+	AbandonedCursor   string   `json:"-"`
+	RunTraceIDs       []string `json:"-"`
+	ScanConsumedBytes int64    `json:"scan_consumed_bytes,omitempty"`
+	ScanReservedBytes int64    `json:"scan_reserved_bytes,omitempty"`
 }
 
 type MonitorBatchReceipt struct {

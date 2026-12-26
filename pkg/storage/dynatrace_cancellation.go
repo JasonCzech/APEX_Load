@@ -25,7 +25,7 @@ func (s *SQLiteStore) PollDynatraceCancellationJobs(now time.Time, limit int) ([
 	}
 	out := make([]RunMonitorJob, 0, len(jobs))
 	for _, job := range jobs {
-		if job.Source.Pack == monitorprovider.PackDynatrace && job.Source.ExecutorMode == "direct" && job.DynatraceSnapshot != nil && job.ProviderCursor != "" {
+		if job.Source.Pack == monitorprovider.PackDynatrace && job.Source.ExecutorMode == "direct" && job.DynatraceSnapshot != nil && (job.ProviderCursor != "" || job.AbandonedCursor != "") {
 			out = append(out, job)
 		}
 	}
@@ -84,10 +84,15 @@ func (s *SQLiteStore) ClearDynatraceCancellationCursorFenced(project, jobID, cur
 	if err = json.Unmarshal([]byte(body), &job); err != nil {
 		return false, err
 	}
-	if job.Source.Pack != monitorprovider.PackDynatrace || job.Source.ExecutorMode != "direct" || job.ProviderCursor != cursor || state != "stopped" && state != "incomplete" && expires.After(time.Now().UTC()) {
+	if job.Source.Pack != monitorprovider.PackDynatrace || job.Source.ExecutorMode != "direct" || job.ProviderCursor != cursor && job.AbandonedCursor != cursor || state != "stopped" && state != "incomplete" && expires.After(time.Now().UTC()) {
 		return false, nil
 	}
-	job.ProviderCursor = ""
+	if job.ProviderCursor == cursor {
+		job.ProviderCursor = ""
+	}
+	if job.AbandonedCursor == cursor {
+		job.AbandonedCursor = ""
+	}
 	job.State = state
 	raw, err := json.Marshal(job)
 	if err != nil {

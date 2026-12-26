@@ -30,8 +30,8 @@ type runMonitorJobDerivedColumns struct {
 }
 
 // deriveRunMonitorJobColumns reads the promoted fields from a stored payload
-// as RunMonitorJob's JSON spells them: source.pack, provider_cursor (private,
-// omitted when empty) and retired_continuations (private, omitted when
+// as RunMonitorJob's JSON spells them: source.pack, provider_cursor and
+// abandoned_cursor (private, omitted when empty) and retired_continuations (private, omitted when
 // empty).
 func deriveRunMonitorJobColumns(payload string) (runMonitorJobDerivedColumns, error) {
 	var head struct {
@@ -39,6 +39,7 @@ func deriveRunMonitorJobColumns(payload string) (runMonitorJobDerivedColumns, er
 			Pack string `json:"pack"`
 		} `json:"source"`
 		ProviderCursor       string            `json:"provider_cursor"`
+		AbandonedCursor      string            `json:"abandoned_cursor"`
 		RetiredContinuations []json.RawMessage `json:"retired_continuations"`
 	}
 	if err := json.Unmarshal([]byte(payload), &head); err != nil {
@@ -46,7 +47,7 @@ func deriveRunMonitorJobColumns(payload string) (runMonitorJobDerivedColumns, er
 	}
 	return runMonitorJobDerivedColumns{
 		pack:                        head.Source.Pack,
-		hasProviderCursor:           head.ProviderCursor != "",
+		hasProviderCursor:           head.ProviderCursor != "" || head.AbandonedCursor != "",
 		retiredContinuationsPending: len(head.RetiredContinuations) > 0,
 	}, nil
 }

@@ -146,6 +146,7 @@ func safeMonitorJob(job storage.RunMonitorJob) storage.RunMonitorJob {
 	job.DynatraceSnapshot = nil
 	job.ElasticSnapshot = nil
 	job.ProviderCursor = ""
+	job.AbandonedCursor = ""
 	job.RunTraceIDs = nil
 	job.ElasticConnectionSnapshot = nil
 	job.ElasticContinuation = nil
