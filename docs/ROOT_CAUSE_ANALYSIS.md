@@ -487,8 +487,14 @@ evidence.
   the run it is compared with, however short: a p95 of few results is lower
   than one of many. Its long thin stretches are kept as well. The language model
   series of the interval summaries join intervals in the same way, up to a minute,
-  so a slow model that finishes few requests has no gaps. An interval in which
-  nothing finished is no tokens per second, not a missing value. p95 series whose
+  so a slow model that finishes few requests has fewer gaps: those of the time to
+  the first token and per token until they hold 20 streamed requests, which are
+  the only ones that have these times, and those of tokens per second and the
+  throttle rate until they hold 20 of any kind. The summaries keep each interval's
+  p95 and not its results, so the p95 of joined intervals takes every result to
+  have been as long as its interval's p95, and reads high. A window in which
+  nothing finished, however wide, is no tokens per second, and a gap in the other
+  three. p95 series whose
   windows still differ are not compared (`insufficient_baseline`). Each
   transaction (each action, in a run that authored none) also gives
   `transaction/<name>/p50_ms` (5 results in a window) and `p99_ms` (100) as
