@@ -34,6 +34,8 @@ import {
   rcaServerText,
   rcaStepTexts,
   rcaToldHypothesis,
+  rcaToldOnset,
+  rcaToldRecovery,
 } from '../../rca/rcaModel'
 import { reportTime, reportTimeZone } from '../metricVocabulary'
 import { formatNumber } from '../runReportModel'
@@ -59,8 +61,10 @@ export function presentedAssessment(ctx: Pick<BlockContext, 'rootCause'>): RcaAs
   return response?.presented ? response.assessment : undefined
 }
 
-/** The hypothesis's earliest symptom onset (its earliest cause's when no symptom is left in the assessment), with its uncertainty. A breached target without a change has none (Go setSpan). */
-function hypothesisOnset(assessment: RcaAssessment, hypothesis: RcaHypothesis, time: (value: string) => string): string {
+/** When what it explains began, as the server says it; for an older answer, its earliest symptom's onset (its earliest cause's when no symptom is left in the assessment), with its uncertainty. A breached target without a change has none (Go setSpan). */
+function hypothesisOnset(assessment: RcaAssessment, hypothesis: RcaHypothesis, told: ReportRootCauseHypothesis | undefined, time: (value: string) => string): string {
+  const onset = rcaToldOnset(told, time)
+  if (onset) return [onset, rcaToldRecovery(told, time)].filter(Boolean).join('. ')
   const involved = rcaHypothesisAnomalies(hypothesis, assessment.anomalies).filter(item => Number.isFinite(Date.parse(item.anomaly.onset)))
   const symptoms = involved.filter(item => item.role === 'symptom')
   if (!symptoms.length && rcaHypothesisTargets(hypothesis, assessment).length) return 'No onset: the target was breached without a detected change'
@@ -85,7 +89,7 @@ function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis, t
     told?.path?.join(' → ') || rcaPathText(assessment, hypothesis),
     hypothesis.falsification || 'No falsification check is defined for this signature.',
     (told?.contradicting ?? hypothesis.contradicting.map(rcaEvidenceLabel)).join(', ') || 'None found.',
-    hypothesisOnset(assessment, hypothesis, time),
+    hypothesisOnset(assessment, hypothesis, told, time),
     [...(limit ? [`Limited: ${limit}`] : []), ...reasons, ...(told?.probability_text ? [told.probability_text] : [])].join('; ') || 'No reason recorded',
     told?.disproof || 'Not recorded',
     rcaStepTexts(told).join(' ') || 'None',

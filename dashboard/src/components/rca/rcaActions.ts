@@ -138,12 +138,13 @@ export function rcaHypothesisAnnotation(h: RcaHypothesis, assessment: RcaAssessm
   // A breached target without a change has no onset, and its cause's does not
   // stand in for it (Go setSpan).
   if (!symptoms.length && rcaHypothesisTargets(h, assessment).length) return null
-  const onsets = (symptoms.length ? symptoms : involved).map(item => Date.parse(item.anomaly.onset)).filter(Number.isFinite)
-  if (!onsets.length) return null
+  const [first] = (symptoms.length ? symptoms : involved).map(item => item.anomaly).filter(a => Number.isFinite(Date.parse(a.onset))).sort((a, b) => Date.parse(a.onset) - Date.parse(b.onset))
+  if (!first) return null
   return {
-    timestamp: new Date(Math.min(...onsets)).toISOString(),
+    timestamp: new Date(first.onset).toISOString(),
     label: `Root cause #${h.rank}: ${rcaSignatureLabel(h.signature)}`.slice(0, 256),
-    text: rcaHypothesisSentence(h, assessment).slice(0, 2048),
+    // The note stands at one moment, at which nothing need have happened.
+    text: `${rcaHypothesisSentence(h, assessment)}${rcaChangedThroughout(assessment, first) ? ` It did not begin here: ${rcaSeriesLabel(assessment, first.series)} already differed from the baseline run when first judged.` : ''}`.slice(0, 2048),
   }
 }
 

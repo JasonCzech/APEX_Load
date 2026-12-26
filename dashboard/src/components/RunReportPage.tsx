@@ -1864,9 +1864,10 @@ export default function RunReportPage({
   const hypothesisActions: RcaHypothesisActions | undefined = canPublishConfluence ? {
     recordFinding: async (hypothesis, assessment) => {
       const analysisID = rootCause.response?.analysis_id || assessment.analysis_id
-      const saved = await appendReportFinding(testId, activeLens, rcaHypothesisFinding(hypothesis, assessment, analysisID, rootCause.response?.revision, rcaToldHypothesis(rootCause.response, hypothesis.id)), annotationPopulation ?? undefined)
+      const finding = rcaHypothesisFinding(hypothesis, assessment, analysisID, rootCause.response?.revision, rcaToldHypothesis(rootCause.response, hypothesis.id))
+      const saved = await appendReportFinding(testId, activeLens, finding, annotationPopulation ?? undefined)
       if (activeLensRef.current === activeLens && testIDRef.current === testId) setAnnotations(saved)
-      return `Added to the ${REPORT_LENS_LABELS[activeLens]} report's findings.`
+      return `Added to the ${REPORT_LENS_LABELS[activeLens]} report's findings with ${finding.severity} severity.`
     },
     annotate: async (hypothesis, assessment) => {
       const note = rcaHypothesisAnnotation(hypothesis, assessment)

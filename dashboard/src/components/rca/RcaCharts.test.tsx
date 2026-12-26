@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { RcaAssessment, RcaChartSeries, RcaHypothesisChart } from '../../types/rca'
 import RcaEvidenceChart from './RcaEvidenceChart'
 import RcaTimeline from './RcaTimeline'
-import { rcaHypothesisNoteDraft } from './rcaActions'
+import { rcaHypothesisAnnotation, rcaHypothesisNoteDraft } from './rcaActions'
 import { formatRcaTime, normalizeRcaAssessment, rcaHypothesisAnomalies, rcaOnsetText, rcaTimelineOverlays } from './rcaModel'
 import { rcaTestAssessment } from './rcaTestFixture'
 
@@ -50,6 +50,8 @@ describe('the charts of a hypothesis', () => {
     const note = rcaHypothesisNoteDraft(a.hypotheses[0], a, 'link')
     expect(note).toContain(`+300 ms, ${THROUGHOUT} ${formatRcaTime(symptom.onset)}`)
     expect(note).toContain(` from ${formatRcaTime(a.anomalies[0].onset)}`)
+    expect(rcaHypothesisAnnotation(a.hypotheses[0], a)!.text).toContain('It did not begin here: Checkout · p95 latency already differed from the baseline run when first judged.')
+    expect(rcaHypothesisAnnotation(a.hypotheses[0], rcaTestAssessment())!.text).not.toContain('did not begin')
     expect(rcaOnsetText(a, symptom, formatRcaTime)).toBe(`Already${THROUGHOUT.slice('already'.length)} ${formatRcaTime(symptom.onset)} ± 10 s`)
   })
 

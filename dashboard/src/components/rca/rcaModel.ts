@@ -307,6 +307,21 @@ export function rcaOnsetText(assessment: Pick<RcaAssessment, 'detection'>, a: Rc
   return `${rcaChangedThroughout(assessment, a) ? `${rcaSentence(RCA_THROUGHOUT_TEXT)} ` : ''}${formatTime(a.onset)}${a.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(a.onset_uncertainty_ns)}` : ''}`
 }
 
+// rcaToldOnset is when what a hypothesis explains began, as the server says it (Go
+// onsetText); '' when it gives no onset.
+export function rcaToldOnset(told: ReportRootCauseHypothesis | undefined, formatTime: (iso: string) => string): string {
+  if (!told?.onset) return ''
+  const uncertainty = told.onset_uncertainty_ms ? ` ± ${formatRcaDuration(told.onset_uncertainty_ms * 1e6)}` : ''
+  return `${told.changed_throughout ? `${rcaSentence(RCA_THROUGHOUT_TEXT)} ` : ''}${formatTime(told.onset)}${uncertainty}${told.onset_symptom ? ` (${told.onset_symptom})` : ''}${(told.episodes ?? 0) > 1 ? `, in ${told.episodes} episodes` : ''}`
+}
+
+// rcaToldRecovery says whether it had recovered in the end, and by when (Go
+// recoveryText).
+export function rcaToldRecovery(told: ReportRootCauseHypothesis | undefined, formatTime: (iso: string) => string): string {
+  if (!told?.recovery) return ''
+  return `${rcaSentence(told.recovery)}${told.ended_at ? `${told.recovery.startsWith('not ') ? ', at' : ' by'} ${formatTime(told.ended_at)}` : ''}`
+}
+
 // rcaChangeAt is a change's size and its time of day, for a mark on a chart.
 const rcaChangeAt = (assessment: RcaAssessment, a: RcaAnomaly) => `${rcaSeriesLabel(assessment, a.series)} ${formatRcaEffect(a)}${rcaChangedThroughout(assessment, a) ? `, ${RCA_THROUGHOUT_TEXT}` : ' at'} ${formatRcaClock(a.onset)}`
 

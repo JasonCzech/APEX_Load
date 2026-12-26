@@ -742,6 +742,22 @@ describe('RootCausePanel', () => {
     expect(Array.from(gaps.querySelectorAll('a')).map(a => a.getAttribute('href'))).toEqual(['#/report/run-1?section=evidence&focus=monitor-evidence', '#/monitoring?category=telemetry'])
   })
 
+  it('says when a cause began, whether it recovered and that it is only a place, as the server does', async () => {
+    const view = rcaTestResponse().view!
+    const told = { ...view.hypotheses[0], onset: '2026-10-05T12:03:20Z', onset_uncertainty_ms: 10_000, onset_symptom: 'Checkout · p95 latency', episodes: 3, recovery: 'not recovered when its load level ended', ended_at: '2026-10-05T12:06:00Z', place_only: true }
+    const show = async (hypothesis: typeof told & { changed_throughout?: boolean }) => {
+      await render(model(rcaTestResponse({ view: { ...view, hypotheses: [hypothesis, view.hypotheses[1]] }, link_problems: [{ provider: 'dynatrace', connection_id: 'dt', reason: "entity_template: link must point at its connection's own host" }] })))
+      return Array.from(container.querySelectorAll('.rca-hypothesis')).map(card => card.textContent || '')
+    }
+    const [first, second] = await show(told)
+    expect(first).toContain(`Onset: ${formatRcaTime(told.onset)} ± 10 s (Checkout · p95 latency), in 3 episodes`)
+    expect(first).toContain(`Recovery: Not recovered when its load level ended, at ${formatRcaTime(told.ended_at)}`)
+    expect(first).toContain('Where, not why')
+    expect(second).not.toMatch(/Onset:|Recovery:|Where, not why/)
+    expect(container.textContent).toContain("No links are shown for Dynatrace connection dt: its saved link settings do not work (entity_template: link must point at its connection's own host).")
+    expect((await show({ ...told, changed_throughout: true }))[0]).toContain('Onset: Already differed from the baseline run when first judged, at')
+  })
+
   it('hands a hypothesis to the report\'s other tools for editors', async () => {
     const actions: RcaHypothesisActions = {
       recordFinding: vi.fn().mockResolvedValue('Added to the Executive report\'s findings.'),

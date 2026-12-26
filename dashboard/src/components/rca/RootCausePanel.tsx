@@ -55,6 +55,9 @@ import {
   rcaImpactLabel,
   rcaObservationText,
   rcaToldHypothesis,
+  rcaToldOnset,
+  rcaToldRecovery,
+  rcaProviderLabel,
   rcaWebLink,
 } from './rcaModel'
 import { rcaFindingSeverity } from './rcaActions'
@@ -199,6 +202,7 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
         <h4><span className="rca-rank">#{hypothesis.rank}</span> {title}</h4>
         <span title={told?.reasons?.[0] && rcaDoubtTimes(told.reasons[0], hypothesis.confidence_cap, formatRcaTime)}><RcaBadge tone={rcaTone(hypothesis.confidence)}>{rcaConfidenceLabel(hypothesis.confidence)}</RcaBadge></span>
         {told?.severity && <span title={told.impact?.[0]}><RcaBadge tone={rcaTone(told.severity)}>{rcaImpactLabel(told.severity)}</RcaBadge></span>}
+        {told?.place_only && <RcaBadge tone="info">Where, not why</RcaBadge>}
         {told?.accepted && <span title={rcaServerText(told.accepted.text, formatRcaTime)}><RcaBadge tone="info">Accepted</RcaBadge></span>}
         {selected
           ? <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Close investigation</button>
@@ -207,6 +211,8 @@ function HypothesisCard({ assessment, hypothesis, told, selected, onInvestigate,
       {acceptance}
       <RcaCurrentVerdicts verdicts={verdicts} />
       <p><strong>Explains:</strong> {told?.explains?.join('; ') || 'No symptom recorded'}</p>
+      {told?.onset && <p><strong>Onset:</strong> {rcaToldOnset(told, formatRcaTime)}</p>}
+      {told?.recovery && <p><strong>Recovery:</strong> {rcaToldRecovery(told, formatRcaTime)}</p>}
       {(told?.impact?.length ?? 0) > 0 && <div><strong>Impact:</strong><ul aria-label="Impact">{told!.impact!.map(line => <li key={line}>{line}</li>)}</ul></div>}
       {told?.relation?.map(line => <p key={line}><strong>Related causes:</strong> {line}</p>)}
       {told?.added_time && <p><strong>Added time:</strong> {told.added_time}</p>}
@@ -508,6 +514,8 @@ export default function RootCausePanel({ testId, model, report, history, history
         {view?.narrative && <RcaNarrativeText narrative={view.narrative} />}
         {assessment.validity.reasons.length > 0 && <ul className="rca-validity-reasons" aria-label="Validity reasons">{assessment.validity.reasons.map((reason, i) => <li key={i}>{rcaValidityReasonLabel(reason)}</li>)}</ul>}
         {assessment.acceptance.details.length > 0 && <details><summary>Acceptance: {rcaStatusLabel(assessment.acceptance.status)} ({assessment.acceptance.details.length} details)</summary><ul>{assessment.acceptance.details.map((detail, i) => <li key={i}>{detail}</li>)}</ul></details>}
+
+        {response?.link_problems?.map(p => <p key={`${p.provider}/${p.connection_id}`} className="run-report-muted" role="note">No links are shown for {rcaProviderLabel(p.provider)} connection {p.connection_id}: its saved link settings do not work ({p.reason}). Correct them in its settings.</p>)}
 
         <h3>Hypotheses</h3>
         {assessment.hypotheses.length > 0 && <p className="run-report-muted rca-ranking">{rcaRankingSentence(assessment.hypotheses.length)}</p>}

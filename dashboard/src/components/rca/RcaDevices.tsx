@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { deviceArtifactCrossOrigin } from '../deviceExperience/deviceExperienceApi'
 import { useDeviceArtifactSource } from '../deviceExperience/useDeviceArtifactSource'
 import type { RcaAnalysisResponse, RcaAssessment, RcaDeviceExcerpt, RcaDeviceMedia } from '../../types/rca'
-import { formatRcaClock, formatRcaTime, rcaSymptomLabel } from './rcaModel'
+import { formatRcaClock, formatRcaTime, RCA_THROUGHOUT_TEXT, rcaChangedThroughout, rcaSymptomLabel } from './rcaModel'
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -78,7 +78,7 @@ export default function RcaDevices({ testId, response, assessment }: { testId: s
         const shown = media.filter(m => momentKey(m) === key)
         return (
           <div key={key}>
-            <p><strong>{device.device}</strong> (virtual user {device.vuser_id}{device.group ? `, ${device.group}` : ''}){anomaly ? `, at ${rcaSymptomLabel(assessment, anomaly.id)} from ${formatRcaTime(anomaly.onset)}` : ''}</p>
+            <p><strong>{device.device}</strong> (virtual user {device.vuser_id}{device.group ? `, ${device.group}` : ''}){anomaly ? `, at ${rcaSymptomLabel(assessment, anomaly.id)}${rcaChangedThroughout(assessment, anomaly) ? `, which ${RCA_THROUGHOUT_TEXT}` : ' from'} ${formatRcaTime(anomaly.onset)}` : ''}</p>
             {shown.length > 0 && <ul>{shown.map(m => <RcaMedia key={m.artifact} testId={testId} media={m} expired={response.device_media_expired === true} restricted={restricted} />)}</ul>}
             {excerpts.filter(e => momentKey(e) === key).map(e => <RcaDeviceLog key={e.log} excerpt={e} />)}
           </div>
