@@ -31,11 +31,12 @@ func rcaShowOutput(t *testing.T, body string, args ...string) string {
 
 const rcaShowBody = `{"analysis_id":"a1","revision":2,"state":"completed","completed_at":"2026-12-20T15:00:00Z",
 	"assessment":{"outcome":"supported"},
-	"view":{"outcome":"supported","summary":"Checkout slowed.","decision":"Hold the release.","validity":"suspect","validity_reasons":["One generator was busy."],"acceptance":"breached",
+	"view":{"outcome":"supported","summary":"Checkout slowed.","decision":"Hold the release.","validity":"suspect","validity_reasons":["generator_cpu"],"acceptance":"breached",
 		"hypotheses":[{"rank":1,"title":"Database *wait*","confidence":"medium","severity":"major","onset":"2026-12-20T14:05:00Z","accepted":{"text":"Accepted until Monday."},
-			"explains":["Checkout p95"],"impact":["Devices: 2 of 3"],"reasons":["Waits rose first."],"probability_text":"about 80% were right","contradicting":["CPU was idle."],
+			"explains":["Checkout p95"],"impact":["Devices: 2 of 3"],"chain":["Database waits rose 20 s before."],"reasons":["The evidence began after the symptom."],"falsification":"Waits that stay flat.","disproof":"Not met. Waits rose.","probability_text":"about 80% were right","contradicting":["CPU was idle."],
 			"next_steps":[{"kind":"check","text":"Read the slow queries"},{"kind":"link","text":"Open the dashboard","url":"https://apm.example/d_1"},{"kind":"link","text":"Do not open","url":"javascript:alert(1)"}],"owner":"Database team"}],
-		"unexplained":["Login p95"],"limitations":["Short run."],"confidence_model":["Model m1."],"change_tests":["Symptoms: 4 tests for a change."],"narrative":{"claims":[{"kind":"what","text":"Checkout slowed."},{"kind":"missing","text":"No database metrics."}]}},
+		"unexplained":["Login p95"],"limitations":["Short run."],"confidence_model":["Model m1."],"change_tests":["Symptoms: 4 tests for a change."],"narrative":{"claims":[{"kind":"what","text":"Checkout slowed."},{"kind":"certainty","text":"Suspect run (a load generator held high CPU)."},{"kind":"missing","text":"No database metrics."}]},
+		"causes_summary":"3 known causes were considered.","causes":[{"title":"Database wait","status":"supported","reason":"Waits rose."},{"title":"CPU or memory pressure","status":"ruled_out","reason":"CPU stayed flat."},{"title":"Garbage collection","status":"not_measured","reason":"Nothing measured it.","measure_with":["Connect the JVM pack."]}]},
 	"device_excerpts":[{"device":"Tablet A","vuser_id":3,"from":"2026-12-20T14:04:55Z","to":"2026-12-20T14:05:05Z","omitted_lines":4,"incomplete":true,"lines":[{"line":1,"at":"2026-12-20T14:05:00Z","level":"E","text":"crash \u001b[31m| <b>"}]}],
 	"device_media":[{"device":"Tablet A","vuser_id":3,"kind":"video","artifact":"session.mp4","at":"2026-12-20T14:05:00Z","action":"Pay"}]}`
 
@@ -50,6 +51,15 @@ func TestRCAShowFormats(t *testing.T) {
 		if !strings.Contains(table, want) {
 			t.Errorf("no %q in\n%s", want, table)
 		}
+	}
+	for _, want := range []string{"How sure\n  - Suspect run (a load generator held high CPU).\n", "Evidence for it\n  - Database waits rose 20 s before.\n", "Confidence\n  - The evidence began after the symptom.\n", "Would disprove it: Waits that stay flat.\nDisproof check: Not met. Waits rose.\n",
+		"Causes considered\n3 known causes were considered.\nRuled out\n  - CPU or memory pressure: CPU stayed flat.\nNot measured\n  - Garbage collection: Nothing measured it. Connect the JVM pack.\n"} {
+		if !strings.Contains(table, want) {
+			t.Errorf("no %q in\n%s", want, table)
+		}
+	}
+	if strings.Contains(table, "generator_cpu") {
+		t.Errorf("a code is shown:\n%s", table)
 	}
 	if strings.ContainsRune(table, 0x1b) || strings.Contains(table, "javascript") {
 		t.Errorf("unsafe text:\n%q", table)

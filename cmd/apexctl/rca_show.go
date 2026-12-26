@@ -45,6 +45,8 @@ type rcaShown struct {
 		ConfidenceModel []string           `json:"confidence_model"`
 		ChangeTests     []string           `json:"change_tests"`
 		Limitations     []string           `json:"limitations"`
+		CausesSummary   string             `json:"causes_summary"`
+		Causes          []rcaShownFate     `json:"causes"`
 		Narrative       *rcaShownNarration `json:"narrative"`
 	} `json:"view"`
 	DeviceExcerpts           []rcaShownDeviceLog   `json:"device_excerpts"`
@@ -60,6 +62,14 @@ type rcaShownNarration struct {
 	} `json:"claims"`
 }
 
+// rcaShownFate is what became of one cause the analysis considered.
+type rcaShownFate struct {
+	Title       string   `json:"title"`
+	Status      string   `json:"status"`
+	Reason      string   `json:"reason"`
+	MeasureWith []string `json:"measure_with"`
+}
+
 type rcaShownCause struct {
 	Rank       int    `json:"rank"`
 	Title      string `json:"title"`
@@ -70,7 +80,10 @@ type rcaShownCause struct {
 	} `json:"accepted"`
 	Explains      []string `json:"explains"`
 	Impact        []string `json:"impact"`
+	Chain         []string `json:"chain"`
 	Reasons       []string `json:"reasons"`
+	Falsification string   `json:"falsification"`
+	Disproof      string   `json:"disproof"`
 	Probability   string   `json:"probability_text"`
 	Contradicting []string `json:"contradicting"`
 	NextSteps     []struct {
@@ -279,7 +292,16 @@ func (p *rcaPage) view(shown *rcaShown) {
 		p.table([]string{"Question", "Answer"}, facts)
 		p.WriteString("\n")
 	}
-	p.list("Why the run's validity is "+view.Validity, view.ValidityReasons)
+	// The view has the reasons as codes; its narrative says them.
+	if sure := shown.claims("certainty"); len(sure) > 0 {
+		p.list("How sure", sure)
+	} else {
+		reasons := make([]string, len(view.ValidityReasons))
+		for i, code := range view.ValidityReasons {
+			reasons[i] = strings.ReplaceAll(code, "_", " ")
+		}
+		p.list("Why the run's validity is "+view.Validity, reasons)
+	}
 	if len(view.Hypotheses) > 0 {
 		p.heading(3, "Causes")
 		var rows [][]string
@@ -299,8 +321,16 @@ func (p *rcaPage) view(shown *rcaShown) {
 		}
 		p.list("Explains", h.Explains)
 		p.list("Impact", h.Impact)
-		p.list("Evidence for it", h.Reasons)
+		p.list("Evidence for it", h.Chain)
 		p.list("Evidence against it", h.Contradicting)
+		// What raised the confidence, and the doubts that lowered it.
+		p.list("Confidence", h.Reasons)
+		if h.Falsification != "" {
+			p.line("Would disprove it: " + h.Falsification)
+		}
+		if h.Disproof != "" {
+			p.line("Disproof check: " + h.Disproof)
+		}
 		if h.Probability != "" {
 			p.line("Probability: " + h.Probability)
 		}
@@ -317,26 +347,51 @@ func (p *rcaPage) view(shown *rcaShown) {
 		p.heading(3, "Unexplained")
 		p.list("No cause explains", view.Unexplained)
 	}
+	p.fates(view.CausesSummary, view.Causes)
 	if len(view.ConfidenceModel)+len(view.ChangeTests) > 0 {
 		p.heading(3, "How it was judged")
 		p.list("How confidence was measured", view.ConfidenceModel)
 		p.list("Changes tested against chance", view.ChangeTests)
 	}
-	if view.Narrative != nil {
-		var missing []string
-		for _, claim := range view.Narrative.Claims {
-			if claim.Kind == "missing" {
-				missing = append(missing, claim.Text)
-			}
-		}
-		if len(missing) > 0 {
-			p.heading(3, "Missing")
-			p.list("What the analysis did not have", missing)
-		}
+	if missing := shown.claims("missing"); len(missing) > 0 {
+		p.heading(3, "Missing")
+		p.list("What the analysis did not have", missing)
 	}
 	if len(view.Limitations) > 0 {
 		p.heading(3, "Limitations")
 		p.list("Read it with these in mind", view.Limitations)
+	}
+}
+
+// claims are what the view's narrative says of a kind.
+func (s *rcaShown) claims(kind string) []string {
+	if s.View == nil || s.View.Narrative == nil {
+		return nil
+	}
+	var texts []string
+	for _, claim := range s.View.Narrative.Claims {
+		if claim.Kind == kind {
+			texts = append(texts, claim.Text)
+		}
+	}
+	return texts
+}
+
+// fates presents the causes that were considered and are no hypothesis.
+func (p *rcaPage) fates(summary string, causes []rcaShownFate) {
+	if summary == "" && len(causes) == 0 {
+		return
+	}
+	p.heading(3, "Causes considered")
+	p.line(summary)
+	for _, group := range [][2]string{{"ruled_out", "Ruled out"}, {"not_supported", "Not supported (weak evidence)"}, {"not_measured", "Not measured"}} {
+		var texts []string
+		for _, c := range causes {
+			if c.Status == group[0] {
+				texts = append(texts, strings.TrimSpace(strings.Join(append([]string{c.Title + ": " + c.Reason}, c.MeasureWith...), " ")))
+			}
+		}
+		p.list(group[1], texts)
 	}
 }
 
