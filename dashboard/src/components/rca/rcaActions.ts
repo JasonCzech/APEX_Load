@@ -2,7 +2,7 @@ import { request } from '../../hooks/apiClient'
 import type { ReportAnnotations, ReportAnnotationsInput, ReportAnnotationsResponse, ReportFinding } from '../../types'
 import type { RcaAssessment, RcaHypothesis, ReportRootCauseHypothesis } from '../../types/rca'
 import { expectedVerdictRevision } from '../runReport/verdictRevision'
-import { formatRcaEffect, formatRcaTime, rcaHypothesisAnomalies, rcaHypothesisTargets, rcaRelationText, rcaSeriesLabel, rcaSignatureLabel, rcaStateLines, rcaStepTexts, rcaSymptomLabel, rcaTargetText, rcaTemporalText } from './rcaModel'
+import { formatRcaEffect, formatRcaTime, RCA_THROUGHOUT_TEXT, rcaChangedThroughout, rcaHypothesisAnomalies, rcaHypothesisTargets, rcaRelationText, rcaSeriesLabel, rcaSignatureLabel, rcaStateLines, rcaStepTexts, rcaSymptomLabel, rcaTargetText, rcaTemporalText } from './rcaModel'
 
 // rcaHypothesisSentence is a hypothesis in one sentence: its signature, its
 // confidence and what it explains.
@@ -159,7 +159,7 @@ export async function createRunAnnotation(testId: string, note: { timestamp: str
 // with the link that reopens it. told is the hypothesis as the server words it.
 export function rcaHypothesisNoteDraft(h: RcaHypothesis, assessment: RcaAssessment, link: string, told?: ReportRootCauseHypothesis): string {
   const involved = rcaHypothesisAnomalies(h, assessment.anomalies)
-  const lines = involved.map(({ anomaly, role }) => `- ${role === 'symptom' ? 'Symptom' : 'Cause'}: ${rcaSeriesLabel(assessment, anomaly.series)} ${formatRcaEffect(anomaly)} from ${formatRcaTime(anomaly.onset)}`)
+  const lines = involved.map(({ anomaly, role }) => `- ${role === 'symptom' ? 'Symptom' : 'Cause'}: ${rcaSeriesLabel(assessment, anomaly.series)} ${formatRcaEffect(anomaly)}${rcaChangedThroughout(assessment, anomaly) ? `, ${RCA_THROUGHOUT_TEXT}` : ' from'} ${formatRcaTime(anomaly.onset)}`)
   lines.push(...rcaHypothesisTargets(h, assessment).map(t => `- Symptom: ${rcaTargetText(t)}`), ...rcaStateLines(h, assessment).map(text => `- Cause: ${text}`))
   const steps = rcaStepTexts(told)
   return [

@@ -1,14 +1,12 @@
 import type { RcaAssessment, RcaHypothesis, ReportRootCauseHypothesis } from '../../../types/rca'
 import {
-  formatRcaDuration,
   formatRcaEffect,
   rcaAnomalyCountText,
   rcaEvidenceLabel,
-  RCA_THROUGHOUT_TEXT,
   rcaClaimLabel,
   rcaClaimText,
   rcaCauseStatusLabel,
-  rcaChangedThroughout,
+  rcaOnsetText,
   rcaCollapseLabels,
   rcaConfidenceLabel,
   rcaAddedTimeText,
@@ -68,7 +66,7 @@ function hypothesisOnset(assessment: RcaAssessment, hypothesis: RcaHypothesis, t
   if (!symptoms.length && rcaHypothesisTargets(hypothesis, assessment).length) return 'No onset: the target was breached without a detected change'
   const [first] = (symptoms.length ? symptoms : involved).map(item => item.anomaly).sort((a, b) => Date.parse(a.onset) - Date.parse(b.onset))
   if (!first) return 'Not recorded'
-  return `${rcaChangedThroughout(assessment, first) ? `${rcaSentence(RCA_THROUGHOUT_TEXT)} ` : ''}${time(first.onset)}${first.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(first.onset_uncertainty_ns)}` : ''}`
+  return rcaOnsetText(assessment, first, time)
 }
 
 function hypothesisCells(assessment: RcaAssessment, hypothesis: RcaHypothesis, told: ReportRootCauseHypothesis | undefined, time: (value: string) => string): string[] {
@@ -165,7 +163,7 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
     assessment.anomalies.map(a => [
       rcaSeriesLabel(assessment, a.series),
       formatRcaEffect(a),
-      `${rcaChangedThroughout(assessment, a) ? `${rcaSentence(RCA_THROUGHOUT_TEXT)} ` : ''}${rcaTime(a.onset)}${a.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(a.onset_uncertainty_ns)}` : ''}`,
+      rcaOnsetText(assessment, a, rcaTime),
       rcaScopeText(a),
       a.recovered ? 'Yes' : a.superseded ? 'No, a larger change took over' : 'No',
     ]),

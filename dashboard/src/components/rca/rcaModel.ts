@@ -301,6 +301,15 @@ export function rcaChangedThroughout(assessment: Pick<RcaAssessment, 'detection'
 // RCA_THROUGHOUT_TEXT says so in place of when a change began.
 export const RCA_THROUGHOUT_TEXT = 'already differed from the baseline run when first judged, at'
 
+// rcaOnsetText is when a change began and how exactly that is known, or that it was
+// there from the first judged moment on.
+export function rcaOnsetText(assessment: Pick<RcaAssessment, 'detection'>, a: RcaAnomaly, formatTime: (iso: string) => string): string {
+  return `${rcaChangedThroughout(assessment, a) ? `${rcaSentence(RCA_THROUGHOUT_TEXT)} ` : ''}${formatTime(a.onset)}${a.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(a.onset_uncertainty_ns)}` : ''}`
+}
+
+// rcaChangeAt is a change's size and its time of day, for a mark on a chart.
+const rcaChangeAt = (assessment: RcaAssessment, a: RcaAnomaly) => `${rcaSeriesLabel(assessment, a.series)} ${formatRcaEffect(a)}${rcaChangedThroughout(assessment, a) ? `, ${RCA_THROUGHOUT_TEXT}` : ' at'} ${formatRcaClock(a.onset)}`
+
 // An anomaly's role on a timeline: a hypothesis's symptom or cause, or one
 // of the run's changes that no selected hypothesis cites.
 export type RcaAnomalyRole = 'symptom' | 'cause' | 'anomaly'
@@ -852,14 +861,14 @@ export function rcaTimelineOverlays(assessment: RcaAssessment, phases: RcaPhaseM
       cited.add(anomaly.id)
       const w = rcaAnomalyWindow(anomaly)
       out.push({ id: `anomaly-${anomaly.id}`, kind: 'anomaly', start: Date.parse(anomaly.onset), end: w.end, tone: role === 'symptom' ? 'danger' : 'warning',
-        label: `${role === 'symptom' ? 'Symptom' : 'Cause'}: ${rcaSeriesLabel(assessment, anomaly.series)} ${formatRcaEffect(anomaly)} at ${formatRcaClock(anomaly.onset)} (#${h.rank} ${rcaSignatureLabel(h.signature)})`, ref: `hypothesis:${h.id}` })
+        label: `${role === 'symptom' ? 'Symptom' : 'Cause'}: ${rcaChangeAt(assessment, anomaly)} (#${h.rank} ${rcaSignatureLabel(h.signature)})`, ref: `hypothesis:${h.id}` })
     }
   }
   const uncited = rcaLargestChanges({ ...assessment, anomalies: assessment.anomalies.filter(a => !cited.has(a.id)).map(a => ({ ...a, role: rcaAnomalyRole(assessment, a) })) }, uncitedLimit)
   for (const anomaly of uncited) {
     const w = rcaAnomalyWindow(anomaly)
     out.push({ id: `anomaly-${anomaly.id}`, kind: 'anomaly', start: Date.parse(anomaly.onset), end: w.end, tone: 'accent',
-      label: `Change: ${rcaSeriesLabel(assessment, anomaly.series)} ${formatRcaEffect(anomaly)} at ${formatRcaClock(anomaly.onset)}`, ref: `window:${formatRcaWindow(w)}` })
+      label: `Change: ${rcaChangeAt(assessment, anomaly)}`, ref: `window:${formatRcaWindow(w)}` })
   }
   for (const concern of rcaValidityConcerns(assessment.validity.windows)) {
     const start = Date.parse(concern.start)

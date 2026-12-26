@@ -18,7 +18,6 @@ import RcaHistory from './RcaHistory'
 import RcaTimeline from './RcaTimeline'
 import RcaVerdicts, { RcaAcceptance, RcaAcceptedCauses, RcaCurrentVerdicts } from './RcaVerdicts'
 import {
-  formatRcaDuration,
   formatRcaClock,
   formatRcaEffect,
   formatRcaTime,
@@ -37,6 +36,7 @@ import {
   rcaOriginLabel,
   rcaOutcomeLabel,
   rcaDoubtTimes,
+  rcaOnsetText,
   rcaReasonText,
   rcaRankingSentence,
   rcaSeriesInWords,
@@ -582,7 +582,7 @@ export default function RootCausePanel({ testId, model, report, history, history
               <table className="rca-table" data-table-pagination="off">
                 <thead><tr><th scope="col">Series</th><th scope="col">Change</th><th scope="col">Onset</th><th scope="col">Scope</th><th scope="col">Recovered</th></tr></thead>
                 <tbody>{assessment.anomalies.map(a => <tr key={a.id}><th scope="row">{rcaSeriesLabel(assessment, a.series)}</th><td>{formatRcaEffect(a)}</td>
-                  <td>{formatRcaTime(a.onset)}{a.onset_uncertainty_ns > 0 ? ` ± ${formatRcaDuration(a.onset_uncertainty_ns)}` : ''}</td>
+                  <td>{rcaOnsetText(assessment, a, formatRcaTime)}</td>
                   <td>{rcaScopeText(a)}</td><td>{a.recovered ? 'Yes' : a.superseded ? 'No, a larger change took over' : 'No'}</td></tr>)}</tbody>
               </table>
             </div>
