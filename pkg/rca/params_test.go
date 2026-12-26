@@ -162,6 +162,60 @@ func TestAssessmentsOfAnEngineVersionStay(t *testing.T) {
 	}
 }
 
+// One input is assessed alike every time, to the last digit and in one order: a map
+// that is walked as it comes would show here.
+func TestAnAssessmentIsTheSameEachTime(t *testing.T) {
+	for name, input := range goldenInputs(t) {
+		var first []byte
+		for range 5 {
+			body, err := json.Marshal(Analyze(input, NewBudgeter(DefaultBudget, nil, nil)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if first == nil {
+				first = body
+			} else if !bytes.Equal(body, first) {
+				t.Errorf("%s: two analyses of the same evidence differ", name)
+				break
+			}
+		}
+	}
+	key := WorkloadKey{Version: WorkloadKeyVersion, Groups: map[string]WorkloadGroup{}}
+	for i := range 12 {
+		key.Groups[fmt.Sprint("g", i)] = WorkloadGroup{Unit: LoadUnitRate, Levels: []float64{.1 + float64(i)/7}}
+	}
+	mix := key.Mix()
+	for range 50 {
+		if !maps.Equal(key.Mix(), mix) {
+			t.Fatal("the mix of one workload differs")
+		}
+	}
+}
+
+// Two kinds at their limit on what the symptom depends on are told in one order.
+func TestTheStatesOfSeveralKindsKeepTheirOrder(t *testing.T) {
+	pressed := func(kind string) Series { return stateSeries(kind, "%", 100, wobbling(99)) }
+	var want []EvidenceRef
+	for range 20 {
+		a := Analyze(stateRun(wobbling(900), TargetFail, oneLevel(stateBuckets), pressed(signatures.KindCPU), pressed(signatures.KindMemory), pressed(signatures.KindPool)), nil)
+		var got []EvidenceRef
+		for _, h := range a.Hypotheses {
+			if h.FalsificationResult != nil {
+				for _, id := range h.FalsificationResult.References {
+					got = append(got, EvidenceRef{ID: fmt.Sprint(id)})
+				}
+			}
+			got = append(got, h.Supporting...)
+		}
+		if want == nil {
+			want = got
+		}
+		if len(got) == 0 || !slices.EqualFunc(got, want, func(a, b EvidenceRef) bool { return a.ID == b.ID }) {
+			t.Fatalf("%v, then %v", want, got)
+		}
+	}
+}
+
 // A number that shapes an assessment and is not in the fingerprint can change
 // while the engine keeps its name, so stored assessments would answer for new ones.
 func TestEveryNumberIsInTheFingerprint(t *testing.T) {
