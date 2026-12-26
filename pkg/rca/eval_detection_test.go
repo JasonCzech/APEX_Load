@@ -210,6 +210,28 @@ func TestMeasuresWithoutADenominatorAreLeftOut(t *testing.T) {
 	}
 }
 
+// A label names the workload, as a pod's name is not known before it runs.
+func TestAPodIsItsWorkload(t *testing.T) {
+	for _, tc := range []struct {
+		node, entity string
+		want         bool
+	}{
+		{"pod:rca-lab/service-7c9f8b6d5c-x2x4z", "workload:rca-lab/service", true},
+		{"pod:rca-lab/service-7c9f8b6d5c-x2x4z", "rca-lab/service", false},
+		{"pod:rca-lab/postgres-0", "workload:rca-lab/postgres", true},
+		{"pod:rca-lab/service-7c9f8b6d5c-x2x4z", "pod:rca-lab/service-7c9f8b6d5c-x2x4z", true},
+		{"pod:rca-lab/service-7c9f8b6d5c-x2x4z", "workload:rca-lab/gateway", false},
+		{"pod:other/service-7c9f8b6d5c-x2x4z", "workload:rca-lab/service", false},
+		{"pod:rca-lab/service-7c9f8b6d5c-x2x4z", "service", false},
+		{"infrastructure:queue:fulfilments", "fulfilments", true},
+		{"workload:rca-lab/service", "pod:rca-lab/service-7c9f8b6d5c-x2x4z", false},
+	} {
+		if got := IsEntity(tc.node, tc.entity); got != tc.want {
+			t.Errorf("IsEntity(%q, %q) = %v", tc.node, tc.entity, got)
+		}
+	}
+}
+
 func TestTrialContextIsChecked(t *testing.T) {
 	for name, change := range map[string]func(*EvalManifest){
 		"an entity":      func(m *EvalManifest) { m.Trials[0].Targets[0].Entity = "" },

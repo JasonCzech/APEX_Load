@@ -121,7 +121,8 @@ describe('root cause block', () => {
     presented.response.view = rcaTestReportView({ changes: ['Build changed'] })
     const snapshot = await snapshotRootCause(context({}, { rootCause: presented }))
     expect(snapshot.tables).toHaveLength(6)
-    expect(snapshot.notes?.[0]).toBe('On the page only: results behind each change; anomalies; the count of causes considered, left out.')
+    expect(snapshot.notes?.[0]).toBe('On the page only: steps behind each change; results behind each change; the count of causes considered, left out.')
+    expect(snapshot.tables!.map(t => t.caption)).toContain('Anomalies')
   })
 
   it('keeps every caveat when there are more notes than a block holds, and names what it left out', async () => {

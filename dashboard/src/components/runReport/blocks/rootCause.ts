@@ -239,7 +239,8 @@ export async function snapshotRootCause(ctx: BlockContext): Promise<Omit<BlockSn
   if (firstTime) scoped.push(`Times in ${reportTimeZone(firstTime, ctx.timeZone)}.`)
   const truncated = hypotheses.truncated + causes.truncated + targets.truncated + loads.truncated + changes.truncated + contributions.truncated + attributions.truncated + failures.truncated + anomalies.truncated
   if (truncated > 0) scoped.push(truncationNote(REPORT_LIMITS.tableRows, truncated))
-  const tables = [hypotheses.table, told.table, causes.table, targets.table, loads.table, changes.table, contributions.table, attributions.table, failures.table, anomalies.table].filter(table => table !== undefined)
+  // What was found comes before what explains it: a rich analysis has more tables than a block holds.
+  const tables = [hypotheses.table, told.table, causes.table, anomalies.table, targets.table, loads.table, changes.table, contributions.table, attributions.table, failures.table].filter(table => table !== undefined)
   const dropped = tables.slice(REPORT_LIMITS.tablesPerBlock).map(table => (table.caption || '').toLowerCase())
   // With every caveat there is, the last of them share a note.
   while (scoped.length + notes.length >= REPORT_LIMITS.notesPerBlock) notes.splice(-2, 2, notes.slice(-2).map(rcaSentence).join('. ').replace(/\.\. /g, '. '))

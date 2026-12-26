@@ -70,7 +70,7 @@ func familySeries(prefix string, role string, changed, unchanged int, step float
 			}
 		}
 		s := detectSeries(fmt.Sprintf("%s%03d/p95_ms", prefix, i), values)
-		s.Role, s.Kind, s.Unit = role, SeriesProvider, "x"
+		s.Role, s.Kind, s.Unit = role, SeriesClient, "x"
 		out = append(out, s)
 	}
 	return out
@@ -296,6 +296,21 @@ func TestANullTableIsStaleOnceWhatItSimulatedChanged(t *testing.T) {
 		}
 		if change(&p); !nullScores().stale(p) {
 			t.Errorf("%s: not stale", name)
+		}
+	}
+}
+
+// A change kept of a series that wanders is said to be less sure than the level.
+func TestAKeptChangeOfAWanderingSeriesIsSaidToBeUnsure(t *testing.T) {
+	for correlation, said := range map[float64]bool{0: false, .9: true} {
+		s := nullSeries(rand.New(rand.NewSource(5)), 360, correlation, detectBucket)
+		s.Role = RoleCause
+		for i := 200; i < len(s.Points); i++ {
+			s.Points[i].Value += 30
+		}
+		anomalies, detection, limitations := detect(t, DetectionInput{Levels: oneLevel(360), Series: []Series{s}})
+		if found, _ := splitChance(anomalies); len(found) == 0 || detection.Tests[1].Tested != 1 || hasLimitation(limitations, LimitationFDRCorrelated) != said {
+			t.Errorf("correlation %g: %+v, %+v", correlation, anomalies, limitations)
 		}
 	}
 }

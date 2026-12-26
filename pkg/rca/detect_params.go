@@ -23,7 +23,9 @@ import "time"
 // tails (Pattern), and sets aside what as many series would show by chance.
 // detect.v8 ends a dip of completions that was still open at the end of its span
 // where they were back as before it, though they kept leaving the band.
-const DetectParamsVersion = "detect.v8"
+// detect.v9 scales a provider's series by its longer side, as detect.v6 does a
+// latency by its upper one, and says when a change kept is of a series that wanders.
+const DetectParamsVersion = "detect.v9"
 
 // DetectParams are onset detection's starting values.
 type DetectParams struct {
@@ -41,7 +43,9 @@ type DetectParams struct {
 	// above the median: the p95 of a few results strays further up than down,
 	// which the median deviation does not see. On healthy lognormal latencies
 	// of 3 to 60 results a second it leaves a quarter of the false onsets at
-	// worst and mostly under a tenth, and still finds a rise of 30%.
+	// worst and mostly under a tenth, and still finds a rise of 30%. A provider's
+	// series may stray further to either side, as pauses, waits and hit ratios do,
+	// so its scale is at least the longer of the two.
 	UpperSpread       float64 `json:"upper_spread"`
 	RelativeFloor     float64 `json:"relative_floor"`
 	LatencyFloorMs    float64 `json:"latency_floor_ms"`

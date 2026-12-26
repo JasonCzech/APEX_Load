@@ -85,7 +85,7 @@
       "class": "slow_service",
       "case": "misleading_correlation",
       "trials": 15,
-      "faults": [{"kind": "payload", "set": {"payload_kib": 32}}, {"kind": "downstream"}],
+      "faults": [{"kind": "payload", "set": {"payload_kib": 32}, "unfelt": true}, {"kind": "downstream"}],
       "targets": [{"entity": "transaction:catalog", "role": "symptom"}],
       "expect": {"signatures": [{"signature": "downstream_slowdown", "role": "root", "fault": "downstream", "target_entity": "dependency:http:127.0.0.1:18480"}]}
     },

@@ -1,6 +1,9 @@
 package rcafixture
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"math"
 	"reflect"
 	"sort"
@@ -30,7 +33,7 @@ func TestGenerateIsDeterministic(t *testing.T) {
 }
 
 func TestGenerateRefusesABadConfig(t *testing.T) {
-	for _, config := range []Config{{Shape: "unknown"}, {}, {Shape: ShapeStep, Duration: time.Minute}, {Shape: ShapeStep, Duration: MinDuration + time.Second}} {
+	for _, config := range []Config{{Shape: "unknown"}, {}, {Shape: ShapeStep, Duration: time.Minute}, {Shape: ShapeStep, Duration: MinDuration + time.Second}, {Shape: ShapeStep, ProviderInterval: 15 * time.Second}, {Shape: ShapeStep, ProviderInterval: 7 * Interval}} {
 		if _, err := Generate(config); err == nil {
 			t.Fatalf("%+v was accepted", config)
 		}
@@ -71,6 +74,55 @@ func TestSamplesStayInTheRunAndCarryJitter(t *testing.T) {
 					t.Fatalf("%s: %+v", shape, request)
 				}
 			}
+		}
+	}
+}
+
+// A change of the generated runs would otherwise read as a change of the engine. The digest is of values to six digits, as rounding differs between
+// architectures.
+func TestGeneratedRunsStay(t *testing.T) {
+	want := map[Shape]string{
+		ShapeStep:               "ff87168e36c28718",
+		ShapeDrift:              "2744e4fbd7553912",
+		ShapeSaturatedFromStart: "7bc9022d488e27ce",
+		ShapeLoadStep:           "5017a7ab0ca0b1b5",
+		ShapeIntermittent:       "f214a4ad26aa0011",
+		ShapeMultiFault:         "d90620e6f9c3bf8b",
+		ShapeHealthy:            "c49424b190d6c338",
+		ShapeGeneratorSaturated: "d8c60159de7fa943",
+	}
+	for _, shape := range Shapes() {
+		run := generate(t, shape, 1)
+		digest := sha256.New()
+		for _, r := range run.Requests {
+			fmt.Fprintf(digest, "%d %d %s %d %.6g %.6g %.6g %.6g\n", r.At.Sub(run.Start).Milliseconds(), r.VUser, r.Service.EntityID, r.Status, r.DurationMs, r.TTFBMs, r.DNSMs, r.ConnectMs)
+		}
+		for _, s := range run.Provider {
+			fmt.Fprintf(digest, "%d %s %s %.6g\n", s.At.Sub(run.Start).Microseconds(), s.EntityID, s.Metric, s.Value)
+		}
+		for i, s := range run.Resources {
+			fmt.Fprintf(digest, "%.6g %d\n", s.CPUPct, run.Intervals[i].VUsers)
+		}
+		if got := hex.EncodeToString(digest.Sum(nil)[:8]); got != want[shape] {
+			t.Errorf("%s generates %s, want %s: the runs changed, not the engine; if that is meant, write the new digest here", shape, got, want[shape])
+		}
+	}
+}
+
+// Samples by the minute are the means of the finer ones.
+func TestProviderInterval(t *testing.T) {
+	fine := generate(t, ShapeStep, 1)
+	coarse, err := Generate(Config{Shape: ShapeStep, Seed: 1, ProviderInterval: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(fine.Requests, coarse.Requests) || len(coarse.Provider)*6 != len(fine.Provider) {
+		t.Fatalf("%d and %d samples", len(fine.Provider), len(coarse.Provider))
+	}
+	for i, s := range coarse.Provider {
+		first := fine.Provider[6*i]
+		if mean := metricMean(fine, s.EntityID, s.Metric, first.At, first.At.Add(time.Minute-Interval/2)); s.At != first.At || s.EntityID != first.EntityID || s.Metric != first.Metric || math.Abs(s.Value-mean) > 1e-9 {
+			t.Fatalf("sample %d: %+v, want the mean %.3f from %s", i, s, mean, first.At)
 		}
 	}
 }
@@ -154,6 +206,13 @@ func TestLabelsMatchTheSamples(t *testing.T) {
 			for _, want := range truth.ExpectedSignatures {
 				before := metricMean(run, want.TargetEntity, want.Metric, run.Start, want.FaultStart.Add(-Interval))
 				after := metricMean(run, want.TargetEntity, want.Metric, want.FaultStart, end(want.FaultStart))
+				// The change is at the label, and not somewhere in the run.
+				around := func(from, to time.Duration) float64 {
+					return metricMean(run, want.TargetEntity, want.Metric, want.FaultStart.Add(from), want.FaultStart.Add(to))
+				}
+				if shape != ShapeDrift && around(0, 2*Interval+Interval/2) < 1.25*around(-3*Interval, -Interval) {
+					t.Fatalf("%s/%d: %s %s does not change at the label", shape, seed, want.TargetEntity, want.Metric)
+				}
 				if after < 1.25*before {
 					t.Fatalf("%s/%d: %s %s went from %.1f to %.1f", shape, seed, want.TargetEntity, want.Metric, before, after)
 				}
@@ -161,6 +220,11 @@ func TestLabelsMatchTheSamples(t *testing.T) {
 			for _, target := range truth.Targets {
 				beforeMs, beforeErrors := requestMean(run, target.Transaction, run.Start, target.Start)
 				afterMs, afterErrors := requestMean(run, target.Transaction, target.Start, end(target.Start))
+				lastMs, lastErrors := requestMean(run, target.Transaction, target.Start.Add(-2*Interval), target.Start)
+				firstMs, firstErrors := requestMean(run, target.Transaction, target.Start, target.Start.Add(2*Interval))
+				if shape != ShapeDrift && (target.Measure == MeasureLatency && firstMs < 1.4*lastMs || target.Measure == MeasureErrors && (lastErrors > 0 || firstErrors < burstErrors/2)) {
+					t.Fatalf("%s/%d: %+v does not change at the label: %.0f to %.0f ms, errors %.2f to %.2f", shape, seed, target, lastMs, firstMs, lastErrors, firstErrors)
+				}
 				if target.Measure == MeasureLatency && afterMs < 1.4*beforeMs || target.Measure == MeasureErrors && (beforeErrors > 0 || afterErrors < burstErrors/2) {
 					t.Fatalf("%s/%d: %+v: %.0f to %.0f ms, errors %.2f to %.2f", shape, seed, target, beforeMs, afterMs, beforeErrors, afterErrors)
 				}

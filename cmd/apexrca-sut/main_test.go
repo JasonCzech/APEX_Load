@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync/atomic"
@@ -258,10 +259,31 @@ func TestColdStartWarmsUp(t *testing.T) {
 		t.Fatalf("just started: %s", took)
 	}
 	s.began = time.Now().Add(-time.Hour)
-	began = time.Now()
-	s.begin(context.Background())
-	if took := time.Since(began); took > coldDelay/2 {
+	// A busy host may keep one call waiting, not each.
+	took := time.Hour
+	for range 5 {
+		began = time.Now()
+		s.begin(context.Background())
+		took = min(took, time.Since(began))
+	}
+	if took > coldDelay/2 {
 		t.Fatalf("warm: %s", took)
+	}
+}
+
+// The heap the fault asks for is the heap it takes.
+func TestANodeTakesWhatItIsCountedAs(t *testing.T) {
+	const n = 100_000
+	var before, after runtime.MemStats
+	var live *node
+	runtime.ReadMemStats(&before)
+	for range n {
+		live = &node{next: live}
+	}
+	runtime.ReadMemStats(&after)
+	runtime.KeepAlive(live)
+	if got := float64(after.TotalAlloc-before.TotalAlloc) / n; math.Abs(got-nodeBytes) > 2 {
+		t.Fatalf("a node takes %.1f bytes, and is counted as %d", got, nodeBytes)
 	}
 }
 

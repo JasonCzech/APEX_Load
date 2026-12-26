@@ -25,9 +25,11 @@ var nullAxes = nullTable{
 const nullSimulations = 20000
 
 // nullSeries is unchanging noise, each bucket like the one before by
-// correlation, with no floor under its scale.
+// correlation, with no floor under its scale. It is of a kind whose scale is its
+// spread alone: of a latency or a provider's series, which may stray as far as its
+// longer side without it counting, the chance given is then no smaller than it is.
 func nullSeries(rng *rand.Rand, n int, correlation float64, bucket time.Duration) Series {
-	s := Series{ID: "monitor/null", Kind: SeriesProvider, Observation: ObservationInterval, Bucket: bucket, Points: make([]SeriesPoint, n)}
+	s := Series{ID: "monitor/null", Kind: SeriesClient, Observation: ObservationInterval, Bucket: bucket, Points: make([]SeriesPoint, n)}
 	v := rng.NormFloat64()
 	for i := range s.Points {
 		s.Points[i] = SeriesPoint{At: detectStart.Add(time.Duration(i) * bucket), Value: v, Valid: true}
@@ -119,7 +121,8 @@ func eachNullCell(visit func(cell int, scope string, baseline, length int, corre
 // own: APEXLOAD_RCA_NULL_TABLE_H names one, and its table is written to the file
 // APEXLOAD_RCA_NULL_TABLE_OUT names instead.
 //
-// Otherwise it simulates a few cells again and compares them.
+// Otherwise it simulates a few short cells again, with their tails, and more
+// roughly a few of up to 300 buckets. Longer ones only a rewrite checks.
 func TestNullTable(t *testing.T) {
 	if os.Getenv("APEXLOAD_RCA_NULL_TABLE") == "write" {
 		table, params, path := nullAxes, DefaultDetectParams, "fdr_null.json"
@@ -163,6 +166,23 @@ func TestNullTable(t *testing.T) {
 	if table.stale(DefaultDetectParams) {
 		t.Fatal("fdr_null.json is of other detection parameters: write it again")
 	}
+	// The short cells again as they were written, tail and all: what a chance past
+	// the last share comes from.
+	near := func(got, want float64) bool { return math.Abs(got-want) <= .01*math.Abs(want)+.001 }
+	eachNullCell(func(cell int, scope string, baseline, length int, correlation float64) {
+		if length > 30 || cell%5 != 0 {
+			return
+		}
+		want := table.Scopes[scope][cell%len(table.Scopes[scope])]
+		got := simulateNullCell(DefaultDetectParams, cell, nullSimulations, scope, baseline, length, correlation)
+		same := near(got.Shape, want.Shape) && near(got.Scale, want.Scale)
+		for i := range nullShares {
+			same = same && near(got.Reached[i], want.Reached[i])
+		}
+		if !same {
+			t.Errorf("%s: %+v, table %+v", fmt.Sprint(scope, baseline, length, correlation), got, want)
+		}
+	})
 	eachNullCell(func(cell int, scope string, baseline, length int, correlation float64) {
 		if length > 300 || cell%17 != 0 {
 			return

@@ -248,18 +248,27 @@ run_suite "browser intelligence acceptance (BI-4: the golden page in Chromium an
   "--all and installed Playwright Chromium and WebKit (a missing runtime FAILS)" "[[ ${run_all} == 1 ]]" \
   run_browser_intelligence_acceptance
 
+# These runs are in real time. A host that is busy with other work drops intervals,
+# and the staged run and the bursts of 503s then fail for no fault of the engine:
+# run them again alone before looking for one.
 run_suite "root-cause v2 end to end (real local runs, about fifteen minutes)" \
   "--all" "[[ ${run_all} == 1 ]]" \
   env APEXLOAD_RCA_E2E=1 go test -count=1 -timeout 30m -run TestRCAEndToEnd ./pkg/api
 
+# It passes with the misses each shape allows, so what it measured is printed too.
+run_rca_synthetic() {
+  APEXLOAD_RCA_SYNTHETIC=1 go test -v -count=1 -timeout 30m -run RCASynthetic ./pkg/api 2>&1 |
+    grep -vE '^=== | INFO |^ +--- PASS'
+}
+
 run_suite "root-cause v2 on synthetic archives (50 seeds of each fault shape)" \
   "nothing (three seeds of each shape also run by default)" "true" \
-  env APEXLOAD_RCA_SYNTHETIC=1 go test -count=1 -timeout 30m -run RCASynthetic ./pkg/api
+  run_rca_synthetic
 
 run_suite "full PostgreSQL storage and API suites" \
   "--all and APEXLOAD_TEST_POSTGRES_URL (dedicated test database)" \
   "[[ ${run_all} == 1 && -n \"\${APEXLOAD_TEST_POSTGRES_URL:-}\" ]]" \
-  go test -tags postgres_integration -p 1 -timeout=150m -count=1 ./pkg/storage ./pkg/api
+  go test -tags postgres_integration -p 1 -timeout=150m -count=1 ./pkg/storage ./pkg/api ./cmd/apexrca-sut
 
 run_suite "multi-slot D5 scale-out PostgreSQL soak" \
   "--all and APEXLOAD_TEST_POSTGRES_URL (dedicated test database)" \

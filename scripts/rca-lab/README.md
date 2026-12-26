@@ -9,9 +9,13 @@ pod gets ready, Prometheus scrapes every target and every query of `queries.json
 data. With its default parameters every fault but `generator` showed and cleared three
 times, with no load but the probes' own. Under a run's steady load only `pool` and `lock`
 have been seen; the resource minimums below are estimates.
+Since then the probes ask for more, and that has not run live: that a client feels `cpu`,
+`gc`, `retry_storm` and `payload`, that `network_db` loses a packet, and that the clocks
+agree. A `payload` of 512 KiB may be too little to feel on one host; raise it with `--set`.
 Unit tests cover the scripts, on a fake Docker, kind and system, and
-[`cmd/apexrca-sut`](../../cmd/apexrca-sut), without PostgreSQL or Kafka. Do not collect
-trials on a new lab before `rcafaults.py cycle` passes.
+[`cmd/apexrca-sut`](../../cmd/apexrca-sut), without Kafka. The lock fault also has a test on
+a real PostgreSQL. Only the live lab shows a consumer that lags and a pod that restarts.
+Do not collect trials on a new lab before `rcafaults.py cycle` passes.
 
 ```
 load generator (outside) -> gateway -> service -> PostgreSQL
@@ -83,19 +87,22 @@ Service. The scripts reach it with `kubectl exec`.
 
 `rcafaults.py list` prints the parameters. `--set name=value` changes one.
 
+A signature after "may bring" is a known consequence: the fault can cause it, so an analysis
+that names it too is not wrong, but it is not the cause that was injected.
+
 | Kind | Injection | Verified by | Expected signature |
 | --- | --- | --- | --- |
-| `cpu` | Busy loops in the service | The kernel's CPU counters of its cgroup: at least 90% of the limit, and throttled | `resource_pressure` or `cpu_throttling` |
-| `gc` | Allocation churn, low heap limit | The Go runtime's own collector CPU: at least 0.1 cores | `garbage_collection` |
+| `cpu` | Busy loops in the service | The kernel's CPU counters of its cgroup: at least 90% of the limit, and throttled; and a client feels it | `resource_pressure` or `cpu_throttling` |
+| `gc` | Allocation churn, low heap limit | The Go runtime's own collector CPU: at least 0.1 cores; and a client feels it. The CPU limit's counters are recorded too | `garbage_collection`; may bring `resource_pressure`, `cpu_throttling` |
 | `pool` | Two connections, each held 200 ms | Sessions in `pg_stat_activity`, and slower answers | `pool_exhaustion` |
-| `lock` | Transactions that hold every stock row for 2 s | Sessions PostgreSQL says the lock blocks, and slower answers | `database_wait` |
-| `restart` | The service's pod is deleted; the new one starts after 8 s and is slow for 60 s | Another pod UID, and slower answers | `cold_start` |
-| `consumer_lag` | 500 ms more for each message | `kafka-consumer-groups.sh`, and slower answers | `consumer_lag` |
+| `lock` | Transactions that hold every stock row for 2 s | Sessions PostgreSQL says the lock blocks, and slower answers | `database_wait`; may bring `pool_exhaustion` |
+| `restart` | The service's pod is deleted; the new one starts after 8 s and is slow for 60 s | Another pod UID, and slower answers | `cold_start`; may bring `retries` |
+| `consumer_lag` | 500 ms more for each message | `kafka-consumer-groups.sh`, and slower answers | `consumer_lag`; may bring `retries` |
 | `rate_limit` | A quota of 20 requests a second at the gateway | The share of 429 answers a client gets | `rate_limited` |
-| `retry_storm` | 60% of calls fail, five attempts | Calls the service answered for each request to the gateway | `retries` |
-| `network_db` | `tc netem`: 50 ms and 5% loss from the service to port 5432 | The kernel's count of delayed packets, and slower answers | `network_loss` |
+| `retry_storm` | 60% of calls fail, five attempts | Calls the service answered for each request to the gateway; and a client feels it | `retries` |
+| `network_db` | `tc netem`: 50 ms and 5% loss from the service to port 5432 | The kernel's counts of delayed and of lost packets, one at least of each, and slower answers | `network_loss` |
 | `downstream` | 300 ms more in the service | Slower answers | `downstream_slowdown` |
-| `payload` | Catalog answers of 512 KiB | Bytes a client receives | `payload_growth` |
+| `payload` | Catalog answers of 512 KiB | Bytes a client receives; and it feels them | `payload_growth` |
 | `generator` | The load generator's container gets half of the CPU it used: a control, as the system is left alone | The kernel's counters of that container: throttled in at least 30% of its periods, while another client is answered as before | `load_generator`, and the validity `suspect` |
 | `healthy` | Nothing: a control | No setting and no `netem` in force, every request answered, as fast as before | none |
 
@@ -104,6 +111,11 @@ fault, with it, and after it was cleared. A probe sends a short burst of request
 own (at most 100), so it adds a little load. `apply` refuses when the system is not well
 beforehand. A fault that does not show within a minute is taken out, and the command fails.
 
+- **A client feels it** when the median is 20 ms over the one before it, or more requests
+  fail. Without that the run has no symptom, and to name no cause would be right.
+- **The clocks agree.** A fault's times are this host's, and the metrics' are the node's.
+  On Docker Desktop those are two clocks, which part when the host sleeps. `apply` and
+  `clear` compare them, and a fault with more than a second between them is no label.
 - **It lasts** for as long as its cause does. Before `clear` takes a fault out, it reads the
   settings or the `netem` discipline back. If they are not what was put in, or a container
   restarted meanwhile, the fault is no longer `verified`. How slow clients are by then does
@@ -137,6 +149,10 @@ python3 scripts/rca-lab/rcafaults.py clear
 - It must be under steady load: the limit is a share of what it used just before, and
   `apply` refuses when that is too little to limit. So `cycle generator` needs a run under
   way too, and `cycle` without kinds leaves it out unless `RCALAB_GENERATOR` is set.
+- Inside a container `127.0.0.1` is the container. On Docker Desktop it reaches the lab's
+  gateway at `http://host.docker.internal:18480`, which leads to this host's loopback
+  address. On Docker Engine for Linux start it with `--network host` and keep
+  `http://127.0.0.1:18480`. The run request has to name the one that applies.
 - It goes with no other fault, as it says that the system is well.
 - `clear` lifts the limit, and `down` does if it is still there. The journal has the
   container's ID, so neither needs `RCALAB_GENERATOR`. If the container was removed
@@ -156,6 +172,8 @@ In a plan, say what is right of both: the signature `load_generator`, and the va
 | --- | --- |
 | `id`, `kind`, `target`, `parameters` | Which fault, where, how strong |
 | `expected_signatures` | What the table above says; any of them is right |
+| `expected_consequences` | What the fault may bring about besides. Each becomes a label with the role `consequence`, unless the plan says something of that signature |
+| `clock_skew_ms` | How far the node's clock was ahead of this host's, when the fault was put in and when it had been cleared |
 | `applied_at` | Just before the fault was put in, by this host's clock (UTC) |
 | `cleared_at` | When it had been taken out; for a restart, when `clear` first saw the service warm again. `collect.py` watches for that from the start, unless other faults are in force: then it is when they were out, which is later. `null` while in force |
 | `verified` | Whether the probe saw the fault, and what was put in was still there, undisturbed, before it was taken out. A trial with `false` is not to be labelled |
@@ -179,8 +197,8 @@ held-out trials exist, the lab and its queries must not be tuned by them.
 Before the first trial you need:
 
 - this lab, up, with `rcafaults.py cycle` passing;
-- a controller of this commit, outside the cluster and on this host, so that both have
-  one clock, with **a data directory of its own that is backed up**. Every replay
+- a controller of this commit, outside the cluster and on this host, whose clock times the
+  faults, with **a data directory of its own that is backed up**. Every replay
   needs the runs' archives, and the corpus holds only their digests. Keep retention
   from deleting them. The project needs *Compute root-cause analyses* on. Leave
   *Analyze every archived run* off, or the controller may choose earlier trials as
@@ -237,9 +255,11 @@ it (Prometheus scrapes every 5 s here); that has not been tried.
 [`plan.example.json`](plan.example.json) (`apexload.rca_trial_plan.v1`) has the corpus's
 minimum of classes, controls and special cases: 320 runs, about 107 hours at 20 minutes
 each. `apexctl rca trial plan` lists under `gaps` what a corpus of a plan's trials would
-still lack; for the example that is nothing. It takes for granted that:
+still lack, and `collect.py` prints it; for the example that is nothing. It takes for
+granted that:
 
-- the script's transactions are called `catalog`, `orders` and `fulfil`, one for each request;
+- the script's transactions are called `catalog`, `orders` and `fulfil`, one for each
+  request. Your script has to call them that, or the plan what your script does;
 - the load goes to `127.0.0.1:18480`, and the generator is the controller's own (`local`).
   Another one has its name in `generator:<name>`;
 - `run-request-unmonitored.json` is the run request without `monitor_bindings`. Its trials
@@ -251,7 +271,7 @@ A plan has:
 | Field | Meaning |
 | --- | --- |
 | `seed` | Makes each trial's seed, `<seed>/<trial ID>`, and with it the trial's split and place |
-| `phases_seconds` | `warm_up`, `steady`, `fault` and `recovery`; the fault is timed from when it is put in |
+| `phases_seconds` | `warm_up`, `steady`, `fault` and `recovery`; the fault is timed from when it is put in. A minute lies between the probe before it and the fault, within `steady`: a probe's requests differ by the kind of fault, and must not pass for its beginning |
 | `attempts` | How often one trial may be tried; 3 by default |
 | `discard_reasons` | Why an attempt may be thrown away: `fault_unverified`, `fault_not_cleared`, `run_failed`, `interrupted` |
 | `run_request` | The run request, relative to the plan. An entry may have its own |
@@ -262,7 +282,10 @@ A fault is a `kind` of the table above and optionally what to `set`; a control n
 none. `target_entity` of a fault is what the signatures the journal suggests have to be about.
 Give it, or a right signature in the wrong place counts as right and the corpus is not
 ready. A pod's name is not known beforehand, so name its workload
-(`workload:<namespace>/<name>`), which stands for all of its pods. `targets` need a
+(`workload:<namespace>/<name>`), which stands for all of its pods. `unfelt` is of a fault
+that is to be there without any client noticing it, beside the one that is the cause, as
+the small `payload` of the example's `misleading_correlation` trials; any other is only a
+label when a client feels it. `targets` need a
 `symptom`, or a missed change cannot be told. `expect` says what is right: `signatures` (each with its `role`, and optionally
 `target_entity` and the `fault` it belongs to), `match`, `outcome`, `validity`; then the
 faults have no `target_entity`. Without it, any signature the journal expects of the fault is right. Several faults at once
@@ -297,4 +320,5 @@ lab or any other target. It puts in no fault. See
 ```bash
 python3 -m unittest discover -s scripts/rca-lab -p 'test_*.py'
 go test ./cmd/apexrca-sut
+APEXLOAD_TEST_POSTGRES_URL=... go test -tags postgres_integration ./cmd/apexrca-sut   # a test database
 ```

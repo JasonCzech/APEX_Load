@@ -35,9 +35,10 @@ Each trial records:
 - What the right answer is, at least one per fault trial:
   - `expected_signature`: the signature that should rank first. When
     `target_entity` is set, the hypothesis must also be about it, matched
-    against the graph nodes its evidence measured, by node ID, by the
-    entity ID that ends one, or, for `workload:<namespace>/<name>`, by the name of
-    a pod of it. Without one the place is not judged, which is a corpus gap. It is short for one entry with the role `root` in
+    against the graph nodes its evidence measured, by node ID or by the
+    entity ID that ends one. A workload (`workload:shop/orders`) stands for its
+    pods too. Without one the place is not judged, which is a corpus gap. It is
+    short for one entry with the role `root` in
     `expected_signatures`, and a trial has one or the other.
   - `expected_signatures`: for several faults at once, or a fault with known
     consequences. Each has a `signature`, a `role` (`root` for what was
@@ -380,7 +381,8 @@ the run is analyzed, and nothing the engine says is one.
 service, PostgreSQL and Kafka on a kind cluster, with Prometheus and an
 OpenTelemetry Collector, and eleven faults and two controls that a probe independent
 of the engine verifies. It writes the fault journal that a trial's labels come from.
-It has not been run live yet, and it has no Dynatrace agent or Elasticsearch
+It has run live, and its [README](../../../scripts/rca-lab/README.md) says what was seen of
+it; no trial of this corpus is from it yet. It has no Dynatrace agent or Elasticsearch
 logs. Fault trials and healthy controls are interleaved on the shared
 environment. The set also includes misleading-correlation, missing-evidence
 and generator-bottleneck cases. For the last, the lab

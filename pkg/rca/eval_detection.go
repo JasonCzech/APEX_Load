@@ -1,7 +1,6 @@
 package rca
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -192,20 +191,16 @@ func changed(a Assessment, role string, target EvalSignature) bool {
 	})
 }
 
-// IsEntity reports whether a node is an entity: by its whole ID, by the entity
-// ID that ends it, or as a pod of the workload the entity is. A label is written
-// before the pods are, and every restart renames them.
+// IsEntity reports whether a node is an entity: by its whole ID, or by the
+// entity ID that ends it. A pod is its workload (workload:<namespace>/<name>) too: a label is written before
+// Kubernetes gives the pod its name.
 func IsEntity(node, entity string) bool {
 	if node == entity || strings.HasSuffix(node, ":"+entity) {
 		return true
 	}
-	workload, isWorkload := strings.CutPrefix(entity, InfraWorkload+":")
-	pod, isPod := strings.CutPrefix(node, InfraPod+":")
-	suffix, named := strings.CutPrefix(pod, workload+"-")
-	return isWorkload && isPod && named && podSuffix.MatchString(suffix)
+	kind, value, _ := infrastructureNode(node)
+	namespace, pod, both := strings.Cut(value, "/")
+	return kind == InfraPod && both && slices.ContainsFunc(PodWorkloads(pod), func(name string) bool {
+		return entity == InfrastructureNodeID(InfraWorkload, namespace+"/"+name)
+	})
 }
-
-// podSuffix is what Kubernetes puts after a workload's name: a Deployment's
-// template hash and five characters, a DaemonSet's five, or a StatefulSet's
-// ordinal. The characters are those it generates names of.
-var podSuffix = regexp.MustCompile(`^(?:(?:[bcdfghjklmnpqrstvwxz2456789]{1,10}-)?[bcdfghjklmnpqrstvwxz2456789]{5}|[0-9]+)$`)

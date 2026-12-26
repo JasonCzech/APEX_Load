@@ -95,7 +95,7 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
     }
     if (path.endsWith('/verdicts')) {
       if (method === 'POST') {
-        verdicts.push({ id: `v${verdicts.length}`, analysis_id: 'rca-1', revision: 2, ...route.request().postDataJSON(), created_at: '2026-10-06T10:00:00Z', author: 'Ann', text: 'Not the cause: Garbage collection' })
+        verdicts.push({ id: `v${verdicts.length}`, analysis_id: 'rca-1', revision: 2, ...route.request().postDataJSON(), created_at: '2026-10-06T10:00:00Z', author: 'Ann', text: 'Rejected: Garbage collection · shop/cart' })
         return route.fulfill({ status: 201, json: verdicts[verdicts.length - 1] })
       }
       return route.fulfill({ json: { verdicts } })
@@ -193,7 +193,7 @@ test('root-cause investigation opens from Summary, drills into a hypothesis and 
   await said.getByRole('combobox', { name: 'Verdict' }).selectOption({ label: 'It was not the cause' })
   await said.getByRole('button', { name: 'Record verdict' }).click()
   const second = panel.getByRole('listitem', { name: 'Hypothesis 2: Garbage collection' })
-  await expect(second.getByRole('list', { name: 'Analyst verdicts' }).getByRole('listitem')).toHaveText('Not the cause: Garbage collection, says Ann')
+  await expect(second.getByRole('list', { name: 'Analyst verdicts' }).getByRole('listitem')).toHaveText('Rejected: Garbage collection · shop/cart, says Ann')
   await expect(second).toContainText('Low confidence')
   await said.locator(':scope > summary').click()
   await second.locator('.rca-acceptance > details > summary').click()

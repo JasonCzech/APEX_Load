@@ -8,7 +8,7 @@ import type { RcaMappingDecision, RcaMetricKindDecision } from '../src/types/rca
 // the decisions the controller holds: that an approval does raise the
 // engine's confidence is checked against a real archive in Go
 // (TestRCAMappingCandidatesLeadToTheDecisionThatHelpsMost).
-test('an approved mapping raises a hypothesis\'s confidence once its run is analyzed again', async ({ page }, testInfo) => {
+test('approving a mapping leads to a new analysis of the run, whose confidence the page shows', async ({ page }, testInfo) => {
   test.setTimeout(90000)
   if (process.env.APEXLOAD_E2E_PROFILE === 'local-auth') await login(page)
   const request = page.context().request

@@ -84,7 +84,7 @@ class CollectTest(unittest.TestCase):
                 patch.start()
                 self.addCleanup(patch.stop)
         self.lab, self.controller = test_rcafaults.FakeLab(self.root), FakeController(self.clock)
-        self.plan = {"plan_sha256": "f" * 64, "phases_seconds": PHASES, "attempts": 2, "discard_reasons": ["fault_unverified", "fault_not_cleared", "run_failed", "interrupted"],
+        self.plan = {"plan_sha256": "f" * 64, "gaps": [], "phases_seconds": PHASES, "attempts": 2, "discard_reasons": ["fault_unverified", "fault_not_cleared", "run_failed", "interrupted"],
                      "trials": [self.trial("pool-001", "pool", pool_hold_ms=150), self.trial("healthy-001", "healthy"), self.trial("downstream-001", "downstream")]}
         self.added, self.add_fails, self.said = [], 0, []
 
@@ -130,13 +130,40 @@ class CollectTest(unittest.TestCase):
 
     def test_phases_have_their_length(self):
         at = {}
-        apply, clear = rcafaults.apply, rcafaults.clear
-        with mock.patch("rcafaults.apply", lambda *a, **k: at.setdefault("apply", self.clock.now) and apply(*a, **k)), \
+        measure, put_in, clear = rcafaults.FAULTS["pool"].measure, rcafaults.put_in, rcafaults.clear
+
+        def slow_probe(*args):
+            seen = measure(*args)
+            self.clock.now += 0 if "probed" in at else 30
+            at.setdefault("probed", self.clock.now)
+            return seen
+        with mock.patch.dict(rcafaults.FAULTS, pool=rcafaults.dataclasses.replace(rcafaults.FAULTS["pool"], measure=slow_probe)), \
+             mock.patch("rcafaults.put_in", lambda *a: at.setdefault("put_in", self.clock.now) and put_in(*a)), \
              mock.patch("rcafaults.clear", lambda *a: at.setdefault("clear", self.clock.now) and clear(*a)):
             self.collection().collect(1)
         up = self.controller.runs["run-1"]["from"]
-        self.assertAlmostEqual(at["apply"] - up, 480, delta=10)
-        self.assertAlmostEqual(at["clear"] - at["apply"], 240, delta=5)
+        self.assertAlmostEqual(at["probed"] - up, 480 - collect.QUIET + 30, delta=10)
+        # What the probe before it did has passed by then, and the fault's time is its own.
+        self.assertAlmostEqual(at["put_in"] - at["probed"], collect.QUIET, delta=5)
+        self.assertAlmostEqual(at["clear"] - at["put_in"], 240, delta=5)
+
+    def test_what_a_plan_cannot_be_scored_on_is_said(self):
+        self.plan["gaps"] = ["no missing_evidence trials"]
+        self.collection()
+        self.assertEqual(self.said, ["with all of the plan's trials the corpus is not ready: no missing_evidence trials"])
+
+    def test_a_fault_that_is_to_be_unfelt_is_verified_without_a_client(self):
+        self.lab.unfelt = True
+        beside = self.trial("beside-001", "payload", "downstream")
+        self.plan["trials"] = [beside]
+        with self.assertRaisesRegex(LabError, "discarded 2 times"):
+            self.collection().collect()
+        beside["faults"][0]["unfelt"] = True
+        self.setUp()
+        self.lab.unfelt = True
+        self.plan["trials"] = [beside]
+        self.collection().collect()
+        self.assertEqual([t for t, _ in self.recorded()], ["beside-001"])
 
     def test_limit(self):
         self.assertEqual(self.collection().collect(1), 1)
@@ -199,7 +226,7 @@ class CollectTest(unittest.TestCase):
             self.assertNotIn(str(path), text)
 
     def test_the_run_ends_even_if_a_fault_stays(self):
-        with mock.patch.object(collect.Collection, "stay", side_effect=[None, KeyboardInterrupt]), mock.patch("rcafaults.take_out", side_effect=LabError("no pod")), \
+        with mock.patch.object(collect.Collection, "stay", side_effect=[None, None, KeyboardInterrupt]), mock.patch("rcafaults.take_out", side_effect=LabError("no pod")), \
              self.assertRaises(KeyboardInterrupt):
             self.collection().collect()
         self.assertEqual((len(rcafaults.open_faults(self.lab)), self.controller.under_way()), (1, []))

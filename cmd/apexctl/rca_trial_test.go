@@ -200,6 +200,11 @@ func TestRCATrialAddTakesLabelsFromPlanAndJournal(t *testing.T) {
 	}
 }
 
+func consequential(f rcaJournalledOne, names ...string) rcaJournalledOne {
+	f.ExpectedConsequences = names
+	return f
+}
+
 func TestRCATrialAddLabels(t *testing.T) {
 	control := journalled(rcaControlKind, 8, nil)
 	for name, tc := range map[string]struct {
@@ -209,6 +214,12 @@ func TestRCATrialAddLabels(t *testing.T) {
 	}{
 		"several right answers": {"cpu-001", []rcaJournalledOne{journalled("cpu", 8, nil, "resource_pressure", "cpu_throttling")}, func(got rca.EvalTrial) bool {
 			return len(got.ExpectedSignatures) == 2 && got.ExpectedMatch == rca.EvalMatchAny
+		}},
+		"what a fault brings about": {"pool-001", []rcaJournalledOne{consequential(poolFault(), "retries", "pool_exhaustion")}, func(got rca.EvalTrial) bool {
+			return len(got.ExpectedSignatures) == 2 && got.ExpectedSignatures[1] == rca.EvalSignature{Signature: "retries", Role: rca.EvalRoleConsequence} && got.ExpectedMatch == ""
+		}},
+		"what the plan says comes first": {"both-001", []rcaJournalledOne{consequential(journalled("consumer_lag", 9, nil, "consumer_lag"), "retries", "pool_exhaustion", "cold_start"), poolFault()}, func(got rca.EvalTrial) bool {
+			return len(got.ExpectedSignatures) == 4 && got.ExpectedSignatures[0].Role == rca.EvalRoleRoot && got.ExpectedSignatures[3].Signature == "cold_start"
 		}},
 		"a control": {"healthy-001", []rcaJournalledOne{control}, func(got rca.EvalTrial) bool {
 			return got.FaultStart == nil && len(got.ExpectedSignatures) == 0 && len(got.Faults) == 1
@@ -315,6 +326,7 @@ func TestRCATrialPlan(t *testing.T) {
 		"a name that leaves the tree": {`"name":"cpu"`, `"name":"../cpu"`},
 		"a name twice":                {`"name":"cpu"`, `"name":"pool"`},
 		"a place given twice":         {`[{"kind":"pool"},`, `[{"kind":"pool","target_entity":"x"},`},
+		"nothing a client feels":      {`[{"kind":"cpu"}]`, `[{"kind":"cpu","unfelt":true}]`},
 		"no trials":                   {`"trials":4`, `"trials":0`},
 	} {
 		if !strings.Contains(trialPlanJSON, change[0]) {
