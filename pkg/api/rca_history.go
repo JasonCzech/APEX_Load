@@ -594,24 +594,32 @@ func (s *Server) handleGetRCAHistory(w http.ResponseWriter, r *http.Request) {
 // lastGoodRCARun is the newest run before the first of entries that was valid and
 // met its acceptance criteria, but for those that say they were against another
 // environment. Beyond the entries, the newest first, it looks past as many of
-// them as a history looks back; older says that it stopped there.
+// them as a history looks back; older says that there are more that it did not look at.
 func lastGoodRCARun(store storage.RCAHistoryStore, project, scenario string, entries []rcaHistoryEntry) (good *storage.RCAAnalysisIndex, older bool, err error) {
 	of := entries[0]
-	before := of.index.RunStartedAt
+	before, beforeTest := of.index.RunStartedAt, ""
 	for _, e := range entries[1:] {
-		if e.index.RunStartedAt.Before(of.index.RunStartedAt) && e.index.Acceptance == rca.AcceptancePassed && e.index.Validity == rca.ValidityValid && !environmentsDiffer(of.workload.Environment, e.workload.Environment) {
+		if !e.index.RunStartedAt.Before(of.index.RunStartedAt) {
+			continue
+		}
+		if e.index.Acceptance == rca.AcceptancePassed && e.index.Validity == rca.ValidityValid && !environmentsDiffer(of.workload.Environment, e.workload.Environment) {
 			return &e.index, false, nil
 		}
-		before = e.index.RunStartedAt
+		before, beforeTest = e.index.RunStartedAt, e.index.TestID
 	}
-	for range rcaHistoryLookback {
-		good, err := store.LastGoodRCARun(project, scenario, before, rca.AcceptancePassed, rca.ValidityValid)
-		if err != nil || good == nil || !environmentsDiffer(of.workload.Environment, rcaHistoryEntryOf(*good).workload.Environment) {
-			return good, false, err
+	for looked := 0; ; looked++ {
+		good, err := store.LastGoodRCARun(project, scenario, before, beforeTest, rca.AcceptancePassed, rca.ValidityValid)
+		if err != nil || good == nil {
+			return nil, false, err
 		}
-		before = good.RunStartedAt
+		if looked == rcaHistoryLookback { // One more, to know that there is one.
+			return nil, true, nil
+		}
+		if !environmentsDiffer(of.workload.Environment, rcaHistoryEntryOf(*good).workload.Environment) {
+			return good, false, nil
+		}
+		before, beforeTest = good.RunStartedAt, good.TestID
 	}
-	return nil, true, nil
 }
 
 func (h *RCAHistory) markAccepted(accepted map[string]*ReportAcceptedCause) {

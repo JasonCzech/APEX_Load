@@ -60,9 +60,11 @@ type RCAHistoryStore interface {
 	// RCAScenarioHistory is the latest completed analysis of each of a
 	// scenario's runs that started no later than a moment, the newest first.
 	RCAScenarioHistory(project, scenario string, until time.Time, limit int) ([]RCAAnalysisIndex, error)
-	// LastGoodRCARun is the newest run of a scenario before a moment whose latest
-	// completed analysis has this acceptance and validity, or nil.
-	LastGoodRCARun(project, scenario string, before time.Time, acceptance, validity string) (*RCAAnalysisIndex, error)
+	// LastGoodRCARun is the newest run of a scenario before another, by when they
+	// started and then by their test IDs, whose latest completed analysis has this
+	// acceptance and validity, or nil. Without a test ID it is one that started before
+	// that moment.
+	LastGoodRCARun(project, scenario string, before time.Time, beforeTest, acceptance, validity string) (*RCAAnalysisIndex, error)
 }
 
 const rcaIndexColumns = `analysis_id, rank, project_id, scenario_id, test_id, revision, run_started_at, completed_at, outcome, engine, validity, acceptance, measured, workload, cause_key, cause_locus, hypothesis, signature, title, place, confidence, severity`
@@ -198,13 +200,15 @@ func (s *SQLiteStore) RCAScenarioHistory(project, scenario string, until time.Ti
 	return out, nil
 }
 
-// LastGoodRCARun is the newest run of a scenario before a moment whose latest
-// completed analysis has this acceptance and validity, or nil.
-func (s *SQLiteStore) LastGoodRCARun(project, scenario string, before time.Time, acceptance, validity string) (*RCAAnalysisIndex, error) {
+// LastGoodRCARun is the newest run of a scenario before another, by when they
+// started and then by their test IDs, whose latest completed analysis has this
+// acceptance and validity, or nil. Without a test ID it is one that started before
+// that moment.
+func (s *SQLiteStore) LastGoodRCARun(project, scenario string, before time.Time, beforeTest, acceptance, validity string) (*RCAAnalysisIndex, error) {
 	found, err := s.rcaIndexRows(`SELECT `+rcaIndexColumns+` FROM rca_hypothesis_index h
-		WHERE project_id = ? AND scenario_id = ? AND rank = 0 AND run_started_at < ? AND acceptance = ? AND validity = ?
+		WHERE project_id = ? AND scenario_id = ? AND rank = 0 AND (run_started_at < ? OR run_started_at = ? AND test_id < ?) AND acceptance = ? AND validity = ?
 			AND NOT EXISTS (SELECT 1 FROM rca_hypothesis_index n WHERE n.test_id = h.test_id AND n.rank = 0 AND n.revision > h.revision)
-		ORDER BY run_started_at DESC, test_id DESC LIMIT 1`, strings.TrimSpace(project), strings.TrimSpace(scenario), before.UTC(), acceptance, validity)
+		ORDER BY run_started_at DESC, test_id DESC LIMIT 1`, strings.TrimSpace(project), strings.TrimSpace(scenario), before.UTC(), before.UTC(), beforeTest, acceptance, validity)
 	if err != nil || len(found) == 0 {
 		return nil, err
 	}

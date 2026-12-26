@@ -5083,13 +5083,13 @@ func (o *sqliteStoreOverlay) JoinReplayArtifactWriter(a0 context.Context, a1 str
 	return o.base().JoinReplayArtifactWriter(a0, a1, a2, a3, a4)
 }
 
-func (o *sqliteStoreOverlay) LastGoodRCARun(a0 string, a1 string, a2 time.Time, a3 string, a4 string) (*storage.RCAAnalysisIndex, error) {
+func (o *sqliteStoreOverlay) LastGoodRCARun(a0 string, a1 string, a2 time.Time, a3 string, a4 string, a5 string) (*storage.RCAAnalysisIndex, error) {
 	if fake, ok := o.fake.(interface {
-		LastGoodRCARun(string, string, time.Time, string, string) (*storage.RCAAnalysisIndex, error)
+		LastGoodRCARun(string, string, time.Time, string, string, string) (*storage.RCAAnalysisIndex, error)
 	}); ok {
-		return fake.LastGoodRCARun(a0, a1, a2, a3, a4)
+		return fake.LastGoodRCARun(a0, a1, a2, a3, a4, a5)
 	}
-	return o.base().LastGoodRCARun(a0, a1, a2, a3, a4)
+	return o.base().LastGoodRCARun(a0, a1, a2, a3, a4, a5)
 }
 
 func (o *sqliteStoreOverlay) LastThresholdEvaluation(a0 string) (*time.Time, error) {

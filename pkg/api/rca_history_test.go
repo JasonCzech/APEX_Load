@@ -279,15 +279,23 @@ func TestRCAHistoryLastGoodRunBeyondWhatWasLookedAt(t *testing.T) {
 		return rcaHistoryEntryOf(storage.RCAAnalysisIndex{TestID: id, RunStartedAt: eventAt(float64(-60 * ago)), Acceptance: rca.AcceptancePassed, Validity: rca.ValidityValid, Workload: workload})
 	}
 	of := entry("this", "staging", 0)
+	var elsewhere []rcaHistoryEntry
+	for i := range rcaHistoryLookback {
+		elsewhere = append(elsewhere, entry("c", "production", 6+i))
+	}
 	for name, tc := range map[string]struct {
 		entries, beyond []rcaHistoryEntry
 		good            string
 		older           bool
 	}{
-		"none":                {nil, nil, "", false},
-		"started together":    {[]rcaHistoryEntry{entry("b", "production", 5), entry("a", "staging", 5)}, nil, "a", false},
-		"beyond the entries":  {[]rcaHistoryEntry{entry("b", "production", 5)}, []rcaHistoryEntry{entry("c", "production", 6), entry("d", "staging", 7)}, "d", false},
-		"beyond what is read": {nil, append(slices.Repeat([]rcaHistoryEntry{entry("c", "production", 6)}, rcaHistoryLookback), entry("d", "staging", 7)), "", true},
+		"none":                                 {nil, nil, "", false},
+		"started together":                     {[]rcaHistoryEntry{entry("b", "production", 5), entry("a", "staging", 5)}, nil, "a", false},
+		"beyond the entries":                   {[]rcaHistoryEntry{entry("b", "production", 5)}, []rcaHistoryEntry{entry("c", "production", 6), entry("d", "staging", 7)}, "d", false},
+		"started together, beyond the entries": {nil, []rcaHistoryEntry{entry("d", "production", 6), entry("c", "staging", 6), entry("b", "staging", 7)}, "c", false},
+		"started with the last of the entries": {[]rcaHistoryEntry{entry("b", "production", 5)}, []rcaHistoryEntry{entry("b", "production", 5), entry("a", "staging", 5), entry("c", "staging", 6)}, "a", false},
+		"started with the run itself":          {[]rcaHistoryEntry{entry("b", "production", 0)}, []rcaHistoryEntry{entry("b", "production", 0), entry("a", "staging", 0), entry("c", "staging", 6)}, "c", false},
+		"as many as are looked at":             {nil, elsewhere, "", false},
+		"beyond what is read":                  {nil, append(slices.Clone(elsewhere), entry("d", "staging", 99)), "", true},
 	} {
 		good, older, err := lastGoodRCARun(&goodRuns{left: tc.beyond}, "p", "s", append([]rcaHistoryEntry{of}, tc.entries...))
 		id := ""
@@ -300,19 +308,20 @@ func TestRCAHistoryLastGoodRunBeyondWhatWasLookedAt(t *testing.T) {
 	}
 }
 
-// goodRuns gives its runs one after another as the last good one.
+// goodRuns are the good runs a store has, the last test ID of those that started
+// together first.
 type goodRuns struct {
 	storage.RCAHistoryStore
 	left []rcaHistoryEntry
 }
 
-func (s *goodRuns) LastGoodRCARun(string, string, time.Time, string, string) (*storage.RCAAnalysisIndex, error) {
-	if len(s.left) == 0 {
-		return nil, nil
+func (s *goodRuns) LastGoodRCARun(_, _ string, before time.Time, beforeTest, _, _ string) (*storage.RCAAnalysisIndex, error) {
+	for _, e := range s.left {
+		if at := e.index.RunStartedAt; at.Before(before) || at.Equal(before) && e.index.TestID < beforeTest {
+			return &e.index, nil
+		}
 	}
-	next := s.left[0].index
-	s.left = s.left[1:]
-	return &next, nil
+	return nil, nil
 }
 
 // rcaHistoryServer has a scenario whose runs, an hour apart, each have an
