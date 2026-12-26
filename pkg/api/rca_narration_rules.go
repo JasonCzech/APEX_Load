@@ -912,8 +912,9 @@ func (j *narrationJudge) words() {
 	}
 	// A critique may say that a cause did not make the change.
 	if (len(directions) > 0 || j.numbers > 0) && !j.deniesOnlyACause() {
+		ofRecovery := j.recoveryDenials()
 		for i, t := range j.c.tokens {
-			if t.kind == narrationWord && narrationNegates(t.text) && !notOver && !over && !j.deniesNothing(i) {
+			if t.kind == narrationWord && narrationNegates(t.text) && !ofRecovery[i] && !j.deniesNothing(i) {
 				j.tokenIssue(narrationWrongBinding, t, "the check does not read a change and a denial in one sentence; say them apart")
 			}
 		}
@@ -2192,6 +2193,30 @@ func (j *narrationJudge) recovery() (notOver, over bool) {
 		return true, false
 	}
 	return false, j.any(narrationOver) || narrationReturned.MatchString(j.form)
+}
+
+// recoveryDenials are the tokens of the denials that belong to a recovery ("had not
+// recovered", "did not fail to recover"). Any other denial in the sentence is of
+// something else, such as the change itself.
+func (j *narrationJudge) recoveryDenials() map[int]bool {
+	out := map[int]bool{}
+	mark := func(from, to int) {
+		// A match may begin with the space before its first word.
+		from += len(j.form[from:to]) - len(strings.TrimLeft(j.form[from:to], " "))
+		first := strings.Count(j.form[:from], " ")
+		for i := range strings.Fields(j.form[from:to]) {
+			out[first+i] = true
+		}
+	}
+	for _, m := range narrationNotOver.FindAllStringIndex(j.form, -1) {
+		mark(m[0], m[1])
+	}
+	for _, m := range narrationFailsTo.FindAllStringIndex(j.form, -1) {
+		if d := narrationDeniedEnd.FindStringIndex(j.form[:m[0]]); d != nil {
+			mark(d[0], d[1])
+		}
+	}
+	return out
 }
 
 // order holds which of two changes came first against their onsets, each with its
